@@ -5,6 +5,10 @@ final class Application: NSObject, NSApplicationDelegate {
     let ui = HistoryWindow()
     private var session = Session()
     private var lock: SessionLock?
+    private(set) var spacePicker: SpacePicker?
+    private(set) var commitSheet: CommitSheet?
+    private var reviewing = false
+    private var executing = false
     private var primary: Timeline?
     private var secondary: Timeline?
     private var page: Page? { primary?.page }
@@ -22,6 +26,12 @@ final class Application: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenus()
+        ui.space.target = self
+        ui.space.action = #selector(editSpace)
+        ui.panel.useStaged.target = self
+        ui.panel.useStaged.action = #selector(chooseStaged)
+        ui.panel.review.target = self
+        ui.panel.review.action = #selector(reviewCommit)
         ui.tabs.target = self
         ui.tabs.action = #selector(selectTab)
         ui.open.target = self
@@ -59,7 +69,9 @@ final class Application: NSObject, NSApplicationDelegate {
         let args = CommandLine.arguments.dropFirst(check ? 2 : 1)
         // Folder shortcuts stay unopened until chosen. They never change
         // the startup selection or pin of an existing session.
-        if let marker = args.firstIndex(of: "--tabs") {
+        if let configured = session.space {
+            tabPaths = Array(configured.prefix(4))
+        } else if let marker = args.firstIndex(of: "--tabs") {
             for name in args.suffix(from: marker + 1).prefix(4) {
                 let path = URL(fileURLWithPath: name).standardizedFileURL.path
                 if !tabPaths.contains(path) { tabPaths.append(path) }
@@ -74,6 +86,10 @@ final class Application: NSObject, NSApplicationDelegate {
         } else {
             finished()
         }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        executing ? .terminateCancel : .terminateNow
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -141,11 +157,13 @@ final class Application: NSObject, NSApplicationDelegate {
 
     private func rebuildTabs() {
         // Keep positions stable when the recent history menu reorders.
-        for visit in session.visits where tabPaths.count < 4 && !tabPaths.contains(visit.location.path) {
-            tabPaths.append(visit.location.path)
-        }
-        if let path = page?.path, !tabPaths.contains(path) {
-            tabPaths[tabPaths.count - 1] = path
+        if session.space == nil {
+            for visit in session.visits where tabPaths.count < 4 && !tabPaths.contains(visit.location.path) {
+                tabPaths.append(visit.location.path)
+            }
+            if let path = page?.path, !tabPaths.contains(path), !tabPaths.isEmpty {
+                tabPaths[tabPaths.count - 1] = path
+            }
         }
         let names = tabPaths.map { URL(fileURLWithPath: $0).lastPathComponent }
         ui.tabsWidth.constant = CGFloat(names.count) * 108
@@ -224,6 +242,13 @@ final class Application: NSObject, NSApplicationDelegate {
         }
         ui.target.toolTip = pin.path + "\n" + pin.family
         ui.panel.present(verified, pinned: pin, existing: session.draft(for: pin), draftEnabled: savingEnabled)
+        if let last = session.lastCommit, session.lastTarget?.sameWorktree(as: pin) == true,
+           verified?.head == last.commit,
+           verified?.branch == last.branch, ui.panel.notice.stringValue.isEmpty {
+            ui.panel.notice.stringValue = "Committed locally  ·  " + last.commit.prefix(12)
+            ui.panel.notice.toolTip = last.commit
+            ui.panel.notice.textColor = .systemGreen
+        }
     }
 
     private func controls() {
@@ -233,9 +258,12 @@ final class Application: NSObject, NSApplicationDelegate {
         let joining = ui.combined.state == .on && secondary == nil
         ui.search.isEnabled = page != nil && !joining && (!loading || !ui.history.entries.isEmpty || !query.isEmpty)
         ui.more.isEnabled = hasMore && !loading
+        ui.space.isEnabled = savingEnabled && !loading && !reviewing
+        ui.panel.review.isEnabled = !loading && !reviewing && savingEnabled && verifiedTarget?.changes != nil
     }
 
     private func open(_ source: Request, pinOnSuccess: Bool = false) {
+        guard commitSheet == nil, spacePicker == nil, !executing else { return }
         // A previous lookup must never replace a newer navigation choice.
         generation += 1
         let ticket = generation
@@ -278,7 +306,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     }
                     self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
-                    self.ui.window.title = "Super Git Drafts  ·  \(page.location.title)  ·  Git read only"
+                    self.ui.window.title = "Super Git Commit  ·  \(page.location.title)"
                     self.session.show(Visit(location: page.location, selection: source.selection))
                     if pinOnSuccess { self.session.target = page.location }
                     self.displayTarget(verified)
@@ -286,7 +314,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     self.restore(source.selection, available: page.selectionAvailable)
                 case .failure(let error):
                     self.displayTarget(verified)
-                    self.ui.window.title = "Super Git Drafts  ·  Log unavailable"
+                    self.ui.window.title = "Super Git Commit  ·  Log unavailable"
                     self.rebuildSwitcher()
                     if !FileManager.default.fileExists(atPath: source.path) {
                         self.failed(ReaderError(message: "Folder missing. Reconnect it or choose Open Folder."))
@@ -334,13 +362,17 @@ final class Application: NSObject, NSApplicationDelegate {
         read([request]) { pages in
             self.secondary = Timeline(pages[0])
             self.loading = false
-            if let viewed = self.page?.location {
-                let name = viewed.folder == target.location.folder ? viewed.shortIdentity : viewed.folder
-                let other = viewed.folder == target.location.folder ? target.location.shortIdentity : target.location.folder
-                self.ui.viewing.stringValue = "\(name)  +  \(other)"
-            }
+            self.showCombinedTitle(target.location)
             self.searchChanged()
         }
+    }
+
+    private func showCombinedTitle(_ target: Location) {
+        guard let viewed = page?.location else { return }
+        let sameName = viewed.folder == target.folder
+        let name = sameName ? viewed.shortIdentity : viewed.folder
+        let other = sameName ? target.shortIdentity : target.folder
+        ui.viewing.stringValue = "\(name)  +  \(other)"
     }
 
     @objc private func editDraft() {
@@ -436,7 +468,13 @@ final class Application: NSObject, NSApplicationDelegate {
             // edge. Lay out the appended rows before centering a restored SHA.
             table.layoutSubtreeIfNeeded()
             let y = table.rect(ofRow: index).midY - table.visibleRect.height / 2
-            table.scroll(NSPoint(x: 0, y: max(0, y)))
+            if y > 0 {
+                table.scroll(NSPoint(x: 0, y: y))
+            } else {
+                // The native header sits above row zero and has a negative
+                // scroll origin. Keep a new commit visible above a saved row.
+                table.scrollRowToVisible(0)
+            }
         }
         table.scrollRowToVisible(index)
     }
@@ -496,5 +534,159 @@ final class Application: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             #endif
         }
+    }
+}
+
+extension Application {
+    @objc private func editSpace() {
+        guard !loading, !reviewing, spacePicker == nil, commitSheet == nil else { return }
+        let picker = SpacePicker(places: session.visits.map(\.location), current: page?.worktrees ?? [],
+                                 currentFamily: page?.family, selected: tabPaths,
+                                 onCancel: { [weak self] in self?.closeSpace() },
+                                 onApply: { [weak self] paths in
+            guard let self else { return }
+            self.session.space = paths
+            self.tabPaths = paths
+            self.rebuildTabs()
+            self.save()
+            self.closeSpace()
+        })
+        spacePicker = picker
+        if !check { ui.window.beginSheet(picker.window) }
+        finished()
+    }
+
+    private func closeSpace() {
+        if let picker = spacePicker, !check { ui.window.endSheet(picker.window) }
+        spacePicker = nil
+        finished()
+    }
+
+    @objc private func chooseStaged() {
+        guard let verifiedTarget, !executing, savingEnabled else { return }
+        ui.panel.chooseStaged(verifiedTarget)
+    }
+
+    private func liveInput() throws -> CommitInput {
+        guard let page = verifiedTarget, let draft = ui.panel.draft,
+              session.target?.sameWorktree(as: page.location) == true,
+              ui.panel.message.string == draft.message, !ui.panel.message.hasMarkedText() else {
+            throw ReaderError(message: "Finish editing the message and reload the work target.")
+        }
+        return try CommitInput(page: page, draft: draft)
+    }
+
+    @objc private func reviewCommit() {
+        guard let target = verifiedTarget, !loading, !reviewing, savingEnabled,
+              commitSheet == nil, spacePicker == nil else { return }
+        let input: CommitInput
+        do {
+            input = try liveInput()
+            try session.save()
+        } catch {
+            ui.showStatus(error.localizedDescription, warning: true)
+            finished()
+            return
+        }
+        reviewing = true
+        controls()
+        ui.showStatus("Reviewing staged changes on " + target.location.title)
+        let ticket = generation
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try input.preview() }
+            DispatchQueue.main.async {
+                self.reviewing = false
+                self.controls()
+                guard ticket == self.generation else { return }
+                do {
+                    let preview = try result.get()
+                    guard try self.liveInput() == input else {
+                        throw ReaderError(message: "Draft changed. Review again.")
+                    }
+                    let sheet = CommitSheet(preview: preview, location: target.location, message: input.message,
+                                            onCancel: { [weak owner = self] in owner?.cancelReview() },
+                                            onConfirm: { [weak owner = self] in owner?.commit(input, preview: preview) })
+                    self.commitSheet = sheet
+                    self.count()
+                    if !self.check { self.ui.window.beginSheet(sheet.window) }
+                } catch {
+                    self.ui.showStatus(error.localizedDescription, warning: true)
+                }
+                self.finished()
+            }
+        }
+    }
+
+    private func cancelReview() {
+        guard !executing else { return }
+        if let sheet = commitSheet, !check { ui.window.endSheet(sheet.window) }
+        commitSheet = nil
+        finished()
+    }
+
+    private func commit(_ input: CommitInput, preview: CommitPreview) {
+        guard !executing, let sheet = commitSheet, sheet.acknowledge.state == .on,
+              preview.review.blockers.isEmpty else { return }
+        guard let target = verifiedTarget?.location, (try? liveInput()) == input, !loading else {
+            sheet.showFailure("Your draft or work target changed. Close and review again.")
+            finished()
+            return
+        }
+        executing = true
+        let includeLog = secondary != nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try input.executeConfirmed(preview.planId) }
+            var refresh: Page?
+            if case .success = result {
+                var request = Request(path: target.path, visit: Visit(location: target))
+                request.includeChanges = true
+                request.metadataOnly = !includeLog
+                refresh = try? request.read()
+            }
+            DispatchQueue.main.async { [refresh] in
+                self.executing = false
+                switch result {
+                case .failure(let error):
+                    sheet.showFailure(error.localizedDescription)
+                    self.finished()
+                case .success(let receipt):
+                    if !self.check { self.ui.window.endSheet(sheet.window) }
+                    self.commitSheet = nil
+                    self.didCommit(receipt, target: target, refresh: refresh)
+                }
+            }
+        }
+    }
+
+    private func didCommit(_ receipt: LocalCommit, target: Location, refresh: Page?) {
+        // The helper has verified the new tip. Only the committed checkout
+        // loses its draft. Browsing another repository must keep its cursor.
+        session.lastCommit = receipt
+        session.lastTarget = target
+        session.update(Draft(location: target, head: receipt.commit))
+        if let index = session.visits.firstIndex(where: { $0.location.sameWorktree(as: target) }) {
+            session.visits[index].selection = receipt.commit
+        }
+        save()
+        displayTarget(refresh)
+        controls()
+        guard refresh?.head == receipt.commit, refresh?.branch == receipt.branch else {
+            ui.showStatus("Committed \(receipt.commit). Reload to verify the current target.", warning: true)
+            finished()
+            return
+        }
+        if page?.location.sameWorktree(as: target) == true {
+            returnToTarget()
+            return
+        }
+        if secondary != nil, let refresh {
+            let row = ui.history.table.selectedRow
+            let id = row >= 0 ? ui.history.entries[row].id : nil
+            secondary = Timeline(refresh)
+            showCombinedTitle(refresh.location)
+            render(keeping: id)
+        }
+        ui.showStatus("Committed locally  ·  " + receipt.commit)
+        finished()
     }
 }

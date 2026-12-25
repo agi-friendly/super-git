@@ -11,8 +11,9 @@ This directory contains the current product documentation for `super-git`.
 5. [Roadmap](roadmap.md)
 6. [ADR 0001: CLI First](adr/0001-cli-first.md)
 7. [ADR 0002: Read-only desktop history](adr/0002-desktop-history.md)
-8. [Desktop drafts, combined history and verification](desktop.md)
-9. [Commit messages](contributing/commit-messages.md)
+8. [ADR 0003: Reviewed local commit](adr/0003-local-commit.md)
+9. [Desktop history, local commits and verification](desktop.md)
+10. [Commit messages](contributing/commit-messages.md)
 
 ## Current Source Of Truth
 
@@ -54,7 +55,7 @@ Original research and dual-brain notes moved to:
 
 - [archive/original-notes](archive/original-notes/README.md)
 
-ADR 0002 identifies the limited desktop work under active evaluation. The
+ADRs 0002 and 0003 record the desktop trials and their boundaries. The
 archived notes remain historical. The CLI still guards supported writes through
 the following lifecycle.
 

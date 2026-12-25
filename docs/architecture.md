@@ -1,7 +1,8 @@
 # super-git Architecture
 
-The Rust core exposes Git state to a JSON-first CLI and a read-only macOS
-prototype. The CLI remains the sole interface to guarded writes.
+The Rust core serves a JSON-first CLI and a native macOS prototype. The
+desktop has separate entrypoints for read-only history and a reviewed local
+commit. The public CLI commands keep their existing contracts.
 
 ## Layers
 
@@ -73,8 +74,18 @@ committer time within the pages loaded so far. Only identical family IDs and
 full hashes collapse shared ancestry. Equal timestamps preserve input order.
 The viewer uses no title or date heuristic for related work.
 
-The work target changes only on first open or an explicit pin. See
-[ADR 0002](adr/0002-desktop-history.md) for the initial desktop decision.
+The work target changes only on first open or an explicit pin. Repo Space
+stores up to four chosen paths locally. Adding a folder can discover linked
+worktrees through the metadata reader without opening those histories.
+
+The private `desktop-commit` helper delegates to `git::local_commit`. Only
+the pinned editor supplies the input. Preview inspects fresh status, builds
+the included and excluded patches and fingerprints both the draft and Git
+state. Execute requires an explicit confirmation, reconstructs the plan,
+creates and verifies one candidate and performs a guarded ref transaction.
+The editor clears only the committed draft after a verified receipt. Other
+drafts and the viewed history remain independent. See
+[ADR 0003](adr/0003-local-commit.md) and the [safety model](safety-model.md).
 
 ## Git Strategy
 

@@ -24,6 +24,8 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
     let showLog = NSButton(title: "Show Log", target: nil, action: nil)
     let summary = label("Open a working tree", size: 12, color: .secondaryLabelColor)
     let filter = NSSearchField()
+    let useStaged = NSButton(title: "Select Staged", target: nil, action: nil)
+    let review = NSButton(title: "Review Changes…", target: nil, action: nil)
     let table: NSTableView = ChangeList()
     let message: NSTextView = MessageEditor()
     let saved = label("", size: 12, color: .secondaryLabelColor)
@@ -48,7 +50,12 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
 
         let title = label("WORK TARGET", size: 12, weight: .bold, color: .systemTeal)
         let draftTitle = label("Commit draft", size: 15, weight: .semibold)
-        let reminder = label("Draft only. Checking files never stages them.", size: 12)
+        let reminder = label("Checkboxes never stage files.", size: 12)
+        review.bezelColor = .systemBlue
+        review.isEnabled = false
+        review.toolTip = "Review the pinned worktree's staged and unstaged changes"
+        useStaged.isEnabled = false
+        useStaged.toolTip = "Replace draft choices with the currently staged paths. The index stays unchanged."
         target.isSelectable = true
         showLog.isEnabled = false
         filter.placeholderString = "Filter changed files"
@@ -102,7 +109,10 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         subheading.distribution = .fill
         title.setContentHuggingPriority(.defaultLow, for: .horizontal)
         draftTitle.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        for item in [heading, target, summary, filter, list, selection, notice, subheading, editor, reminder] {
+        let picks = NSStackView(views: [selection, useStaged])
+        picks.distribution = .fill
+        selection.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        for item in [heading, target, summary, filter, list, picks, notice, subheading, editor, reminder, review] {
             view.addArrangedSubview(item)
             item.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -32).isActive = true
         }
@@ -121,6 +131,7 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         draft = next
         changes = page?.changes
         showLog.isEnabled = page != nil
+        useStaged.isEnabled = draftEnabled && changes?.contains(where: { $0.staged }) == true
         message.isEditable = page != nil && draftEnabled
         filter.isEnabled = changes != nil
         saved.stringValue = message.isEditable ? "Local only" : "Read only"
@@ -133,10 +144,21 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         }
         summary.toolTip = page?.changesError ?? summary.stringValue
         notice.stringValue = ""
+        notice.toolTip = nil
+        notice.textColor = .systemOrange
         if existing != nil && page != nil && (next.head != page?.head || next.location.branch != location.branch) {
             notice.stringValue = "HEAD changed since this draft began. Review files."
         }
         refresh()
+    }
+
+    func chooseStaged(_ page: Page) {
+        guard let changes, let draft else { return }
+        let chosen = changes.filter { $0.staged && !ambiguous.contains(Data($0.path.utf8)) }
+        let updated = Draft(location: page.location, head: page.head, message: draft.message, files: chosen)
+        filter.stringValue = ""
+        present(page, pinned: page.location, existing: updated, draftEnabled: true)
+        onUpdate(updated)
     }
 
     func textDidChange(_ notification: Notification) {
@@ -163,8 +185,7 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
             query.isEmpty || $0.path.localizedCaseInsensitiveContains(query) ||
                 $0.original?.localizedCaseInsensitiveContains(query) == true
         }
-        selection.stringValue = "\(draft.files.count) selected for draft" +
-            (stale.isEmpty ? "" : "  ·  Review required (\(stale.count))")
+        selection.stringValue = stale.isEmpty ? "\(draft.files.count) selected for draft" : "Review required (\(stale.count))"
         selection.textColor = stale.isEmpty ? .labelColor : .systemOrange
         table.reloadData()
     }
