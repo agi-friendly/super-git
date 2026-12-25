@@ -6,6 +6,7 @@ pub mod execute_worktree;
 pub mod execute_worktree_remove;
 pub mod fingerprint;
 pub mod history_edit;
+pub mod log;
 pub mod preview;
 pub mod preview_history_edit;
 pub mod preview_worktree;

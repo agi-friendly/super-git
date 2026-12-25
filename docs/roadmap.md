@@ -1,7 +1,7 @@
 # super-git Roadmap
 
-This roadmap keeps the project small, testable, and safety-first. Each stage
-should be useful before the next stage starts.
+Stage numbers preserve the original plan. [ADR 0002](adr/0002-desktop-history.md)
+brings a read-only part of Stage 11 forward alongside the CLI work.
 
 ## Current Position
 
@@ -295,13 +295,15 @@ prediction, and graduated execution, not from generic Git summaries.
 - documentation-oriented output for weaker or older coding models
 - no fake execution magic: guides teach how to use the existing safety contract
 
-## Stage 11: Desktop Prototype
+## Stage 11: Desktop Prototype (read-only slice available)
 
-- thin desktop UI over the core/CLI contracts
-- repository list
-- inspect summary
-- status/worktree views
-- preview/execute/undo flow visualization
+- [Try the macOS log](desktop.md) with a folder, linked worktrees, a pinned
+  work target, paged history and exact commit restoration.
+- Next, test whether a draft for one worktree survives browsing other logs.
+- Future work includes status, plan review and guarded execution. Multi-repo
+  operations need per-repository results and retries for unfinished work.
+  Related commits require recorded repository IDs and full commit IDs.
+  Similar titles or timestamps cannot establish a link.
 
 ## Stage 12+: Integrations And Advanced Git
 

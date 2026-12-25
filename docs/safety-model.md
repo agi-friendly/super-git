@@ -33,6 +33,19 @@ Automation should not scrape prose when structured data is available.
 
 `inspect` never grants execution permission.
 
+### Desktop History Is Read-only
+
+The [desktop reader](desktop.md) resolves worktrees and walks local commit
+history through the core's read commands. It disables lazy fetching, forbids
+transport in the app's reader process and requests log metadata without
+patches, signatures or notes. It has no write action or raw Git command input.
+As with other reads, use trusted local repositories.
+
+Only the desktop session file is saved by the app. Keep its directory outside
+repositories. A pinned target is a local selection and grants no permission to
+write. A missing or mismatched worktree, or a commit outside the current HEAD
+history, must remain visible as an unresolved selection until the user acts.
+
 ### Preview Produces A Contract
 
 `preview` creates a plan with action kind, preconditions, state fingerprint,
