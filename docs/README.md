@@ -10,7 +10,9 @@ This directory contains the current product documentation for `super-git`.
 4. [Architecture](architecture.md)
 5. [Roadmap](roadmap.md)
 6. [ADR 0001: CLI First](adr/0001-cli-first.md)
-7. [Commit messages](contributing/commit-messages.md)
+7. [ADR 0002: Read-only desktop history](adr/0002-desktop-history.md)
+8. [Desktop controls, build and verification](desktop.md)
+9. [Commit messages](contributing/commit-messages.md)
 
 ## Current Source Of Truth
 
@@ -51,8 +53,9 @@ Original research and dual-brain notes moved to:
 
 - [archive/original-notes](archive/original-notes/README.md)
 
-They are preserved intentionally, but they may describe earlier goals such as a
-worktree-first desktop tool. The current direction is AI-first Git safety:
+ADR 0002 identifies the limited desktop work under active evaluation. The
+archived notes remain historical. The CLI still guards supported writes through
+the following lifecycle.
 
 ```text
 inspect -> preview -> execute -> undo

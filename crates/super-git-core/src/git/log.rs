@@ -1,0 +1,226 @@
+//! A local, single-HEAD log. History-edit limits belong to write planning.
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::store::repository_id;
+use crate::git::command::Git;
+use crate::git::repository::normalize_existing_path;
+use crate::git::worktree::parse_worktree_list;
+use crate::model::WorktreeInfo;
+use crate::Result;
+
+const PAGE_SIZE: usize = 100;
+
+#[derive(Debug, Deserialize)]
+pub struct LogRequest {
+    pub path: PathBuf,
+    pub family: Option<String>,
+    pub git_dir: Option<PathBuf>,
+    pub cursor: Option<Cursor>,
+    pub selection: Option<String>,
+    #[serde(default)]
+    pub metadata_only: bool,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Cursor {
+    pub tip: String,
+    pub offset: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LogPage {
+    pub family: String,
+    pub name: String,
+    pub path: PathBuf,
+    pub git_dir: PathBuf,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+    pub worktrees: Vec<WorktreeInfo>,
+    pub commits: Vec<LogCommit>,
+    pub next: Option<Cursor>,
+    pub selection_available: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LogCommit {
+    pub sha: String,
+    pub parents: Vec<String>,
+    pub author: String,
+    pub date: String,
+    pub subject: String,
+}
+
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+fn full_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn read_log(request: LogRequest) -> Result<LogPage> {
+    let git = Git::default();
+    let folder = normalize_existing_path(&request.path)?;
+    // Refuse Git versions without offline reads, even on a partial clone.
+    let path = fs::canonicalize(
+        git.run_path_in(&folder, ["--no-lazy-fetch", "rev-parse", "--show-toplevel"])?,
+    )?;
+    let common = fs::canonicalize(git.run_path_in(
+        &path,
+        [
+            "--no-lazy-fetch",
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+    )?)?;
+    let git_dir = fs::canonicalize(git.run_path_in(
+        &path,
+        ["--no-lazy-fetch", "rev-parse", "--absolute-git-dir"],
+    )?)?;
+    let family = repository_id(&common);
+    // Git can discover a parent repository when a nested checkout disappears.
+    // Never restore the old selection against that newly discovered root.
+    if request.family.as_ref().is_some_and(|id| id != &family)
+        || request.git_dir.as_ref().is_some_and(|dir| dir != &git_dir)
+        || (request.family.is_some() && request.path != path)
+    {
+        return Err(invalid("Worktree identity changed. Open the folder explicitly.").into());
+    }
+
+    let output = git.run_bytes_in(
+        &path,
+        ["--no-lazy-fetch", "worktree", "list", "--porcelain", "-z"],
+    )?;
+    let worktrees = parse_worktree_list(&output.stdout);
+    let current = worktrees
+        .iter()
+        .find(|tree| !tree.bare && tree.path == path)
+        .ok_or_else(|| invalid("Cannot identify this worktree in Git's list."))?;
+    let name = worktrees[0]
+        .path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let head = current
+        .head
+        .clone()
+        .filter(|sha| !sha.bytes().all(|b| b == b'0'));
+    let mut page = LogPage {
+        family,
+        name,
+        path,
+        git_dir,
+        branch: current.branch.clone(),
+        head,
+        worktrees,
+        commits: Vec::new(),
+        next: None,
+        selection_available: request.selection.is_none(),
+    };
+    if let Some(cursor) = &request.cursor {
+        if page.head.as_ref() != Some(&cursor.tip) {
+            return Err(invalid("HEAD changed while browsing. Reload the log.").into());
+        }
+    }
+    let Some(tip) = &page.head else {
+        return Ok(page);
+    };
+    if !full_id(tip) {
+        return Err(invalid("Invalid HEAD in worktree list.").into());
+    }
+    if request.metadata_only {
+        return Ok(page);
+    }
+    let offset = request.cursor.map_or(0, |cursor| cursor.offset);
+    // One extra row distinguishes an exact page boundary from a continuation.
+    // NUL framing keeps tabs, quotes and graph-like text out of the parser.
+    let output = git.run_in(
+        &page.path,
+        [
+            "--no-lazy-fetch",
+            "--no-replace-objects",
+            "log",
+            "--topo-order",
+            "--no-show-signature",
+            "--no-notes",
+            "--no-color",
+            "--no-decorate",
+            "--no-patch",
+            "--encoding=UTF-8",
+            "-z",
+            "--format=%H%x00%P%x00%an%x00%as%x00%s",
+            &format!("--skip={offset}"),
+            &format!("--max-count={}", PAGE_SIZE + 1),
+            tip,
+            "--",
+        ],
+    )?;
+    page.commits = parse_log(&output.stdout)?;
+    if page.commits.len() > PAGE_SIZE {
+        page.commits.truncate(PAGE_SIZE);
+        page.next = Some(Cursor {
+            tip: tip.clone(),
+            offset: offset
+                .checked_add(PAGE_SIZE)
+                .ok_or_else(|| invalid("Invalid log offset."))?,
+        });
+    }
+    if let Some(sha) = request.selection {
+        // Avoid walking every page for a saved commit lost to a rewrite.
+        page.selection_available = page.commits.iter().any(|row| row.sha == sha)
+            || (page.next.is_some()
+                && full_id(&sha)
+                && sha.len() == tip.len()
+                && git
+                    .try_run_in(
+                        &page.path,
+                        [
+                            "--no-lazy-fetch",
+                            "--no-replace-objects",
+                            "merge-base",
+                            "--is-ancestor",
+                            &sha,
+                            tip,
+                        ],
+                    )?
+                    .success);
+    }
+    Ok(page)
+}
+
+fn parse_log(output: &str) -> io::Result<Vec<LogCommit>> {
+    let mut fields = output.split_terminator('\0');
+    let mut rows = Vec::new();
+    while let Some(sha) = fields.next() {
+        let mut next = || {
+            fields
+                .next()
+                .ok_or_else(|| invalid("Incomplete log record."))
+        };
+        let parents: Vec<_> = next()?.split_ascii_whitespace().map(String::from).collect();
+        if !full_id(sha)
+            || parents
+                .iter()
+                .any(|id| !full_id(id) || id.len() != sha.len())
+        {
+            return Err(invalid("Invalid commit or parent ID."));
+        }
+        rows.push(LogCommit {
+            sha: sha.into(),
+            parents,
+            author: next()?.into(),
+            date: next()?.into(),
+            subject: next()?.into(),
+        });
+    }
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod tests;

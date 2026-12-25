@@ -1,9 +1,11 @@
 # super-git
 
-AI-first Git safety tooling for humans and coding agents.
+Explore Git history in a read-only macOS prototype or use the JSON-first
+CLI to inspect a repository and plan guarded changes.
 
-`super-git` is a CLI-first experiment that makes Git's hidden state machine
-explicit before any write action happens. The core product contract is:
+[Try the desktop demo](docs/desktop.md) to browse linked worktrees and reopen
+the exact commit you were reading. The CLI follows this safety lifecycle for
+supported reversible writes.
 
 ```text
 inspect -> preview -> execute -> undo
@@ -13,9 +15,8 @@ Undo is action-specific, not promised for every write. Destructive flows must
 use explicit confirmation and recovery contracts when automatic undo cannot be
 honestly proven.
 
-The tool is designed for AI agents first, but the same properties make it useful
-for humans: clear state, structured output, dry-run planning, guarded execution,
-and undo provenance.
+The desktop uses the same Rust library. Its local session records the viewed
+worktree and selected commit separately from the intended work target.
 
 ## Why This Exists
 
@@ -36,7 +37,7 @@ usually operate from a terminal and must reconstruct the state from scratch.
 
 This project is still early, but the first safety loop exists.
 
-Implemented today:
+Implemented in the CLI:
 
 - `super-git inspect [path]`
   - repository root
@@ -134,6 +135,12 @@ Implemented today:
 
 ## Quick Start
 
+On macOS with Swift, Cargo, Git and Python 3, run `desktop/demo.command` for
+an isolated example. It builds the app on first use. See the
+[desktop guide](docs/desktop.md) for requirements, controls and tests.
+
+For the CLI, run the following commands from a checkout.
+
 ```bash
 cargo run -p super-git-cli -- doctor
 cargo run -p super-git-cli -- inspect
@@ -175,6 +182,7 @@ cargo run -p super-git-cli -- --human inspect
 - [Architecture](docs/architecture.md)
 - [Roadmap](docs/roadmap.md)
 - [ADR 0001: CLI First](docs/adr/0001-cli-first.md)
+- [ADR 0002: Read-only desktop history](docs/adr/0002-desktop-history.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 
@@ -201,8 +209,5 @@ cargo test
 - Reimplementing Git
 - Replacing mature Git GUI tools
 - Running raw Git commands from `inspect` suggestions
-- Building a desktop UI before the CLI/core contract is stable
+- Performing Git writes from the desktop prototype
 - Building a plugin system before the safety lifecycle proves itself
-
-Desktop and GUI ideas are still part of the long-term dream. For now, the
-project is building the safe core that those interfaces can later wrap.

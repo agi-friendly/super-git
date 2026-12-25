@@ -1,8 +1,7 @@
 # super-git Architecture
 
-`super-git` starts as a CLI-first, AI-first Git safety layer. The first goal is
-not to ship a desktop app quickly. The first goal is to build a small, reliable
-core that exposes Git state and guards write actions.
+The Rust core exposes Git state to a JSON-first CLI and a read-only macOS
+prototype. The CLI remains the sole interface to guarded writes.
 
 ## Layers
 
@@ -12,14 +11,13 @@ core that exposes Git state and guards write actions.
 storage, status/worktree parsing, repository inspection, preview plan creation,
 execute validation, and undo validation.
 
-The core library does not know about terminal rendering or desktop UI. CLI,
-future GUI surfaces, and possible file-manager integrations should all wrap the
-same core contracts.
+The core library is independent of terminal and desktop rendering. It also
+owns the paged, single-HEAD history reader in `git::log`.
 
 ### CLI
 
-`super-git-cli` provides the `super-git` binary. Every core workflow should work
-from the CLI before another UI wraps it.
+`super-git-cli` provides the `super-git` binary. Its public command set stays
+independent of the private desktop reader.
 
 Output is JSON-first. Success uses `{ ok, data }`; failure uses `{ ok, error }`.
 `--human` switches to terminal-friendly rendering.
@@ -49,11 +47,21 @@ Current commands:
 
 ### Desktop UI
 
-Desktop UI is a later thin layer over the core/CLI contracts. Tauri + Svelte is
-one possible future direction, but not a current implementation target.
+The [macOS prototype](desktop.md) uses AppKit and a bundled Rust reader.
+A background request sends JSON over stdin and receives one response. A
+generation counter discards stale replies when the user switches quickly.
+The reader is a Cargo example to keep the existing CLI entrypoint unchanged.
 
-The UI should not become a second Git implementation. It should wrap the same
-validated inspect/preview/execute/undo flow.
+The reader resolves the root, family ID and per-worktree Git directory. It
+walks the current tip in topological order and returns 100 commits plus a
+continuation when another row exists. The next request checks the tip before
+applying an offset. The UI carries pending parent IDs across page boundaries.
+A saved selection outside the first page triggers a reachability check, then
+paging until the full ID is found. The history-edit survey cap is independent.
+
+The desktop persists its own session atomically. Recent worktrees each retain
+a selection. The work target changes only on first open or an explicit pin.
+See [ADR 0002](adr/0002-desktop-history.md) for scope and tradeoffs.
 
 ## Git Strategy
 
@@ -158,11 +166,11 @@ validation issues without writing the file.
   "repositories": [
     {
       "id": "sha256:<git-common-dir-identity>",
-      "name": "naon-dnl",
+      "name": "atlas",
       "kind": "worktree_family",
-      "main_worktree": "/path/to/naon-dnl",
-      "git_common_dir": "/path/to/naon-dnl/.git",
-      "saved_from": "/path/to/naon-dnl.worktrees/naon-dnl__feature"
+      "main_worktree": "/path/to/atlas",
+      "git_common_dir": "/path/to/atlas/.git",
+      "saved_from": "/path/to/Atlas Review"
     }
   ]
 }

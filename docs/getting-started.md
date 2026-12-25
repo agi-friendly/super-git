@@ -142,5 +142,5 @@ These are useful but not required:
 - RustRover or VS Code
 - Git GUI tools for comparison and manual inspection
 
-Desktop UI dependencies such as Tauri, Node.js, Svelte, or Electron are not
-required for the current CLI/core work.
+For the optional [desktop prototype](desktop.md), build the native macOS shell
+with Swift. CLI development can proceed independently of the desktop toolchain.

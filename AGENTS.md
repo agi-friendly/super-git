@@ -19,7 +19,12 @@ current product contract.
 
 ## Current Product Contract
 
-`super-git` is AI-first and JSON-first.
+For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md) and the
+[demo and verification guide](docs/desktop.md). Run desktop tests on isolated
+fixtures. Keep the read-only reader separate from write actions and the CLI
+registry. Preserve the distinction between the viewed and pinned worktrees.
+
+The CLI stays JSON-first.
 
 - Default output is JSON.
 - `--human` is the opt-in human rendering.
