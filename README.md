@@ -6,8 +6,10 @@ operations for automation.
 
 [Try the desktop demo](docs/desktop.md) to review changed files, write a
 local draft and search two histories while keeping the work target pinned.
-Draft checkboxes never stage files. The desktop can commit the complete
-existing index of one pinned worktree after explicit confirmation.
+Choose files or whole folders in a flat list or directory tree. For a file
+with further edits, keep the staged version or review its replacement.
+Stage and commit use separate confirmations. Other staged paths stay ready
+for the next task.
 
 The CLI follows this safety lifecycle for supported reversible writes.
 
@@ -188,6 +190,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0001: CLI First](docs/adr/0001-cli-first.md)
 - [ADR 0002: Read-only desktop history](docs/adr/0002-desktop-history.md)
 - [ADR 0003: Reviewed local commit](docs/adr/0003-local-commit.md)
+- [ADR 0004: Selective staging and commit](docs/adr/0004-selective-staging.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

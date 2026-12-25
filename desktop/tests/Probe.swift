@@ -69,6 +69,11 @@ enum Probe {
             "editable": ui.panel.message.isEditable,
             "canUndo": ui.panel.message.undoManager?.canUndo == true,
             "files": ui.panel.draft?.files.map(\.path) ?? [],
+            "working": ui.panel.draft?.workingPaths ?? [],
+            "stageEnabled": ui.panel.stage.isEnabled,
+            "commitEnabled": ui.panel.review.isEnabled,
+            "tree": ui.panel.layout.selectedSegment == 1,
+            "all": ui.panel.selectAll.state.rawValue,
             "visibleFiles": ui.panel.table.numberOfRows,
             "summary": ui.panel.summary.stringValue,
             "selection": ui.panel.selection.stringValue,
@@ -89,6 +94,8 @@ enum Probe {
             info["diff"] = sheet.diffText.string
             info["review"] = sheet.statusText.string
             info["confirm"] = sheet.confirm.isEnabled
+            info["overwrite"] = sheet.acknowledgeOverwrite.isEnabled
+            info["staging"] = sheet.tabs.isHidden
             info["acknowledge"] = sheet.acknowledge.isEnabled
         }
         if let picker = app.spacePicker {
@@ -107,7 +114,36 @@ enum Probe {
                 step(app)
             }
         }
-        if action == "staged" {
+        if action == "tree" || action == "flat" {
+            ui.panel.layout.selectedSegment = action == "tree" ? 1 : 0
+            ui.panel.layout.sendAction(ui.panel.layout.action!, to: ui.panel.layout.target)
+            next()
+        } else if action == "all-files" {
+            require(ui.panel.selectAll.isEnabled, "bulk selection unavailable")
+            ui.panel.selectAll.performClick(nil)
+            next()
+        } else if action.hasPrefix("folder ") || action.hasPrefix("fold ") {
+            let path = String(action.dropFirst(action.hasPrefix("fold ") ? 5 : 7))
+            let cell = (0..<list.numberOfRows).compactMap {
+                list.view(atColumn: 0, row: $0, makeIfNecessary: true) as? NSStackView
+            }.first { $0.toolTip == path }
+            let position = action.hasPrefix("fold ") ? 1 : 0
+            let button = cell?.arrangedSubviews[position] as? NSButton
+            require(button?.isEnabled == true, "folder control missing")
+            button?.performClick(nil)
+            next()
+        } else if action.hasPrefix("working ") || action.hasPrefix("indexed ") {
+            let row = Int(action.dropFirst(8))!
+            let cell = list.view(atColumn: 0, row: row, makeIfNecessary: true) as? NSStackView
+            let menu = cell?.arrangedSubviews.last as? NSPopUpButton
+            require(menu?.isEnabled == true, "version picker unavailable")
+            menu?.selectItem(at: action.hasPrefix("working ") ? 1 : 0)
+            if let menu { menu.sendAction(menu.action!, to: menu.target) }
+            next()
+        } else if action == "stage-review" {
+            require(ui.panel.stage.isEnabled, "No working files to stage")
+            ui.panel.stage.performClick(nil)
+        } else if action == "staged" {
             require(ui.panel.useStaged.isEnabled, "Select Staged unavailable")
             ui.panel.useStaged.performClick(nil)
             next()
@@ -140,9 +176,16 @@ enum Probe {
                 require(!sheet.confirm.isEnabled && sheet.acknowledge.isEnabled, "invalid confirmation gate")
                 sheet.acknowledge.performClick(nil)
                 next()
+            case "replace":
+                require(sheet.acknowledgeOverwrite.isEnabled && !sheet.confirm.isEnabled, "missing overwrite gate")
+                sheet.acknowledgeOverwrite.performClick(nil)
+                next()
             case "cancel":
                 sheet.cancel.performClick(nil)
-            case "commit", "after-drift":
+            case "commit", "stage-apply", "after-drift":
+                if action != "after-drift" {
+                    require(sheet.tabs.isHidden == (action == "stage-apply"), "wrong review kind")
+                }
                 guard sheet.confirm.isEnabled, let path = ui.panel.draft?.location.path,
                       URL(fileURLWithPath: path).deletingLastPathComponent().path == root.path,
                       FileManager.default.fileExists(atPath: root.appendingPathComponent("expected.json").path)

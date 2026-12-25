@@ -80,6 +80,7 @@ struct Session: Codable {
     // verified roots, never to an array position, a branch label or a tab.
     var drafts: [Draft]?
     var space: [String]?
+    var treeLayout: Bool?
     var lastCommit: LocalCommit?
     var lastTarget: Location?
 
@@ -108,7 +109,7 @@ struct Session: Codable {
         }
         return try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                             appropriateFor: nil, create: false)
-            .appendingPathComponent("Super Git Commit/session.json")
+            .appendingPathComponent("Super Git Select/session.json")
     }
 
     static func load() throws -> Session {
@@ -148,7 +149,9 @@ final class SessionLock {
 
 struct ReaderError: LocalizedError, Decodable {
     let message: String
-    var errorDescription: String? { message }
+    var errorDescription: String? {
+        message.hasPrefix("I/O error: ") ? String(message.dropFirst("I/O error: ".count)) : message
+    }
 }
 
 struct Request: Encodable {

@@ -6,6 +6,7 @@ struct CommitReview: Decodable {
     let author: String
     let committer: String
     let stagedPaths: [String]
+    let remainingStaged: [String]
     let stagedDiff: String
     let unstagedDiff: String
     let excluded: [String]
@@ -33,13 +34,20 @@ struct CommitInput: Encodable, Equatable {
     let head: String
     let message: String
     let selected: [String]
+    let workingPaths: [String]
+
+    // Never fall back to a full-index commit when a selection is invalid.
+    private enum CodingKeys: String, CodingKey {
+        case path, family, gitDir, branch, head, message, selected, scope
+    }
+    private let scope = "selected"
 
     init(page: Page, draft: Draft) throws {
         if let demo = ProcessInfo.processInfo.environment["SUPER_GIT_DEMO_ROOT"] {
             let root = URL(fileURLWithPath: demo).resolvingSymlinksInPath().path
             let folder = URL(fileURLWithPath: page.path).deletingLastPathComponent().path
             guard root == folder, page.gitDir.hasPrefix(root + "/") else {
-                throw ReaderError(message: "This demo only commits to the bundled examples.")
+                throw ReaderError(message: "This demo can change only the bundled examples.")
             }
         }
         guard let head = page.head, let branch = page.branch else {
@@ -59,6 +67,7 @@ struct CommitInput: Encodable, Equatable {
         self.branch = branch
         self.message = draft.message
         self.selected = draft.files.map(\.path).sorted()
+        self.workingPaths = draft.workingPaths.sorted()
     }
 
     private struct Payload: Encodable {
@@ -69,7 +78,10 @@ struct CommitInput: Encodable, Equatable {
     }
 
     func preview() throws -> CommitPreview {
-        try Bridge.send(Payload(action: "preview", input: self, planId: nil, confirmed: nil),
+        guard workingPaths.isEmpty else {
+            throw ReaderError(message: "Review and stage the working versions before committing.")
+        }
+        return try Bridge.send(Payload(action: "preview", input: self, planId: nil, confirmed: nil),
                         to: "desktop-commit")
     }
 

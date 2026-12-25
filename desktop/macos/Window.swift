@@ -57,7 +57,7 @@ final class HistoryWindow {
     let details = label("", color: .secondaryLabelColor)
 
     init() {
-        window.title = "Super Git Commit"
+        window.title = "Super Git Select"
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.contentMinSize = NSSize(width: 1060, height: 625)

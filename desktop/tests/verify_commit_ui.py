@@ -35,14 +35,14 @@ def run(output):
     # tab, add a folder and pin a linked checkout. No Git action is implied.
     probe("start|type Save this separate draft|first|space-picker|space|3|removed|"
           "add-folder|discovered|4|chosen|apply-tabs|configured|tab 2|linked|pin|pinned|"
-          "type " + typed + "|message|pick 0|partial|review|blocked|cancel|closed|"
+          "type " + typed + "|message|review|blocked|cancel|closed|"
           "staged|selected|tab 1|other|pair|combined|review|staged|unstaged|unstaged|"
           "staged-diff|review|ack|armed|cancel|cancelled")
     assert screen("configured")["tabs"] == [*tabs[:3], "empty"]
     assert screen("configured")["message"] == "Save this separate draft"
     assert screen("pinned")["message"] == ""
     assert not screen("blocked")["acknowledge"] and not screen("blocked")["confirm"]
-    assert "exactly the staged paths" in screen("blocked")["review"]
+    assert "Choose one or more staged paths" in screen("blocked")["review"]
     assert screen("selected")["files"] == ["draft.txt", "route notes.md"]
     assert not screen("staged")["confirm"] and screen("staged")["acknowledge"]
     assert "Evening walk: start" in screen("staged")["diff"]

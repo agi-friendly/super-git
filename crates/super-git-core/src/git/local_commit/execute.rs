@@ -63,7 +63,7 @@ impl Drop for IndexLock {
     }
 }
 
-fn command(input: &CommitInput) -> Command {
+pub(super) fn command(input: &CommitInput) -> Command {
     let mut cmd = Git::default().write_command();
     cmd.arg("-C")
         .arg(&input.path)
@@ -86,7 +86,7 @@ fn command(input: &CommitInput) -> Command {
     cmd
 }
 
-fn object_id(bytes: &[u8], len: usize) -> io::Result<String> {
+pub(super) fn object_id(bytes: &[u8], len: usize) -> io::Result<String> {
     let id = std::str::from_utf8(bytes).unwrap_or("").trim();
     if id.len() != len || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(invalid("Git did not return a full object ID."));
@@ -94,13 +94,9 @@ fn object_id(bytes: &[u8], len: usize) -> io::Result<String> {
     Ok(id.into())
 }
 
-fn prepare_objects(input: &CommitInput, review: &Review, plan_id: &str) -> Result<Receipt> {
-    let index = fs::read(input.git_dir.join("index"))?;
-    if hash(&index) != review.index_hash {
-        return Err(invalid("Index changed since review.").into());
-    }
+fn complete_tree(input: &CommitInput, index: &[u8]) -> Result<String> {
     let mut copy = tempfile::NamedTempFile::new()?;
-    copy.write_all(&index)?;
+    copy.write_all(index)?;
     copy.flush()?;
     let written = command(input)
         .env("GIT_INDEX_FILE", copy.path())
@@ -125,6 +121,19 @@ fn prepare_objects(input: &CommitInput, review: &Review, plan_id: &str) -> Resul
         return Err(invalid("Candidate tree differs from the current staged entries.").into());
     }
 
+    Ok(tree)
+}
+
+fn prepare_objects(input: &CommitInput, review: &Review, plan_id: &str) -> Result<Receipt> {
+    let index = fs::read(input.git_dir.join("index"))?;
+    if hash(&index) != review.index_hash {
+        return Err(invalid("Index changed since review.").into());
+    }
+    let tree = if review.remaining_staged.is_empty() {
+        complete_tree(input, &index)?
+    } else {
+        super::subset::selected_tree(input, review)?
+    };
     let mut child = command(input)
         .args(["commit-tree", &tree, "-p", &input.head, "-F", "-"])
         .stdin(Stdio::piped())

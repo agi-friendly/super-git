@@ -7,9 +7,13 @@ struct Change: Codable, Equatable {
     let worktree: String
     let conflict: Bool
 
+    // Git paths with different UTF-8 bytes can compare equal as Swift strings.
+    var pathKey: Data { Data(path.utf8) }
     var untracked: Bool { index == "?" && worktree == "?" }
     var staged: Bool { !conflict && !untracked && index != " " }
     var unstaged: Bool { !conflict && !untracked && worktree != " " }
+
+    var mixed: Bool { staged && unstaged }
 
     var description: String {
         if conflict { return "Conflict  ·  \(index)\(worktree)" }
@@ -29,6 +33,47 @@ struct Draft: Codable {
     var message = ""
     var files: [Change] = []
 
+    // Existing drafts and newly checked mixed files keep the staged version.
+    // Only an explicit change to Working may replace a partially staged file.
+    private(set) var workingOverrides: [String]?
+
+    func usesWorking(_ file: Change) -> Bool {
+        if file.mixed {
+            return workingOverrides?.contains { $0.utf8.elementsEqual(file.path.utf8) } == true
+        }
+        return file.untracked || file.unstaged
+    }
+
+    var workingPaths: [String] {
+        files.filter(usesWorking).map(\.path)
+    }
+
+    mutating func chooseWorking(_ working: Bool, for file: Change) {
+        guard file.mixed, has(file.path) else { return }
+        clearOverride(file.path)
+        if working { workingOverrides = (workingOverrides ?? []) + [file.path] }
+    }
+
+    private mutating func clearOverride(_ path: String) {
+        workingOverrides?.removeAll { $0.utf8.elementsEqual(path.utf8) }
+        if workingOverrides?.isEmpty == true { workingOverrides = nil }
+    }
+
+    // Completing a partial selection must preserve the versions already chosen.
+    // Only newly checked mixed files start on Staged.
+    mutating func toggleGroup(_ eligible: [Change]) {
+        let checked = Set(files.map(\.pathKey))
+        let additions = eligible.filter { !checked.contains($0.pathKey) }
+        let changed = Set((additions.isEmpty ? eligible : additions).map(\.pathKey))
+        if additions.isEmpty {
+            files.removeAll { changed.contains($0.pathKey) }
+        } else {
+            files.append(contentsOf: additions)
+        }
+        workingOverrides?.removeAll { changed.contains(Data($0.utf8)) }
+        if workingOverrides?.isEmpty == true { workingOverrides = nil }
+    }
+
     // A path is a private reminder, never permission to stage either version.
     // Keep stale picks visible until explicitly removed, even after a rename.
     func has(_ path: String) -> Bool {
@@ -36,6 +81,7 @@ struct Draft: Codable {
     }
 
     mutating func toggle(_ file: Change) {
+        clearOverride(file.path)
         if has(file.path) {
             files.removeAll { $0.path.utf8.elementsEqual(file.path.utf8) }
         } else if !file.conflict {

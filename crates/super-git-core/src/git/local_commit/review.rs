@@ -2,12 +2,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Component, Path};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use super::{exists, hash, CommitInput};
+use super::{exists, hash, subset, CommitInput, CommitScope};
 use crate::git::command::Git;
 use crate::git::log::{read_log, FileChange, LogRequest};
 use crate::{Result, SuperGitError};
@@ -24,6 +24,7 @@ pub struct Review {
     pub author: String,
     pub committer: String,
     pub staged_paths: Vec<String>,
+    pub remaining_staged: Vec<String>,
     pub staged_diff: String,
     pub unstaged_diff: String,
     pub excluded: Vec<String>,
@@ -138,11 +139,26 @@ pub fn inspect(input: &CommitInput) -> Result<Review> {
     let selected: BTreeSet<_> = input.selected.iter().cloned().collect();
     if staged.is_empty() {
         blockers.push("Nothing is staged. Stage changes in Git before committing.".into());
+    } else if input.scope == CommitScope::Selected {
+        if selected.is_empty()
+            || selected.len() != input.selected.len()
+            || !selected.is_subset(&staged)
+        {
+            blockers.push(
+                "Choose one or more staged paths. Exclude unstaged and untracked paths.".into(),
+            );
+        }
     } else if selected != staged || selected.len() != input.selected.len() {
         blockers
             .push("Select exactly the staged paths. Draft choices never change the index.".into());
     }
 
+    let included = if input.scope == CommitScope::Selected {
+        staged.intersection(&selected).cloned().collect()
+    } else {
+        staged.clone()
+    };
+    let remaining_staged: Vec<_> = staged.difference(&included).cloned().collect();
     let author = identity(&git, &page.path, "GIT_AUTHOR_IDENT", &mut blockers);
     let committer = identity(&git, &page.path, "GIT_COMMITTER_IDENT", &mut blockers);
     // An unmerged index has several entries per file and no single candidate.
@@ -150,9 +166,10 @@ pub fn inspect(input: &CommitInput) -> Result<Review> {
         if changes.iter().any(|file| file.conflict) {
             (String::new(), String::new(), String::new())
         } else {
-            let raw = diff(&git, &page.path, Some(&input.head))?;
-            let (entries, patch) = reviewed_patch(&raw, &staged, &mut blockers)?;
-            (entries, patch, patch_text(&diff(&git, &page.path, None)?)?)
+            let (entries, patch) = staged_patch(&git, input, &included, &staged, &mut blockers)?;
+            let mut working = diff_command(&git, &page.path);
+            working.arg("--");
+            (entries, patch, patch_text(&read_diff(working)?)?)
         };
     let worktree_hash = working_files(&page.path, &changes)?;
     if file_hash(&index)? != index_hash {
@@ -165,7 +182,8 @@ pub fn inspect(input: &CommitInput) -> Result<Review> {
         head: input.head.clone(),
         author,
         committer,
-        staged_paths: staged.into_iter().collect(),
+        staged_paths: included.into_iter().collect(),
+        remaining_staged,
         staged_diff,
         unstaged_diff,
         excluded: excluded.into_iter().collect(),
@@ -204,11 +222,12 @@ fn identity(git: &Git, path: &Path, name: &str, blockers: &mut Vec<String>) -> S
     String::new()
 }
 
-fn diff(git: &Git, path: &Path, parent: Option<&str>) -> Result<Vec<u8>> {
+pub(super) fn diff_command(git: &Git, path: &Path) -> Command {
     let mut command = git.read_command();
     command.arg("-C").arg(path).env("LC_ALL", "C").args([
         "--no-lazy-fetch",
         "--no-replace-objects",
+        "--literal-pathspecs",
         "-c",
         "core.quotePath=false",
         "diff",
@@ -224,13 +243,11 @@ fn diff(git: &Git, path: &Path, parent: Option<&str>) -> Result<Vec<u8>> {
         "--ignore-submodules=none",
         "--submodule=short",
     ]);
-    if let Some(parent) = parent {
-        // One Git invocation binds the physical path, mode and full object IDs
-        // to the same snapshot as the user-visible patch, including renames.
-        command.args(["--cached", "--raw", "-z", "--patch", parent]);
-    }
+    command
+}
+
+pub(super) fn read_diff(mut command: Command) -> Result<Vec<u8>> {
     let mut child = command
-        .arg("--")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -258,11 +275,29 @@ fn diff(git: &Git, path: &Path, parent: Option<&str>) -> Result<Vec<u8>> {
     Ok(data)
 }
 
-fn reviewed_patch(
-    raw: &[u8],
+fn staged_patch(
+    git: &Git,
+    input: &CommitInput,
+    included: &BTreeSet<String>,
     staged: &BTreeSet<String>,
     blockers: &mut Vec<String>,
 ) -> Result<(String, String)> {
+    // An empty filter means every path to Git. Never broaden a selection.
+    if included.is_empty() && !staged.is_empty() {
+        return Ok((String::new(), String::new()));
+    }
+    // Never let diff reuse a same-size working file as an optimization for
+    // a staged blob. Only the real index and object store supply this patch.
+    let empty = tempfile::tempdir()?;
+    let mut command = diff_command(git, empty.path());
+    command
+        .env("GIT_DIR", &input.git_dir)
+        .env("GIT_WORK_TREE", empty.path());
+    command.args(["--cached", "--raw", "-z", "--patch", &input.head, "--"]);
+    if included != staged {
+        command.args(included);
+    }
+    let raw = read_diff(command)?;
     if raw.is_empty() && staged.is_empty() {
         return Ok((String::new(), String::new()));
     }
@@ -272,7 +307,7 @@ fn reviewed_patch(
         .position(|b| b == b"\0\0")
         .ok_or_else(|| invalid("Missing staged patch."))?;
     let (metadata, body) = raw.split_at(end);
-    if changed_paths(metadata)? != *staged {
+    if changed_paths(metadata)? != *included {
         return Err(invalid("Staged paths changed. Reload the work target."));
     }
     let patch = patch_text(&body[2..])?;
@@ -280,13 +315,18 @@ fn reviewed_patch(
         .lines()
         .filter(|line| line.starts_with("diff --git "))
         .count();
-    if headers != staged.len() {
+    if headers != included.len() {
         blockers.push("Cannot review all staged changes as one complete patch.".into());
     }
     if patch.lines().any(|line| line.starts_with("Binary files ")) {
         blockers.push("Binary staged changes cannot be reviewed here.".into());
     }
-    Ok((hash(metadata), patch))
+    let digest = hash(metadata);
+    if included != staged {
+        // Validate omitted entries as well as the paths shown in the patch.
+        subset::index_updates(input, included, staged, &digest)?;
+    }
+    Ok((digest, patch))
 }
 
 fn patch_text(bytes: &[u8]) -> Result<String> {
