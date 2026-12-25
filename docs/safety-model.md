@@ -41,10 +41,17 @@ transport in the app's reader process and requests log metadata without
 patches, signatures or notes. It has no write action or raw Git command input.
 As with other reads, use trusted local repositories.
 
-Only the desktop session file is saved by the app. Keep its directory outside
-repositories. A pinned target is a local selection and grants no permission to
-write. A missing or mismatched worktree, or a commit outside the current HEAD
-history, must remain visible as an unresolved selection until the user acts.
+Draft checkboxes store path choices in a private local session. They never
+call stage, preview or execute. A working file can differ from its staged
+version. The viewer displays both states. A saved choice contains no content
+snapshot and cannot determine which bytes to commit. Conflicts and ambiguous
+paths cannot be newly selected. Keep the session and its lock outside the
+repositories. Paths and draft text are stored locally in plain text.
+
+A missing or mismatched worktree, or a commit outside the current HEAD
+history, must remain visible as unresolved until the user acts. A missing
+target makes the draft read-only. A failed status read disables path changes
+while keeping a verified worktree's message editable.
 
 ### Preview Produces A Contract
 

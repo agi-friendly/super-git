@@ -299,8 +299,10 @@ prediction, and graduated execution, not from generic Git summaries.
 
 - [Try the macOS log](desktop.md) with a folder, linked worktrees, a pinned
   work target, paged history and exact commit restoration.
-- Next, test whether a draft for one worktree survives browsing other logs.
-- Future work includes status, plan review and guarded execution. Multi-repo
+- Inspect both Git status columns, keep local drafts per worktree and
+  search across the viewed and pinned histories without staging files.
+- Next proposal for review — [preview the existing index of one worktree](internal/plans/2026-12-26-commit-preview.md).
+- Guarded commit execution remains future work. Multi-repo
   operations need per-repository results and retries for unfinished work.
   Related commits require recorded repository IDs and full commit IDs.
   Similar titles or timestamps cannot establish a link.

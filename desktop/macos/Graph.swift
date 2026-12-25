@@ -82,10 +82,11 @@ private final class HistoryHeader: NSTableHeaderView {
 final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     let table = NSTableView()
     private let graphColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Graph"))
-    private var lanes = [String]()
+    private(set) var entries = [LogEntry]()
+    private var drawsGraph = true
     private(set) var graphs = [GraphRow]()
-    private(set) var commits = [Commit]()
-    var onSelect: (Commit) -> Void = { _ in }
+    var commits: [Commit] { entries.map(\.commit) }
+    var onSelect: (LogEntry) -> Void = { _ in }
 
     override init() {
         super.init()
@@ -96,13 +97,13 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         table.allowsColumnReordering = false
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.setAccessibilityLabel("Commit history")
-        for (title, width) in [("Graph", 74), ("Commit", 112), ("Subject", 520),
-                               ("Author", 152), ("Date", 110)] {
+        for (title, width) in [("Graph", 62), ("Commit", 98), ("Subject", 410),
+                               ("Author", 116), ("Date", 94)] {
             let column = title == "Graph" ? graphColumn :
                 NSTableColumn(identifier: NSUserInterfaceItemIdentifier(title))
             column.title = title
             column.width = CGFloat(width)
-            column.minWidth = title == "Subject" ? 200 : CGFloat(width)
+            column.minWidth = title == "Subject" ? 175 : CGFloat(width)
             column.maxWidth = title == "Subject" || title == "Graph" ? 4000 : CGFloat(width)
             column.resizingMask = title == "Subject" ? [.autoresizingMask] : []
             table.addTableColumn(column)
@@ -111,41 +112,39 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         table.dataSource = self
     }
 
-    func reset() {
+    func display(_ rows: [LogEntry], graph: Bool) {
         table.deselectAll(nil)
-        graphs.removeAll()
-        commits.removeAll()
-        lanes.removeAll()
-        graphColumn.width = 74
+        entries = rows
+        drawsGraph = graph
+        graphs.removeAll(keepingCapacity: true)
+        graphColumn.title = graph ? "Graph" : "Source"
+        var lanes = [String]()
+        var width: CGFloat = graph ? 62 : 125
+        if graph {
+            for row in rows {
+                graphs.append(GraphRow(commit: row.commit, lanes: &lanes))
+                width = max(width, 18 + 16 * CGFloat(lanes.count))
+            }
+        }
+        let subject = table.tableColumns[2]
+        subject.width += graphColumn.width - width
+        graphColumn.width = width
         table.reloadData()
     }
 
-    func append(_ rows: [Commit]) {
-        for commit in rows {
-            graphs.append(GraphRow(commit: commit, lanes: &lanes))
-            graphColumn.width = max(graphColumn.width, 18 + 16 * CGFloat(lanes.count))
-        }
-        commits.append(contentsOf: rows)
-        // Recompute the scroll range before restoring a row on a later page.
-        // AppKit can clear the selected index when reloading the whole table.
-        let selected = table.selectedRowIndexes
-        table.reloadData()
-        if !selected.isEmpty {
-            table.selectRowIndexes(selected, byExtendingSelection: false)
-        }
-    }
-
-    func numberOfRows(in tableView: NSTableView) -> Int { commits.count }
+    func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        if commits.indices.contains(table.selectedRow) { onSelect(commits[table.selectedRow]) }
+        if entries.indices.contains(table.selectedRow) { onSelect(entries[table.selectedRow]) }
     }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
-        guard let key = column?.identifier else { return nil }
-        let commit = commits[row]
+        guard var key = column?.identifier else { return nil }
+        let entry = entries[row]
+        let commit = entry.commit
+        if column == graphColumn && !drawsGraph { key = NSUserInterfaceItemIdentifier("Source") }
         let view = table.makeView(withIdentifier: key, owner: self)
-        if column == graphColumn {
+        if column == graphColumn && drawsGraph {
             let graph = view as? GraphCell ?? GraphCell()
             graph.identifier = key
             graph.graph = graphs[row]
@@ -173,13 +172,17 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         }
         let value: String
         switch key.rawValue {
+        case "Source":
+            value = entry.label
+            cell.textField?.font = .systemFont(ofSize: 13, weight: .semibold)
+            cell.textField?.lineBreakMode = .byTruncatingMiddle
         case "Commit": value = String(commit.sha.prefix(10))
         case "Subject": value = commit.subject.isEmpty ? "(No subject)" : commit.subject
         case "Author": value = commit.author
         default: value = commit.date
         }
         cell.textField?.stringValue = value
-        cell.toolTip = key.rawValue == "Commit" ? commit.sha : value
+        cell.toolTip = key.rawValue == "Source" ? entry.source.title : (key.rawValue == "Commit" ? commit.sha : value)
         return cell
     }
 }

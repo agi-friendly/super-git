@@ -11,7 +11,7 @@ import time
 import fixture
 
 
-APP = Path("target/Super Git.app/Contents/MacOS/SuperGit")
+APP = Path("target/Super Git Drafts.app/Contents/MacOS/SuperGit")
 PROBE = Path("target/ui-tests/Probe")
 
 
@@ -25,7 +25,7 @@ def snapshot(root, output):
     return state
 
 
-def launch(binary, root, evidence, home, folder=None, actions=""):
+def launch(binary, root, evidence, home, folder=None, actions="", tabs=()):
     # The reader inherits neither the developer's Git configuration nor their
     # saved CLI registry. Each launch is a new process using only this session.
     env = {
@@ -42,6 +42,8 @@ def launch(binary, root, evidence, home, folder=None, actions=""):
     args = [binary, "--check"]
     if folder:
         args.append(root / folder)
+    if tabs:
+        args += ["--tabs", *(root / name for name in tabs)]
     env["STARTED"] = str(time.time())
     result = subprocess.run(args, env=env, check=True, timeout=30, stdout=subprocess.PIPE, text=True)
     return result.stdout

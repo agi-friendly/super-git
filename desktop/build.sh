@@ -4,7 +4,7 @@ set -eu
 # Resolve both executables from this checkout so a stale installed CLI cannot
 # supply the desktop reader, even when launched from Finder.
 cd "$(dirname "$0")/.."
-app="target/Super Git.app/Contents"
+app="target/Super Git Drafts.app/Contents"
 cargo build --locked --release -p super-git-core --example desktop-reader --target-dir target
 mkdir -p "$app/MacOS"
 cp desktop/macos/Info.plist "$app/Info.plist"
@@ -20,4 +20,4 @@ if [ "${1:-}" = "--tests" ]; then
     cp "$app/MacOS/desktop-reader" target/ui-tests/
     build_swift -D UI_TESTS desktop/tests/Probe.swift -o target/ui-tests/Probe
 fi
-printf '%s\n' "Built target/Super Git.app"
+printf '%s\n' "Built target/Super Git Drafts.app"

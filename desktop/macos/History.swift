@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct Commit: Codable {
@@ -5,6 +6,7 @@ struct Commit: Codable {
     let parents: [String]
     let author: String
     let date: String
+    let timestamp: Int64
     let subject: String
 }
 
@@ -26,13 +28,19 @@ struct Location: Codable, Equatable {
     let name: String
     let branch: String
 
+    func sameWorktree(as other: Location) -> Bool {
+        family == other.family && path.utf8.elementsEqual(other.path.utf8) &&
+            gitDir.utf8.elementsEqual(other.gitDir.utf8)
+    }
+
+    var folder: String { URL(fileURLWithPath: path).lastPathComponent }
+
     var shortIdentity: String {
         let id = family.dropFirst("sha256:".count).prefix(8)
         return "\(id) / \(URL(fileURLWithPath: gitDir).lastPathComponent)"
     }
 
     var title: String {
-        let folder = URL(fileURLWithPath: path).lastPathComponent
         let label = name == folder ? name : "\(name)  /  \(folder)"
         return "\(label)    ·    \(branch)"
     }
@@ -49,6 +57,8 @@ struct Page: Decodable {
     let commits: [Commit]
     let next: Cursor?
     let selectionAvailable: Bool
+    let changes: [Change]?
+    let changesError: String?
 
     var location: Location {
         let branchName = branch ?? "Detached HEAD  \(head?.prefix(10) ?? "")"
@@ -66,9 +76,23 @@ struct Session: Codable {
     var target: Location?
     var visits: [Visit] = []
 
+    // Optional to accept existing history-only sessions. Drafts belong to
+    // verified roots, never to an array position, a branch label or a tab.
+    var drafts: [Draft]?
+
+    func draft(for place: Location) -> Draft? {
+        drafts?.first { $0.location.sameWorktree(as: place) }
+    }
+
+    mutating func update(_ draft: Draft) {
+        var others = (drafts ?? []).filter { !$0.location.sameWorktree(as: draft.location) }
+        if !draft.message.isEmpty || !draft.files.isEmpty { others.append(draft) }
+        drafts = others.isEmpty ? nil : others
+    }
+
     mutating func show(_ visit: Visit) {
         if target == nil { target = visit.location }
-        visits.removeAll { $0.location.path == visit.location.path }
+        visits.removeAll { $0.location.path.utf8.elementsEqual(visit.location.path.utf8) }
         visits.insert(visit, at: 0)
     }
 
@@ -81,7 +105,7 @@ struct Session: Codable {
         }
         return try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                             appropriateFor: nil, create: false)
-            .appendingPathComponent("Super Git/session.json")
+            .appendingPathComponent("Super Git Drafts/session.json")
     }
 
     static func load() throws -> Session {
@@ -92,11 +116,31 @@ struct Session: Codable {
 
     func save() throws {
         let url = try Self.file()
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
-                                                withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
         try JSONEncoder().encode(self).write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
+}
+
+// Lock a stable sibling: the atomic session save replaces the JSON inode.
+// Closing the process releases the lock, even after an abnormal exit.
+final class SessionLock {
+    private let descriptor: Int32
+
+    init() throws {
+        let directory = try Session.file().deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let path = directory.appendingPathComponent("session.lock").path
+        let fd = Darwin.open(path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { throw ReaderError(message: "Cannot open the session lock.") }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            Darwin.close(fd)
+            throw ReaderError(message: "Session already in use. Return to the first window.")
+        }
+        descriptor = fd
+    }
+
+    deinit { Darwin.close(descriptor) }
 }
 
 struct ReaderError: LocalizedError, Decodable {
@@ -111,6 +155,7 @@ struct Request: Encodable {
     let selection: String?
     var cursor: Cursor?
     var metadataOnly = false
+    var includeChanges = false
 
     init(path: String, visit: Visit? = nil, family: String? = nil) {
         self.path = path

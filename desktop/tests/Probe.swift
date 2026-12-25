@@ -51,11 +51,30 @@ enum Probe {
 
         let rows = ui.history.commits
         precondition(rows.count == table.numberOfRows)
+        let list = ui.panel.table
+        let boxes = (0..<list.numberOfRows).compactMap { row -> NSButton? in
+            let cell = list.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSStackView
+            return cell?.arrangedSubviews.first as? NSButton
+        }
         let info: [String: Any] = [
+            "checked": boxes.map { $0.state == .on },
+            "enabled": boxes.map(\.isEnabled),
             "elapsed_ms": elapsed,
             "viewing": ui.viewing.stringValue,
             "target": ui.target.stringValue,
             "status": ui.status.stringValue,
+            "message": ui.panel.message.string,
+            "editable": ui.panel.message.isEditable,
+            "canUndo": ui.panel.message.undoManager?.canUndo == true,
+            "files": ui.panel.draft?.files.map(\.path) ?? [],
+            "visibleFiles": ui.panel.table.numberOfRows,
+            "summary": ui.panel.summary.stringValue,
+            "selection": ui.panel.selection.stringValue,
+            "notice": ui.panel.notice.stringValue,
+            "changes": try! JSONSerialization.jsonObject(with: JSONEncoder().encode(ui.panel.changes ?? [])),
+            "combined": ui.combined.state == .on,
+            "sources": ui.history.entries.map(\.label),
+            "query": ui.search.stringValue,
             "selected": original,
             "sha": ui.sha.stringValue,
             "parents": ui.parents.stringValue,
@@ -71,7 +90,56 @@ enum Probe {
         }
         let action = actions.removeFirst()
         started = Date().timeIntervalSince1970
-        if action == "more" {
+        func next() {
+            DispatchQueue.main.async {
+                view.layoutSubtreeIfNeeded()
+                step(app)
+            }
+        }
+        if action.hasPrefix("tab ") {
+            let tab = Int(action.dropFirst(4))!
+            require(!ui.tabs.isHidden && ui.tabs.bounds.width > 0 && ui.tabs.segmentCount > tab, "tab not present")
+            ui.tabs.selectedSegment = tab
+            ui.tabs.sendAction(ui.tabs.action!, to: ui.tabs.target)
+        } else if action.hasPrefix("type ") {
+            let editor = ui.panel.message
+            require(editor.isEditable && ui.window.makeFirstResponder(editor), "editor disabled")
+            editor.insertText(String(action.dropFirst(5)).replacingOccurrences(of: "\\n", with: "\n"),
+                              replacementRange: editor.selectedRange())
+            next()
+        } else if action.hasPrefix("space ") {
+            let index = Int(action.dropFirst(6))!
+            list.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+            let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: ui.window.windowNumber,
+                                       context: nil, characters: " ", charactersIgnoringModifiers: " ",
+                                       isARepeat: false, keyCode: 49)!
+            list.keyDown(with: key)
+            next()
+        } else if action.hasPrefix("pick ") {
+            let index = Int(action.dropFirst(5))!
+            let files = ui.panel.table
+            let cell = files.view(atColumn: 0, row: index, makeIfNecessary: false) as? NSStackView
+            let box = cell?.arrangedSubviews.first as? NSButton
+            require(box?.isEnabled == true, "checkbox unavailable")
+            box?.performClick(nil)
+            next()
+        } else if action == "pair" || action == "pin" || action == "target" {
+            let control = action == "pair" ? ui.combined : (action == "pin" ? ui.pin : ui.panel.showLog)
+            require(control.isEnabled, "control disabled for " + action)
+            control.performClick(nil)
+        } else if action.hasPrefix("find ") || action == "clear" {
+            ui.search.stringValue = String(action.dropFirst(5))
+            ui.search.sendAction(ui.search.action!, to: ui.search.target)
+        } else if action.hasPrefix("files ") || action == "unfilter" {
+            let filter = ui.panel.filter
+            filter.stringValue = action == "unfilter" ? "" : String(action.dropFirst(6))
+            filter.sendAction(filter.action!, to: filter.target)
+            next()
+        } else if action == "narrow" {
+            ui.window.setContentSize(ui.window.contentMinSize)
+            next()
+        } else if action == "more" {
             precondition(ui.more.isEnabled)
             NSApp.sendAction(ui.more.action!, to: ui.more.target, from: ui.more)
         } else if action == "cross" {

@@ -1,7 +1,7 @@
 import AppKit
 
-private func label(_ text: String, size: CGFloat = 13, weight: NSFont.Weight = .regular,
-                   color: NSColor = .labelColor) -> NSTextField {
+func label(_ text: String, size: CGFloat = 13, weight: NSFont.Weight = .regular,
+           color: NSColor = .labelColor) -> NSTextField {
     let field = NSTextField(labelWithString: text)
     field.font = .systemFont(ofSize: size, weight: weight)
     field.textColor = color
@@ -10,12 +10,12 @@ private func label(_ text: String, size: CGFloat = 13, weight: NSFont.Weight = .
     return field
 }
 
-private final class Surface: NSStackView {
+final class Surface: NSStackView {
     override var isOpaque: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
         NSColor.windowBackgroundColor.setFill()
-        dirtyRect.fill()
+        dirtyRect.intersection(bounds).fill()
         super.draw(dirtyRect)
     }
 }
@@ -34,15 +34,20 @@ private func bar(_ views: [NSView], height: CGFloat) -> NSStackView {
 
 @MainActor
 final class HistoryWindow {
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 730),
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 760),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
     let history = HistoryTable()
     let viewing = label("Open a Git folder", size: 18, weight: .semibold)
-    let target = label("No worktree pinned", size: 14, weight: .medium)
+    let panel = DraftPanel()
+    var target: NSTextField { panel.target }
+    let search = NSSearchField()
+    let tabs = NSSegmentedControl()
+    lazy var tabsWidth = tabs.widthAnchor.constraint(equalToConstant: 0)
+    let combined = NSButton(checkboxWithTitle: "Include target log", target: nil, action: nil)
     let open = NSButton(title: "Open Folder…", target: nil, action: nil)
     let switcher = NSPopUpButton(frame: .zero, pullsDown: true)
-    let pin = NSButton(title: "Set Target to Viewed Worktree", target: nil, action: nil)
+    let pin = NSButton(title: "Set as Work Target", target: nil, action: nil)
     let more = NSButton(title: "Load More   ⌘L", target: nil, action: nil)
     let status = label("Choose a folder with ⌘O", weight: .medium)
     let subject = label("No commit selected", size: 15, weight: .semibold)
@@ -51,10 +56,10 @@ final class HistoryWindow {
     let details = label("", color: .secondaryLabelColor)
 
     init() {
-        window.title = "Super Git  ·  Read Only"
+        window.title = "Super Git Drafts  ·  Git read only"
         window.isReleasedWhenClosed = false
         window.isRestorable = false
-        window.contentMinSize = NSSize(width: 880, height: 530)
+        window.contentMinSize = NSSize(width: 1060, height: 625)
         window.center()
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
@@ -79,14 +84,25 @@ final class HistoryWindow {
             field.setContentHuggingPriority(NSLayoutConstraint.Priority(100), for: .horizontal)
         }
         let logLabel = label("VIEWING", size: 12, weight: .bold, color: .systemBlue)
-        let pinLabel = label("WORK TARGET", size: 12, weight: .bold)
+        tabs.trackingMode = .selectOne
+        tabs.segmentStyle = .rounded
+        tabs.setAccessibilityLabel("Worktree logs")
+        tabsWidth.isActive = true
+        tabs.heightAnchor.constraint(equalToConstant: 26).isActive = true
+        combined.isEnabled = false
+        combined.toolTip = "Show commits from the viewed worktree and the pinned work target"
+        search.placeholderString = "Search subject, author, SHA or source   ⌘F"
+        search.setAccessibilityLabel("Search commit history")
+        search.sendsSearchStringImmediately = true
+        search.isEnabled = false
+        search.setContentHuggingPriority(.defaultLow, for: .horizontal)
         logLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        pinLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         let separator = NSBox()
         separator.boxType = .separator
         let rows: [NSView] = [
             bar([logLabel, viewing, switcher, open], height: 50),
-            bar([pinLabel, target, label("Read only", weight: .medium, color: .secondaryLabelColor), pin], height: 42),
+            bar([tabs, NSView(), pin], height: 32),
+            bar([search, combined], height: 42),
             scroll,
             bar([status, more], height: 42),
             separator,
@@ -103,8 +119,22 @@ final class HistoryWindow {
         for row in rows {
             row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         }
-        window.contentView = stack
-        window.setContentSize(NSSize(width: 1100, height: 730))
+        let divider = NSBox()
+        divider.boxType = .separator
+        let content = Surface(views: [panel.view, divider, stack])
+        content.orientation = .horizontal
+        content.distribution = .fill
+        content.alignment = .top
+        content.spacing = 0
+        content.detachesHiddenViews = false
+        stack.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -351).isActive = true
+        panel.view.widthAnchor.constraint(equalToConstant: 350).isActive = true
+        divider.widthAnchor.constraint(equalToConstant: 1).isActive = true
+        for region in [panel.view, divider, stack] {
+            region.heightAnchor.constraint(equalTo: content.heightAnchor).isActive = true
+        }
+        window.contentView = content
+        window.setContentSize(NSSize(width: 1280, height: 760))
     }
 
     func showStatus(_ message: String, warning: Bool = false) {

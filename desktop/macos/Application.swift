@@ -4,8 +4,16 @@ import AppKit
 final class Application: NSObject, NSApplicationDelegate {
     let ui = HistoryWindow()
     private var session = Session()
-    private var page: Page?
+    private var lock: SessionLock?
+    private var primary: Timeline?
+    private var secondary: Timeline?
+    private var page: Page? { primary?.page }
+    private var verifiedTarget: Page?
+    private var query: String { ui.search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var exploring: Bool { secondary != nil || !query.isEmpty }
+    private var hasMore: Bool { page?.next != nil || secondary?.page.next != nil }
     private var destinations = [Request]()
+    private var tabPaths = [String]()
     private var generation = 0
     private var savingEnabled = true
     private var loading = false
@@ -14,12 +22,24 @@ final class Application: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenus()
+        ui.tabs.target = self
+        ui.tabs.action = #selector(selectTab)
         ui.open.target = self
         ui.open.action = #selector(chooseFolder)
         ui.more.target = self
         ui.more.action = #selector(loadMore)
         ui.pin.target = self
         ui.pin.action = #selector(pinViewed)
+        ui.combined.target = self
+        ui.combined.action = #selector(toggleCombined)
+        ui.search.target = self
+        ui.search.action = #selector(searchChanged)
+        ui.panel.showLog.target = self
+        ui.panel.showLog.action = #selector(returnToTarget)
+        ui.panel.onUpdate = { [weak self] draft in
+            self?.session.update(draft)
+            self?.save()
+        }
         ui.history.onSelect = { [weak self] commit in self?.selected(commit) }
         if !check {
             ui.window.makeKeyAndOrderFront(nil)
@@ -27,19 +47,30 @@ final class Application: NSObject, NSApplicationDelegate {
         }
 
         do {
+            lock = try SessionLock()
             session = try Session.load()
         } catch {
             // A corrupt or unreadable file must never be silently replaced.
             savingEnabled = false
-            ui.showStatus("Cannot read session. Saving paused. " + error.localizedDescription, warning: true)
+            ui.showStatus("Saving paused. " + error.localizedDescription, warning: true)
             finished()
             return
         }
         let args = CommandLine.arguments.dropFirst(check ? 2 : 1)
-        if let folder = args.first, !folder.hasPrefix("-psn_") {
+        // Folder shortcuts stay unopened until chosen. They never change
+        // the startup selection or pin of an existing session.
+        if let marker = args.firstIndex(of: "--tabs") {
+            for name in args.suffix(from: marker + 1).prefix(4) {
+                let path = URL(fileURLWithPath: name).standardizedFileURL.path
+                if !tabPaths.contains(path) { tabPaths.append(path) }
+            }
+        }
+        if let folder = args.first, folder != "--tabs", !folder.hasPrefix("-psn_") {
             openFolder(URL(fileURLWithPath: folder).standardizedFileURL.path)
         } else if let last = session.visits.first {
             open(Request(path: last.location.path, visit: last))
+        } else if let first = tabPaths.first {
+            openFolder(first)
         } else {
             finished()
         }
@@ -55,6 +86,12 @@ final class Application: NSObject, NSApplicationDelegate {
         file.addItem(withTitle: "Open Folder…", action: #selector(chooseFolder), keyEquivalent: "o").target = self
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Edit Draft", action: #selector(editDraft), keyEquivalent: "d").target = self
+        edit.addItem(withTitle: "Find in Log", action: #selector(find), keyEquivalent: "f").target = self
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         for menu in [app, file, edit, historyMenu] {
@@ -68,6 +105,7 @@ final class Application: NSObject, NSApplicationDelegate {
 
     private func rebuildSwitcher() {
         historyMenu.removeAllItems()
+        historyMenu.addItem(withTitle: "Show Target Log", action: #selector(returnToTarget), keyEquivalent: "t").target = self
         historyMenu.addItem(withTitle: "Load More", action: #selector(loadMore), keyEquivalent: "l").target = self
         historyMenu.addItem(withTitle: "Reload", action: #selector(reload), keyEquivalent: "r").target = self
         historyMenu.addItem(.separator())
@@ -98,6 +136,33 @@ final class Application: NSObject, NSApplicationDelegate {
             }
         }
         ui.switcher.isEnabled = !destinations.isEmpty
+        rebuildTabs()
+    }
+
+    private func rebuildTabs() {
+        // Keep positions stable when the recent history menu reorders.
+        for visit in session.visits where tabPaths.count < 4 && !tabPaths.contains(visit.location.path) {
+            tabPaths.append(visit.location.path)
+        }
+        if let path = page?.path, !tabPaths.contains(path) {
+            tabPaths[tabPaths.count - 1] = path
+        }
+        let names = tabPaths.map { URL(fileURLWithPath: $0).lastPathComponent }
+        ui.tabsWidth.constant = CGFloat(names.count) * 108
+        ui.tabs.segmentCount = names.count
+        ui.tabs.isHidden = names.isEmpty
+        for (index, name) in names.enumerated() {
+            let duplicate = names.filter { $0 == name }.count > 1
+            ui.tabs.setLabel(duplicate ? "\(index + 1) · \(name)" : name, forSegment: index)
+            ui.tabs.setToolTip(tabPaths[index], forSegment: index)
+            ui.tabs.setWidth(108, forSegment: index)
+        }
+        ui.tabs.selectedSegment = tabPaths.firstIndex { $0 == page?.path } ?? -1
+    }
+
+    @objc private func selectTab() {
+        let index = ui.tabs.selectedSegment
+        if tabPaths.indices.contains(index) { openFolder(tabPaths[index]) }
     }
 
     @objc private func chooseFolder() {
@@ -115,7 +180,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     func openFolder(_ path: String) {
-        let visit = session.visits.first { $0.location.path == path }
+        let visit = session.visits.first { $0.location.path.utf8.elementsEqual(path.utf8) }
         open(Request(path: path, visit: visit))
     }
 
@@ -134,80 +199,96 @@ final class Application: NSObject, NSApplicationDelegate {
         if let path = session.visits.first?.location.path { openFolder(path) }
     }
 
-    @objc private func pinViewed() {
-        guard let page, !loading else { return }
-        session.target = page.location
-        displayTarget(page.location)
-        save()
+    @objc private func returnToTarget() {
+        guard let target = session.target else { return }
+        let visit = session.visits.first { $0.location.sameWorktree(as: target) }
+        open(Request(path: target.path, visit: visit ?? Visit(location: target)))
     }
 
-    private func displayTarget(_ verified: Location?) {
+    @objc private func pinViewed() {
+        guard let page, !loading, secondary == nil else { return }
+        // Recheck the worktree before assigning the editor to a new location.
+        open(Request(path: page.path, visit: session.visits.first), pinOnSuccess: true)
+    }
+
+    private func displayTarget(_ verified: Page?) {
+        verifiedTarget = verified
         guard let pin = session.target else { return }
-        ui.target.stringValue = verified?.title ?? "Unavailable  ·  \(pin.title)"
+        ui.target.stringValue = verified?.location.title ?? "Unavailable  ·  \(pin.title)"
         if let viewed = page?.location {
             ui.viewing.stringValue = viewed.title
-            if let verified, viewed.title == verified.title, viewed != verified {
-                // Same-named clones can both be on main. Keep the difference visible.
+            if let place = verified?.location, viewed.title == place.title, !viewed.sameWorktree(as: place) {
                 ui.viewing.stringValue += "    " + viewed.shortIdentity
-                ui.target.stringValue += "    " + verified.shortIdentity
+                ui.target.stringValue += "    " + place.shortIdentity
             }
         }
         ui.target.toolTip = pin.path + "\n" + pin.family
-        ui.pin.isEnabled = page != nil && page?.location != verified
+        ui.panel.present(verified, pinned: pin, existing: session.draft(for: pin), draftEnabled: savingEnabled)
     }
 
-    private func open(_ request: Request) {
-        // A slower lookup from a previous switch cannot replace a newer choice.
+    private func controls() {
+        let different = session.target.map { page?.location.sameWorktree(as: $0) == false } ?? false
+        ui.pin.isEnabled = different && secondary == nil && !loading
+        ui.combined.isEnabled = different && verifiedTarget != nil && !loading
+        let joining = ui.combined.state == .on && secondary == nil
+        ui.search.isEnabled = page != nil && !joining && (!loading || !ui.history.entries.isEmpty || !query.isEmpty)
+        ui.more.isEnabled = hasMore && !loading
+    }
+
+    private func open(_ source: Request, pinOnSuccess: Bool = false) {
+        // A previous lookup must never replace a newer navigation choice.
         generation += 1
         let ticket = generation
         loading = true
-        page = nil
-        ui.history.reset()
+        primary = nil
+        secondary = nil
+        ui.combined.state = .off
+        ui.search.stringValue = ""
+        controls()
+        ui.history.display([], graph: true)
         ui.showDetails(nil)
-        ui.viewing.stringValue = URL(fileURLWithPath: request.path).lastPathComponent
-        ui.viewing.toolTip = request.path
-        ui.pin.isEnabled = false
-        ui.more.isEnabled = false
+        ui.viewing.stringValue = URL(fileURLWithPath: source.path).lastPathComponent
+        ui.viewing.toolTip = source.path
         ui.showStatus("Reading history…")
         let target = session.target
         DispatchQueue.global(qos: .userInitiated).async {
+            var request = source
+            request.includeChanges = target == nil || pinOnSuccess || target?.path == source.path
             let result = Result { try request.read() }
-            var verified: Location?
-            if let target {
+            var verified: Page?
+            if let viewed = try? result.get(), pinOnSuccess || target == nil ||
+                (request.includeChanges && target?.sameWorktree(as: viewed.location) == true) {
+                verified = viewed
+            } else if let target {
                 var lookup = Request(path: target.path, visit: Visit(location: target))
                 lookup.metadataOnly = true
-                if let page = try? result.get(), page.path == target.path,
-                   page.family == target.family, page.gitDir == target.gitDir {
-                    verified = page.location
-                } else if request.path != target.path {
-                    verified = try? lookup.read().location
-                }
+                lookup.includeChanges = true
+                verified = try? lookup.read()
             }
             DispatchQueue.main.async { [verified] in
                 guard ticket == self.generation else { return }
                 switch result {
                 case .success(let page):
-                    // An explicit folder may be a subdirectory or alias of a
-                    // known tree. Resolve identity before restoring its cursor.
-                    if request.gitDir == nil, let prior = self.session.visits.first(where: {
-                        $0.location.path == page.path && $0.location.family == page.family &&
-                        $0.location.gitDir == page.gitDir && $0.selection != nil
+                    // Resolve aliases and subfolders before restoring a saved SHA.
+                    if source.gitDir == nil, let prior = self.session.visits.first(where: {
+                        $0.location.sameWorktree(as: page.location) && $0.selection != nil
                     }) {
                         self.open(Request(path: page.path, visit: prior))
                         return
                     }
-                    self.page = page
+                    self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
-                    self.ui.window.title = "Super Git  ·  \(page.location.title)  ·  Read Only"
-                    self.session.show(Visit(location: page.location, selection: request.selection))
-                    self.displayTarget(verified ?? (target == nil ? page.location : nil))
+                    self.ui.window.title = "Super Git Drafts  ·  \(page.location.title)  ·  Git read only"
+                    self.session.show(Visit(location: page.location, selection: source.selection))
+                    if pinOnSuccess { self.session.target = page.location }
+                    self.displayTarget(verified)
                     self.rebuildSwitcher()
-                    self.receive(page, restoring: request.selection, first: true)
+                    self.restore(source.selection, available: page.selectionAvailable)
                 case .failure(let error):
                     self.displayTarget(verified)
-                    self.ui.window.title = "Super Git  ·  Log unavailable  ·  Read Only"
+                    self.ui.window.title = "Super Git Drafts  ·  Log unavailable"
                     self.rebuildSwitcher()
-                    if !FileManager.default.fileExists(atPath: request.path) {
+                    if !FileManager.default.fileExists(atPath: source.path) {
                         self.failed(ReaderError(message: "Folder missing. Reconnect it or choose Open Folder."))
                     } else {
                         self.failed(error)
@@ -217,61 +298,133 @@ final class Application: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func receive(_ result: Page, restoring sha: String?, first: Bool) {
-        page = result
-        ui.history.append(result.commits)
-        let commits = ui.history.commits
-        let table = ui.history.table
-        if let sha, result.selectionAvailable, !commits.contains(where: { $0.sha == sha }), result.next != nil {
+    private func restore(_ sha: String?, available: Bool) {
+        guard let primary else { return }
+        if let sha, available, !primary.commits.contains(where: { $0.sha == sha }),
+           let request = primary.nextRequest() {
             ui.showStatus("Locating saved commit…")
-            nextPage(restoring: sha)
+            read([request]) { pages in
+                self.primary?.append(pages[0])
+                self.restore(sha, available: true)
+            }
             return
         }
         loading = false
-        ui.more.isEnabled = result.next != nil
-        if first || sha != nil {
-            if let sha, let index = commits.firstIndex(where: { $0.sha == sha }) {
-                select(index)
-            } else if let sha {
-                ui.showStatus("Saved commit \(sha) unavailable in this HEAD history. Select a commit.", warning: true)
-                save()
-            } else if commits.isEmpty {
-                ui.showStatus("No commits yet on this branch.")
-                save()
-            } else {
-                select(0)
-            }
-        } else {
-            count()
-        }
-        ui.window.makeFirstResponder(table)
+        controls()
+        render()
+        if ui.history.table.selectedRow < 0 { save() }
+        ui.window.makeFirstResponder(ui.history.table)
         finished()
     }
 
-    @objc private func loadMore() {
-        guard !loading else { return }
-        nextPage(restoring: nil)
+    @objc private func toggleCombined() {
+        guard !loading, let target = verifiedTarget else { return }
+        if ui.combined.state == .off {
+            secondary = nil
+            if let location = page?.location {
+                ui.viewing.stringValue = location.title
+                if location.title == target.location.title {
+                    ui.viewing.stringValue += "    " + location.shortIdentity
+                }
+            }
+            searchChanged()
+            return
+        }
+        let request = Request(path: target.path, visit: Visit(location: target.location))
+        read([request]) { pages in
+            self.secondary = Timeline(pages[0])
+            self.loading = false
+            if let viewed = self.page?.location {
+                let name = viewed.folder == target.location.folder ? viewed.shortIdentity : viewed.folder
+                let other = viewed.folder == target.location.folder ? target.location.shortIdentity : target.location.folder
+                self.ui.viewing.stringValue = "\(name)  +  \(other)"
+            }
+            self.searchChanged()
+        }
     }
 
-    private func nextPage(restoring sha: String?) {
-        guard let page, let cursor = page.next else { return }
-        loading = true
-        ui.more.isEnabled = false
+    @objc private func editDraft() {
+        if ui.panel.message.isEditable { ui.window.makeFirstResponder(ui.panel.message) }
+    }
+
+    @objc private func find() {
+        if ui.search.isEnabled { ui.window.makeFirstResponder(ui.search) }
+    }
+
+    @objc private func searchChanged() {
+        guard primary != nil, !(loading && !ui.search.isEnabled) else { return }
+        generation += 1
+        loading = false
+        controls()
+        render()
+        searchOlder(remaining: 10)
+    }
+
+    private func searchOlder(remaining: Int) {
+        // Bound the automatic scan on very large histories. Load More lets
+        // the user continue without a full-repository read on each keystroke.
+        if !query.isEmpty, remaining > 0, hasMore, ui.history.entries.count < 100 {
+            advance(searchBudget: remaining - 1)
+        } else {
+            finished()
+        }
+    }
+
+    @objc private func loadMore() {
+        guard !loading, hasMore else { return }
+        advance(searchBudget: 9)
+    }
+
+    private func advance(searchBudget: Int) {
+        let first = primary?.nextRequest()
+        let second = secondary?.nextRequest()
+        ui.showStatus(query.isEmpty ? "Loading older commits…" : "Searching older commits…")
+        read([first, second].compactMap { $0 }) { pages in
+            let row = self.ui.history.table.selectedRow
+            let id = row >= 0 ? self.ui.history.entries[row].id : nil
+            if first != nil { self.primary?.append(pages[0]) }
+            if second != nil, let last = pages.last { self.secondary?.append(last) }
+            self.loading = false
+            self.controls()
+            self.render(keeping: id)
+            self.searchOlder(remaining: searchBudget)
+        }
+    }
+
+    private func read(_ requests: [Request], then apply: @escaping ([Page]) -> Void) {
         let ticket = generation
-        var request = Request(path: page.path, visit: Visit(location: page.location))
-        request.cursor = cursor
-        DispatchQueue.global(qos: .userInitiated).async { [request] in
-            let result = Result { try request.read() }
+        loading = true
+        controls()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try requests.map { try $0.read() } }
             DispatchQueue.main.async {
-                guard ticket == self.generation else { return }
+                guard self.generation == ticket else { return }
                 switch result {
-                case .success(let page):
-                    // A user selection made during a deep restore takes priority.
-                    let pending = self.ui.history.table.selectedRow < 0 ? sha : nil
-                    self.receive(page, restoring: pending, first: false)
+                case .success(let pages): apply(pages)
                 case .failure(let error): self.failed(error)
                 }
             }
+        }
+    }
+
+    private func render(keeping id: LogEntry.ID? = nil) {
+        guard let primary else { return }
+        let rows = primary.rows(including: secondary, matching: query)
+        ui.history.display(rows, graph: !exploring)
+        ui.showDetails(nil)
+        let saved = session.visits.first?.selection
+        if !exploring, let saved {
+            guard let index = rows.firstIndex(where: { $0.commit.sha == saved }) else {
+                ui.showStatus("Saved commit \(saved) unavailable in this HEAD history. Select a commit.", warning: true)
+                return
+            }
+            select(index)
+        } else if !rows.isEmpty {
+            select(rows.firstIndex(where: { $0.id == id }) ?? 0)
+        } else if !query.isEmpty {
+            ui.showStatus(hasMore ? "No matches in loaded history. Load more to continue." : "No matching commits.")
+        } else {
+            ui.showStatus("No commits yet on this branch.")
         }
     }
 
@@ -288,33 +441,45 @@ final class Application: NSObject, NSApplicationDelegate {
         table.scrollRowToVisible(index)
     }
 
-    private func selected(_ commit: Commit) {
+    private func selected(_ entry: LogEntry) {
         guard page != nil else { return }
-        ui.showDetails(commit)
-        session.visits[0].selection = commit.sha
+        ui.showDetails(entry.commit)
+        if exploring { ui.details.stringValue = entry.label + "  ·  " + ui.details.stringValue }
         count()
-        save()
+        // Searching and comparing are temporary. Neither moves a saved cursor.
+        if !exploring {
+            session.visits[0].selection = entry.commit.sha
+            save()
+        }
     }
 
     private func count() {
-        let total = ui.history.commits.count
-        let suffix = page?.next == nil ? "End of history" : "More available"
+        let total = ui.history.entries.count
+        let suffix = hasMore ? "More available" : "End of history"
         let index = ui.history.table.selectedRow
         let position = index < 0 ? "" : "Selected \(index + 1) of "
-        ui.showStatus("\(position)\(total) commits    ·    \(suffix)")
+        let unit = total == 1 ? "commit" : "commits"
+        ui.showStatus("\(position)\(total) \(unit)    ·    \(suffix)")
     }
 
     private func save() {
         guard savingEnabled else {
-            ui.showStatus("Session unreadable. Changes will not be saved.", warning: true)
+            ui.showStatus("Session unavailable. Changes will not be saved.", warning: true)
             return
         }
-        do { try session.save() }
-        catch { ui.showStatus("Could not save session. " + error.localizedDescription, warning: true) }
+        do {
+            try session.save()
+            ui.panel.saved.stringValue = ui.panel.message.isEditable ? "Saved locally" : "Read only"
+        } catch {
+            ui.panel.saved.stringValue = "Save failed"
+            ui.showStatus("Could not save session. " + error.localizedDescription, warning: true)
+        }
     }
 
     private func failed(_ error: Error) {
         loading = false
+        ui.combined.state = secondary == nil ? .off : .on
+        controls()
         ui.showStatus("Cannot read log. " + error.localizedDescription, warning: true)
         finished()
     }
