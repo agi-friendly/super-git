@@ -59,9 +59,22 @@ applying an offset. The UI carries pending parent IDs across page boundaries.
 A saved selection outside the first page triggers a reachability check, then
 paging until the full ID is found. The history-edit survey cap is independent.
 
-The desktop persists its own session atomically. Recent worktrees each retain
-a selection. The work target changes only on first open or an explicit pin.
-See [ADR 0002](adr/0002-desktop-history.md) for scope and tradeoffs.
+The optional status request reads NUL-delimited porcelain v1 from the pinned
+worktree, even when the log shows another root. Both status columns and rename
+sources survive the JSON boundary. An unavailable status is distinct from
+an empty list. The editor saves its own path choices and message per family,
+canonical root and worktree Git directory. A sibling lock protects atomic
+session saves against a second app instance.
+
+The single log retains its full commit selection. Search and the combined
+view use temporary selections. They show a source label in the graph column
+to avoid suggesting edges between unrelated commits. Combined rows sort by
+committer time within the pages loaded so far. Only identical family IDs and
+full hashes collapse shared ancestry. Equal timestamps preserve input order.
+The viewer uses no title or date heuristic for related work.
+
+The work target changes only on first open or an explicit pin. See
+[ADR 0002](adr/0002-desktop-history.md) for the initial desktop decision.
 
 ## Git Strategy
 

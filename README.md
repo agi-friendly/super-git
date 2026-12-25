@@ -3,9 +3,11 @@
 Explore Git history in a read-only macOS prototype or use the JSON-first
 CLI to inspect a repository and plan guarded changes.
 
-[Try the desktop demo](docs/desktop.md) to browse linked worktrees and reopen
-the exact commit you were reading. The CLI follows this safety lifecycle for
-supported reversible writes.
+[Try the desktop demo](docs/desktop.md) to review changed files, write a
+local draft and search two histories while keeping the work target pinned.
+Selecting files in a draft never stages or commits them.
+
+The CLI follows this safety lifecycle for supported reversible writes.
 
 ```text
 inspect -> preview -> execute -> undo

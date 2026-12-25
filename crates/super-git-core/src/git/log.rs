@@ -12,6 +12,9 @@ use crate::git::worktree::parse_worktree_list;
 use crate::model::WorktreeInfo;
 use crate::Result;
 
+mod changes;
+pub use changes::FileChange;
+
 const PAGE_SIZE: usize = 100;
 
 #[derive(Debug, Deserialize)]
@@ -23,6 +26,8 @@ pub struct LogRequest {
     pub selection: Option<String>,
     #[serde(default)]
     pub metadata_only: bool,
+    #[serde(default)]
+    pub include_changes: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -43,6 +48,8 @@ pub struct LogPage {
     pub commits: Vec<LogCommit>,
     pub next: Option<Cursor>,
     pub selection_available: bool,
+    pub changes: Option<Vec<FileChange>>,
+    pub changes_error: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -51,6 +58,7 @@ pub struct LogCommit {
     pub parents: Vec<String>,
     pub author: String,
     pub date: String,
+    pub timestamp: i64,
     pub subject: String,
 }
 
@@ -122,10 +130,20 @@ pub fn read_log(request: LogRequest) -> Result<LogPage> {
         commits: Vec::new(),
         next: None,
         selection_available: request.selection.is_none(),
+        changes: None,
+        changes_error: None,
     };
     if let Some(cursor) = &request.cursor {
         if page.head.as_ref() != Some(&cursor.tip) {
             return Err(invalid("HEAD changed while browsing. Reload the log.").into());
+        }
+    }
+    // The pinned target can be unborn or different from the displayed log.
+    // A failed status read must never be presented as an empty change list.
+    if request.include_changes {
+        match changes::read(&git, &page.path) {
+            Ok(files) => page.changes = Some(files),
+            Err(error) => page.changes_error = Some(error.to_string()),
         }
     }
     let Some(tip) = &page.head else {
@@ -154,7 +172,7 @@ pub fn read_log(request: LogRequest) -> Result<LogPage> {
             "--no-patch",
             "--encoding=UTF-8",
             "-z",
-            "--format=%H%x00%P%x00%an%x00%as%x00%s",
+            "--format=%H%x00%P%x00%an%x00%cs%x00%ct%x00%s",
             &format!("--skip={offset}"),
             &format!("--max-count={}", PAGE_SIZE + 1),
             tip,
@@ -216,6 +234,9 @@ fn parse_log(output: &str) -> io::Result<Vec<LogCommit>> {
             parents,
             author: next()?.into(),
             date: next()?.into(),
+            timestamp: next()?
+                .parse()
+                .map_err(|_| invalid("Invalid commit timestamp."))?,
             subject: next()?.into(),
         });
     }

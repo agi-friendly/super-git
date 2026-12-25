@@ -11,7 +11,7 @@ This directory contains the current product documentation for `super-git`.
 5. [Roadmap](roadmap.md)
 6. [ADR 0001: CLI First](adr/0001-cli-first.md)
 7. [ADR 0002: Read-only desktop history](adr/0002-desktop-history.md)
-8. [Desktop controls, build and verification](desktop.md)
+8. [Desktop drafts, combined history and verification](desktop.md)
 9. [Commit messages](contributing/commit-messages.md)
 
 ## Current Source Of Truth
@@ -28,6 +28,7 @@ This directory contains the current product documentation for `super-git`.
 Implementation plans and design checkpoints live under:
 
 - [internal/plans](internal/plans/)
+- [Single-worktree commit preview proposal](internal/plans/2026-12-26-commit-preview.md)
 - [Global config and saved repositories design](internal/plans/2026-06-06-global-config-and-saved-repositories.md)
 - [Worktree create preview contract](internal/plans/2026-06-07-c6-0-worktree-create-preview-contract.md)
 - [Worktree remove preview contract](internal/plans/2026-06-07-c7-0-worktree-remove-preview-contract.md)

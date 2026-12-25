@@ -1,7 +1,7 @@
-# Desktop history demo
+# Desktop drafts and history
 
 The prototype displays local Git history on macOS. Use the included disposable
-repositories to try switching logs and resuming a commit. No system-wide
+repositories to try drafting while reading other logs. No system-wide
 keyboard input or screen recording is needed for the automated tests.
 
 ## Try the demo
@@ -20,19 +20,36 @@ This builds the app if missing, creates synthetic histories once under
 unstaged changes **only in the new fixture**. The app reads those repositories.
 Rebuild after source changes with `desktop/build.sh`.
 
-1. Start on `atlas` / `main`. Inspect the merge's two outgoing edges and the
-   two full parent IDs, in Git order, below the table.
-2. Choose **Switch Log** → **Atlas Review**. Choose **Load More** (⌘L).
-   Move from row 100 to 101 with ↓. The graph continues between pages.
-3. Try **Atlas Notes** and use **Open Folder** (⌘O) to choose the sibling
-   `comet` repository. The work target stays on `atlas` / `main`. Only
-   **Set Target to Viewed Worktree** moves the pin. The pin grants no write
-   permission.
-4. Return to **Atlas Review** using **Switch Log** or the **History** menu
-   (⌘1 through ⌘9). Check the selected SHA, quit with ⌘Q and rerun the same
-   command. The same review checkout and full SHA should return.
-5. Open the `empty` sibling to see an unborn branch. Use ⌘R to reload a log
-   after a branch update. Hover over either location for its path and family ID.
+1. On **atlas**, use **Load More** (⌘L) and select row 101. The graph
+   continues across the first page. Inspect the two parents of the merge
+   at the top of the log.
+2. In **Work Target**, check `draft.txt` and `guide.md`. The first has a
+   staged version and further edits. Use Space on a file row to toggle a
+   draft choice. Type a message in **Commit draft** (⌘D).
+3. Click the **comet** tab. The left panel still belongs to **atlas**.
+   Check **Include target log** to see both histories. Search (⌘F) for
+   `city guide`, an author, a hash or a source. Clear the field to return.
+4. Click **Show Log** (⌘T). Check the selected commit, draft and file
+   choices. Quit with ⌘Q and run the same command again.
+5. Choose **Atlas Review**, then **Set as Work Target** to start a separate
+   draft in a linked checkout. Pin **atlas** again to recover its draft.
+   **Switch Log** and the **History** menu (⌘1 through ⌘9) also reach
+   recently viewed trees. Use ⌘O for another folder, including `empty`.
+   Use ⌘R to refresh status and history after external changes.
+
+The checkboxes never update the Git index. Conflicts and multiple status
+records for one path are visible but unavailable for new selections.
+Removed or changed choices remain marked for review until unchecked.
+The app warns about a changed branch or HEAD. It cannot detect every content
+change that leaves the same path and status codes.
+
+The combined view covers the current and target checkouts. It orders loaded
+rows by committer time and collapses shared commits only within the same
+repository family. Search matches case-insensitive text and can scan up to
+ten additional 100-row pages per log at a time, stopping after a page with
+at least 100 total matches. Use **Load More** to continue. Search and combined
+views are temporary. On restart the app restores the last single log, its
+selected SHA and the pinned editor. Filters and temporary row choices expire.
 
 ## Open a trusted local folder
 
@@ -41,16 +58,20 @@ the bundle and use ⌘O. Run without a path to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git.app/Contents/MacOS/SuperGit"
+app="target/Super Git Drafts.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
+"$app" --tabs "/path/to/first" "/path/to/second"
 "$app"
 ```
 
-The normal session lives in `~/Library/Application Support/Super Git/session.json`.
+The optional `--tabs` list supplies up to four folder shortcuts. With a fresh
+session the first folder opens. Subsequent launches keep the saved selection.
+The normal session lives in `~/Library/Application Support/Super Git Drafts/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
 to isolate it. The file contains local paths, worktree identities, branch labels
-and selections. Keep it private. Desktop history does not use the CLI registry.
-Use one instance per session. The last save wins across concurrent instances.
+and plain-text drafts. Keep it private. Desktop history does not use the CLI
+registry. A nonblocking file lock prevents a second instance from overwriting
+the same session. Use separate directories to run independent instances.
 
 Opening a missing or mismatched saved checkout reports an error. Reconnect
 the checkout or explicitly open a folder. An unavailable SHA leaves the table
@@ -66,7 +87,9 @@ output directory for each verification run.
 ```sh
 desktop/build.sh --tests
 python3 -B desktop/tests/verify.py target/desktop-check
+python3 -B desktop/tests/verify_drafts.py target/draft-check
 cmp target/desktop-check/before.json target/desktop-check/after.json
+cmp target/draft-check/before.json target/draft-check/after.json
 desktop/demo.command --check
 ```
 
@@ -84,8 +107,16 @@ item, returning through a subfolder, a new process, and deliberately stale
 copies of the session. It compares HEAD, refs, raw index checksum, staged
 entries and working files on all five checkouts before and after the run.
 
-See `run-3/*.png` for window captures, adjacent JSON for row evidence and
-`timings.json` for samples. These are local build outputs. Do not publish
+The draft verifier drives the text editor, changed-file controls, tab strip,
+combined scope and search field. It checks mixed staged and unstaged changes,
+both drafts, session lock contention, independent undo history and restoration
+after quitting with another log visible. Four more isolated repositories
+exercise duplicate paths, conflicts, unavailable status and equal commit IDs
+across repositories. The verifier writes window captures and row data under
+`screens/` in the second output directory.
+
+For the history run, see `run-3/*.png` for window captures, adjacent JSON
+for row evidence and `timings.json` for samples. These are local build outputs. Do not publish
 session files or captures from real repositories.
 
 ## Interpreting timings
@@ -98,16 +129,16 @@ encoding are excluded. The empty session and restored session both use the
 machine's existing OS cache. This measures a usable offscreen table. It does
 not measure Finder startup, display latency or a cold disk.
 
-### Sample from the prototype
+### Sample with the draft panel enabled
 
 One arm64 run on macOS 27.3 with Git 2.98.0, Rust 1.100.1 and Swift 6.4.4
 used the release reader and an optimized Swift probe.
 
 | Action | Samples | Median | Range |
 | --- | ---: | ---: | ---: |
-| New session to first usable log | 3 | 250.5 ms | 241.0–591.1 ms |
-| Switch between logs | 12 | 124.6 ms | 112.0–132.6 ms |
-| Relaunch into row 101 of the review checkout | 3 | 346.3 ms | 333.7–372.5 ms |
+| New session to first usable log | 3 | 331.9 ms | 319.0–683.7 ms |
+| Switch between logs | 12 | 173.0 ms | 159.1–182.5 ms |
+| Relaunch into row 101 of the review checkout | 3 | 397.2 ms | 392.8–407.0 ms |
 
 All three runs returned to the same full commit ID on the review worktree.
 The five before/after snapshots matched. Empty, missing folder, mismatched
