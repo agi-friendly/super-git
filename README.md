@@ -1,11 +1,13 @@
 # super-git
 
-Explore Git history in a read-only macOS prototype or use the JSON-first
-CLI to inspect a repository and plan guarded changes.
+Browse worktrees, compare staged and unstaged edits and create a reviewed
+local commit on macOS. The JSON-first CLI provides inspection and guarded
+operations for automation.
 
 [Try the desktop demo](docs/desktop.md) to review changed files, write a
 local draft and search two histories while keeping the work target pinned.
-Selecting files in a draft never stages or commits them.
+Draft checkboxes never stage files. The desktop can commit the complete
+existing index of one pinned worktree after explicit confirmation.
 
 The CLI follows this safety lifecycle for supported reversible writes.
 
@@ -185,6 +187,7 @@ cargo run -p super-git-cli -- --human inspect
 - [Roadmap](docs/roadmap.md)
 - [ADR 0001: CLI First](docs/adr/0001-cli-first.md)
 - [ADR 0002: Read-only desktop history](docs/adr/0002-desktop-history.md)
+- [ADR 0003: Reviewed local commit](docs/adr/0003-local-commit.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 
@@ -211,5 +214,5 @@ cargo test
 - Reimplementing Git
 - Replacing mature Git GUI tools
 - Running raw Git commands from `inspect` suggestions
-- Performing Git writes from the desktop prototype
+- Pushing or rewriting history from the desktop prototype
 - Building a plugin system before the safety lifecycle proves itself

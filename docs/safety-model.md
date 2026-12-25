@@ -53,6 +53,41 @@ history, must remain visible as unresolved until the user acts. A missing
 target makes the draft read-only. A failed status read disables path changes
 while keeping a verified worktree's message editable.
 
+### Desktop Local Commit
+
+Only the dedicated desktop commit helper can perform the new operation.
+[ADR 0003](adr/0003-local-commit.md) records the decision. The reader, draft
+editor, folder picker and log selection cannot commit anything on their own.
+
+1. **Inspect.** Resolve the canonical checkout, common-directory family,
+   per-worktree Git directory, local branch and full HEAD. Require a unique
+   checkout of the branch, an ordinary self-contained index, no active
+   operation or conflict and a configured identity.
+2. **Preview.** Compare the entire staged path set with the user's choices.
+   A plan binds both identities, the exact draft, branch, parent, raw index
+   hash, staged modes and object IDs, tracked changes, excluded path names
+   and both rendered diffs. Untracked file contents are outside the plan.
+   No file is staged. Reject partial or unreadable reviews.
+3. **Confirm.** The user checks the work target, message and staged versions,
+   acknowledges them and presses **Commit Locally**. The button cannot run
+   twice from one review.
+4. **Execute.** Reinspect before and under the index lock. Prepare the tree
+   from a private copy, then verify the object created by `commit-tree`.
+   Only the named local ref can move. Recheck the target, reviewed state
+   and parent while the ref transaction is prepared. After a positive
+   response check HEAD and the raw index before recording success.
+
+A successful checkout stores a receipt in its own Git directory under
+`super-git-commits/<plan-id>.json`. There is no push or automatic undo.
+Pre-publication failures can leave unreferenced Git objects. If the result
+is uncertain, **do not retry**. The helper leaves `pending.json` in the same
+directory and refuses further commits there. Check the named branch, HEAD
+and reflog against the recorded parent and candidate. An interruption
+before candidate creation can leave only the intent and parent. An
+interrupted writer can also leave Git locks. Establish the outcome and
+check for running Git processes before any manual recovery. The app never
+clears another writer's lock or automatically rolls back a branch.
+
 ### Preview Produces A Contract
 
 `preview` creates a plan with action kind, preconditions, state fingerprint,
@@ -114,7 +149,7 @@ worktrees.
 
 ## Current Write Boundary
 
-Four Git write actions exist today:
+The public CLI has four Git write actions.
 
 ```text
 stage_changes

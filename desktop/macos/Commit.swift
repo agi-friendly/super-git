@@ -1,0 +1,91 @@
+import Foundation
+
+struct CommitReview: Decodable {
+    let branch: String
+    let head: String
+    let author: String
+    let committer: String
+    let stagedPaths: [String]
+    let stagedDiff: String
+    let unstagedDiff: String
+    let excluded: [String]
+    let blockers: [String]
+}
+
+struct CommitPreview: Decodable {
+    let planId: String
+    let review: CommitReview
+}
+
+struct LocalCommit: Codable {
+    let planId: String
+    let branch: String
+    let parent: String
+    let tree: String
+    let commit: String
+}
+
+struct CommitInput: Encodable, Equatable {
+    let path: String
+    let family: String
+    let gitDir: String
+    let branch: String
+    let head: String
+    let message: String
+    let selected: [String]
+
+    init(page: Page, draft: Draft) throws {
+        if let demo = ProcessInfo.processInfo.environment["SUPER_GIT_DEMO_ROOT"] {
+            let root = URL(fileURLWithPath: demo).resolvingSymlinksInPath().path
+            let folder = URL(fileURLWithPath: page.path).deletingLastPathComponent().path
+            guard root == folder, page.gitDir.hasPrefix(root + "/") else {
+                throw ReaderError(message: "This demo only commits to the bundled examples.")
+            }
+        }
+        guard let head = page.head, let branch = page.branch else {
+            throw ReaderError(message: "Use a local branch with an existing commit.")
+        }
+        guard page.location.sameWorktree(as: draft.location), page.changes != nil else {
+            throw ReaderError(message: "Target status unavailable. Reload the worktree.")
+        }
+        guard draft.head == head, draft.location.branch == branch,
+              draft.files.allSatisfy({ page.changes?.contains($0) == true }) else {
+            throw ReaderError(message: "Draft needs review. Reload, then use Select Staged to update the choices.")
+        }
+        self.path = page.path
+        self.family = page.family
+        self.gitDir = page.gitDir
+        self.head = head
+        self.branch = branch
+        self.message = draft.message
+        self.selected = draft.files.map(\.path).sorted()
+    }
+
+    private struct Payload: Encodable {
+        let action: String
+        let input: CommitInput
+        let planId: String?
+        let confirmed: Bool?
+    }
+
+    func preview() throws -> CommitPreview {
+        try Bridge.send(Payload(action: "preview", input: self, planId: nil, confirmed: nil),
+                        to: "desktop-commit")
+    }
+
+    func executeConfirmed(_ planId: String) throws -> LocalCommit {
+        let request = Payload(action: "execute", input: self, planId: planId, confirmed: true)
+        let receipt: LocalCommit
+        do {
+            receipt = try Bridge.send(request, to: "desktop-commit")
+        } catch let error as ReaderError {
+            throw error
+        } catch {
+            throw ReaderError(message: "Missing commit receipt. Do not retry. Check HEAD and the reflog.")
+        }
+        guard receipt.planId == planId, receipt.parent == head, receipt.branch == branch else {
+            throw ReaderError(message: "Unexpected receipt. Check HEAD and the reflog before proceeding.")
+        }
+        return receipt
+    }
+}

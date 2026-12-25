@@ -79,6 +79,9 @@ struct Session: Codable {
     // Optional to accept existing history-only sessions. Drafts belong to
     // verified roots, never to an array position, a branch label or a tab.
     var drafts: [Draft]?
+    var space: [String]?
+    var lastCommit: LocalCommit?
+    var lastTarget: Location?
 
     func draft(for place: Location) -> Draft? {
         drafts?.first { $0.location.sameWorktree(as: place) }
@@ -105,7 +108,7 @@ struct Session: Codable {
         }
         return try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                             appropriateFor: nil, create: false)
-            .appendingPathComponent("Super Git Drafts/session.json")
+            .appendingPathComponent("Super Git Commit/session.json")
     }
 
     static func load() throws -> Session {
@@ -164,15 +167,22 @@ struct Request: Encodable {
         selection = visit?.selection
     }
 
-    private struct Response: Decodable {
-        let data: Page?
+    func read() throws -> Page {
+        try Bridge.send(self, to: "desktop-reader")
+    }
+}
+
+enum Bridge {
+    private struct Response<Output: Decodable>: Decodable {
+        let ok: Bool
+        let data: Output?
         let error: ReaderError?
     }
 
-    func read() throws -> Page {
+    static func send<Input: Encodable, Output: Decodable>(_ request: Input, to tool: String) throws -> Output {
         let process = Process()
         process.executableURL = Bundle.main.executableURL!.deletingLastPathComponent()
-            .appendingPathComponent("desktop-reader")
+            .appendingPathComponent(tool)
         // A missing object must stay missing. Never prompt for a remote or credentials.
         var env = ProcessInfo.processInfo.environment
         env["GIT_ALLOW_PROTOCOL"] = ""
@@ -184,18 +194,24 @@ struct Request: Encodable {
         process.standardOutput = output
         let encoder = JSONEncoder()
         encoder.keyEncodingStrategy = .convertToSnakeCase
-        let data = try encoder.encode(self)
+        let data = try encoder.encode(request)
+        guard data.count <= 1024 * 1024 else {
+            throw ReaderError(message: "This request exceeds the 1 MiB desktop limit.")
+        }
         try process.run()
         try input.fileHandleForWriting.write(contentsOf: data)
         try input.fileHandleForWriting.close()
         let bytes = output.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
+        guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+            throw ReaderError(message: "Git helper stopped unexpectedly. Verify HEAD before retrying.")
+        }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
-        let response = try decoder.decode(Response.self, from: bytes)
-        guard let page = response.data else {
-            throw response.error ?? ReaderError(message: "No response from the Git reader.")
+        let response = try decoder.decode(Response<Output>.self, from: bytes)
+        guard response.ok, let result = response.data else {
+            throw response.error ?? ReaderError(message: "No result. Verify HEAD before retrying.")
         }
-        return page
+        return result
     }
 }

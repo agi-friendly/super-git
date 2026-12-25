@@ -1,9 +1,12 @@
 # Proposed first commit preview
 
-**Design only.** The desktop edits local drafts. The core has no commit action
-for these selections. Keep the existing CLI stage operation separate. It
-requires a clean index and covers all resolved changes, so it cannot represent
-a choice of paths made alongside existing staged work.
+**Historical proposal.** [ADR 0003](../../adr/0003-local-commit.md) records the
+implemented scope and [the desktop guide](../../desktop.md) describes how
+to test it. The following proposal predates execution support.
+
+Keep the existing CLI stage operation separate. It requires a clean index
+and covers all resolved changes, so it cannot represent a choice of paths
+made alongside existing staged work.
 
 ## First experiment
 

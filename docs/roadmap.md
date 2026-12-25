@@ -1,7 +1,8 @@
 # super-git Roadmap
 
 Stage numbers preserve the original plan. [ADR 0002](adr/0002-desktop-history.md)
-brings a read-only part of Stage 11 forward alongside the CLI work.
+brought history browsing forward. [ADR 0003](adr/0003-local-commit.md) adds
+a single reviewed local commit to Stage 11.
 
 ## Current Position
 
@@ -295,15 +296,16 @@ prediction, and graduated execution, not from generic Git summaries.
 - documentation-oriented output for weaker or older coding models
 - no fake execution magic: guides teach how to use the existing safety contract
 
-## Stage 11: Desktop Prototype (read-only slice available)
+## Stage 11: Desktop Prototype (single-worktree local commit available)
 
 - [Try the macOS log](desktop.md) with a folder, linked worktrees, a pinned
   work target, paged history and exact commit restoration.
 - Inspect both Git status columns, keep local drafts per worktree and
   search across the viewed and pinned histories without staging files.
-- Next proposal for review — [preview the existing index of one worktree](internal/plans/2026-12-26-commit-preview.md).
-- Guarded commit execution remains future work. Multi-repo
-  operations need per-repository results and retries for unfinished work.
+- Group related worktrees in Repo Space and [review and commit the complete
+  existing index](adr/0003-local-commit.md) of one pinned checkout.
+- Future multi-repository operations need independent plan validation,
+  per-repository results and retries for unfinished work.
   Related commits require recorded repository IDs and full commit IDs.
   Similar titles or timestamps cannot establish a link.
 

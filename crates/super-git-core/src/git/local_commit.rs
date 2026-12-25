@@ -1,0 +1,147 @@
+//! Local commit of a reviewed, complete index. Never stage a path implicitly.
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::git::command::Git;
+use crate::Result;
+
+mod execute;
+mod review;
+pub use execute::{execute, Receipt};
+pub use review::{inspect, Review};
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommitInput {
+    pub path: PathBuf,
+    pub family: String,
+    pub git_dir: PathBuf,
+    pub branch: String,
+    pub head: String,
+    pub message: String,
+    pub selected: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CommitPreview {
+    pub plan_id: String,
+    pub review: Review,
+}
+
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
+
+fn hash(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn exists(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+// The plumbing below cannot reproduce a project's hook or signing workflow.
+// Decline it before writing objects. Do not silently weaken either policy.
+fn check_policy(input: &CommitInput, blockers: &mut Vec<String>) -> Result<()> {
+    let git = Git::default();
+    let path = &input.path;
+    for key in [
+        "core.hooksPath",
+        "commit.gpgSign",
+        "extensions.refStorage",
+        "core.sparseCheckout",
+    ] {
+        let setting = git.try_run_in(path, ["--no-lazy-fetch", "config", "--get", key])?;
+        if setting.status == Some(1) {
+            continue;
+        }
+        if !setting.success {
+            return Err(invalid(format!("Cannot verify {key}")).into());
+        }
+        let value = setting.stdout.trim().to_ascii_lowercase();
+        let supported = match key {
+            "extensions.refStorage" => value == "files",
+            "core.hooksPath" => false,
+            _ => matches!(value.as_str(), "no" | "false" | "off" | "0"),
+        };
+        if !supported {
+            blockers.push(format!(
+                "{key} requires a different commit workflow. Use your configured Git client."
+            ));
+        }
+    }
+    let hooks = git.run_path_in(
+        path,
+        [
+            "--no-lazy-fetch",
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "hooks",
+        ],
+    )?;
+    for name in [
+        "pre-commit",
+        "prepare-commit-msg",
+        "commit-msg",
+        "post-commit",
+        "reference-transaction",
+        "post-index-change",
+    ] {
+        if exists(&hooks.join(name))? {
+            blockers.push(format!(
+                "This checkout uses a {name} hook. Commit with your configured Git client."
+            ));
+        }
+    }
+    let configured = git.try_run_in(
+        path,
+        [
+            "--no-lazy-fetch",
+            "config",
+            "--name-only",
+            "--get-regexp",
+            "^hook\\.",
+        ],
+    )?;
+    if configured.status != Some(1) {
+        blockers
+            .push("Configured hooks require a commit through your configured Git client.".into());
+    }
+    Ok(())
+}
+
+pub fn preview(input: &CommitInput) -> Result<CommitPreview> {
+    let mut plan = build_plan(input)?;
+    if exists(&input.git_dir.join("super-git-commits/pending.json"))? {
+        plan.review.blockers.push("Unfinished local commit. Check HEAD, the reflog and pending receipt before continuing.".into());
+    }
+    Ok(plan)
+}
+
+fn build_plan(input: &CommitInput) -> Result<CommitPreview> {
+    let mut review = inspect(input)?;
+    check_policy(input, &mut review.blockers)?;
+    if input.message.contains('\0')
+        || input.message.len() > 65_536
+        || input.message.trim().is_empty()
+    {
+        review
+            .blockers
+            .push("Enter a non-empty message up to 64 KiB without NUL characters.".into());
+    }
+    let plan_id = hash(&serde_json::to_vec(&(
+        "super-git.commit.v1",
+        input,
+        &review,
+    ))?);
+    Ok(CommitPreview { plan_id, review })
+}

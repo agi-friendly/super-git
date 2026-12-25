@@ -216,7 +216,7 @@ impl Git {
         }
     }
 
-    fn read_command(&self) -> Command {
+    pub(crate) fn read_command(&self) -> Command {
         let mut command = self.base_command();
         // Read-side commands must not opportunistically refresh or lock the index.
         // Write actions use `write_command` so Git can take the locks it needs.
@@ -232,7 +232,7 @@ impl Git {
         command
     }
 
-    fn write_command(&self) -> Command {
+    pub(crate) fn write_command(&self) -> Command {
         self.base_command()
     }
 

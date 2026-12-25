@@ -22,7 +22,8 @@ enum Probe {
     static func step(_ app: Application) {
         let ui = app.ui
         let table = ui.history.table
-        let view = ui.window.contentView!
+        let view = (app.commitSheet?.window ?? app.spacePicker?.window ?? ui.window).contentView!
+        view.layoutSubtreeIfNeeded()
         let name = actions.removeFirst()
         let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
         view.cacheDisplay(in: view.bounds, to: bitmap)
@@ -39,7 +40,7 @@ enum Probe {
             require(cell?.textField?.stringValue == String(ui.history.commits[original].sha.prefix(10)),
                     "selected row invisible or stale in \(table.visibleRect): \(cell?.textField?.stringValue ?? "none")")
         }
-        if original >= 0 && original + 1 < table.numberOfRows {
+        if app.commitSheet == nil && app.spacePicker == nil && original >= 0 && original + 1 < table.numberOfRows {
             arrow(table, down: true)
             require(table.selectedRow == original + 1, "Down did not advance")
             arrow(table, down: false)
@@ -56,7 +57,8 @@ enum Probe {
             let cell = list.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSStackView
             return cell?.arrangedSubviews.first as? NSButton
         }
-        let info: [String: Any] = [
+        var info: [String: Any] = [
+            "tabs": (0..<ui.tabs.segmentCount).map { ui.tabs.label(forSegment: $0) ?? "" },
             "checked": boxes.map { $0.state == .on },
             "enabled": boxes.map(\.isEnabled),
             "elapsed_ms": elapsed,
@@ -83,6 +85,15 @@ enum Probe {
                 ["node": row.node, "parents": row.parents, "links": row.continuing.map { [$0.from, $0.to] }] as [String: Any]
             },
         ]
+        if let sheet = app.commitSheet {
+            info["diff"] = sheet.diffText.string
+            info["review"] = sheet.statusText.string
+            info["confirm"] = sheet.confirm.isEnabled
+            info["acknowledge"] = sheet.acknowledge.isEnabled
+        }
+        if let picker = app.spacePicker {
+            info["choices"] = picker.table.numberOfRows
+        }
         try! JSONSerialization.data(withJSONObject: info).write(to: file.appendingPathExtension("json"))
         guard !actions.isEmpty else {
             NSApp.terminate(nil)
@@ -96,7 +107,60 @@ enum Probe {
                 step(app)
             }
         }
-        if action.hasPrefix("tab ") {
+        if action == "staged" {
+            require(ui.panel.useStaged.isEnabled, "Select Staged unavailable")
+            ui.panel.useStaged.performClick(nil)
+            next()
+        } else if action == "review" {
+            require(ui.panel.review.isEnabled, "Review unavailable")
+            ui.panel.review.performClick(nil)
+        } else if action == "space-picker" {
+            ui.space.performClick(nil)
+        } else if let picker = app.spacePicker {
+            if action == "apply-tabs" {
+                picker.apply.performClick(nil)
+            } else if action == "add-folder" {
+                picker.onFoldersLoaded = next
+                picker.addFolders([root.appendingPathComponent("empty").path])
+            } else {
+                let index = Int(action)!
+                let cell = picker.table.view(atColumn: 0, row: index, makeIfNecessary: true) as? NSStackView
+                let button = cell?.arrangedSubviews.first as? NSButton
+                require(button?.isEnabled == true, "Space selection unavailable")
+                button?.performClick(nil)
+                next()
+            }
+        } else if let sheet = app.commitSheet {
+            switch action {
+            case "unstaged", "staged-diff":
+                sheet.tabs.selectedSegment = action == "unstaged" ? 1 : 0
+                sheet.tabs.sendAction(sheet.tabs.action!, to: sheet.tabs.target)
+                next()
+            case "ack":
+                require(!sheet.confirm.isEnabled && sheet.acknowledge.isEnabled, "invalid confirmation gate")
+                sheet.acknowledge.performClick(nil)
+                next()
+            case "cancel":
+                sheet.cancel.performClick(nil)
+            case "commit", "after-drift":
+                guard sheet.confirm.isEnabled, let path = ui.panel.draft?.location.path,
+                      URL(fileURLWithPath: path).deletingLastPathComponent().path == root.path,
+                      FileManager.default.fileExists(atPath: root.appendingPathComponent("expected.json").path)
+                else { fatalError("Expected a confirmed synthetic target") }
+                if action == "after-drift" {
+                    // The Python verifier changes the fixture after seeing the
+                    // rendered preview, then explicitly releases this one input.
+                    let flag = output.appendingPathComponent("continue")
+                    let deadline = Date().addingTimeInterval(8)
+                    while !FileManager.default.fileExists(atPath: flag.path) && Date() < deadline {
+                        Thread.sleep(forTimeInterval: 0.02)
+                    }
+                    require(FileManager.default.fileExists(atPath: flag.path), "fixture change timed out")
+                }
+                sheet.confirm.performClick(nil)
+            default: fatalError("Unexpected action in review sheet")
+            }
+        } else if action.hasPrefix("tab ") {
             let tab = Int(action.dropFirst(4))!
             require(!ui.tabs.isHidden && ui.tabs.bounds.width > 0 && ui.tabs.segmentCount > tab, "tab not present")
             ui.tabs.selectedSegment = tab

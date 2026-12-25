@@ -11,7 +11,7 @@ import time
 import fixture
 
 
-APP = Path("target/Super Git Drafts.app/Contents/MacOS/SuperGit")
+APP = Path("target/Super Git Commit.app/Contents/MacOS/SuperGit")
 PROBE = Path("target/ui-tests/Probe")
 
 
@@ -35,6 +35,7 @@ def launch(binary, root, evidence, home, folder=None, actions="", tabs=()):
         "GIT_CONFIG_NOSYSTEM": "1",
         "SUPER_GIT_HOME": str(root / ".home" / "cli"),
         "SUPER_GIT_DESKTOP_HOME": str(home),
+        "SUPER_GIT_DEMO_ROOT": str(root),
         "FIXTURE": str(root),
         "EVIDENCE": str(evidence),
         "ACTIONS": actions,

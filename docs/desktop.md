@@ -1,7 +1,8 @@
-# Desktop drafts and history
+# Desktop review and local commit
 
-The prototype displays local Git history on macOS. Use the included disposable
-repositories to try drafting while reading other logs. No system-wide
+The macOS app can create a real local Git commit. Try it first with the
+disposable repositories. Use a single message editor while reading other
+histories, then check the exact staged patch before confirming. No system-wide
 keyboard input or screen recording is needed for the automated tests.
 
 ## Try the demo
@@ -15,9 +16,14 @@ desktop/demo.command
 ```
 
 This builds the app if missing, creates synthetic histories once under
-`target/desktop-demo/repos` and runs the app with its own session in
-`target/desktop-demo/state`. The generator creates commits and staged and
-unstaged changes **only in the new fixture**. The app reads those repositories.
+`target/commit-demo/repos` and runs the app with its own session in
+`target/commit-demo/state`. The generator creates commits and staged and
+unstaged changes **only in the new fixture**. The demo launcher restricts the
+commit sheet to its examples. The standalone bundle can change trusted
+repositories after explicit confirmation.
+
+Use `desktop/demo.command --fresh` for another disposable set without
+resetting previous work. The regular command reopens the original set.
 Rebuild after source changes with `desktop/build.sh`.
 
 1. On **atlas**, use **Load More** (⌘L) and select row 101. The graph
@@ -36,6 +42,36 @@ Rebuild after source changes with `desktop/build.sh`.
    **Switch Log** and the **History** menu (⌘1 through ⌘9) also reach
    recently viewed trees. Use ⌘O for another folder, including `empty`.
    Use ⌘R to refresh status and history after external changes.
+
+## Review and commit
+
+1. In **Repo Space**, choose up to four shortcuts. **Add Folders** accepts
+   multiple selected folders and discovers their linked worktrees. Apply the
+   tab list without changing the pinned checkout, draft or log. The choices
+   persist in this local session.
+2. Pin **Atlas Review**. Enter a message and click **Select Staged**. This
+   replaces only the draft choices with the staged paths. Opening **comet**
+   and checking **Include target log** keeps the editor on **Atlas Review**.
+3. Open **Review Changes**. Verify the worktree, branch, full parent,
+   author, committer, message and all staged paths. **Staged** shows the
+   proposed content. **Unstaged** shows subsequent edits excluded from the
+   commit. For `draft.txt`, only the first line is staged. Untracked files
+   are listed by name.
+4. Cancelling preserves the draft. To commit, acknowledge the reviewed
+   versions and click **Commit Locally**. The app checks the plan again,
+   advances the one pinned branch, clears that draft and shows the new ID.
+   Use **Show Log** to inspect the new tip. No push or automatic undo occurs.
+
+The first version requires the full existing index and a matching selection.
+Stage files independently before review. For an expired review, close the
+sheet, reload (⌘R), inspect the changes and review again. If the outcome
+is uncertain, stop and follow the [recovery guidance](safety-model.md#desktop-local-commit).
+
+Commit is unavailable for unborn or detached checkouts, conflicts, active
+Git operations, branches checked out in multiple trees, unsupported hooks or
+signing, sparse or split indexes, changes to submodules and binary staged
+patches. The review requires UTF-8 and limits each patch to 1 MiB (including
+staged metadata). The message limit is 64 KiB.
 
 The checkboxes never update the Git index. Conflicts and multiple status
 records for one path are visible but unavailable for new selections.
@@ -58,7 +94,7 @@ the bundle and use ⌘O. Run without a path to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git Drafts.app/Contents/MacOS/SuperGit"
+app="target/Super Git Commit.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
 "$app" --tabs "/path/to/first" "/path/to/second"
 "$app"
@@ -66,7 +102,7 @@ app="target/Super Git Drafts.app/Contents/MacOS/SuperGit"
 
 The optional `--tabs` list supplies up to four folder shortcuts. With a fresh
 session the first folder opens. Subsequent launches keep the saved selection.
-The normal session lives in `~/Library/Application Support/Super Git Drafts/session.json`.
+The normal session lives in `~/Library/Application Support/Super Git Commit/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
 to isolate it. The file contains local paths, worktree identities, branch labels
 and plain-text drafts. Keep it private. Desktop history does not use the CLI
@@ -88,6 +124,8 @@ output directory for each verification run.
 desktop/build.sh --tests
 python3 -B desktop/tests/verify.py target/desktop-check
 python3 -B desktop/tests/verify_drafts.py target/draft-check
+python3 -B desktop/tests/verify_commit.py target/commit-check
+python3 -B desktop/tests/verify_commit_ui.py target/commit-ui-check
 cmp target/desktop-check/before.json target/desktop-check/after.json
 cmp target/draft-check/before.json target/draft-check/after.json
 desktop/demo.command --check
@@ -119,6 +157,16 @@ For the history run, see `run-3/*.png` for window captures, adjacent JSON
 for row evidence and `timings.json` for samples. These are local build outputs. Do not publish
 session files or captures from real repositories.
 
+The commit verifier drives the bundled helper on fresh repositories, including
+concurrent confirmations and a simulated failure to save a receipt after the
+ref moves. The commit UI verifier drives the native controls in a hidden test
+window, modifies one working file deliberately while a preview is open and
+checks that confirmation expires. It then reviews and commits the staged
+versions, verifies the resulting tree, parent and message, and checks every
+other checkout. A branch ref is visible across its family. Only that one
+ref is expected to change during the successful commit. See `screens/` and
+`receipt.json` in the UI verification directory.
+
 ## Interpreting timings
 
 First open and restore start immediately before spawning a fresh process.
@@ -129,19 +177,19 @@ encoding are excluded. The empty session and restored session both use the
 machine's existing OS cache. This measures a usable offscreen table. It does
 not measure Finder startup, display latency or a cold disk.
 
-### Sample with the draft panel enabled
+### Sample from the local commit prototype
 
 One arm64 run on macOS 27.3 with Git 2.98.0, Rust 1.100.1 and Swift 6.4.4
 used the release reader and an optimized Swift probe.
 
 | Action | Samples | Median | Range |
 | --- | ---: | ---: | ---: |
-| New session to first usable log | 3 | 331.9 ms | 319.0–683.7 ms |
-| Switch between logs | 12 | 173.0 ms | 159.1–182.5 ms |
-| Relaunch into row 101 of the review checkout | 3 | 397.2 ms | 392.8–407.0 ms |
+| New session to first usable log | 3 | 326.2 ms | 319.6–331.6 ms |
+| Switch between logs | 12 | 173.6 ms | 158.0–212.5 ms |
+| Relaunch into row 101 of the review checkout | 3 | 407.6 ms | 400.4–452.6 ms |
 
 All three runs returned to the same full commit ID on the review worktree.
-The five before/after snapshots matched. Empty, missing folder, mismatched
+The five history-only before/after snapshots matched. Empty, missing folder, mismatched
 family, missing selection and unavailable target checks passed. These small
 samples do not establish large-history performance. Windows, VoiceOver and
 foreground interactions with the system folder picker remain unverified.

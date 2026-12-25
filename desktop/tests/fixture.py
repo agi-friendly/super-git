@@ -108,6 +108,8 @@ def create(root):
     for tree in ("atlas", "comet", "empty"):
         (root / tree).mkdir()
         git(root / tree, "init", "-q", "-b", "main", "--object-format=sha1")
+        git(root / tree, "config", "user.name", "Atlas Demo")
+        git(root / tree, "config", "user.email", "demo@example.invalid")
     build_atlas(root)
     for step, subject in enumerate([
         "Start the sky calendar",
@@ -123,16 +125,16 @@ def create(root):
         tree = root / name
         expected[name] = expected_log(tree)
         # The staged and working copies differ even in the unborn repository.
-        (tree / "draft.txt").write_bytes(b"staged\n")
+        (tree / "draft.txt").write_bytes(b"Evening walk: start at the station.\n")
         git(tree, "add", "draft.txt")
-        (tree / "draft.txt").write_bytes(b"unstaged\n")
+        (tree / "draft.txt").write_bytes(b"Evening walk: start at the station.\nCheck the last bus before publishing.\n")
         (tree / "local.txt").write_bytes(b"untracked\n")
         if name != "empty":
             # Show why selecting a path cannot imply which version to stage.
             tracked = "sky.md" if name == "comet" else "guide.md"
             with (tree / tracked).open("ab") as file:
-                file.write(b"pending changes\n")
-            (tree / "route notes.md").write_bytes(b"staged only\n")
+                file.write(b"Check the weekend schedule.\n")
+            (tree / "route notes.md").write_bytes(b"# Evening route\n\nFollow the lights along the harbor.\n")
             git(tree, "add", "route notes.md")
     (root / "expected.json").write_text(json.dumps(expected, indent=2) + "\n")
 
