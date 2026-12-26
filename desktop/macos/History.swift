@@ -113,7 +113,7 @@ struct Session: Codable {
         }
         return try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                             appropriateFor: nil, create: false)
-            .appendingPathComponent("Super Git Links/session.json")
+            .appendingPathComponent("Super Git Work/session.json")
     }
 
     static func load() throws -> Session {
@@ -153,6 +153,13 @@ final class SessionLock {
 
 struct ReaderError: LocalizedError, Decodable {
     let message: String
+    let outcome: String?
+
+    init(message: String, outcome: String? = nil) {
+        self.message = message
+        self.outcome = outcome
+    }
+
     var errorDescription: String? {
         message.hasPrefix("I/O error: ") ? String(message.dropFirst("I/O error: ".count)) : message
     }

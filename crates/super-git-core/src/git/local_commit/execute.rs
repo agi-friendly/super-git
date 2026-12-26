@@ -3,19 +3,43 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
+use super::reconcile::{binding, can_review_again};
 use super::{build_plan, exists, hash, invalid, preview, CommitInput, CommitPreview, Review};
 use crate::git::command::Git;
 use crate::Result;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct Receipt {
     pub plan_id: String,
     pub parent: String,
     pub branch: String,
     pub tree: String,
     pub commit: String,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    NotApplied,
+    Uncertain,
+}
+
+#[derive(Debug)]
+pub struct ExecuteFailure {
+    pub outcome: Outcome,
+    pub error: crate::SuperGitError,
+}
+
+// Review failures are eligible for a new preview only when no other writer
+// or receipt could account for this plan. Never infer an outcome from prose.
+#[derive(PartialEq, Eq)]
+enum Progress {
+    BeforeUpdate,
+    LockOrReceipt,
+    Sent,
 }
 
 fn revalidate(plan: CommitPreview, expected: &str) -> Result<Review> {
@@ -201,7 +225,7 @@ fn verify_head(input: &CommitInput, expected: &str) -> Result<()> {
 
 // The transaction locks the named branch and its HEAD reflog. Check the
 // symbolic target while prepared: two branches may have the same old tip.
-fn advance(input: &CommitInput, receipt: &Receipt, sent: &mut bool) -> Result<()> {
+fn advance(input: &CommitInput, receipt: &Receipt, progress: &mut Progress) -> Result<()> {
     let reference = format!("refs/heads/{}", input.branch);
     if !command(input)
         .args(["check-ref-format", &reference])
@@ -245,9 +269,10 @@ fn advance(input: &CommitInput, receipt: &Receipt, sent: &mut bool) -> Result<()
         if !input.git_dir.join("HEAD.lock").is_file() {
             return Err(invalid("Could not verify a locked HEAD. Commit cancelled.").into());
         }
+        *progress = Progress::BeforeUpdate;
         verify_head(input, &receipt.parent)?;
         revalidate(build_plan(input)?, &receipt.plan_id)?;
-        *sent = true;
+        *progress = Progress::Sent;
         writeln!(request, "commit")?;
         request.flush()?;
         let mut response = String::new();
@@ -275,14 +300,44 @@ fn write_record(path: &Path, data: &impl Serialize) -> Result<()> {
 }
 
 pub fn execute(input: &CommitInput, plan_id: &str, confirmed: bool) -> Result<Receipt> {
+    execute_with_outcome(input, plan_id, confirmed).map_err(|failure| failure.error)
+}
+
+pub fn execute_with_outcome(
+    input: &CommitInput,
+    plan_id: &str,
+    confirmed: bool,
+) -> std::result::Result<Receipt, ExecuteFailure> {
+    let mut progress = Progress::BeforeUpdate;
+    execute_inner(input, plan_id, confirmed, &mut progress).map_err(|error| {
+        let outcome = if progress == Progress::BeforeUpdate
+            && can_review_again(input, plan_id).unwrap_or(false)
+        {
+            Outcome::NotApplied
+        } else {
+            Outcome::Uncertain
+        };
+        ExecuteFailure { outcome, error }
+    })
+}
+
+fn execute_inner(
+    input: &CommitInput,
+    plan_id: &str,
+    confirmed: bool,
+    progress: &mut Progress,
+) -> Result<Receipt> {
     if !confirmed {
         return Err(invalid("Review and explicitly confirm this local commit.").into());
     }
     // Validate even the administrative directory before creating any files.
     revalidate(preview(input)?, plan_id)?;
+    *progress = Progress::LockOrReceipt;
     let _lock = IndexLock::acquire(input)?;
+    *progress = Progress::BeforeUpdate;
     let review = revalidate(preview(input)?, plan_id)?;
     verify_head(input, &input.head)?;
+    *progress = Progress::LockOrReceipt;
     let dir = input.git_dir.join("super-git-commits");
     if !exists(&dir)? {
         fs::create_dir(&dir)?;
@@ -292,7 +347,8 @@ pub fn execute(input: &CommitInput, plan_id: &str, confirmed: bool) -> Result<Re
     }
     let pending = dir.join("pending.json");
     let completed = dir.join(format!("{plan_id}.json"));
-    if exists(&completed)? {
+    let binding_path = dir.join(format!("{plan_id}.binding"));
+    if exists(&completed)? || exists(&binding_path)? {
         return Err(invalid("This plan already has a receipt. Inspect HEAD.").into());
     }
     write_record(
@@ -301,9 +357,10 @@ pub fn execute(input: &CommitInput, plan_id: &str, confirmed: bool) -> Result<Re
             "plan_id": plan_id, "branch": input.branch, "parent": input.head
         }),
     )?;
-    let mut sent = false;
     let result = (|| -> Result<Receipt> {
+        *progress = Progress::BeforeUpdate;
         let receipt = prepare_objects(input, &review, plan_id)?;
+        *progress = Progress::LockOrReceipt;
         // After a crash the candidate must be identifiable even if Git
         // advanced the branch before sending its acknowledgement.
         let mut prepared = tempfile::NamedTempFile::new_in(&dir)?;
@@ -311,17 +368,34 @@ pub fn execute(input: &CommitInput, plan_id: &str, confirmed: bool) -> Result<Re
         prepared.as_file().sync_all()?;
         prepared.persist(&pending).map_err(|err| err.error)?;
         File::open(&dir)?.sync_all()?;
-        advance(input, &receipt, &mut sent)?;
+        advance(input, &receipt, progress)?;
         if hash(&fs::read(input.git_dir.join("index"))?) != review.index_hash {
             return Err(invalid("Index changed during execution.").into());
         }
+        // A recoverable completion binds the exact checkout to the receipt.
+        // Keep the original JSON shape for single-commit consumers.
+        if let Some(instance) = &input.instance {
+            let digest = binding(
+                &input.path,
+                &input.git_dir,
+                &input.family,
+                instance,
+                input.work_id.as_deref(),
+                &receipt,
+            )?;
+            let mut file = File::create_new(&binding_path)?;
+            file.write_all(digest.as_bytes())?;
+            file.sync_all()?;
+        }
         write_record(&completed, &receipt)?;
+        File::open(&dir)?.sync_all()?;
         Ok(receipt)
     })();
-    if sent && result.is_err() {
+    if *progress == Progress::Sent && result.is_err() {
         return Err(invalid("Commit outcome uncertain. Do not retry. Check HEAD, reflog and super-git-commits/pending.json in this worktree's Git directory.").into());
     }
     fs::remove_file(pending).map_err(|_| {
+        *progress = Progress::LockOrReceipt;
         invalid("Receipt cleanup failed. Do not retry. Inspect HEAD and pending.json.")
     })?;
     result

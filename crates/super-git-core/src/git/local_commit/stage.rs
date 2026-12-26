@@ -168,6 +168,8 @@ fn inspect(input: &StageInput) -> Result<StageReview> {
         &CommitInput {
             path: page.path,
             family: page.family,
+            instance: None,
+            work_id: None,
             git_dir: page.git_dir,
             branch: input.branch.clone(),
             head: input.head.clone(),

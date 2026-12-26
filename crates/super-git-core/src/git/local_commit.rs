@@ -10,10 +10,12 @@ use crate::git::command::Git;
 use crate::Result;
 
 mod execute;
+mod reconcile;
 mod review;
 pub mod stage;
 mod subset;
-pub use execute::{execute, Receipt};
+pub use execute::{execute, execute_with_outcome, ExecuteFailure, Outcome, Receipt};
+pub use reconcile::{reconcile, ReconcileInput};
 pub use review::{inspect, Review};
 
 // Older callers must continue to reconcile their choices with the whole index.
@@ -30,6 +32,12 @@ pub enum CommitScope {
 pub struct CommitInput {
     pub path: PathBuf,
     pub family: String,
+    // Keep older plans byte-compatible. A coordinator can bind its plan
+    // to the specific local repository incarnation, even at a reused path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work_id: Option<String>,
     pub git_dir: PathBuf,
     pub branch: String,
     pub head: String,
@@ -47,6 +55,26 @@ pub struct CommitPreview {
 
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
+
+// A work run may share every Git input with another run. Its UUID must
+// survive preview, confirmation and recovery without becoming a path.
+fn validate_work_id(work_id: Option<&str>, instance: Option<&str>) -> Result<()> {
+    let Some(id) = work_id else {
+        return Ok(());
+    };
+    let uuid = id.len() == 36
+        && id.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        });
+    if !uuid || instance.is_none_or(str::is_empty) {
+        return Err(invalid("A work commit requires a UUID and repository instance.").into());
+    }
+    Ok(())
 }
 
 fn hash(bytes: &[u8]) -> String {

@@ -100,16 +100,19 @@ def expected_log(tree):
     return {"branch": branch, "commits": commits}
 
 
-def create(root, folders=False):
+def create(root, folders=False, work=False):
     root.mkdir(parents=True, exist_ok=True)
     if any(root.iterdir()):
         raise SystemExit("Choose a new or empty fixture directory.")
     (root / ".home").mkdir()
-    for tree in ("atlas", "comet", "empty"):
+    extra = ("beacon",) if work else ()
+    for tree in ("atlas", "comet", "empty") + extra:
         (root / tree).mkdir()
         git(root / tree, "init", "-q", "-b", "main", "--object-format=sha1")
         git(root / tree, "config", "user.name", "Atlas Demo")
         git(root / tree, "config", "user.email", "demo@example.invalid")
+    if work:
+        commit(root / "beacon", "guide.md", "Publish the lighthouse timetable", 112)
     build_atlas(root)
     for step, subject in enumerate([
         "Start the sky calendar",
@@ -121,7 +124,7 @@ def create(root, folders=False):
 
     (root / "Atlas Review" / "subfolder").mkdir()
     expected = {}
-    for name in TREES:
+    for name in TREES + extra:
         tree = root / name
         expected[name] = expected_log(tree)
         # The staged and working copies differ even in the unborn repository.
@@ -169,11 +172,13 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=["create", "snapshot"])
     parser.add_argument("root", type=Path)
     parser.add_argument("--folders", action="store_true")
+    parser.add_argument("--work", action="store_true")
     args = parser.parse_args()
     root = args.root.resolve()
     if args.action == "create":
-        create(root, args.folders)
+        create(root, args.folders, args.work)
     else:
         if not (root / "expected.json").is_file():
             parser.error("Expected a directory created by this fixture.")
-        print(json.dumps({name: snapshot(root / name) for name in TREES}, sort_keys=True))
+        names = TREES + (("beacon",) if (root / "beacon").is_dir() else ())
+        print(json.dumps({name: snapshot(root / name) for name in names}, sort_keys=True))

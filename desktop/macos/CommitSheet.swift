@@ -26,6 +26,7 @@ final class CommitSheet: NSObject {
     }
     private let onCancel: () -> Void
     private let onConfirm: () -> Void
+    private var workName: String?
     private var busy = false
     private var submitted = false
     private var blocked = false
@@ -36,14 +37,21 @@ final class CommitSheet: NSObject {
                   onCancel: onCancel, onConfirm: onConfirm)
     }
 
+    convenience init(work: String, preview: CommitPreview, location: Location, message: String,
+                     onCancel: @escaping () -> Void, onApprove: @escaping () -> Void) {
+        self.init(review: .commit(preview.review, message: message), location: location, workName: work,
+                  onCancel: onCancel, onConfirm: onApprove)
+    }
+
     convenience init(preview: StagePreview, location: Location,
                      onCancel: @escaping () -> Void, onConfirm: @escaping () -> Void) {
         self.init(review: .stage(preview.review), location: location, onCancel: onCancel, onConfirm: onConfirm)
     }
 
-    private init(review: Review, location: Location,
+    private init(review: Review, location: Location, workName: String? = nil,
                  onCancel: @escaping () -> Void, onConfirm: @escaping () -> Void) {
         self.review = review
+        self.workName = workName
         self.onCancel = onCancel
         self.onConfirm = onConfirm
         super.init()
@@ -66,6 +74,11 @@ final class CommitSheet: NSObject {
         case .commit(let commit, let message):
             window.title = "Review local commit"
             scope.stringValue = "One worktree   ·   No push   ·   No automatic undo"
+            if let workName {
+                window.title = "Review for " + workName
+                scope.stringValue = "Approval only   ·   No Git write yet"
+                confirm.title = "Approve This Repository"
+            }
             parent.stringValue = "Parent    " + commit.head
             let author = label("Author    " + commit.author)
             let committer = label("Committer    " + commit.committer)
@@ -281,8 +294,12 @@ final class CommitSheet: NSObject {
         self.busy = busy
         switch review {
         case .commit:
-            statusText.string = busy ? "Rechecking the target and committing locally…" :
+            if workName != nil {
+                statusText.string = "Approve only this target, message and staged patch. Execution is a separate step. Changes outside this selection stay untouched."
+            } else {
+                statusText.string = busy ? "Rechecking the target and committing locally…" :
                 "Only the selected staged versions enter this commit. Other staged changes remain in the index. Later edits and untracked files stay in the working tree."
+            }
         case .stage:
             if busy {
                 statusText.string = "Rechecking the target and updating its index…"

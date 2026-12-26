@@ -27,7 +27,7 @@ struct Change: Codable, Equatable {
     }
 }
 
-struct Draft: Codable {
+struct Draft: Codable, Equatable {
     let location: Location
     let head: String?
     var message = ""

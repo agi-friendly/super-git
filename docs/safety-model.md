@@ -135,6 +135,36 @@ interrupted writer can also leave Git locks. Establish the outcome and
 check for running Git processes before any manual recovery. The app never
 clears another writer's lock or automatically rolls back a branch.
 
+### Work Commit and interrupted operations
+
+[Work Commit](adr/0006-work-commit.md) executes independently reviewed
+single-checkout plans. The user must approve the exact target and staged
+patch of each remaining checkout, then explicitly start execution. The
+coordinator cannot stage files or widen a selection. It does not guarantee
+atomicity across repositories.
+
+The work journal distinguishes a verified failure before publication from
+a missing or untrustworthy response. An executing entry found after restart
+is uncertain. Approvals never survive a close, interruption or failed run.
+Successful targets are ineligible for re-execution. A verified refusal
+requires a fresh preview and confirmation. An uncertain target blocks the
+queue. **Check Receipt** is read-only and requires all of the following.
+
+- Matching canonical checkout, family, local instance, branch and tip.
+- A completed receipt and matching binding for the plan and work UUID.
+- A matching Git object with the recorded tree and sole original parent.
+- No active locks, pending commit or incomplete staging record.
+
+The adjacent `.binding` checksum detects a misplaced receipt in a trusted
+environment. It does not authenticate a malicious host. A missing file,
+changed branch or unverifiable object cannot establish success. Check the
+branch, reflog and local records manually. Archiving an unresolved run after
+manual inspection never changes Git or marks a target successful.
+
+Verified successes link locally once two are available. Failure to save a
+link must never trigger another Git commit. A link-only retry rechecks the
+receipts. A changed group or branch may require manual linking.
+
 ### Preview Produces A Contract
 
 `preview` creates a plan with action kind, preconditions, state fingerprint,

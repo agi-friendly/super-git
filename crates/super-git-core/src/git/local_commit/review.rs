@@ -43,6 +43,7 @@ fn invalid(message: &str) -> SuperGitError {
 }
 
 pub fn inspect(input: &CommitInput) -> Result<Review> {
+    super::validate_work_id(input.work_id.as_deref(), input.instance.as_deref())?;
     let page = read_log(LogRequest {
         path: input.path.clone(),
         family: Some(input.family.clone()),
@@ -52,6 +53,15 @@ pub fn inspect(input: &CommitInput) -> Result<Review> {
         metadata_only: true,
         include_changes: true,
     })?;
+    if input
+        .instance
+        .as_ref()
+        .is_some_and(|id| id.is_empty() || id != &page.instance)
+    {
+        return Err(invalid(
+            "Repository identity changed. Reopen the work target.",
+        ));
+    }
     let git = Git::default();
     if page.head.as_ref() != Some(&input.head) || page.branch.as_ref() != Some(&input.branch) {
         return Err(invalid(

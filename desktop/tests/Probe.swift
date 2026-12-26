@@ -22,7 +22,9 @@ enum Probe {
     static func step(_ app: Application) {
         let ui = app.ui
         let table = ui.history.table
-        let view = (app.links.sheet ?? app.commitSheet?.window ?? app.spacePicker?.window ?? ui.window).contentView!
+        let workWindow = app.work.sheet?.window ?? app.work.dashboard?.window
+        let window = workWindow ?? app.links.sheet ?? app.commitSheet?.window ?? app.spacePicker?.window ?? ui.window
+        let view = window.contentView!
         view.layoutSubtreeIfNeeded()
         let name = actions.removeFirst()
         let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
@@ -41,7 +43,7 @@ enum Probe {
             require(cell?.textField?.stringValue == String(ui.history.commits[original].sha.prefix(10)),
                     "selected row invisible or stale in \(table.visibleRect): \(cell?.textField?.stringValue ?? "none")")
         }
-        if app.links.sheet == nil && app.commitSheet == nil && app.spacePicker == nil && original >= 0 && original + 1 < table.numberOfRows {
+        if window === ui.window && original >= 0 && original + 1 < table.numberOfRows {
             arrow(table, down: true)
             require(table.selectedRow == original + 1, "Down did not advance")
             arrow(table, down: false)
@@ -102,6 +104,7 @@ enum Probe {
         if let picker = app.spacePicker {
             info["choices"] = picker.table.numberOfRows
         }
+        WorkProbe.record(app, into: &info)
         LinkProbe.record(app, into: &info)
         try! JSONSerialization.data(withJSONObject: info).write(to: file.appendingPathExtension("json"))
         guard !actions.isEmpty else {
@@ -116,6 +119,7 @@ enum Probe {
                 step(app)
             }
         }
+        if WorkProbe.handle(action, in: app, next: next) { return }
         if LinkProbe.handle(action, in: app, next: next) { return }
         if action == "tree" || action == "flat" {
             ui.panel.layout.selectedSegment = action == "tree" ? 1 : 0
