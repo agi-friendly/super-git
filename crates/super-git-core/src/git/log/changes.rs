@@ -1,9 +1,10 @@
+use std::fs;
 use std::io;
 use std::path::Path;
 
 use serde::Serialize;
 
-use super::invalid;
+use super::{bounded_read, invalid};
 use crate::git::command::Git;
 use crate::git::status::is_conflict;
 use crate::Result;
@@ -17,19 +18,69 @@ pub struct FileChange {
     pub conflict: bool,
 }
 
-pub(super) fn read(git: &Git, path: &Path) -> Result<Vec<FileChange>> {
-    let status = git.run_bytes_in(
+pub(super) fn read(
+    git: &Git,
+    path: &Path,
+    read_only_dir: Option<&Path>,
+) -> Result<Vec<FileChange>> {
+    Ok(parse(&status(git, path, read_only_dir)?)?)
+}
+
+pub(super) fn status(git: &Git, path: &Path, read_only_dir: Option<&Path>) -> Result<Vec<u8>> {
+    if let Some(dir) = read_only_dir {
+        // Even rev-parse --shared-index-path updates the shared file's
+        // timestamp, so do not open an index with a possible shared base.
+        for entry in fs::read_dir(dir)? {
+            if entry?
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(b"sharedindex.")
+            {
+                return Err(invalid("Status unavailable: shared index metadata present.").into());
+            }
+        }
+    }
+    // A status command can run arbitrary clean/process filters. Ignoring a
+    // filter would also produce untrustworthy comparisons to staged blobs.
+    let filters = git.try_run_in(
         path,
         [
             "--no-lazy-fetch",
-            "status",
-            "--porcelain=v1",
-            "--untracked-files=all",
-            "--renames",
-            "-z",
+            "--no-replace-objects",
+            "config",
+            "--name-only",
+            "--get-regexp",
+            r"^filter\..*\.(clean|process|smudge)$",
         ],
     )?;
-    Ok(parse(&status.stdout)?)
+    if filters.success {
+        return Err(invalid("Status skipped because external Git filters are configured.").into());
+    }
+    if filters.status != Some(1) || !filters.stderr.is_empty() {
+        return Err(invalid("Cannot verify Git filters.").into());
+    }
+    // A submodule has independent filters. Do not descend into it or
+    // advertise a clean parent after ignoring its unverified dirty state.
+    let modes = bounded_read(git, path, &["ls-files", "-z", "--format=%(objectmode)"])?;
+    if modes.split(|b| *b == 0).any(|mode| mode == b"160000") {
+        return Err(invalid("Submodule status requires separate inspection.").into());
+    }
+    bounded_read(
+        git,
+        path,
+        &[
+            "-c",
+            "status.submoduleSummary=false",
+            "-c",
+            "core.untrackedCache=false",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=all",
+            "--renames",
+            "--ignore-submodules=dirty",
+        ],
+    )
 }
 
 pub(super) fn parse(bytes: &[u8]) -> io::Result<Vec<FileChange>> {

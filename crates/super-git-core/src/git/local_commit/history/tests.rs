@@ -4,6 +4,8 @@ use std::process::Command;
 use super::*;
 use crate::git::local_commit::{execute, preview, reconcile, CommitInput, CommitScope};
 
+mod incoming;
+
 fn git(path: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .current_dir(path)

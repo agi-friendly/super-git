@@ -45,6 +45,7 @@ fn label(command: &Command) -> Option<&'static str> {
     Some(match verb {
         "rev-parse" => "git rev-parse",
         "worktree" if flags.next()? == "list" => "git worktree list",
+        "ls-files" => "git ls-files",
         "status" => "git status",
         "symbolic-ref" => "git symbolic-ref",
         "var" => "git var",

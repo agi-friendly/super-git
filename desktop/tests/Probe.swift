@@ -25,7 +25,8 @@ enum Probe {
         let workWindow = app.work.sheet?.window ?? app.work.dashboard?.window
         let historyWindow = app.past.detail?.window ?? app.past.browser?.window
         let mainWindow = app.links.sheet ?? app.commitSheet?.window ?? app.spacePicker?.window ?? ui.window
-        let window = historyWindow ?? workWindow ?? mainWindow
+        let overviewWindow = app.overview.detail?.window ?? app.overview.panel?.window
+        let window = overviewWindow ?? historyWindow ?? workWindow ?? mainWindow
         let view = window.contentView!
         view.layoutSubtreeIfNeeded()
         let name = actions.removeFirst()
@@ -106,6 +107,7 @@ enum Probe {
         if let picker = app.spacePicker {
             info["choices"] = picker.table.numberOfRows
         }
+        OverviewProbe.record(app, into: &info)
         HistoryProbe.record(app, into: &info)
         WorkProbe.record(app, into: &info)
         LinkProbe.record(app, into: &info)
@@ -122,6 +124,7 @@ enum Probe {
                 step(app)
             }
         }
+        if OverviewProbe.handle(action, in: app, output: output, next: next) { return }
         if HistoryProbe.handle(action, in: app, next: next) { return }
         if WorkProbe.handle(action, in: app, next: next) { return }
         if LinkProbe.handle(action, in: app, next: next) { return }

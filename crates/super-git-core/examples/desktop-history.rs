@@ -5,6 +5,9 @@ use serde_json::json;
 use super_git_core::git::local_commit::history::{inspect, CommitDetails};
 use super_git_core::Result;
 
+#[path = "support/offline.rs"]
+mod offline;
+
 fn run() -> Result<CommitDetails> {
     const MAX_INPUT: u64 = 64 * 1024;
     let mut bytes = Vec::new();
@@ -20,15 +23,7 @@ fn run() -> Result<CommitDetails> {
 }
 
 fn main() {
-    // Do not inherit repository overrides, external commands or trace files.
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") && key != "GIT_CONFIG_NOSYSTEM" {
-            std::env::remove_var(key);
-        }
-    }
-    std::env::set_var("GIT_ALLOW_PROTOCOL", "");
-    std::env::set_var("GIT_TERMINAL_PROMPT", "0");
-    std::env::set_var("GIT_PAGER", "cat");
+    offline::prepare();
     let response = match run() {
         Ok(data) => json!({"ok": true, "data": data}),
         Err(error) => json!({"ok": false, "error": {"message": error.to_string()}}),

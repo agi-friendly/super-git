@@ -48,6 +48,7 @@ final class HistoryWindow {
     let past = NSButton(title: "Work History…", target: nil, action: nil)
     let inspect = NSButton(title: "Details…", target: nil, action: nil)
     let work = NSButton(title: "Work Commit…", target: nil, action: nil)
+    let overview = NSButton(title: "Overview…", target: nil, action: nil)
     let space = NSButton(title: "Repo Space…", target: nil, action: nil)
     let open = NSButton(title: "Open Folder…", target: nil, action: nil)
     let switcher = NSPopUpButton(frame: .zero, pullsDown: true)
@@ -66,7 +67,9 @@ final class HistoryWindow {
     let details = label("", color: .secondaryLabelColor)
 
     init() {
-        window.title = "Super Git History"
+        window.title = "Super Git Overview"
+        overview.isEnabled = false
+        overview.toolTip = "Check local worktrees and cached upstream changes (⇧⌘O)"
         past.isEnabled = false
         inspect.isEnabled = false
         past.toolTip = "Find active and archived work on this Mac (⌘Y)"
@@ -123,7 +126,7 @@ final class HistoryWindow {
         separator.boxType = .separator
         let rows: [NSView] = [
             bar([logLabel, viewing, work, space, switcher, open], height: 50),
-            bar([tabs, NSView(), pin], height: 32),
+            bar([tabs, NSView(), overview, pin], height: 32),
             bar([search, combined], height: 42),
             scroll,
             bar([status, past, more], height: 42),

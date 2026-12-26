@@ -1,11 +1,13 @@
 //! A local, single-HEAD log. History-edit limits belong to write planning.
 use std::fs;
-use std::io;
-use std::path::PathBuf;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
 
 use serde::{Deserialize, Serialize};
 
 use crate::config::store::repository_id;
+use crate::git::command::trace::TraceCommand;
 use crate::git::command::Git;
 use crate::git::repository::normalize_existing_path;
 use crate::git::worktree::parse_worktree_list;
@@ -14,6 +16,7 @@ use crate::Result;
 
 mod changes;
 pub mod locate;
+pub mod overview;
 pub use changes::FileChange;
 
 const PAGE_SIZE: usize = 100;
@@ -102,6 +105,16 @@ fn repository_instance(_common: &std::path::Path) -> io::Result<String> {
 }
 
 pub fn read_log(request: LogRequest) -> Result<LogPage> {
+    read_page(request, false)
+}
+
+/// The desktop must also avoid side effects on split-index timestamps.
+/// Existing write previews have their own split-index rejection contract.
+pub fn read_desktop_log(request: LogRequest) -> Result<LogPage> {
+    read_page(request, true)
+}
+
+fn read_page(request: LogRequest, read_only: bool) -> Result<LogPage> {
     let git = Git::default();
     let folder = normalize_existing_path(&request.path)?;
     // Refuse Git versions without offline reads, even on a partial clone.
@@ -150,6 +163,11 @@ pub fn read_log(request: LogRequest) -> Result<LogPage> {
         .head
         .clone()
         .filter(|sha| !sha.bytes().all(|b| b == b'0'));
+    // An unborn branch still has a symbolic HEAD. A broken branch ref
+    // can also yield an all-zero object ID, but no branch name.
+    if head.is_none() && current.branch.is_none() {
+        return Err(invalid("Cannot resolve this worktree's HEAD.").into());
+    }
     let mut page = LogPage {
         family,
         instance: repository_instance(&common)?,
@@ -173,7 +191,11 @@ pub fn read_log(request: LogRequest) -> Result<LogPage> {
     // The pinned target can be unborn or different from the displayed log.
     // A failed status read must never be presented as an empty change list.
     if request.include_changes {
-        match changes::read(&git, &page.path) {
+        match changes::read(
+            &git,
+            &page.path,
+            read_only.then_some(page.git_dir.as_path()),
+        ) {
             Ok(files) => page.changes = Some(files),
             Err(error) => page.changes_error = Some(error.to_string()),
         }
@@ -273,6 +295,49 @@ fn parse_log(output: &str) -> io::Result<Vec<LogCommit>> {
         });
     }
     Ok(rows)
+}
+
+// A warning can mean a partially unreadable directory despite exit 0.
+// Drain stderr concurrently, discarding private text and avoiding pipe deadlock.
+fn bounded_read(git: &Git, path: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    let (mut child, timer) = git
+        .read_command()
+        .arg("-C")
+        .arg(path)
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_PAGER", "cat")
+        .args(["--no-lazy-fetch", "--no-replace-objects"])
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .traced_spawn()?;
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let warnings = std::thread::spawn(move || io::copy(&mut stderr, &mut io::sink()));
+    let mut data = Vec::new();
+    let result = child
+        .stdout
+        .take()
+        .expect("piped stdout")
+        .take(LIMIT + 1)
+        .read_to_end(&mut data);
+    if result.is_err() || data.len() as u64 > LIMIT {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    timer.finish(status);
+    result?;
+    let warning_bytes = warnings
+        .join()
+        .map_err(|_| invalid("Cannot check Git warnings."))??;
+    if !status.success() || warning_bytes != 0 || data.len() as u64 > LIMIT {
+        return Err(
+            invalid("Git returned a warning, error or incomplete output. Status unknown.").into(),
+        );
+    }
+    Ok(data)
 }
 
 #[cfg(test)]

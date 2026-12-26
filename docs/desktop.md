@@ -26,6 +26,61 @@ Use `desktop/demo.command --fresh` for another disposable set without
 resetting previous work. The regular command reopens the original set.
 Rebuild after source changes with `desktop/build.sh`.
 
+## Check a Repo Space
+
+From the same checkout, run the following command for a separate disposable
+space. The example creates local tracking refs from Git objects without
+configuring a remote URL.
+
+```sh
+desktop/overview.command
+```
+
+The first run builds the app if missing and creates the example in
+`target/overview-demo`. Repeat to reopen that session or pass `--fresh` to
+create a new one. In any normal window, choose **Overview** or press ⇧⌘O.
+Choose **Repo Space** to change the set of up to four worktrees.
+
+1. Compare the worktrees. In the example, `atlas` has one commit only on
+   its own side and three only on its locally recorded upstream. The tab
+   `comet` is two behind, `beacon` is two ahead, and `Atlas Review` has a
+   missing tracking ref. A file with further edits can count as both staged
+   and unstaged. **Viewing** and **Target** identify independent roles.
+2. Select a worktree, then **Selected** to narrow the list. **All tabs**
+   shows one row per worktree and commit. **Upstream only** lists locally
+   known commits outside that checkout's HEAD. **Recent HEAD** lists the
+   local history. Each range loads up to 50 commits per tab in topological
+   order, then sorts the combined rows by commit time. Counts above the
+   list apply to the loaded range. Ahead and behind use the full comparison.
+3. Search for `station`. Two commits share a subject, author and time.
+   Double-click each row to see the two different patches. The tab number
+   and SHA beside **Inspect Change** identify the selected change.
+   Use **Open Log** for the worktree selected in the upper table. It returns
+   to the saved HEAD log selection without switching branches or moving the
+   work target. **Close** leaves the existing log and draft in place.
+4. Try `Mira` in the authors field and `café` in the search field.
+   Comma-separated author fragments match any name. The search also
+   matches subject, author, SHA or source. **No issue key** filters out
+   subjects with patterns such as `ABC-123` and `#123`. All active filters
+   must match. **Save Watch** keeps one set of filters locally across
+   launches. **Clear Filters** clears the live search. Save again to forget
+   the watch.
+
+**Refresh Local** reads each checkout again. The time at the top records
+when the scan finished. **Ref moved locally** comes from the upstream
+reflog, which can be absent. A manual update can change this time. An
+unchanged fetch can leave it untouched. The server has not been checked.
+There is no automatic polling, network refresh, pull or push.
+
+A dash means no reliable value. A missing ref, detached HEAD, unborn branch,
+unconfigured upstream, shallow comparison and unavailable checkout have
+distinct explanations. Status can be unavailable independently of the
+history, including with configured Git filters, submodules, shared index
+files, warnings or oversized output. Select the row to see why. If a tip or
+checkout changes during inspection, refresh and select the change again.
+Refresh keeps the selected checkout and commit if available. A selection
+that disappeared leaves the change list unselected.
+
 ## Find past work
 
 For a ready-to-explore example, run the following command from the checkout.
@@ -247,18 +302,21 @@ the bundle and use ⌘O. Run without a path to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git History.app/Contents/MacOS/SuperGit"
+app="target/Super Git Overview.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
 "$app" --tabs "/path/to/first" "/path/to/second"
+"$app" --overview
 "$app"
 ```
 
 The optional `--tabs` list supplies up to four folder shortcuts. With a fresh
 session the first folder opens. Subsequent launches keep the saved selection.
-The normal session lives in `~/Library/Application Support/Super Git History/session.json`.
+The normal session lives in `~/Library/Application Support/Super Git Overview/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
-to isolate it. The file contains local paths, worktree identities, branch labels
-and plain-text drafts. Keep it private. Desktop history does not use the CLI
+to isolate it. The file contains local paths, worktree identities, branch
+labels, plain-text drafts and watch filters. Keep it private. The Overview
+bundle uses its own default directory and never migrates a previous demo
+automatically. Desktop history does not use the CLI
 registry. The sibling `linked-work.json` file holds local marks and groups.
 It stores plain-text group names, repository paths, checkout labels and
 commit IDs. Keep the whole directory private. Desktop sessions created before
@@ -293,6 +351,9 @@ cargo test --locked -p super-git-core --example desktop-commit
 python3 -B desktop/tests/verify_history_reader.py target/reader-check
 python3 -B desktop/tests/verify_history_ui.py target/history-check
 desktop/history.command --check
+python3 -B desktop/tests/verify_overview.py target/overview-read
+python3 -B desktop/tests/verify_overview_ui.py target/overview-ui
+desktop/overview.command --check
 cmp target/desktop-check/before.json target/desktop-check/after.json
 cmp target/draft-check/before.json target/draft-check/after.json
 desktop/demo.command --check
@@ -304,7 +365,14 @@ to the table. The Python runner also launches the regular app binary in
 `--check` mode, which loads the window without activation, prints its selection
 and exits. Both modes save the session. They need a macOS graphical session.
 
-The fixture has 119 commits on `atlas`, 120 on each linked worktree, four on
+The overview checks compare counts to porcelain v2, commit rows to Git walks
+and patches to Git diffs. They also compare worktree files and Git metadata
+before and after reads, including raw indexes, refs, reflogs and object files.
+A separate drift test moves a synthetic tracking ref while a row is selected.
+The old comparison must fail even when the selected commit remains reachable.
+The UI test saves synthetic screen images under `target/overview-ui/screens`.
+
+The ordinary log fixture has 119 commits on `atlas`, 120 on each linked worktree, four on
 `comet` and none on `empty`. The merge's first parent appears at row 110.
 The verifier compares the table, parent edges and lane transitions to an
 independent Git walk. It checks saved worktree identity, reselecting a menu

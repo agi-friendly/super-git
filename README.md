@@ -4,6 +4,12 @@ Browse worktrees, compare staged and unstaged edits and create a reviewed
 local commit on macOS. The JSON-first CLI provides inspection and guarded
 operations for automation.
 
+[Check a Repo Space](docs/desktop.md#check-a-repo-space) with
+`desktop/overview.command`. Compare up to four worktrees with their locally
+stored upstream refs, see uncommitted changes and inspect incoming patches
+without a checkout or fetch. Save an author or subject filter for next time.
+The server's current state stays unknown.
+
 [Try the desktop demo](docs/desktop.md) to review changed files, write a
 local draft and search two histories while keeping the work target pinned.
 Choose files or whole folders in a flat list or directory tree. For a file
@@ -209,6 +215,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0005: Explicit local links](docs/adr/0005-linked-work.md)
 - [ADR 0006: Work Commit](docs/adr/0006-work-commit.md)
 - [ADR 0007: Work History](docs/adr/0007-work-history.md)
+- [ADR 0008: Local Repo Space overview](docs/adr/0008-space-overview.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

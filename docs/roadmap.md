@@ -316,6 +316,10 @@ prediction, and graduated execution, not from generic Git summaries.
   work, shows command results and checks historical commits against Git.
   Only the current run can reopen for review. No archived operation can
   execute. Automatic cross-repository rollback is out of scope.
+- [Space Overview](adr/0008-space-overview.md) compares each tab to the
+  configured local upstream ref, filters recent and upstream-only changes
+  and opens exact patches. Network refresh needs its own consent, outcome
+  and freshness policy before it can be offered.
 
 ## Stage 12+: Integrations And Advanced Git
 

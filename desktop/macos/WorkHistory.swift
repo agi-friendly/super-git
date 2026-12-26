@@ -9,7 +9,7 @@ struct GitCommand: Codable {
 
     // The journal displays operation labels, never replayable command lines.
     static let labels: Set<String> = [
-        "git rev-parse", "git worktree list", "git status", "git symbolic-ref",
+        "git rev-parse", "git worktree list", "git ls-files", "git status", "git symbolic-ref",
         "git var", "git config", "git diff", "git diff --cached", "git diff-index",
         "git diff-tree", "git read-tree", "git update-index", "git write-tree",
         "git commit-tree", "git cat-file", "git check-ref-format", "git update-ref --stdin",
