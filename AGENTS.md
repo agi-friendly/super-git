@@ -32,11 +32,16 @@ For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
 [ADR 0012](docs/adr/0012-interest-cues.md),
 [ADR 0013](docs/adr/0013-reference-history.md),
 [ADR 0014](docs/adr/0014-review-checkpoints.md),
-[ADR 0015](docs/adr/0015-unified-trial.md) and the
+[ADR 0015](docs/adr/0015-unified-trial.md),
+[ADR 0016](docs/adr/0016-repo-manager.md) and the
 [demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions
 and the CLI registry. Preserve the distinction between the viewed and pinned worktrees.
+Test Repo Manager with distinct Git families, linked checkouts, duplicate names,
+missing paths and more than four tabs. Keep tab edits separate from saved
+spaces and execution approvals. Verify older profiles on private copies of
+synthetic state. Leave the original checkout locations and profiles in place.
 Linked Work is private, explicit metadata. Never infer links from messages or dates.
 Test navigation against synthetic history and verify that Git state stays unchanged.
 Work Commit coordinates independent approvals. Never automatically repeat a successful

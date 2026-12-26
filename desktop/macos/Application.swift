@@ -26,11 +26,16 @@ final class Application: NSObject, NSApplicationDelegate {
     }
     private var destinations = [Request]()
     private var tabPaths = [String]()
+    // Keep a failed tab visible. A retry or close must never use the
+    // preceding successful log as a substitute for the requested folder.
+    private var requestedPath: String?
     private var generation = 0
     private var savingEnabled = true
     private var loading = false
     #if UI_TESTS
     var readingMore: Bool { loading }
+    var managerState: RepoManagerState? { session.manager }
+    var openPaths: [String] { tabPaths }
     #endif
     private let historyMenu = NSMenu(title: "History")
     private let check = CommandLine.arguments.dropFirst().first == "--check"
@@ -196,6 +201,10 @@ final class Application: NSObject, NSApplicationDelegate {
         ui.panel.stage.action = #selector(reviewStage)
         ui.panel.review.target = self
         ui.panel.review.action = #selector(reviewCommit)
+        ui.spaces.target = self
+        ui.spaces.action = #selector(switchSpace)
+        ui.closeTab.target = self
+        ui.closeTab.action = #selector(closeCurrentTab)
         ui.tabs.target = self
         ui.tabs.action = #selector(selectTab)
         ui.open.target = self
@@ -271,15 +280,25 @@ final class Application: NSObject, NSApplicationDelegate {
         // The overview reads all tabs only on request. Shortcuts never change
         // the startup selection or pin of an existing session.
         if let configured = session.space {
-            tabPaths = Array(configured.prefix(4))
+            tabPaths = session.manager == nil ? configured.map(RepoManagerState.shortcut) : configured
         } else if let marker = args.firstIndex(of: "--tabs") {
-            for name in args.suffix(from: marker + 1).prefix(4) {
-                let path = URL(fileURLWithPath: name).standardizedFileURL.path
-                if !tabPaths.contains(path) { tabPaths.append(path) }
+            for name in args.suffix(from: marker + 1) {
+                let path = RepoManagerState.shortcut(URL(fileURLWithPath: name).standardizedFileURL.path)
+                if !tabPaths.containsPath(path) { tabPaths.append(path) }
             }
         }
+        if session.space == nil && tabPaths.isEmpty {
+            for visit in session.visits.prefix(RepoManagerState.limit).reversed() {
+                if !tabPaths.containsPath(visit.location.path) { tabPaths.append(visit.location.path) }
+            }
+        }
+        rebuildSwitcher()
         if let folder = args.first, folder != "--tabs", !folder.hasPrefix("-psn_") {
             openFolder(URL(fileURLWithPath: folder).standardizedFileURL.path)
+        } else if let manager = session.manager, let path = manager.viewing {
+            openFolder(path)
+        } else if session.manager != nil && tabPaths.isEmpty {
+            showEmptyTabs()
         } else if let last = session.visits.first {
             open(Request(path: last.location.path, visit: last))
         } else if let first = tabPaths.first {
@@ -303,6 +322,8 @@ final class Application: NSObject, NSApplicationDelegate {
         if Trial.demoRoot == nil {
             file.addItem(withTitle: "Open Folder…", action: #selector(chooseFolder), keyEquivalent: "o").target = self
         }
+        file.addItem(withTitle: "Repo Manager…", action: #selector(editSpace), keyEquivalent: "M").target = self
+        file.addItem(withTitle: "Close Tab", action: #selector(closeCurrentTab), keyEquivalent: "W").target = self
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -366,26 +387,161 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     private func rebuildTabs() {
-        // Keep positions stable when the recent history menu reorders.
-        if session.space == nil {
-            for visit in session.visits where tabPaths.count < 4 && !tabPaths.contains(visit.location.path) {
-                tabPaths.append(visit.location.path)
-            }
-            if let path = page?.path, !tabPaths.contains(path), !tabPaths.isEmpty {
-                tabPaths[tabPaths.count - 1] = path
-            }
+        let active = session.manager?.current
+        ui.spaces.removeAllItems()
+        ui.spaces.addItem(withTitle: "Open Tabs")
+        for item in session.manager?.spaces ?? [] {
+            let modified = item.id == active?.id && !item.paths.samePaths(tabPaths)
+            let menu = NSMenuItem(title: item.name + (modified ? "  •" : ""), action: nil, keyEquivalent: "")
+            menu.toolTip = modified ? "Temporary tab changes. Choose again to restore saved tabs." : item.name
+            ui.spaces.menu?.addItem(menu)
         }
+        if let i = session.manager?.spaces.firstIndex(where: { $0.id == active?.id }) {
+            ui.spaces.selectItem(at: i + 1)
+        } else {
+            ui.spaces.selectItem(at: 0)
+        }
+        ui.spaces.toolTip = "Switch spaces. A dot marks temporary changes. Use Repo Manager to update a saved space."
         let names = tabPaths.map { URL(fileURLWithPath: $0).lastPathComponent }
-        ui.tabsWidth.constant = CGFloat(names.count) * 108
+        let width = CGFloat(names.count) * 126
+        ui.tabsWidth.constant = width
         ui.tabs.segmentCount = names.count
         ui.tabs.isHidden = names.isEmpty
+        ui.tabs.setFrameSize(NSSize(width: width, height: 26))
         for (index, name) in names.enumerated() {
+            let path = tabPaths[index]
             let duplicate = names.filter { $0 == name }.count > 1
-            ui.tabs.setLabel(duplicate ? "\(index + 1) · \(name)" : name, forSegment: index)
-            ui.tabs.setToolTip(tabPaths[index], forSegment: index)
-            ui.tabs.setWidth(108, forSegment: index)
+            let parent = URL(fileURLWithPath: path).deletingLastPathComponent().lastPathComponent
+            let title = duplicate ? parent + "/" + name : name
+            let missing = session.manager?.entry(path)?.available == false || !FileManager.default.fileExists(atPath: path)
+            ui.tabs.setLabel((missing ? "⚠ " : "") + title, forSegment: index)
+            ui.tabs.setToolTip((missing ? "Unavailable · " : "") + path, forSegment: index)
+            ui.tabs.setWidth(126, forSegment: index)
         }
-        ui.tabs.selectedSegment = tabPaths.firstIndex { $0 == page?.path } ?? -1
+        let viewed = page?.path ?? requestedPath ?? session.manager?.viewing
+        let selected = viewed.flatMap { tabPaths.indexOfPath($0) } ?? -1
+        ui.tabs.selectedSegment = selected
+        if selected >= 0 {
+            ui.tabs.scrollToVisible(NSRect(x: selected * 126, y: 0, width: 126, height: 26))
+        }
+        ui.panel.targetHeading.stringValue = targetHeading
+        ui.panel.targetHeading.textColor = outside ? .systemOrange : .systemTeal
+        ui.panel.targetHeading.toolTip = outside ? "The work target stays pinned to " + (session.target?.path ?? "") : nil
+        controls()
+    }
+
+    private var outside: Bool { targetHeading != "WORK TARGET" }
+
+    private var targetHeading: String {
+        if let path = session.target?.path {
+            if let saved = session.manager?.current, !saved.paths.containsPath(path) {
+                return "WORK TARGET · OUTSIDE SPACE"
+            }
+            if !tabPaths.containsPath(path) { return "WORK TARGET · OUTSIDE TABS" }
+        }
+        return "WORK TARGET"
+    }
+
+    private var layoutState: RepoManagerState {
+        if let current = session.manager { return current }
+        return RepoManagerState(viewing: page?.path ?? requestedPath ?? session.visits.first?.location.path)
+    }
+
+    private func persistLayout(_ state: RepoManagerState, tabs: [String]) throws {
+        // Publish the layout and the current draft in one atomic session save.
+        guard savingEnabled, !ui.panel.message.hasMarkedText() else {
+            throw ReaderError(message: "Finish editing before changing tabs.")
+        }
+        try state.validate(tabs: tabs)
+        var updated = session
+        updated.manager = state
+        updated.space = tabs
+        try updated.save()
+        session = updated
+        tabPaths = tabs
+    }
+
+    private func navigate(_ state: RepoManagerState, tabs: [String]) {
+        do {
+            try persistLayout(state, tabs: tabs)
+            showLayout()
+        } catch {
+            rebuildTabs()
+            ui.showStatus("Could not change tabs. " + error.localizedDescription, warning: true)
+            finished()
+        }
+    }
+
+    private func showLayout() {
+        rebuildTabs()
+        if let path = session.manager?.viewing {
+            openFolder(path)
+        } else {
+            showEmptyTabs()
+        }
+    }
+
+    private func showEmptyTabs() {
+        requestedPath = nil
+        generation += 1
+        let ticket = generation
+        primary = nil
+        secondary = nil
+        ui.search.stringValue = ""
+        ui.combined.state = .off
+        ui.history.cues.invalidate()
+        checkpoints.reset()
+        references.reset(nil)
+        links.select(nil)
+        ui.history.display([], graph: true)
+        ui.showDetails(nil)
+        ui.viewing.stringValue = "Open a Git folder"
+        ui.viewing.toolTip = nil
+        ui.window.title = ui.title
+        ui.showStatus("Choose a folder with ⌘O or open Repo Manager.")
+        rebuildSwitcher()
+        guard let target = session.target else { finished(); return }
+        loading = true
+        controls()
+        DispatchQueue.global(qos: .userInitiated).async {
+            var request = Request(path: target.path, visit: Visit(location: target))
+            request.metadataOnly = true
+            request.includeChanges = true
+            let verified = try? request.read()
+            DispatchQueue.main.async {
+                guard ticket == self.generation else { return }
+                self.loading = false
+                self.displayTarget(verified)
+                self.controls()
+                self.finished()
+            }
+        }
+    }
+
+    @objc private func switchSpace() {
+        guard ui.spaces.isEnabled else { return }
+        var state = layoutState
+        let i = ui.spaces.indexOfSelectedItem - 1
+        if i < 0 {
+            // Detach the current layout so subsequent edits stay temporary.
+            state.active = nil
+            navigate(state, tabs: tabPaths)
+        } else if state.spaces.indices.contains(i) {
+            let space = state.spaces[i]
+            state.active = space.id
+            state.remember(space.destination)
+            navigate(state, tabs: space.paths)
+        }
+    }
+
+    @objc private func closeCurrentTab() {
+        let i = ui.tabs.selectedSegment
+        guard ui.closeTab.isEnabled, tabPaths.indices.contains(i) else { return }
+        var paths = tabPaths
+        paths.remove(at: i)
+        var state = layoutState
+        state.remember(paths.isEmpty ? nil : paths[min(i, paths.count - 1)])
+        navigate(state, tabs: paths)
     }
 
     @objc private func selectTab() {
@@ -405,13 +561,15 @@ final class Application: NSObject, NSApplicationDelegate {
         }
         dialog.prompt = "Open Log"
         dialog.beginSheetModal(for: ui.window) { [weak self] result in
-            if result == .OK, let path = dialog.url?.path { self?.open(Request(path: path)) }
+            if result == .OK, let path = dialog.url?.path { self?.openFolder(path) }
         }
     }
 
     func openFolder(_ path: String) {
         let visit = session.visits.first { $0.location.path.utf8.elementsEqual(path.utf8) }
-        open(Request(path: path, visit: visit))
+        let registered = session.manager?.entry(path)?.location
+        let saved = visit ?? registered.map { Visit(location: $0) }
+        open(Request(path: path, visit: saved))
     }
 
     @objc private func switchLog(_ sender: NSMenuItem) {
@@ -426,7 +584,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func reload() {
-        if let path = session.visits.first?.location.path { openFolder(path) }
+        if let path = requestedPath { openFolder(path) }
     }
 
     @objc private func returnToTarget() {
@@ -452,6 +610,12 @@ final class Application: NSObject, NSApplicationDelegate {
                 ui.viewing.stringValue += "    " + viewed.shortIdentity
                 ui.target.stringValue += "    " + place.shortIdentity
             }
+        }
+        if let manager = session.manager {
+            // Retain the distinguishing folder even when the other checkout
+            // with the same name is no longer the one being viewed.
+            if let place = verified?.location { ui.target.stringValue = manager.title(for: place) }
+            if let viewed = page?.location { ui.viewing.stringValue = manager.title(for: viewed) }
         }
         if references.active { references.display() }
         ui.target.toolTip = pin.path + "\n" + pin.family
@@ -487,7 +651,10 @@ final class Application: NSObject, NSApplicationDelegate {
         ui.overview.isEnabled = ui.past.isEnabled && !tabPaths.isEmpty
         ui.inspect.isEnabled = ui.past.isEnabled && ui.history.table.selectedRow >= 0
         ui.work.isEnabled = available && commitSheet == nil && spacePicker == nil
-        ui.space.isEnabled = available
+        let canChange = available && spacePicker == nil && commitSheet == nil && links.sheet == nil
+        ui.space.isEnabled = canChange
+        ui.spaces.isEnabled = canChange && !(session.manager?.spaces.isEmpty ?? true)
+        ui.closeTab.isEnabled = canChange && tabPaths.indices.contains(ui.tabs.selectedSegment)
         let uncertain = verifiedTarget.map { work.unresolved($0.location) } ?? false
         let ready = available && !uncertain && verifiedTarget?.changes != nil
         let needsStage = ui.panel.draft?.workingPaths.isEmpty == false
@@ -499,6 +666,12 @@ final class Application: NSObject, NSApplicationDelegate {
     private func open(_ source: Request, pinOnSuccess: Bool = false, forceHead: Bool = false,
                       destination: LinkEndpoint? = nil) {
         guard !checkpoints.active, references.picker == nil, cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, commitSheet == nil, spacePicker == nil, links.sheet == nil, !executing else { return }
+        guard tabPaths.count < RepoManagerState.limit || tabPaths.containsPath(source.path) else {
+            ui.showStatus("Close a tab before opening another folder (32 tabs maximum).", warning: true)
+            finished()
+            return
+        }
+        requestedPath = source.path
         // A previous lookup must never replace a newer navigation choice.
         generation += 1
         let ticket = generation
@@ -518,10 +691,21 @@ final class Application: NSObject, NSApplicationDelegate {
         ui.viewing.toolTip = source.path
         ui.showStatus("Reading history…")
         let target = session.target
+        let registered = session.manager?.locations ?? []
         DispatchQueue.global(qos: .userInitiated).async {
             var request = source
             request.includeChanges = target == nil || pinOnSuccess || target?.path == source.path
-            let result = Result { try request.read() }
+            let result = Result { () throws -> Page in
+                let viewed = try request.read()
+                // A menu, subfolder or symlink can resolve to a registered
+                // path even if the original request did not name it directly.
+                for place in registered where place.path.utf8.elementsEqual(viewed.path.utf8) {
+                    guard viewed.location.sameWorktree(as: place) else {
+                        throw ReaderError(message: "Repository identity changed. Saved tabs were kept.")
+                    }
+                }
+                return viewed
+            }
             var verified: Page?
             if let viewed = try? result.get(), pinOnSuccess || target == nil ||
                 (request.includeChanges && target?.sameWorktree(as: viewed.location) == true) {
@@ -543,6 +727,25 @@ final class Application: NSObject, NSApplicationDelegate {
                         self.open(Request(path: page.path, visit: prior), forceHead: forceHead, destination: destination)
                         return
                     }
+                    self.requestedPath = page.path
+                    // Explicit shortcut paths can arrive in decomposed macOS
+                    // spelling. Only the verified reader can canonicalize them.
+                    if source.gitDir == nil, let i = self.tabPaths.indexOfPath(source.path),
+                       !source.path.utf8.elementsEqual(page.path.utf8) {
+                        if self.tabPaths.containsPath(page.path) { self.tabPaths.remove(at: i) }
+                        else { self.tabPaths[i] = page.path }
+                    }
+                    if !self.tabPaths.containsPath(page.path) && self.tabPaths.count < RepoManagerState.limit {
+                        self.tabPaths.append(page.path)
+                    }
+                    self.session.space = self.tabPaths
+                    self.session.manager?.remember(page.path)
+                    if let i = self.session.manager?.entries.firstIndex(where: {
+                        $0.location.path.utf8.elementsEqual(page.path.utf8)
+                    }) {
+                        self.session.manager?.entries[i].available = true
+                        self.session.manager?.entries[i].location = page.location
+                    }
                     self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
                     self.ui.window.title = self.ui.title + "  ·  \(page.location.title)"
@@ -562,6 +765,15 @@ final class Application: NSObject, NSApplicationDelegate {
                         self.restore(source.selection, available: page.selectionAvailable)
                     }
                 case .failure(let error):
+                    if self.tabPaths.containsPath(source.path), self.session.manager != nil {
+                        self.session.manager?.remember(source.path)
+                        if let i = self.session.manager?.entries.firstIndex(where: {
+                            $0.location.path.utf8.elementsEqual(source.path.utf8)
+                        }) {
+                            self.session.manager?.entries[i].available = false
+                        }
+                        self.save()
+                    }
                     self.displayTarget(verified)
                     self.ui.window.title = self.ui.title + "  ·  Log unavailable"
                     self.rebuildSwitcher()
@@ -1049,28 +1261,32 @@ extension Application {
 
     @objc private func editSpace() {
         guard !checkpoints.active, references.picker == nil, cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, !loading, !reviewing, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
-        let picker = SpacePicker(places: session.visits.map(\.location), current: page?.worktrees ?? [],
-                                 currentFamily: page?.family, selected: tabPaths,
-                                 onCancel: { [weak self] in self?.closeSpace() },
-                                 onApply: { [weak self] paths in
-            guard let self else { return }
-            self.session.space = paths
-            self.tabPaths = paths
-            self.rebuildTabs()
-            self.save()
-            self.closeSpace()
-        })
+        guard ui.space.isEnabled, !ui.panel.message.hasMarkedText() else {
+            ui.showStatus("Finish editing before opening Repo Manager.", warning: true)
+            return
+        }
+        var known = session.visits.map(\.location) + (session.drafts?.map(\.location) ?? [])
+        if let target = session.target { known.append(target) }
+        let picker = SpacePicker(state: layoutState, tabs: tabPaths, known: known,
+                                 store: { [weak self] state, paths in
+            try self?.persistLayout(state, tabs: paths)
+        }, finish: { [weak self] apply in self?.closeSpace(apply: apply) })
         spacePicker = picker
-        links.enable(false)
+        picker.settled = { [weak self] in self?.finished() }
+        controls()
         if !check { ui.window.beginSheet(picker.window) }
-        finished()
+        picker.load()
     }
 
-    private func closeSpace() {
+    private func closeSpace(apply: Bool) {
         if let picker = spacePicker, !check { ui.window.endSheet(picker.window) }
         spacePicker = nil
-        controls()
-        finished()
+        if apply {
+            showLayout()
+        } else {
+            rebuildTabs()
+            finished()
+        }
     }
 
     @objc private func chooseStaged() {
@@ -1121,6 +1337,13 @@ extension Application {
                     let sheet = preview.sheet(location: target.location, message: input.message,
                         onCancel: { [weak owner = self] in owner?.cancelReview() },
                         onConfirm: { [weak owner = self] in owner?.execute(input, plan: preview) })
+                    if let manager = self.session.manager {
+                        sheet.targetName.stringValue = manager.title(for: target.location)
+                    }
+                    if self.outside {
+                        sheet.targetHeading.stringValue = self.targetHeading
+                        sheet.targetHeading.textColor = .systemOrange
+                    }
                     self.commitSheet = sheet
                     self.links.enable(false)
                     self.count()

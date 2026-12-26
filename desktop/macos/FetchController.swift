@@ -64,7 +64,9 @@ final class FetchController: NSObject {
         stopRequested = false
         sheet.onSelect = { [weak self] index in self?.selected = index }
         sheet.onToggle = { [weak self] index in
-            guard let self, self.mode == "review", self.rows[index].preview != nil else { return }
+            guard let self, self.mode == "review", self.rows.indices.contains(index),
+                  self.rows[index].preview != nil,
+                  self.rows[index].canToggle(approved: FetchRow.approvedCheckouts(self.rows)) else { return }
             self.rows[index].checked.toggle()
             if !self.rows[index].checked { self.forget(index) }
             self.selected = index
@@ -91,7 +93,9 @@ final class FetchController: NSObject {
         switch mode {
         case "review":
             let count = Set(approved.flatMap(\.targets).map(\.key)).count
-            summary = "\(approved.count) of \(rows.count) groups selected   ·   \(count) tracking refs"
+            let limit = rows.reduce(0) { $0 + $1.checkouts.count } > FetchRow.checkoutLimit
+                ? "   ·   \(FetchRow.approvedCheckouts(rows)) of \(FetchRow.checkoutLimit) worktrees allowed" : ""
+            summary = "\(approved.count) of \(rows.count) groups selected   ·   \(count) tracking refs" + limit
             note = rows.contains(where: \.isHTTPS)
                 ? "Select each group to review its URL and authentication. Only checked groups will be fetched."
                 : "Check each group to approve its listed refs. Hover over the repository for its local source path."
@@ -179,7 +183,8 @@ final class FetchController: NSObject {
     }
 
     @objc private func execute() {
-        guard mode == "review", auth == nil, !busy, sheet?.execute.isEnabled == true else { return }
+        guard mode == "review", auth == nil, !busy, sheet?.execute.isEnabled == true,
+              (1...FetchRow.checkoutLimit).contains(FetchRow.approvedCheckouts(rows)) else { return }
         mode = "running"
         for index in rows.indices where rows[index].status == "Ready" {
             if !rows[index].checked { forget(index) }

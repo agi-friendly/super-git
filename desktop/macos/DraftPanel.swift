@@ -28,6 +28,7 @@ private final class ChangeList: NSTableView {
 @MainActor
 final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextViewDelegate {
     let view = Surface()
+    let targetHeading = label("WORK TARGET", size: 12, weight: .bold, color: .systemTeal)
     let target = label("No work target", size: 16, weight: .semibold)
     let showLog = NSButton(title: "Show Log", target: nil, action: nil)
     let summary = label("Open a working tree", size: 12, color: .secondaryLabelColor)
@@ -64,7 +65,7 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         view.edgeInsets = NSEdgeInsets(top: 12, left: 16, bottom: 16, right: 16)
         view.detachesHiddenViews = false
 
-        let title = label("WORK TARGET", size: 12, weight: .bold, color: .systemTeal)
+        let title = targetHeading
         let draftTitle = label("Commit draft", size: 15, weight: .semibold)
         let reminder = label("Draft choices alone never stage or commit files.", size: 12)
         stage.isEnabled = false

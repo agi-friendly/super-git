@@ -150,6 +150,18 @@ struct FetchChange {
 }
 
 struct FetchRow {
+    // Multiple tabs can share a single remote or ref. Bound approvals by
+    // checkout count even when grouping reduces the number of rows.
+    static let checkoutLimit = 4
+
+    static func approvedCheckouts(_ rows: [FetchRow]) -> Int {
+        rows.reduce(0) { $0 + ($1.checked ? $1.checkouts.count : 0) }
+    }
+
+    func canToggle(approved: Int) -> Bool {
+        status == "Ready" && (checked || approved + checkouts.count <= Self.checkoutLimit)
+    }
+
     let title: String
     var isHTTPS: Bool { preview?.transport == "https" }
     var hasCredential = false
@@ -200,6 +212,11 @@ struct FetchRow {
         refs = request.map { target in
             let before = target.upstreamTip.map { String($0.prefix(10)) } ?? "new ref"
             return "\(target.branch) → \(target.shortRef)  ·  \(before)"
+        }
+        // Never split one family/remote or silently review only its first tabs.
+        guard request.count <= Self.checkoutLimit else {
+            detail = "This group has \(request.count) worktrees. Keep up to \(Self.checkoutLimit) of them in Open Tabs to review a fetch."
+            return
         }
         do {
             let report = try FetchReport.preview(request)

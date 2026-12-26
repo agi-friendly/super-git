@@ -21,7 +21,7 @@ enum Trial {
         func folder(_ name: String) -> Bool { !name.isEmpty && !name.hasPrefix("-") }
         if let name = rest.first, folder(name) { rest = rest.dropFirst() }
         if rest.isEmpty { return true }
-        return rest.first == "--tabs" && (2...5).contains(rest.count) && rest.dropFirst().allSatisfy(folder)
+        return rest.first == "--tabs" && (2...(RepoManagerState.limit + 1)).contains(rest.count) && rest.dropFirst().allSatisfy(folder)
     }
 
     static var environment: [String: String] {

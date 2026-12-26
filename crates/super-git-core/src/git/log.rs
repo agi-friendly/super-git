@@ -14,6 +14,7 @@ use crate::git::worktree::parse_worktree_list;
 use crate::model::WorktreeInfo;
 use crate::Result;
 
+pub mod catalog;
 mod changes;
 pub mod checkpoint;
 pub mod cues;
@@ -117,8 +118,7 @@ pub fn read_desktop_log(request: LogRequest) -> Result<LogPage> {
     read_page(request, true)
 }
 
-fn read_page(request: LogRequest, read_only: bool) -> Result<LogPage> {
-    let git = Git::default();
+fn checkout(git: &Git, request: &LogRequest) -> Result<(LogPage, PathBuf)> {
     let folder = normalize_existing_path(&request.path)?;
     // Refuse Git versions without offline reads, even on a partial clone.
     let path = fs::canonicalize(
@@ -171,7 +171,7 @@ fn read_page(request: LogRequest, read_only: bool) -> Result<LogPage> {
     if head.is_none() && current.branch.is_none() {
         return Err(invalid("Cannot resolve this worktree's HEAD.").into());
     }
-    let mut page = LogPage {
+    let page = LogPage {
         family,
         instance: repository_instance(&common)?,
         name,
@@ -186,6 +186,12 @@ fn read_page(request: LogRequest, read_only: bool) -> Result<LogPage> {
         changes: None,
         changes_error: None,
     };
+    Ok((page, common))
+}
+
+fn read_page(request: LogRequest, read_only: bool) -> Result<LogPage> {
+    let git = Git::default();
+    let (mut page, _) = checkout(&git, &request)?;
     if let Some(cursor) = &request.cursor {
         if page.head.as_ref() != Some(&cursor.tip) {
             return Err(invalid("HEAD changed while browsing. Reload the log.").into());

@@ -39,12 +39,15 @@ final class HistoryWindow {
                           backing: .buffered, defer: false)
     let history = HistoryTable()
     let profile = label("MY WORKSPACE", size: 11, weight: .bold, color: .secondaryLabelColor)
-    var title: String { "Super Git Trial  ·  " + profile.stringValue }
+    var title: String { "Super Git Manager  ·  " + profile.stringValue }
     let refs = ReferenceBar()
     let viewing = label("Open a Git folder", size: 18, weight: .semibold)
     let panel = DraftPanel()
     var target: NSTextField { panel.target }
     let search = NSSearchField()
+    let spaces = NSPopUpButton(frame: .zero, pullsDown: false)
+    let closeTab = NSButton(title: "Close Tab", target: nil, action: nil)
+    let tabScroll = NSScrollView()
     let tabs = NSSegmentedControl()
     lazy var tabsWidth = tabs.widthAnchor.constraint(equalToConstant: 0)
     let combined = NSButton(checkboxWithTitle: "Include target log", target: nil, action: nil)
@@ -52,7 +55,7 @@ final class HistoryWindow {
     let inspect = NSButton(title: "Details…", target: nil, action: nil)
     let work = NSButton(title: "Work Commit…", target: nil, action: nil)
     let overview = NSButton(title: "Overview…", target: nil, action: nil)
-    let space = NSButton(title: "Repo Space…", target: nil, action: nil)
+    let space = NSButton(title: "Repo Manager…", target: nil, action: nil)
     let open = NSButton(title: "Open Folder…", target: nil, action: nil)
     let switcher = NSPopUpButton(frame: .zero, pullsDown: true)
     let pin = NSButton(title: "Set as Work Target", target: nil, action: nil)
@@ -104,6 +107,19 @@ final class HistoryWindow {
             field.setContentHuggingPriority(NSLayoutConstraint.Priority(100), for: .horizontal)
         }
         let logLabel = label("VIEWING", size: 12, weight: .bold, color: .systemBlue)
+        spaces.setAccessibilityLabel("Switch Repo Space")
+        spaces.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        spaces.addItem(withTitle: "Open Tabs")
+        spaces.isEnabled = false
+        closeTab.isEnabled = false
+        tabScroll.drawsBackground = false
+        tabScroll.hasHorizontalScroller = true
+        tabScroll.autohidesScrollers = true
+        tabScroll.scrollerStyle = .overlay
+        tabScroll.documentView = tabs
+        tabScroll.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        tabScroll.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        tabScroll.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         tabs.trackingMode = .selectOne
         tabs.segmentStyle = .rounded
         tabs.setAccessibilityLabel("Worktree logs")
@@ -136,7 +152,8 @@ final class HistoryWindow {
         cueLine.edgeInsets = NSEdgeInsets(top: 2, left: 18, bottom: 8, right: 18)
         let rows: [NSView] = [
             bar([logLabel, viewing, work, space, switcher, open], height: 50),
-            bar([tabs, NSView(), profile, overview, pin], height: 32),
+            bar([spaces, tabScroll, closeTab], height: 34),
+            bar([profile, NSView(), overview, pin], height: 32),
             refLine,
             checkLine,
             bar([search, combined, history.cues.configure], height: 42),

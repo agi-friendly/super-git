@@ -5,7 +5,8 @@ final class OverviewController: NSObject {
     private let ui: HistoryWindow
     private let offscreen: Bool
     private(set) lazy var fetch = FetchController(offscreen: offscreen)
-    private var identities = [Location?]()
+    private let reads = OperationQueue()
+    private var identities = [Result<Location?, Error>]()
     private(set) var panel: OverviewPanel?
     private(set) var detail: CommitDetailSheet?
     var active: Bool { panel != nil }
@@ -17,6 +18,10 @@ final class OverviewController: NSObject {
     init(ui: HistoryWindow, offscreen: Bool) {
         self.ui = ui
         self.offscreen = offscreen
+        super.init()
+        // A larger Open Tabs list must not fan out into dozens of Git helpers.
+        reads.maxConcurrentOperationCount = 4
+        reads.qualityOfService = .userInitiated
     }
 
     func present(paths: [String], viewed: Location?, session: Session,
@@ -26,10 +31,19 @@ final class OverviewController: NSObject {
             SpaceRow(path: path, viewed: viewed?.path.utf8.elementsEqual(path.utf8) == true,
                      pinned: session.target?.path.utf8.elementsEqual(path.utf8) == true)
         }
+        // A registered but unopened worktree already has an identity. Never
+        // accept a replacement checkout on the strength of a saved path.
+        var known = session.manager?.locations ?? []
+        known += session.visits.map(\.location)
+        known += session.drafts?.map(\.location) ?? []
+        if let target = session.target { known.append(target) }
         identities = rows.map { row in
-            if row.pinned { return session.target }
-            return session.visits.first { $0.location.path.utf8.elementsEqual(row.path.utf8) }?.location
-                ?? session.drafts?.first { $0.location.path.utf8.elementsEqual(row.path.utf8) }?.location
+            let matches = known.filter { $0.path.utf8.elementsEqual(row.path.utf8) }
+            guard let first = matches.first else { return .success(nil) }
+            guard matches.allSatisfy({ first.sameWorktree(as: $0) }) else {
+                return .failure(ReaderError(message: "Saved checkout identities disagree. Check this folder in Repo Manager."))
+            }
+            return .success(first)
         }
         let panel = OverviewPanel(rows: rows, watch: session.watch ?? SpaceWatch())
         self.panel = panel
@@ -67,20 +81,19 @@ final class OverviewController: NSObject {
 
     @objc private func refresh() {
         guard !fetch.active, let panel, !panel.reading, detail == nil else { return }
-        // At most four tabs. Let a fast checkout report its own state even
-        // when another tab cannot be read. Discard replies after dismissal.
+        // Keep positions in tab order even when faster checkouts finish first.
         let pending = panel.rows.map { SpaceRow(path: $0.path, viewed: $0.viewed, pinned: $0.pinned) }
         panel.display(pending, complete: false)
         for (index, row) in pending.enumerated() {
             let expected = identities[index]
-            DispatchQueue.global(qos: .userInitiated).async { [weak panel] in
-                let result = Result { try SpaceSnapshot.read(path: row.path, expected: expected) }
+            reads.addOperation { [weak panel] in
+                let result = Result { try SpaceSnapshot.read(path: row.path, expected: expected.get()) }
                 DispatchQueue.main.async { [weak panel] in
                     guard let panel, panel === self.panel else { return }
                     var rows = panel.rows
                     switch result {
                     case .success(let snapshot):
-                        self.identities[index] = snapshot.location
+                        self.identities[index] = .success(snapshot.location)
                         rows[index].snapshot = snapshot
                     case .failure(let error):
                         rows[index].error = error.localizedDescription
@@ -156,6 +169,7 @@ final class OverviewController: NSObject {
     }
 
     private func close() {
+        reads.cancelAllOperations()
         panel?.cues.invalidate()
         if let panel, !offscreen { ui.window.endSheet(panel.window) }
         panel = nil

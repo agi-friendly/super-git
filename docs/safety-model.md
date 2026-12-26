@@ -83,6 +83,26 @@ replace an incomplete example. Treat example directories and QA evidence
 as private. These controls assume trusted local tools and storage. Concurrent
 malicious replacement of the profile or executable is outside this model.
 
+### Repo Manager and saved spaces
+
+[Repo Manager](adr/0016-repo-manager.md) registers existing local worktrees.
+A branch label, folder name or matching commit cannot identify a checkout.
+Use the actual path, repository family, local instance and per-worktree Git
+directory. Keep unavailable paths visible. Never adopt a replacement at the
+same path automatically. Reject conflicting saved identities before showing
+that checkout's status or offering it for Fetch.
+
+Registration, tab edits and space changes can save private application state.
+They grant no Git approval. Never infer the editor target from the first
+tab of a new space when a target is already pinned. Keep its draft with
+that checkout and flag a target outside Open Tabs before any write.
+Closing a tab or removing a member must leave other spaces, checkout files
+and Git metadata alone.
+
+The Manager build has its own workspace and example defaults. Test an older
+state only on a separate copy of a closed profile. Retain the original for
+rollback. An older encoder can discard named spaces if given a newer file.
+
 ### Local review checkpoints
 
 A checkpoint grants no Git write, link, authentication or fetch permission.
@@ -263,6 +283,10 @@ reader. Opening the patch can focus a matched file without excluding
 other changes. See [the decision](adr/0012-interest-cues.md).
 
 ### Reviewed local fetch
+
+A single approval covers at most four worktrees across all selected groups.
+Keep each family and remote together. Block an oversized group without
+silently dropping members or splitting it into separate approvals.
 
 The default overview never fetches. The local transport accepts only a
 canonical local bare SHA-1 origin and a standard clone. Reject additional

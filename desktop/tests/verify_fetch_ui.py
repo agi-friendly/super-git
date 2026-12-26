@@ -50,6 +50,31 @@ def stop_after_current(output):
     assert read(screens / "refreshed.json")["ovMatches"] == feed(root, TABS)
 
 
+def wider_tabs(output):
+    # The five-worktree history view cannot grant a wider fetch approval.
+    root, screens = output / "repos", output / "screens"
+    screens.mkdir(parents=True)
+    create(root)
+    additional = ("Dawn", "Noon", "Dusk")
+    for name in additional:
+        git(root / "atlas", "worktree", "add", "-q", "-b", name, str(root / name))
+        git(root / name, "branch", "--set-upstream-to=origin/main", name)
+    before = fingerprint(root)
+    same_family = ("atlas", "Atlas Review", *additional)
+    launch(PROBE, root, screens, output / "large", tabs=same_family, overview=True,
+           actions="five|fetch|blocked")
+    assert len(read(screens / "five.json")["overview"]) == 5
+    blocked = read(screens / "blocked.json")
+    assert blocked["fetchStates"] == ["Blocked"] and not blocked["fetchCanExecute"]
+    assert "5 worktrees" in blocked["fetchDetails"][0]
+    launch(PROBE, root, screens, output / "mixed", tabs=(*TABS, "Dawn"), overview=True,
+           actions="mixed|fetch|three-groups|fetch-toggle 0|three|fetch-toggle 1|four|fetch-close|done")
+    review = read(screens / "four.json")
+    assert review["fetchCanExecute"] and review["fetchChecked"] == [True, True, False]
+    assert "4 of 4 worktrees" in review["fetchSummary"]
+    assert fingerprint(root) == before
+
+
 def check(output):
     output.mkdir(parents=True, exist_ok=False)
     root, screens, state = output / "repos", output / "screens", output / "state"
@@ -138,6 +163,7 @@ def check(output):
     assert "Unconfirmed" in reopened["fetchDetails"][0] and not any(reopened["fetchChecked"])
 
     stop_after_current(output / "stop")
+    wider_tabs(output / "wide")
     print("Verified cancellation, explicit group approval, partial fetch, new patches, draft preservation, "
           "a beacon-only retry and stop after the current group.")
 

@@ -158,7 +158,8 @@ final class FetchSheet: NSObject, NSTableViewDelegate, NSTableViewDataSource {
         retry.isEnabled = results
         execute.isHidden = !reviewing
         let checked = rows.filter(\.checked)
-        execute.isEnabled = reviewing && !checked.isEmpty && checked.allSatisfy { $0.status == "Ready" }
+        execute.isEnabled = reviewing && (1...FetchRow.checkoutLimit).contains(FetchRow.approvedCheckouts(rows))
+            && checked.allSatisfy { $0.status == "Ready" }
         execute.title = checked.isEmpty ? "Fetch Selected" : "Fetch Selected (\(checked.count))"
         inspect.isHidden = !results
         commits.isHidden = !results
@@ -269,12 +270,15 @@ final class FetchSheet: NSObject, NSTableViewDelegate, NSTableViewDataSource {
                 box.widthAnchor.constraint(equalToConstant: 20).isActive = true
                 box.tag = row
                 box.state = item.checked ? .on : .off
-                box.isEnabled = item.status == "Ready"
+                box.isEnabled = item.canToggle(approved: FetchRow.approvedCheckouts(rows))
+                if !box.isEnabled && item.status == "Ready" {
+                    box.toolTip = "Uncheck another group first. Each fetch can include up to \(FetchRow.checkoutLimit) worktrees."
+                }
                 box.setAccessibilityLabel("Fetch tracking refs for \(item.title)")
                 group.addArrangedSubview(box)
             }
             group.addArrangedSubview(lines(visible(item.title), item.source))
-            group.toolTip = item.path
+            group.toolTip = ([item.path] + item.checkouts.map(\.path)).joined(separator: "\n")
             return group
         case "Tracking refs":
             let other = item.refs.count > 2 ? "\(item.refs.count - 1) more refs" : (item.refs.dropFirst().first ?? "")

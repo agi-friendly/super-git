@@ -15,7 +15,7 @@ final class TrialChooser: NSObject {
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         let title = label("Welcome to Super Git", size: 28, weight: .bold)
-        let subtitle = label("Choose where to start. Each space keeps its own tabs and drafts.",
+        let subtitle = label("Choose where to start. Each profile keeps its own tabs and drafts.",
                              size: 15, color: .secondaryLabelColor)
         let heading = NSStackView(views: [title, subtitle])
         heading.orientation = .vertical

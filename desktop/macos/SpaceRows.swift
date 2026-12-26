@@ -48,13 +48,16 @@ final class SpaceRows: NSObject, NSTableViewDelegate, NSTableViewDataSource {
 
     func display(_ rows: [SpaceRow], selecting index: Int) {
         // A background refresh must not turn a restored selection into navigation.
+        // Loading another tab must not scroll someone inspecting later rows
+        // back to the checkout selected when the overview opened.
+        let changedSelection = table.selectedRow != index
         updating = true
         self.rows = rows
         table.deselectAll(nil)
         table.reloadData()
         if rows.indices.contains(index) {
             table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
-            table.scrollRowToVisible(index)
+            if changedSelection { table.scrollRowToVisible(index) }
         }
         updating = false
     }

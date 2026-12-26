@@ -171,7 +171,8 @@ final class OverviewPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate 
             parts += ["\(valid) compared", "\(behind) behind"]
             summary.stringValue = parts.joined(separator: "   ·   ")
         } else {
-            clock.stringValue = "Reading locally…"
+            let checked = rows.filter { $0.snapshot != nil || $0.error != nil }.count
+            clock.stringValue = "Reading locally…  \(checked) of \(rows.count)"
             summary.stringValue = "\(rows.count) worktrees   ·   Checking local refs and files…"
         }
         worktrees.display(rows, selecting: selected)
