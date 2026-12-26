@@ -20,6 +20,10 @@ enum Probe {
     }
 
     static func step(_ app: Application) {
+        if app.ui.history.cues.pending > 0 || (app.overview.panel?.cues.pending ?? 0) > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { step(app) }
+            return
+        }
         let ui = app.ui
         let table = ui.history.table
         let workWindow = app.work.sheet?.window ?? app.work.dashboard?.window
@@ -28,7 +32,8 @@ enum Probe {
         let overviewWindow = app.overview.detail?.window ?? app.overview.panel?.window
         let fetch = app.overview.fetch
         let fetchWindow = fetch.auth?.window ?? fetch.detail?.window ?? fetch.sheet?.window
-        let window = fetchWindow ?? overviewWindow ?? historyWindow ?? workWindow ?? mainWindow
+        let activityWindow = fetchWindow ?? overviewWindow ?? historyWindow ?? workWindow ?? mainWindow
+        let window = app.cueSheet?.window ?? activityWindow
         let view = window.contentView!
         view.layoutSubtreeIfNeeded()
         let name = actions.removeFirst()
@@ -110,6 +115,7 @@ enum Probe {
             info["choices"] = picker.table.numberOfRows
         }
         FetchProbe.record(app, into: &info)
+        CueProbe.record(app, into: &info)
         OverviewProbe.record(app, into: &info)
         HistoryProbe.record(app, into: &info)
         WorkProbe.record(app, into: &info)
@@ -128,6 +134,7 @@ enum Probe {
             }
         }
         if FetchProbe.handle(action, in: app, next: next) { return }
+        if CueProbe.handle(action, in: app, next: next) { return }
         if OverviewProbe.handle(action, in: app, output: output, next: next) { return }
         if HistoryProbe.handle(action, in: app, next: next) { return }
         if WorkProbe.handle(action, in: app, next: next) { return }

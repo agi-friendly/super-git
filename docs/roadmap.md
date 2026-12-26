@@ -327,6 +327,9 @@ prediction, and graduated execution, not from generic Git summaries.
   upstream tips, checks unchanged branches without requesting a pack and
   shows transfer sizes. External service validation, larger histories,
   SSH and credential management remain open.
+- [Interest cues](adr/0012-interest-cues.md) highlight independent reasons
+  in the loaded log and Space Overview. Author, title and path cues can
+  guide navigation without grouping or ranking commits.
 
 ## Stage 12+: Integrations And Advanced Git
 

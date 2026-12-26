@@ -201,6 +201,21 @@ tips, and the selected ID must still belong to the bounded upstream-only
 list. Neither a watch match nor an upstream inspection can verify a work
 receipt, create a link, change the checkout or authorize a write.
 
+### Read-only interest cues
+
+Cue settings stay in the private session. A path preference belongs to a
+repository family and its local instance. Verify commit membership and
+checkout identity on both sides of a read. Compare repository-relative
+paths as exact bytes or directory components. Ignore no failures when
+deciding that a commit did not touch a path. Missing objects, unsupported
+paths, truncated records, local parent overrides and shallow boundaries
+can leave path evidence unverified. Other kinds of cue remain independent.
+
+Cues do not hide rows, assert issue membership, assign importance or
+publish links. Pressing Return still uses the ordinary verified detail
+reader. Opening the patch can focus a matched file without excluding
+other changes. See [the decision](adr/0012-interest-cues.md).
+
 ### Reviewed local fetch
 
 The default overview never fetches. The local transport accepts only a

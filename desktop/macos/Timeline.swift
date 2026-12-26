@@ -4,6 +4,8 @@ struct LogEntry {
     let commit: Commit
     let source: Location
     let label: String
+    let head: String
+    let offset: Int
 
     struct ID: Hashable {
         let family: String
@@ -44,8 +46,9 @@ struct Timeline {
         let place = page.location
         guard let other else {
             let name = place.folder
-            return commits.map { LogEntry(commit: $0, source: place, label: name) }
-                .filter { $0.matches(query) }
+            return commits.enumerated().map { index, commit in
+                LogEntry(commit: commit, source: place, label: name, head: page.head ?? "", offset: index / 100 * 100)
+            }.filter { $0.matches(query) }
         }
 
         let second = other.page.location
@@ -59,8 +62,8 @@ struct Timeline {
         for log in [self, other] {
             let origin = log.page.location
             let name = label(origin)
-            for commit in log.commits {
-                let entry = LogEntry(commit: commit, source: origin, label: name)
+            for (index, commit) in log.commits.enumerated() {
+                let entry = LogEntry(commit: commit, source: origin, label: name, head: log.page.head ?? "", offset: index / 100 * 100)
                 if entry.matches(query), seen.insert(entry.id).inserted {
                     result.append(entry)
                 }

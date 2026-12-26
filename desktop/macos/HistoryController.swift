@@ -27,6 +27,7 @@ final class HistoryController: NSObject {
         ui.past.action = #selector(browse)
         ui.inspect.target = self
         ui.inspect.action = #selector(inspectLog)
+        ui.history.table.openDetails = { [weak self] in self?.inspectLog() }
         ui.history.table.target = self
         ui.history.table.doubleAction = #selector(doubleClick)
     }
@@ -113,6 +114,7 @@ final class HistoryController: NSObject {
 
     private func read(_ endpoint: LinkEndpoint, proof: CommitDetail.Proof?, navigate: Bool) {
         busy = true
+        let focus = browser == nil ? ui.history.cues.focused?.paths.first : nil
         let id = browser?.record?.run.id
         let target = browser?.target
         browser?.setBusy(true)
@@ -128,6 +130,18 @@ final class HistoryController: NSObject {
                 self.busy = false
                 self.browser?.setBusy(false)
                 self.update()
+                // Selection may change through a keyboard shortcut while
+                // Git is reading the patch. Never reveal the previous row.
+                if id == nil {
+                    let log = self.ui.history
+                    let row = log.table.selectedRow
+                    guard log.entries.indices.contains(row),
+                          log.entries[row].source.sameWorktree(as: endpoint.location),
+                          log.entries[row].commit.sha == endpoint.sha else {
+                        self.settled()
+                        return
+                    }
+                }
                 if let id, self.browser?.record?.run.id != id || self.browser?.target?.receipt?.commit != endpoint.sha {
                     self.settled()
                     return
@@ -142,6 +156,7 @@ final class HistoryController: NSObject {
                     self.browser?.message("Verified this receipt, commit, tree and parent against local Git.")
                     let sheet = CommitDetailSheet(detail: info, location: endpoint.location,
                                                   onClose: { [weak owner = self] in owner?.closeDetail() })
+                    sheet.focus(path: focus)
                     self.detail = sheet
                     self.update()
                     if !self.offscreen { (self.browser?.window ?? self.ui.window).beginSheet(sheet.window) }

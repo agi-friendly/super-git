@@ -81,6 +81,57 @@ checkout changes during inspection, refresh and select the change again.
 Refresh keeps the selected checkout and commit if available. A selection
 that disappeared leaves the change list unselected.
 
+## Spot interesting changes
+
+Run the local walkthrough from the checkout. Use `--fresh` for another
+set of disposable examples. There is no server or login in this walkthrough.
+
+```sh
+desktop/cues.command
+```
+
+The example starts with six upstream commits and four independent cue
+settings. Five rows have cues. All six stay visible in their original order.
+
+1. Compare both `MAP-214` subjects. Each matches the configured author.
+   They describe separate changes and have separate full IDs.
+2. Select the Atlas row titled **Compatibility across map versions**.
+   The strip above the list explains the title fragment, missing issue
+   key and changed file `shared/format.md`. Press Return to read the patch.
+   The complete file list remains available.
+3. Check the Comet row with the same subject, author, time and file name.
+   Its repository has no shared-path rule. The path cue belongs to Atlas
+   and its linked checkouts only. The test-only commit has a **No key**
+   cue without a match on author, title fragment or shared path.
+4. Choose **Path**, **Author**, **Title**, **No key**, **Unverified** or
+   **Any cue** beside **Previous** and **Next**. Use ⌘[ and ⌘] to move
+   through matching loaded rows, wrapping at the ends. This choice changes
+   navigation only. Press Return on a row or double-click to open details.
+5. Open **Cues On** to edit or disable the settings. A normal session
+   starts with cues off. Choose **Cues** in the main log or Overview
+   to enable them. Apply with ⌘Return or cancel with Escape.
+
+Author and subject fields accept up to 16 comma-separated fragments each.
+Any fragment in a field can match, ignoring case. **No issue key** checks
+for the absence of an issue-like pattern such as `ABC-123` or `#123`.
+It makes no judgment about a commit. The existing **Save Watch** combines
+the active search, author and issue filters by intersection. Clearing or
+saving that filter does not change cue settings.
+
+Set paths separately for each repository. Use up to 16 literal root-relative
+files or directories, one per line and up to 256 UTF-8 bytes each. Slashes
+separate components. A trailing slash is optional. No wildcards, parent
+paths or regular expressions are accepted. Path matches preserve case and
+byte spelling. A merge compares to its first parent. A deletion or either
+side of a move can match.
+
+An ellipsis means paths are loading. **Path ?** means the evidence could
+not be verified. Hover over a cue for details and up to four matching paths.
+An unverified path never removes a matching author or title cue. Refresh
+the current log or choose **Refresh Local** after external changes.
+Only loaded pages are examined. For the exact limits see
+[ADR 0012](adr/0012-interest-cues.md).
+
 ## Compare incremental transfers
 
 Run this walkthrough from the checkout. It uses the same prerequisites
@@ -451,7 +502,7 @@ the bundle and use ⌘O. Run without a path to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git Incremental.app/Contents/MacOS/SuperGit"
+app="target/Super Git Cues.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
 "$app" --tabs "/path/to/first" "/path/to/second"
 "$app" --overview
@@ -460,10 +511,10 @@ app="target/Super Git Incremental.app/Contents/MacOS/SuperGit"
 
 The optional `--tabs` list supplies up to four folder shortcuts. With a fresh
 session the first folder opens. Subsequent launches keep the saved selection.
-The normal session lives in `~/Library/Application Support/Super Git Incremental/session.json`.
+The normal session lives in `~/Library/Application Support/Super Git Cues/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
 to isolate it. The file contains local paths, worktree identities, branch
-labels, plain-text drafts and watch filters. Keep it private. The Incremental
+labels, plain-text drafts, watch filters and interest settings. Keep it private. The Cues
 bundle uses its own default directory and never migrates a previous demo
 automatically. Desktop history does not use the CLI
 registry. The sibling `linked-work.json` file holds local marks and groups.
@@ -513,6 +564,10 @@ python3 -B desktop/tests/verify_incremental.py target/incremental-read
 python3 -B desktop/tests/verify_incremental_ui.py target/incremental-ui
 python3 -B desktop/tests/verify_large_increment.py target/large-check
 desktop/incremental.command --check
+python3 -B desktop/tests/verify_cues.py target/cue-check
+python3 -B desktop/tests/verify_cues_ui.py target/cues-ui
+python3 -B desktop/tests/measure_cues.py target/cue-timing
+desktop/cues.command --check
 cmp target/desktop-check/before.json target/desktop-check/after.json
 cmp target/draft-check/before.json target/draft-check/after.json
 desktop/demo.command --check

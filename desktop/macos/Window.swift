@@ -67,7 +67,7 @@ final class HistoryWindow {
     let details = label("", color: .secondaryLabelColor)
 
     init() {
-        window.title = "Super Git Incremental"
+        window.title = "Super Git Cues"
         overview.isEnabled = false
         overview.toolTip = "Check local worktrees and cached upstream changes (⇧⌘O)"
         past.isEnabled = false
@@ -124,10 +124,13 @@ final class HistoryWindow {
         linkedWork.isEnabled = false
         let separator = NSBox()
         separator.boxType = .separator
+        let cueLine = history.cues.strip
+        cueLine.edgeInsets = NSEdgeInsets(top: 2, left: 18, bottom: 8, right: 18)
         let rows: [NSView] = [
             bar([logLabel, viewing, work, space, switcher, open], height: 50),
             bar([tabs, NSView(), overview, pin], height: 32),
-            bar([search, combined], height: 42),
+            bar([search, combined, history.cues.configure], height: 42),
+            cueLine,
             scroll,
             bar([status, past, more], height: 42),
             separator,
@@ -140,7 +143,7 @@ final class HistoryWindow {
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 0
-        stack.detachesHiddenViews = false
+        stack.detachesHiddenViews = true
         stack.edgeInsets.bottom = 10
         for row in rows {
             row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true

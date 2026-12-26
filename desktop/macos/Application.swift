@@ -5,6 +5,7 @@ final class Application: NSObject, NSApplicationDelegate {
     let ui = HistoryWindow()
     private var session = Session()
     private var lock: SessionLock?
+    private(set) var cueSheet: CueSheet?
     private(set) var spacePicker: SpacePicker?
     private(set) var commitSheet: CommitSheet?
     private var reviewing = false
@@ -33,6 +34,10 @@ final class Application: NSObject, NSApplicationDelegate {
     private var openHistoryOnLaunch = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        ui.history.cues.configure.target = self
+        ui.history.cues.configure.action = #selector(configureCues)
+        ui.history.cues.configure.isEnabled = false
+        overview.editCues = { [weak self] in self?.configureCues() }
         overview.settled = { [weak self] in self?.finished() }
         overview.update = { [weak self] in self?.controls() }
         overview.openLog = { [weak self] location in
@@ -262,7 +267,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func chooseFolder() {
-        guard !overview.active else { return }
+        guard cueSheet == nil, !overview.active else { return }
         let dialog = NSOpenPanel()
         dialog.canChooseDirectories = true
         dialog.canChooseFiles = false
@@ -339,8 +344,10 @@ final class Application: NSObject, NSApplicationDelegate {
         let joining = ui.combined.state == .on && secondary == nil
         ui.search.isEnabled = page != nil && !joining && (!loading || !ui.history.entries.isEmpty || !query.isEmpty)
         ui.more.isEnabled = hasMore && !loading
-        let available = savingEnabled && !loading && !reviewing && !executing && work.dashboard == nil && !overview.active && !past.active
+        let available = savingEnabled && cueSheet == nil && !loading && !reviewing && !executing && work.dashboard == nil && !overview.active && !past.active
         ui.past.isEnabled = available && commitSheet == nil && spacePicker == nil
+        ui.history.cues.configure.isEnabled = available && commitSheet == nil && spacePicker == nil
+        ui.history.cues.interactive = ui.history.cues.configure.isEnabled && links.sheet == nil
         ui.overview.isEnabled = ui.past.isEnabled && !tabPaths.isEmpty
         ui.inspect.isEnabled = ui.past.isEnabled && ui.history.table.selectedRow >= 0
         ui.work.isEnabled = available && commitSheet == nil && spacePicker == nil
@@ -354,7 +361,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     private func open(_ source: Request, pinOnSuccess: Bool = false) {
-        guard !overview.active, !past.active, work.dashboard == nil, commitSheet == nil, spacePicker == nil, links.sheet == nil, !executing else { return }
+        guard cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, commitSheet == nil, spacePicker == nil, links.sheet == nil, !executing else { return }
         // A previous lookup must never replace a newer navigation choice.
         generation += 1
         let ticket = generation
@@ -365,6 +372,7 @@ final class Application: NSObject, NSApplicationDelegate {
         ui.search.stringValue = ""
         controls()
         links.select(nil)
+        ui.history.cues.invalidate()
         ui.history.display([], graph: true)
         ui.showDetails(nil)
         ui.viewing.stringValue = URL(fileURLWithPath: source.path).lastPathComponent
@@ -398,7 +406,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     }
                     self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
-                    self.ui.window.title = "Super Git Incremental  ·  \(page.location.title)"
+                    self.ui.window.title = "Super Git Cues  ·  \(page.location.title)"
                     self.session.show(Visit(location: page.location, selection: source.selection))
                     if pinOnSuccess { self.session.target = page.location }
                     self.displayTarget(verified)
@@ -406,7 +414,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     self.restore(source.selection, available: page.selectionAvailable)
                 case .failure(let error):
                     self.displayTarget(verified)
-                    self.ui.window.title = "Super Git Incremental  ·  Log unavailable"
+                    self.ui.window.title = "Super Git Cues  ·  Log unavailable"
                     self.rebuildSwitcher()
                     if !FileManager.default.fileExists(atPath: source.path) {
                         self.failed(ReaderError(message: "Folder missing. Reconnect it or choose Open Folder."))
@@ -468,12 +476,12 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func editDraft() {
-        guard !overview.active else { return }
+        guard cueSheet == nil, !overview.active else { return }
         if ui.panel.message.isEditable { ui.window.makeFirstResponder(ui.panel.message) }
     }
 
     @objc private func find() {
-        if overview.fetch.active { return }
+        if overview.fetch.active || cueSheet != nil { return }
         if let panel = overview.panel {
             panel.window.makeFirstResponder(panel.search)
             return
@@ -501,7 +509,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func loadMore() {
-        guard !overview.active, !past.active, work.dashboard == nil, !loading, links.sheet == nil, hasMore else { return }
+        guard cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, !loading, links.sheet == nil, hasMore else { return }
         advance(searchBudget: 9)
     }
 
@@ -542,6 +550,7 @@ final class Application: NSObject, NSApplicationDelegate {
         let rows = primary.rows(including: secondary, matching: query)
         links.select(nil)
         ui.history.display(rows, graph: !exploring)
+        showLogCues()
         ui.showDetails(nil)
         let saved = session.visits.first?.selection
         if !exploring, let saved {
@@ -644,6 +653,12 @@ final class Application: NSObject, NSApplicationDelegate {
             ui.showStatus("The saved work group is unavailable. Check Linked Work.", warning: true)
         }
         guard check else { return }
+        // Offscreen fixtures wait for the same async evidence shown on
+        // screen. Normal users can read and navigate while it loads.
+        if ui.history.cues.pending > 0 || (overview.panel?.cues.pending ?? 0) > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { self.finished() }
+            return
+        }
         DispatchQueue.main.async {
             self.ui.window.contentView?.layoutSubtreeIfNeeded()
             self.ui.window.displayIfNeeded()
@@ -652,6 +667,10 @@ final class Application: NSObject, NSApplicationDelegate {
             #else
             if let panel = self.overview.panel {
                 let loaded = panel.rows.compactMap(\.snapshot)
+                if panel.cues.enabled {
+                    print("Interest Cues", panel.cues.marked.count, "of", panel.matches.count,
+                          "rows", panel.cues.unknown, "unverified")
+                }
                 print("Space Overview", loaded.count, "of", panel.rows.count, "worktrees",
                       loaded.reduce(0) { $0 + $1.incoming.count }, "incoming", panel.matches.count, "matches")
             } else if let browser = self.past.browser {
@@ -666,6 +685,61 @@ final class Application: NSObject, NSApplicationDelegate {
 }
 
 extension Application {
+    private func showLogCues() {
+        let settings = session.cues ?? CueSettings()
+        ui.history.cues.display(settings.enabled ? ui.history.entries.map(CueItem.init) : [], settings: settings)
+    }
+
+    @objc private func configureCues() {
+        let panel = overview.panel
+        guard cueSheet == nil, !loading, !executing, !reviewing, !overview.fetch.active,
+              overview.detail == nil, links.sheet == nil, !past.active,
+              panel?.cues.configure.isEnabled ?? ui.history.cues.configure.isEnabled else { return }
+        let current = panel?.rows.compactMap { $0.snapshot?.location } ?? []
+        let selected = panel?.change?.checkout.location ?? page?.location
+        let places = current + session.visits.map(\.location)
+        let sheet = CueSheet(settings: session.cues ?? CueSettings(), places: places, selected: selected)
+        sheet.cancel.target = self
+        sheet.cancel.action = #selector(cancelCues)
+        sheet.apply.target = self
+        sheet.apply.action = #selector(applyCues)
+        cueSheet = sheet
+        controls()
+        if !check { (panel?.window ?? ui.window).beginSheet(sheet.window) }
+        finished()
+    }
+
+    @objc private func applyCues() {
+        guard let sheet = cueSheet else { return }
+        do {
+            let value = try sheet.value()
+            var copy = session
+            copy.cues = value == CueSettings() ? nil : value
+            try copy.save()
+            session = copy
+            // Updating interest cues must not re-run navigation or alter
+            // the saved AND filter, selected row, draft or work target.
+            // Git distinguishes byte-different Unicode spellings even if
+            // Swift considers the old and new settings canonically equal.
+            ui.history.cues.invalidate()
+            overview.panel?.cues.invalidate()
+            showLogCues()
+            overview.panel?.cueSettings = value
+            overview.panel?.showCues()
+            cancelCues()
+        } catch {
+            sheet.message(error.localizedDescription)
+            finished()
+        }
+    }
+
+    @objc private func cancelCues() {
+        if let sheet = cueSheet, !check { (overview.panel?.window ?? ui.window).endSheet(sheet.window) }
+        cueSheet = nil
+        controls()
+        finished()
+    }
+
     @objc private func showOverview() {
         guard ui.overview.isEnabled, links.sheet == nil, !overview.active else { return }
         overview.present(paths: tabPaths, viewed: page?.location, session: session) { [weak self] watch in
@@ -679,7 +753,7 @@ extension Application {
     }
 
     @objc private func showWork() {
-        guard !overview.active, !past.active, ui.work.isEnabled, savingEnabled, !loading, !executing, !reviewing,
+        guard cueSheet == nil, !overview.active, !past.active, ui.work.isEnabled, savingEnabled, !loading, !executing, !reviewing,
               work.dashboard == nil, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
         guard !ui.panel.message.hasMarkedText() else {
             ui.showStatus("Finish typing the message before preparing a review.", warning: true)
@@ -726,7 +800,7 @@ extension Application {
     }
 
     @objc private func editSpace() {
-        guard !overview.active, !past.active, work.dashboard == nil, !loading, !reviewing, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
+        guard cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, !loading, !reviewing, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
         let picker = SpacePicker(places: session.visits.map(\.location), current: page?.worktrees ?? [],
                                  currentFamily: page?.family, selected: tabPaths,
                                  onCancel: { [weak self] in self?.closeSpace() },
@@ -769,7 +843,7 @@ extension Application {
     @objc private func reviewStage() { reviewSelection(staging: true) }
 
     private func reviewSelection(staging: Bool) {
-        guard !overview.active, !past.active, let target = verifiedTarget, !work.unresolved(target.location), work.dashboard == nil,
+        guard cueSheet == nil, !overview.active, !past.active, let target = verifiedTarget, !work.unresolved(target.location), work.dashboard == nil,
               !loading, !reviewing, savingEnabled,
               commitSheet == nil, spacePicker == nil, links.sheet == nil else { return }
         let input: CommitInput

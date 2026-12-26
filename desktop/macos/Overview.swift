@@ -100,7 +100,7 @@ struct SpaceChange {
     }
 }
 
-// This is the only new session data. A saved watch must never make yesterday's
+// A saved watch must never make yesterday's
 // branch tips, authors or patches reappear as today's results.
 struct SpaceWatch: Codable, Equatable {
     var search = ""
@@ -115,7 +115,6 @@ struct SpaceWatch: Codable, Equatable {
         let names = authors.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         if !names.isEmpty && !names.contains(where: { commit.author.localizedCaseInsensitiveContains($0) }) { return false }
         // This is a subject filter, never evidence of issue or work membership.
-        return !noKey || commit.subject.range(of: #"\b[A-Za-z][A-Za-z0-9_]*-[0-9]+\b|#[0-9]+\b"#,
-                                               options: .regularExpression) == nil
+        return !noKey || !CueSettings.hasIssueKey(commit.subject)
     }
 }

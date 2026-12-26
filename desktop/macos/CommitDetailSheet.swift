@@ -217,6 +217,15 @@ final class CommitDetailSheet: NSObject, NSTableViewDataSource, NSTableViewDeleg
         }
     }
 
+    // Keep the complete file list available. A path cue only chooses
+    // where to start reading this commit's independently verified patch.
+    func focus(path: String?) {
+        guard let path, let row = rows.firstIndex(where: { detail.files[$0].path.utf8.elementsEqual(path.utf8) }) else { return }
+        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+        revealFile()
+    }
+
     @objc private func filterFiles() {
         let previous = selectedIndex
         let query = search.stringValue

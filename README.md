@@ -10,6 +10,11 @@ stored upstream refs, see uncommitted changes and inspect incoming patches
 without a checkout or fetch. Save an author or subject filter for next time.
 The server's current state stays unknown.
 
+[Spot interesting changes](docs/desktop.md#spot-interesting-changes) in
+the log and across tabs. Try `desktop/cues.command` to see independent
+author, title, missing issue key and repository path cues. Jump between
+matching rows while keeping the surrounding history visible.
+
 [Review a multi-repository fetch](docs/desktop.md#fetch-from-local-bare-repositories)
 with `desktop/fetch.command`. Choose groups explicitly, receive only the
 reviewed branch histories and inspect new commits by repository. This
@@ -235,6 +240,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0009: Reviewed Space Fetch](docs/adr/0009-reviewed-space-fetch.md)
 - [ADR 0010: Reviewed HTTPS fetch](docs/adr/0010-reviewed-https-fetch.md)
 - [ADR 0011: Incremental fetch](docs/adr/0011-incremental-fetch.md)
+- [ADR 0012: Interest cues](docs/adr/0012-interest-cues.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 
