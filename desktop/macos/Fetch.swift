@@ -31,6 +31,42 @@ struct FetchCredential: Codable {
     let token: String
 }
 
+// These are measured Git payload sizes. TLS, HTTP headers and outbound
+// requests are deliberately excluded. A no-op still reads the advertisement.
+struct FetchTransfer: Codable, Equatable {
+    let mode: String
+    let advertisementBytes, responseBytes, packBytes, objects, haves: Int
+
+    var valid: Bool {
+        guard (1...4_194_304).contains(advertisementBytes),
+              (0...67_108_864).contains(responseBytes), (0...responseBytes).contains(packBytes),
+              (0...1_000_000).contains(objects), (0...4).contains(haves) else { return false }
+        switch mode {
+        case "unchanged": return responseBytes == 0 && packBytes == 0 && objects == 0 && haves == 0
+        case "full": return haves == 0 && objects > 0 && packBytes > 0
+        case "incremental": return haves > 0 && packBytes > 0
+        default: return false
+        }
+    }
+
+    var title: String {
+        switch mode {
+        case "full": return "Full history"
+        case "incremental": return "Incremental"
+        default: return "Refs only"
+        }
+    }
+
+    var totals: String {
+        "\(title)   ·   \(packBytes.formatted()) B pack   ·   \(objects.formatted()) objects"
+    }
+
+    var breakdown: String {
+        let post = responseBytes == 0 ? "No POST" : "POST \(responseBytes.formatted()) B"
+        return "Response bodies   ·   GET \(advertisementBytes.formatted()) B   ·   \(post)   ·   \(haves) prior tips sent"
+    }
+}
+
 struct FetchReport: Decodable {
     struct Update: Decodable {
         let upstream: String
@@ -41,7 +77,8 @@ struct FetchReport: Decodable {
     }
 
     let planId, originId, source, remote, state, transport: String
-    let demo: Bool
+    let demo, incremental, baseSaved: Bool
+    let transfer: FetchTransfer?
     let updates: [Update]
 
     private struct Request: Encodable {
@@ -55,7 +92,7 @@ struct FetchReport: Decodable {
     static func preview(_ targets: [FetchTarget]) throws -> Self {
         let input = Request(action: "preview", targets: targets)
         let result: Self = try Bridge.send(input, to: "desktop-fetch")
-        guard result.state == "ready", result.updates.isEmpty, !result.planId.isEmpty,
+        guard result.state == "ready", result.transfer == nil, result.updates.isEmpty, !result.planId.isEmpty,
               !result.originId.isEmpty,
               (result.transport == "local" && result.source.hasPrefix("/") && !result.demo) ||
                 (result.transport == "https" && result.source.hasPrefix("https://")),
@@ -65,12 +102,20 @@ struct FetchReport: Decodable {
         return result
     }
 
+    private var validTransfer: Bool {
+        if transport == "local" { return transfer == nil && !incremental }
+        guard let transfer, transfer.valid else { return false }
+        if transfer.mode == "unchanged" { return state == "unchanged" }
+        return transfer.mode == (incremental ? "incremental" : "full")
+    }
+
     func execute(_ targets: [FetchTarget], credential: FetchCredential?) throws -> Self {
         let input = Request(action: "execute", targets: targets, approval: planId, confirmed: true, credential: credential)
         let result: Self = try Bridge.send(input, to: "desktop-fetch")
         let refs = Set(targets.map(\.upstream))
         guard result.planId == planId, result.originId == originId, result.remote == remote,
-              result.transport == transport, result.demo == demo,
+              result.transport == transport, result.demo == demo, result.incremental == incremental,
+              result.validTransfer,
               result.source.utf8.elementsEqual(source.utf8),
               ["unchanged", "updated"].contains(result.state),
               Set(result.updates.map(\.upstream)) == refs, result.updates.count == refs.count,
@@ -118,6 +163,13 @@ struct FetchRow {
     var changes = [FetchChange]()
     var checkouts = [SpaceSnapshot]()
     var preview: FetchReport?
+    var transfer: FetchTransfer?
+    var previous: FetchTransfer?
+    var range: String {
+        preview?.incremental == true
+            ? "Incremental   ·   Offer only previously verified tips for these tracking refs"
+            : "Full if changed   ·   No prior commit IDs will be sent"
+    }
     var targets: [FetchTarget] { checkouts.compactMap(FetchTarget.init) }
 
     static func prepare(_ rows: [SpaceRow], journal: FetchJournal) -> [FetchRow] {
@@ -158,6 +210,7 @@ struct FetchRow {
                 source = URL(fileURLWithPath: path).lastPathComponent
             }
             preview = report
+            previous = journal.lastTransfer(for: request, originId: report.originId)
             status = "Ready"
             let names = checkouts.map { $0.location.folder }.joined(separator: ", ")
             let previous = request.compactMap { journal.description(for: $0, originId: report.originId) }
@@ -173,6 +226,16 @@ struct FetchRow {
         detail = "\(count) new across \(result.updates.count) \(noun)."
         if result.updates.contains(where: { $0.before == nil }) {
             detail += " First observation includes all reachable commits."
+        }
+        if let received = result.transfer {
+            transfer = received
+            detail += "    " + received.totals
+            if !result.baseSaved {
+                detail += "    The next fetch may need full history."
+            } else if let previous, previous.packBytes > 0 {
+                detail += "    ·    Previous pack \(previous.packBytes.formatted()) B"
+            }
+            detail += "\n" + received.breakdown
         }
         refs = result.updates.map { update in
             let ref = String(update.upstream.dropFirst("refs/remotes/".count))
@@ -195,6 +258,8 @@ struct FetchJournal: Codable {
         let date: Date
         let tip: String?
         let originId: String?
+        let scope: [String]?
+        let transfer: FetchTransfer?
     }
     private var entries = [String: Observation]()
     private static func file() throws -> URL {
@@ -224,11 +289,28 @@ struct FetchJournal: Codable {
         return "\(target.shortRef)  ·  \(state)  \(Self.stamp(entry.date))"
     }
 
+    // A result covers the whole approved group. Never compare bytes from a
+    // different origin or a different set of refs. This is display-only.
+    func lastTransfer(for targets: [FetchTarget], originId: String) -> FetchTransfer? {
+        let scope = Array(Set(targets.map(\.upstream))).sorted()
+        guard let key = targets.first?.key, let previous = entries[key],
+              let transfer = previous.transfer, transfer.valid else { return nil }
+        for target in targets {
+            guard let entry = entries[target.key], entry.originId == originId,
+                  entry.scope == scope, entry.date == previous.date, entry.transfer == transfer,
+                  entry.tip == target.upstreamTip else { return nil }
+        }
+        return transfer
+    }
+
     mutating func record(_ targets: [FetchTarget], originId: String, state: String, at date: Date, report: FetchReport? = nil) throws {
         var next = self
+        let scope = Array(Set(targets.map(\.upstream))).sorted()
         for target in targets {
             let tip = report?.updates.first { $0.upstream == target.upstream }?.after
-            next.entries[target.key] = Observation(state: state, date: date, tip: tip, originId: originId)
+            next.entries[target.key] = Observation(state: state, date: date, tip: tip, originId: originId,
+                                                   scope: report?.transfer == nil ? nil : scope,
+                                                   transfer: report?.transfer)
         }
         let url = try Self.file()
         try JSONEncoder().encode(next).write(to: url, options: .atomic)

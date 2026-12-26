@@ -398,7 +398,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     }
                     self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
-                    self.ui.window.title = "Super Git HTTPS  ·  \(page.location.title)"
+                    self.ui.window.title = "Super Git Incremental  ·  \(page.location.title)"
                     self.session.show(Visit(location: page.location, selection: source.selection))
                     if pinOnSuccess { self.session.target = page.location }
                     self.displayTarget(verified)
@@ -406,7 +406,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     self.restore(source.selection, available: page.selectionAvailable)
                 case .failure(let error):
                     self.displayTarget(verified)
-                    self.ui.window.title = "Super Git HTTPS  ·  Log unavailable"
+                    self.ui.window.title = "Super Git Incremental  ·  Log unavailable"
                     self.rebuildSwitcher()
                     if !FileManager.default.fileExists(atPath: source.path) {
                         self.failed(ReaderError(message: "Folder missing. Reconnect it or choose Open Folder."))

@@ -27,7 +27,8 @@ For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
 [ADR 0007](docs/adr/0007-work-history.md),
 [ADR 0008](docs/adr/0008-space-overview.md),
 [ADR 0009](docs/adr/0009-reviewed-space-fetch.md),
-[ADR 0010](docs/adr/0010-reviewed-https-fetch.md) and the
+[ADR 0010](docs/adr/0010-reviewed-https-fetch.md),
+[ADR 0011](docs/adr/0011-incremental-fetch.md) and the
 [demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions
@@ -45,6 +46,8 @@ Exercise explicit fetch only with disposable local bare sources and clones.
 For HTTPS use a loopback-only fixture, disposable credentials and process-local
 test trust. Never alter system trust or use saved credentials for tests.
 Keep login material out of URLs, process arguments, environment, logs and state.
+Verify the server's actual wants, haves, pack bytes and object counts.
+Never offer arbitrary local history or trust caller-supplied base IDs.
 Verify protected refs, HEADs, indexes, working files, reflogs and source files.
 Never trust a configured refspec or remote command as publication authority.
 

@@ -114,7 +114,7 @@ struct Session: Codable {
         }
         return try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                             appropriateFor: nil, create: false)
-            .appendingPathComponent("Super Git HTTPS/session.json")
+            .appendingPathComponent("Super Git Incremental/session.json")
     }
 
     static func load() throws -> Session {
@@ -214,6 +214,9 @@ enum Bridge {
         var env = ProcessInfo.processInfo.environment
         env["GIT_ALLOW_PROTOCOL"] = ""
         env["GIT_TERMINAL_PROMPT"] = "0"
+        if tool == "desktop-fetch" {
+            env["SUPER_GIT_DESKTOP_HOME"] = try Session.file().deletingLastPathComponent().resolvingSymlinksInPath().path
+        }
         process.environment = env
         let input = Pipe()
         let output = Pipe()

@@ -174,13 +174,28 @@ checks. It reports the difference from the previous tracking tips. See
 For HTTPS the private fetch helper binds the canonical URL and trust
 material to the review. A one-time credential travels separately over
 stdin. Only the confirmed group can start DNS or HTTP. The isolated
-curl processes perform an advertisement GET and an upload-pack POST.
+curl processes perform an advertisement GET and, when needed, an upload-pack POST.
 The app refuses redirects. The Git protocol reader validates the selected
-heads and receives a complete pack into a private bare store. Both local
+heads and receives any requested pack into a private bare store. Both local
 and HTTPS readers converge on the same object checks, branch guards and
 tracking-ref transaction. The latest observation uses a destination digest
 so a different origin cannot inherit a successful check. See
 [ADR 0010](adr/0010-reviewed-https-fetch.md).
+
+### Incremental negotiation
+
+Before an HTTPS review, the private helper checks opaque records in
+`fetch-bases` against current upstream tips. Eligibility is bound to the
+approval. A local scratch repository reconstructs only those approved
+histories. The receiver can use that scratch store to verify incoming objects.
+It cannot consult other client objects. An exact advertised match can
+establish a first observation after the same full local validation.
+
+Each successful HTTPS response reports distinct advertisement, POST and
+pack byte counts, the pack object count and the number of offered tips.
+The app compares the previous transfer only for the same destination,
+scope and prior tips. The journal cannot authorize negotiation.
+See [ADR 0011](adr/0011-incremental-fetch.md).
 
 ## Git Strategy
 

@@ -14,6 +14,7 @@ use super::log::{overview, LogCommit};
 
 mod client;
 mod https;
+mod provenance;
 mod transport;
 
 pub use https::Credential;
@@ -59,6 +60,16 @@ pub struct Target {
 }
 
 #[derive(Serialize)]
+pub(super) struct Transfer {
+    pub mode: &'static str,
+    pub advertisement_bytes: u64,
+    pub response_bytes: u64,
+    pub pack_bytes: u64,
+    pub objects: u64,
+    pub haves: usize,
+}
+
+#[derive(Serialize)]
 pub struct Report {
     plan_id: String,
     origin_id: String,
@@ -68,6 +79,9 @@ pub struct Report {
     remote: String,
     state: &'static str,
     updates: Vec<Update>,
+    incremental: bool,
+    base_saved: bool,
+    transfer: Option<Transfer>,
 }
 
 #[derive(Serialize)]
@@ -110,6 +124,7 @@ struct Plan {
     // Multiple local branches can track the same upstream.
     branches: Vec<String>,
     unique: Vec<usize>,
+    bases: Option<Vec<String>>,
 }
 
 fn plan(targets: &[Target]) -> Result<Plan, &'static str> {
@@ -187,8 +202,17 @@ fn plan(targets: &[Target]) -> Result<Plan, &'static str> {
     // reusing the same remote name or branch after a configuration edit.
     let origin = serde_json::to_vec(&("super-git.origin.v1", &first.source, &binding))
         .map_err(|_| "Cannot identify the fetch destination.")?;
+    let origin_id = format!("{:x}", Sha256::digest(origin));
+    // Disclosure is all-or-nothing for the selected set. A review for a
+    // full transfer cannot later start offering local IDs on its own.
+    let bases = if transport == "https" {
+        provenance::confirmed(&origin_id, targets, &unique)
+    } else {
+        None
+    };
     let input = serde_json::to_vec(&(
-        "super-git.space-fetch.v2",
+        "super-git.space-fetch.v3",
+        &bases,
         targets,
         &first.config_id,
         &first.common,
@@ -200,7 +224,10 @@ fn plan(targets: &[Target]) -> Result<Plan, &'static str> {
     .map_err(|_| "Cannot prepare a fetch review.")?;
     Ok(Plan {
         report: Report {
-            origin_id: format!("{:x}", Sha256::digest(origin)),
+            origin_id,
+            incremental: bases.is_some(),
+            base_saved: false,
+            transfer: None,
             plan_id: format!("{:x}", Sha256::digest(input)),
             source: first.source.clone(),
             transport,
@@ -213,6 +240,7 @@ fn plan(targets: &[Target]) -> Result<Plan, &'static str> {
         settings: (first.config_id.clone(), binding),
         branches,
         unique,
+        bases,
     })
 }
 
@@ -296,7 +324,7 @@ pub fn execute(
             if credential.is_some() {
                 return Err("Local remotes cannot use a credential.".into());
             }
-            transport::download(path, &current.branches)?
+            Some(transport::download(path, &current.branches)?)
         }
         Source::Https(url) => {
             let trust = https::Trust::read(url)?;
@@ -304,17 +332,46 @@ pub fn execute(
                 return Err(STALE.into());
             }
             let connection = https::Connection::new(url, trust, credential)?;
-            transport::download_https(&connection, &current.branches, || {
-                review_again(targets, approval).map(|_| ())
-            })?
+            let cached = current
+                .unique
+                .iter()
+                .map(|&i| targets[i].upstream_tip.clone())
+                .collect::<Option<Vec<_>>>();
+            let (download, transfer) = transport::download_https(
+                &connection,
+                &current.branches,
+                &current.common,
+                current.bases.as_deref(),
+                cached.as_deref(),
+                || review_again(targets, approval).map(|_| ()),
+            )?;
+            current.report.transfer = Some(transfer);
+            download
         }
     };
-    if fetched.tips.len() != current.unique.len() {
-        return Err("The remote did not provide every reviewed branch.".into());
-    }
-    for (&index, after) in current.unique.iter().zip(&fetched.tips) {
-        let update = changes(fetched.repository(), &targets[index], after)?;
-        current.report.updates.push(update);
+    if let Some(received) = &fetched {
+        if received.tips.len() != current.unique.len() {
+            return Err("The remote did not provide every reviewed branch.".into());
+        }
+        for (&index, after) in current.unique.iter().zip(&received.tips) {
+            current
+                .report
+                .updates
+                .push(changes(received.repository(), &targets[index], after)?);
+        }
+    } else {
+        // Only an exact advertisement match and a validated local object
+        // closure may finish without a pack. Never synthesize a new tip.
+        for &index in &current.unique {
+            let tip = targets[index].upstream_tip.as_ref().ok_or(STALE)?;
+            current.report.updates.push(Update {
+                upstream: targets[index].upstream.clone(),
+                before: Some(tip.clone()),
+                after: tip.clone(),
+                count: 0,
+                commits: Vec::new(),
+            });
+        }
     }
     review_again(targets, approval)?;
     let changed = current
@@ -331,7 +388,7 @@ pub fn execute(
         }
         // Verified packs can remain unreachable after a subsequent refusal.
         // Never delete objects that another Git process could now be using.
-        fetched.import(&current.common)?;
+        fetched.as_ref().ok_or(STALE)?.import(&current.common)?;
         review_again(targets, approval)?;
         publish(&current, targets)?;
     }
@@ -355,6 +412,12 @@ pub fn execute(
         || observed.report.remote != current.report.remote
     {
         return Err(unknown());
+    }
+    if current.report.transport == "https" {
+        // Losing an optimization record does not turn a verified publication
+        // into a failed fetch. The next review can use the bounded full path.
+        current.report.base_saved =
+            provenance::remember(&current.report.origin_id, &expected, &current.unique);
     }
     current.report.state = if changed { "updated" } else { "unchanged" };
     Ok(current.report)

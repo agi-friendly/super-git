@@ -246,6 +246,27 @@ trusted servers and hosts. This trial cannot prevent remote logging or
 guarantee erasure of all process memory. See the
 [HTTPS decision and limits](adr/0010-reviewed-https-fetch.md).
 
+### Incremental HTTPS disclosure
+
+A local tracking ref can contain a private commit. Never enumerate local
+branches or upload arbitrary IDs for negotiation. Only offer the exact
+tips previously verified for every selected upstream of this local family,
+instance, URL and trust binding. The private desktop profile, its salt and
+the local user account are trusted. A caller cannot provide evidence in
+a request. The approval includes the decision to disclose prior tips.
+
+If any required record is absent at review, send no have lines. An exact
+advertisement match can finish without a pack after checking local object
+completeness. Otherwise a bounded full receive is required. Drift after
+approval, a broken baseline, missing or unapproved ACKs and unverified
+objects stop the operation. A failed incremental attempt never silently
+retries. Verify individual pack IDs against the approved walk and reject
+unreachable or extraneous objects before importing the received pack.
+
+Local reconstruction is limited to a 512 MiB private non-delta pack and
+index. The 64 MiB HTTPS response limit still applies. See
+[ADR 0011](adr/0011-incremental-fetch.md) for coverage and limitations.
+
 ### Preview Produces A Contract
 
 `preview` creates a plan with action kind, preconditions, state fingerprint,

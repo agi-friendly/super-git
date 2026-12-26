@@ -13,6 +13,7 @@ use tempfile::{NamedTempFile, TempDir};
 
 use super::client::valid_branch;
 
+mod baseline;
 mod smart;
 #[cfg(test)]
 mod tests;
@@ -32,6 +33,9 @@ pub(super) struct Download {
     pub(super) tips: Vec<String>,
     pack: Artifact,
     index: Artifact,
+    // A second branch can fast-forward to another approved baseline tip
+    // without transferring an object. Its validated empty pack stays private.
+    empty: bool,
 }
 
 impl Download {
@@ -40,6 +44,9 @@ impl Download {
     }
 
     pub(super) fn import(&self, common: &Path) -> Check<()> {
+        if self.empty {
+            return Ok(());
+        }
         let objects = common.join("objects");
         let directory = objects.join("pack");
         if !canonical_dir(common) || !canonical_dir(&objects) || !canonical_dir(&directory) {
@@ -64,17 +71,19 @@ impl Download {
 pub(super) fn download_https(
     connection: &super::https::Connection,
     branches: &[String],
+    common: &Path,
+    bases: Option<&[String]>,
+    cached: Option<&[String]>,
     revalidate: impl FnOnce() -> Check<()>,
-) -> Check<Download> {
+) -> Check<(Option<Download>, super::Transfer)> {
     smart::download(
         branches,
+        common,
+        bases,
+        cached,
+        revalidate,
         || connection.advertise(),
-        |request, destination| {
-            // The first request can be slow. Check the checkout again before
-            // sending a second authenticated request for the selected tips.
-            revalidate()?;
-            connection.receive(request, destination)
-        },
+        |request, destination| connection.receive(request, destination),
     )
 }
 
@@ -82,6 +91,13 @@ fn private_directory(base: &Path) -> Check<TempDir> {
     let private = tempfile::tempdir_in(base).map_err(|_| TEMP)?;
     fs::set_permissions(private.path(), fs::Permissions::from_mode(0o700)).map_err(|_| TEMP)?;
     Ok(private)
+}
+
+// Bootstrap a matching clone without asking the server for a full pack.
+pub(super) fn verify_local(common: &Path, tips: &[String]) -> Check<()> {
+    let base = fs::canonicalize(std::env::temp_dir()).map_err(|_| TEMP)?;
+    let private = private_directory(&base)?;
+    baseline::prepare(common, tips, &private.path().join("baseline.git"))
 }
 
 pub(super) fn download(remote: &Path, branches: &[String]) -> Check<Download> {
@@ -173,6 +189,7 @@ fn verified_download(
         tips,
         pack,
         index,
+        empty: false,
     })
 }
 

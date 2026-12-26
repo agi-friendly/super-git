@@ -81,6 +81,50 @@ checkout changes during inspection, refresh and select the change again.
 Refresh keeps the selected checkout and commit if available. A selection
 that disappeared leaves the change list unselected.
 
+## Compare incremental transfers
+
+Run this walkthrough from the checkout. It uses the same prerequisites
+and loopback trust as the [HTTPS example](#try-https-fetch). Each launch
+creates a new disposable folder under `target`. Keep the app running for
+all three reviews. The example server advances its own Atlas branch once
+after serving the first pack.
+
+```sh
+desktop/incremental.command
+```
+
+1. Open **Review Fetch**, select `atlas` and choose **Use Credential Once**
+   followed by **Use Demo Account Once**. Check just that group and choose
+   **Fetch Selected**. Its two tabs receive the selected histories,
+   including a synthetic 2 MiB map. No prior commit IDs are offered.
+2. Choose **Review Fetch Again**. Reattach the demo login and approve
+   only `atlas` again. The review now shows **Incremental**. The server
+   has added one notice. Compare the pack size and object count with the
+   previous result, then use **Inspect Change** to read the new patch.
+3. Repeat the approval. **Refs only** means the server advertised exactly
+   the current local tracking tips and the local objects were checked.
+   The GET still has a response body. No POST or pack is needed.
+
+Transfer sizes count HTTP response bodies and Git pack bytes separately.
+The pack is part of the POST body. Do not add the two figures together.
+Neither includes TLS overhead. A smaller transfer does not guarantee a
+faster operation. The helper reconstructs and verifies the selected base
+histories in temporary local storage on every eligible comparison.
+
+The private profile stores a random salt in `fetch-profile` and opaque
+match records in `fetch-bases`. The app uses these only for the exact
+origin, local repository instance and tracking refs. Missing evidence
+requires a fresh comparison with no prior IDs sent. A changed selection,
+lost proof during transfer or an incomplete local baseline can require
+another review. The local baseline has a 512 MiB pack and index limit.
+A behind checkout with no proof can still need a complete pack beyond
+the 64 MiB response limit.
+
+The optional large fixture uses a 65 MiB file and additional disk space
+for isolated clones and packs. It tests refusal of an oversized response,
+then simulates an up-to-date clone using only local file transport and
+checks a small subsequent update. See [ADR 0011](adr/0011-incremental-fetch.md).
+
 ## Try HTTPS fetch
 
 From the checkout, run the following command. This example also needs
@@ -129,10 +173,11 @@ digits and `-_./=+~` up to 1,024 characters. Use an account with minimal
 read permissions. No login is saved. Authentication failure, redirect or
 an unknown result requires inspection before a new explicit review.
 
-The initial transfer requests full selected histories without disclosing
-local tips. Limits include a 4 MiB advertisement, a 64 MiB response and
-one million pack objects. Large histories may exceed those limits even
-when only one commit is new. There is no SSH, private-host access, custom
+An initial comparison can establish matching tips without a pack. If any
+tip differs and a prior base is missing, the helper requests full selected
+histories without disclosing local tips. Limits include a 4 MiB advertisement,
+a 64 MiB response and one million pack objects. A full receive can exceed
+these limits even if only one commit is new. There is no SSH, private-host access, custom
 production CA, proxy, OAuth, background refresh or push. See
 [ADR 0010](adr/0010-reviewed-https-fetch.md) for the exact boundaries.
 
@@ -406,7 +451,7 @@ the bundle and use ⌘O. Run without a path to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git HTTPS.app/Contents/MacOS/SuperGit"
+app="target/Super Git Incremental.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
 "$app" --tabs "/path/to/first" "/path/to/second"
 "$app" --overview
@@ -415,10 +460,10 @@ app="target/Super Git HTTPS.app/Contents/MacOS/SuperGit"
 
 The optional `--tabs` list supplies up to four folder shortcuts. With a fresh
 session the first folder opens. Subsequent launches keep the saved selection.
-The normal session lives in `~/Library/Application Support/Super Git HTTPS/session.json`.
+The normal session lives in `~/Library/Application Support/Super Git Incremental/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
 to isolate it. The file contains local paths, worktree identities, branch
-labels, plain-text drafts and watch filters. Keep it private. The HTTPS
+labels, plain-text drafts and watch filters. Keep it private. The Incremental
 bundle uses its own default directory and never migrates a previous demo
 automatically. Desktop history does not use the CLI
 registry. The sibling `linked-work.json` file holds local marks and groups.
@@ -464,6 +509,10 @@ desktop/fetch.command --check
 python3 -B desktop/tests/verify_https.py target/https-read
 python3 -B desktop/tests/verify_https_ui.py target/https-ui
 desktop/https.command --check
+python3 -B desktop/tests/verify_incremental.py target/incremental-read
+python3 -B desktop/tests/verify_incremental_ui.py target/incremental-ui
+python3 -B desktop/tests/verify_large_increment.py target/large-check
+desktop/incremental.command --check
 cmp target/desktop-check/before.json target/desktop-check/after.json
 cmp target/draft-check/before.json target/draft-check/after.json
 desktop/demo.command --check

@@ -47,7 +47,8 @@ fn main() {
     // This single-request process never inherits a credential helper,
     // a Git override, trace destination or executable search path.
     for (key, _) in std::env::vars_os() {
-        if key != "SUPER_GIT_DEMO_ROOT"
+        if key != "SUPER_GIT_DESKTOP_HOME"
+            && key != "SUPER_GIT_DEMO_ROOT"
             && key != "SUPER_GIT_TEST_CA"
             && key != "SUPER_GIT_TEST_ORIGIN"
         {
