@@ -16,8 +16,8 @@ root run
 desktop/trial.command
 ```
 
-It builds **Super Git Spaces** if missing. After source changes rebuild with
-`desktop/build.sh`. You can also open **Super Git Spaces.app** in `target`
+It builds **Super Git Discovery** if missing. After source changes rebuild with
+`desktop/build.sh`. You can also open **Super Git Discovery.app** in `target`
 directly from Finder. The build signs this local bundle ad hoc and verifies
 its nested helpers. No developer account or installation is required. This
 trial is not a notarized release.
@@ -31,8 +31,9 @@ trial is not a notarized release.
   The empty checkout has no upstream. No fetch runs when you open the app.
 - **Open My Workspace** (⌘2) starts empty on first use. Choose a trusted
   checkout with **Open Folder** (⌘O), or use **Manager** to register
-  existing worktrees. No space name is required. Loading a history
-  never checks out a branch, stages changes or starts a fetch.
+  existing worktrees or [search a project folder](#find-repositories-under-a-folder).
+  No space name is required. Loading a history never checks out a
+  branch, stages changes or starts a fetch.
 
 The window shows **EXAMPLE SPACE** or **MY WORKSPACE**. Quit and reopen to
 switch profiles. To skip the chooser use `desktop/trial.command --example`
@@ -54,16 +55,13 @@ its own catalog and spaces.
 ### Start with one log
 
 1. Choose **Open My Workspace**, then **Manager**. Use **Add Folders…**
-   to select one or more existing main or linked worktrees. Choose each
-   checkout directly. Selecting a parent does not scan its children.
-2. Review the counts of selected, added, already registered and failed
-   folders. Selecting a main and linked checkout from one family can
-   register both on the first lookup. The second may already be registered.
-   **Details** shows a reason and path per selection. Failures appear first
-   and expand the report automatically. Use **Choose Again…**
-   to select a corrected folder. **Hide Details** collapses the report.
-   **Dismiss** clears it from view. Successful registrations stay available
-   even if another folder failed.
+   to select one or more trusted main or linked worktrees. The app checks
+   each checkout immediately. Git can report other worktrees in that
+   family, so selecting a second sibling may show **Already registered**.
+2. Review the result for each selection. **Details** shows paths and
+   reasons. Successful registrations remain available even when another
+   selection fails. Use **Choose Again…** to select a corrected folder.
+   If you chose a parent folder, follow the search steps below.
 3. In **All Repositories**, expand a main row to see its linked worktrees.
    Search by folder, repository, branch or path to find a collapsed child.
    Check the path when names match. Hover to read a clipped name, branch
@@ -72,6 +70,90 @@ its own catalog and spaces.
    while browsing. **Work** opens that log. The first checkout becomes
    both **Viewing** and **Work Target**. Later choices change the log.
    Use **Set as Work Target** to move the editor explicitly.
+
+### Find repositories under a folder
+
+A **search root** is a local project folder that may contain several Git
+checkouts. You can remember it without opening any of them. Use **My
+Workspace** for discovery. **Example Space** only opens bundled checkouts.
+
+1. In **Manager**, choose **Add Folders…** and select one or more ordinary
+   parent folders. A mixed selection can also include actual checkouts.
+   The app handles those directly and offers a separate search for the
+   parent folders. Selecting a parent alone leaves its children untouched.
+2. Click **Find Repositories…** in the folder results. Review each
+   candidate's path, role and branch. **New** checkouts start unchecked.
+   **Registered** rows already belong to your catalog. Check the reason
+   on a skipped, unavailable or changed row before trying again.
+3. To keep just the search locations, leave every candidate unchecked
+   and choose **Remember Roots**. To add checkouts, check individual
+   rows or use **Select new worktrees**. Review the count, then click
+   **Register Selected**. This also remembers the verified search roots,
+   including those with no checked rows. Choosing one main worktree
+   here leaves its linked siblings unchecked.
+4. Return to **All Repositories** to open a log or arrange tabs. Searches
+   and registration leave your current tabs, spaces, work target and draft
+   in place. For another search, choose a remembered folder or **All
+   search roots** and click **Rescan**. Each search requires a new
+   selection before it can add a checkout.
+
+The app remembers up to 32 roots per profile. It does not watch folders
+or search them at startup. A rescan never automatically adds, removes or
+relocates a registration. **Stop** or Escape cancels a running search.
+A cancelled run cannot save results. Choose **Back** to return to Manager
+without saving the search. Any direct registrations from Add Folders stay
+in place.
+
+#### Try it with local examples
+
+From the checkout root, generate a fresh tree and launch an empty
+practice profile. Replace the state path with a private absolute path
+outside the sample tree and all repositories.
+
+```sh
+python3 -B desktop/tests/discovery_fixture.py
+SUPER_GIT_DESKTOP_HOME="/path/to/empty/discovery-state" desktop/trial.command --workspace
+```
+
+Choose the generated `workshop` folder in **Add Folders…**. Search it and
+compare the paths of the two checkouts named `atlas`. The sample also
+contains linked worktrees, a bare repository, nested checkouts, symbolic
+links and deliberately invalid markers. Remember the root without checking
+a row. Quit and rerun only the second command. Choose the remembered root,
+click **Rescan** and register a single checkout. Verify that only the
+chosen checkout appears in **All Repositories**.
+
+#### Understand partial results
+
+| Limit | Scope |
+|---|---|
+| 5 levels below the selected folder | Each root, with the root at level 0 |
+| 2,000 directories including the root | Each root |
+| 20,000 directory entries, including files | Each root |
+| 100 checkout markers | The entire search |
+| 15 seconds | The entire search, including Git checks |
+
+**Partial** means a permission failure, interrupted read or search limit
+may have left part of the tree unexamined. Review the verified results,
+choose a narrower folder or select a trusted checkout directly. The
+summary counts all issues and the list shows up to 100 issue rows.
+A slow filesystem can delay a stop request. The app never interprets
+a missing result as a deletion.
+
+- The walk stops at the first checkout marker on each path, even if the
+  marker is invalid. It skips hidden folders, common build and dependency
+  folders, bare repositories, Git administrative directories, symbolic
+  links and other volumes. Select a specific project folder. The app
+  rejects broad locations such as a home directory or volume root.
+- Discovery skips submodules and cannot verify a linked worktree whose
+  Git administration lies outside the same search root. A nonstandard Git
+  layout or local configuration can also prevent verification. Select a
+  trusted checkout directly with **Add Folders…** to try the normal
+  worktree checks.
+- A changed root, checkout identity or branch can invalidate a pending
+  selection. Reconnect the original location and search again. Review
+  the new results before saving. See
+  [ADR 0018](adr/0018-repository-discovery.md) for the verification rules.
 
 ### Browse registered folders
 
@@ -174,9 +256,9 @@ The first configured choice wins.
 2. For Finder launches from this checkout, put one absolute path in the
    ignored UTF-8 file `target/dogfood-root.txt`. Recreate it after cleaning
    build output. A standalone copy of the app does not use this preference.
-3. The default is `~/Library/Application Support/Super Git Spaces/Dogfood`
+3. The default is `~/Library/Application Support/Super Git Discovery/Dogfood`
    on macOS. Portable Python scripts otherwise use
-   `~/.local/share/super-git-spaces/dogfood`.
+   `~/.local/share/super-git-discovery/dogfood`.
 
 Use a private directory on a trusted local volume. Avoid symbolic links,
 Git checkouts, bare repositories and IDE project directories. An invalid
@@ -184,7 +266,7 @@ setting fails without falling back to another root. For example, choose an
 external directory in the shell before launching
 
 ```sh
-export SUPER_GIT_DOGFOOD_ROOT="$HOME/Super Git Spaces Examples"
+export SUPER_GIT_DOGFOOD_ROOT="$HOME/Super Git Discovery Examples"
 desktop/trial.command --example
 ```
 
@@ -775,7 +857,7 @@ the bundle, choose My Workspace and use ⌘O. Use `--workspace` to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git Spaces.app/Contents/MacOS/SuperGit"
+app="target/Super Git Discovery.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
 "$app" --all "/path/to/worktree"
 "$app" --tabs "/path/to/first" "/path/to/second"
@@ -786,13 +868,14 @@ app="target/Super Git Spaces.app/Contents/MacOS/SuperGit"
 The optional `--tabs` list supplies up to 32 initial folder shortcuts.
 The first folder opens in a fresh session. Existing saved tabs take precedence.
 The normal session lives in
-`~/Library/Application Support/Super Git Spaces/Workspace/session.json`.
+`~/Library/Application Support/Super Git Discovery/Workspace/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
 to isolate it. The file contains local paths, worktree identities, branch
-labels, named spaces, plain-text drafts, watch filters and interest settings.
-Keep it private. The Manager build uses its own default directories. It
-never imports a previous demo automatically. Desktop history does not use
-the CLI registry. The sibling `linked-work.json` file holds local marks and groups.
+labels, search roots, named spaces, favorites, plain-text drafts, watch
+filters and interest settings. Keep it private. Discovery uses its own
+default directories and never imports a previous profile automatically.
+Desktop history does not use the CLI registry. The sibling
+`linked-work.json` file holds local marks and groups.
 It stores plain-text group names, repository paths, checkout labels and
 commit IDs. Keep the whole directory private. Desktop sessions created before
 local instance verification may require explicitly reopening a folder.
@@ -807,20 +890,22 @@ UTF-8 paths. Bare repositories need a working checkout.
 
 ## Try a copy of a previous workspace
 
-**Super Git Spaces** (trial 16.1) uses a fresh default profile. It leaves
-**Super Git Manager** (trial 16.0) and **Super Git Trial** (trial 15) in
-place. A copy of a Manager profile retains named spaces and starts with
-no favorites. A trial 15 copy can open its tabs without creating a space.
-Use the synthetic upgrade tests below to check compatibility without
-accessing any personal data.
+**Super Git Discovery** (trial 17) starts with a separate workspace.
+There is no automatic migration. A private copy of a closed **Super Git
+Spaces** (16.1) workspace keeps the existing catalog, named spaces,
+favorites, tabs, pinned editor and drafts. It starts without search roots.
+A 16.0 copy starts without favorites. A trial 15 copy can open its tabs
+without creating a space. The [upgrade checks](#verify) use only
+disposable data.
 
-For an intentional trial with an existing trusted workspace, follow these
-steps on the same Mac.
+To try a copy of an existing trusted workspace on the same Mac, follow
+these steps.
 
-1. Quit both builds. Locate the old workspace. The trial 16.0 default is
-   `~/Library/Application Support/Super Git Manager/Workspace`. For trial
-   15, use `~/Library/Application Support/Super Git Trial/Workspace`. If
-   you set `SUPER_GIT_DESKTOP_HOME`, use that directory instead.
+1. Quit both builds. Locate the previous workspace. The default for 16.1
+   is `~/Library/Application Support/Super Git Spaces/Workspace`.
+   For 16.0 use `~/Library/Application Support/Super Git Manager/Workspace`.
+   For 15 use `~/Library/Application Support/Super Git Trial/Workspace`.
+   If you set `SUPER_GIT_DESKTOP_HOME`, use the directory you specified.
 2. Create a new, empty, private directory outside any repository and
    outside both builds' example roots. Copy only the closed workspace's
    state files there, including `session.json` and any sibling records.
@@ -832,20 +917,21 @@ steps on the same Mac.
    SUPER_GIT_DESKTOP_HOME="/path/to/private/state-copy" desktop/trial.command --workspace
    ```
 
-4. Check any saved spaces and their order, tabs, pinned checkout, drafts
-   and reading position. Star a main worktree and reopen the copy with
-   the same override. The copy still references the original repositories. Any
-   explicitly approved Git operation affects those repositories. Use
-   disposable repositories for write tests.
-5. To roll back, quit **Super Git Spaces** and reopen the earlier app with
+4. Check saved spaces and their order, favorites, tabs, pinned checkout,
+   draft versions and reading position. To try discovery, use a disposable
+   search root. Reopen the copy with the same override to check persistence.
+   The copy still references the original repositories. An approved Git
+   write affects those repositories. Use disposable repositories for write
+   tests.
+5. To roll back, quit **Super Git Discovery** and reopen the earlier app with
    its original profile and settings. Keep the copy separate. Never replace
-   the original with 16.1 state or open newer state in an older build.
+   the original with Discovery state or open newer state in an older build.
    That build can drop fields it does not recognize. Rolling back a profile
    cannot undo Git operations.
 
 Choose a fresh `SUPER_GIT_DOGFOOD_ROOT` if you override the bundled example
 location. Do not reuse a previous build's example or QA directory. See
-[ADR 0017](adr/0017-manager-navigation.md) for navigation and compatibility.
+[ADR 0018](adr/0018-repository-discovery.md) for discovery and compatibility.
 
 ## Verify
 
@@ -867,6 +953,11 @@ python3 -B desktop/tests/verify_manager_ui.py
 python3 -B desktop/tests/verify_polish_ui.py
 python3 -B desktop/tests/verify_polish_switch.py
 python3 -B desktop/tests/verify_polish_upgrade.py
+python3 -B desktop/tests/discovery_fixture.py
+python3 -B desktop/tests/verify_discovery_ui.py
+python3 -B desktop/tests/verify_discovery_scope.py
+python3 -B desktop/tests/verify_discovery_limits.py
+python3 -B desktop/tests/verify_discovery_upgrade.py
 python3 -B desktop/tests/verify.py
 python3 -B desktop/tests/verify_drafts.py
 python3 -B desktop/tests/verify_commit.py
@@ -913,6 +1004,23 @@ local identity against actual Git worktrees. The manager UI test uses
 synthetic families, duplicate names, spaces and Korean characters in paths,
 more than four tabs, a disconnected folder and two saved layouts. Inspect
 the generated evidence in each runner's output directory.
+
+The discovery fixture generates a new tree for manual practice. The
+discovery checks use separate synthetic trees. Compare the UI results
+with the actual checkouts and inspect skipped paths, search boundaries
+and the saved roots after a restart. Check that unselected checkouts
+stay unregistered and the Git and working-file fingerprints match.
+
+The Discovery upgrade check opens a private copy of a 16.1 profile and
+remembers two roots without adding a new checkout. It verifies favorites,
+a shared worktree, two saved spaces, selected commits and a pinned draft
+with a working version. To exercise the older app as well, set
+`SUPER_GIT_SPACES_PROBE` to the absolute path of a trusted, separately
+built 16.1 `target/ui-tests/Probe` next to its Git helpers. Rerun
+`python3 -B desktop/tests/verify_discovery_upgrade.py`. That probe creates
+the prior profile and reopens another copy of it for rollback. Without
+the variable, the test builds the prior schema from local Git identities.
+See `previous_probe` and `rollback_reopened` in `upgrade.json`.
 
 The navigation tests use disposable local families with long English and
 Korean folder and branch names. The switch test checks the displayed log

@@ -860,6 +860,7 @@ final class Application: NSObject, NSApplicationDelegate {
 
     @objc private func find() {
         if let picker = spacePicker {
+            guard picker.discovery == nil else { return }
             ui.window.makeFirstResponder(picker.repositories.search)
             return
         }

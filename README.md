@@ -4,11 +4,17 @@ Browse worktrees, compare staged and unstaged edits and create a reviewed
 local commit on macOS. The JSON-first CLI provides inspection and guarded
 operations for automation.
 
-On macOS, run **`desktop/trial.command`** or open **Super Git Spaces.app** after
+On macOS, run **`desktop/trial.command`** or open **Super Git Discovery.app** after
 building. Choose **Open Example Space** for real Git histories in a private
 external directory, or **Open My Workspace** for your own folders. Reopening
 a profile restores its tabs, draft and reading position. Neither choice
 performs an automatic fetch. [Start the trial](docs/desktop.md#start-the-trial).
+
+[Find repositories under a folder](docs/desktop.md#find-repositories-under-a-folder).
+In **Manager**, choose **Add Folders…**. Select an existing worktree to
+register it directly, or select a project folder and click **Find Repositories…**.
+Review each result before registering it. Remember the folder to **Rescan**
+later. Searches run only on request.
 
 [Organize worktrees with Repo Manager](docs/desktop.md#organize-worktrees-with-repo-manager).
 Choose **Manager** to find a favorite repository, a recent checkout or
@@ -269,6 +275,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0015: Unified trial and external examples](docs/adr/0015-unified-trial.md)
 - [ADR 0016: Repo Manager and named spaces](docs/adr/0016-repo-manager.md)
 - [ADR 0017: Work and Manager navigation](docs/adr/0017-manager-navigation.md)
+- [ADR 0018: Repository discovery](docs/adr/0018-repository-discovery.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

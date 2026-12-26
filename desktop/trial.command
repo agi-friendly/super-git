@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 checkout=$(CDPATH= cd "$(dirname "$0")/.." && pwd -P)
-app="$checkout/target/Super Git Spaces.app/Contents/MacOS/SuperGit"
+app="$checkout/target/Super Git Discovery.app/Contents/MacOS/SuperGit"
 if [ ! -x "$app" ]; then
     "$checkout/desktop/build.sh"
 fi

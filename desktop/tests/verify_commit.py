@@ -11,7 +11,7 @@ from dogfood import CHECKOUT, external_path, qa_output
 import fixture
 
 
-BIN = CHECKOUT / "target/Super Git Spaces.app/Contents/MacOS"
+BIN = CHECKOUT / "target/Super Git Discovery.app/Contents/MacOS"
 MESSAGE = "Describe the evening route\n\n저녁 버스와 연결되는 산책길을 표시합니다."
 PICKS = ["guide.md", "route notes.md"]
 AUTHOR = "Guide Editor <editor@example.invalid>"

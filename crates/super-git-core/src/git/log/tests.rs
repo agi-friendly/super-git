@@ -418,3 +418,236 @@ fn catalog_accepts_unborn_and_resolves_selected_aliases() {
         assert_eq!(catalog(&alias).unwrap().selected, result.selected);
     }
 }
+
+#[cfg(unix)]
+mod discovery {
+    use super::*;
+    use crate::git::log::catalog::discover;
+    use std::os::unix::fs::symlink;
+
+    fn init(path: &Path) {
+        fs::create_dir_all(path).unwrap();
+        git(path, &["init", "-q", "-b", "main", "--object-format=sha1"]);
+    }
+
+    fn family(root: &Path) -> (PathBuf, PathBuf) {
+        let main = root.join("경로 하나/app");
+        let linked = root.join("coast review");
+        init(&main);
+        git(&main, &["commit", "--allow-empty", "-qm", "first"]);
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "work/topic",
+                linked.to_str().unwrap(),
+            ],
+        );
+        (main, linked)
+    }
+
+    fn refused(root: &Path, path: &Path, reason: &str) {
+        let error = discover(root, path).expect_err("discovery must fail closed");
+        assert!(
+            error.contains(reason),
+            "{error:?} should mention {reason:?}"
+        );
+    }
+
+    #[test]
+    fn exact_main_and_linked_checkouts_keep_the_direct_reader_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let (main, linked) = family(&root);
+        let direct = catalog(&linked).unwrap();
+        let index = direct.entries[1].git_dir.join("index");
+        fs::write(linked.join("draft"), "staged").unwrap();
+        git(&linked, &["add", "draft"]);
+        fs::write(linked.join("draft"), "working").unwrap();
+        let before = fs::read(&index).unwrap();
+        for (folder, expected) in [(&main, &direct.entries[0]), (&linked, &direct.entries[1])] {
+            let result = discover(&root, folder).unwrap();
+            assert_eq!(result.selected, *folder);
+            assert_eq!(result.entries.len(), 1);
+            assert_eq!(
+                serde_json::to_value(&result.entries[0]).unwrap(),
+                serde_json::to_value(expected).unwrap()
+            );
+        }
+        assert_eq!(fs::read(&index).unwrap(), before);
+        assert_eq!(fs::read(linked.join("draft")).unwrap(), b"working");
+        assert!(discover(&main, &main).unwrap().entries[0].main);
+        refused(&linked, &linked, "outside the discovery root");
+    }
+
+    #[test]
+    fn relative_reciprocal_pointers_must_stay_inside_the_scope() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let (main, linked) = family(&root);
+        let admin = catalog(&linked).unwrap().entries[1].git_dir.clone();
+        let pointer = linked.join(".git");
+        fs::write(
+            &pointer,
+            format!(
+                "gitdir: ../{}\n",
+                admin.strip_prefix(&root).unwrap().display()
+            ),
+        )
+        .unwrap();
+        fs::write(admin.join("gitdir"), "../../../../../coast review/.git\n").unwrap();
+        let result = discover(&root, &linked).unwrap();
+        assert_eq!(result.entries[0].git_dir, admin);
+        assert_eq!(result.entries[0].branch, "work/topic");
+        fs::write(admin.join("gitdir"), "../../../../../other/.git\n").unwrap();
+        refused(&root, &linked, "gitfile");
+        fs::write(admin.join("gitdir"), format!("{}\n", pointer.display())).unwrap();
+        fs::write(admin.join("commondir"), "../../../..\n").unwrap();
+        refused(&root, &linked, "gitfile");
+        fs::write(admin.join("commondir"), "../..\n").unwrap();
+        symlink(&main, root.join("alias")).unwrap();
+        fs::write(
+            &pointer,
+            format!(
+                "gitdir: ../alias/../{}\n",
+                admin.strip_prefix(&root).unwrap().display()
+            ),
+        )
+        .unwrap();
+        refused(&root, &linked, "Symbolic");
+        fs::write(&pointer, "gitdir: ../../outside/.git/worktrees/a\n").unwrap();
+        refused(&root, &linked, "outside the discovery root");
+        fs::write(&pointer, "gitdir: ../경로 하나/app/.git/modules/child\n").unwrap();
+        refused(&root, &linked, "Submodules");
+    }
+
+    #[test]
+    fn main_does_not_open_untrusted_siblings_or_require_them_inside_root() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let (main, linked) = family(&root);
+        let admin = catalog(&linked).unwrap().entries[1].git_dir.clone();
+        fs::remove_file(admin.join("gitdir")).unwrap();
+        symlink(root.join("missing"), admin.join("gitdir")).unwrap();
+        fs::write(linked.join(".git"), "invalid\n").unwrap();
+        let found = discover(main.parent().unwrap(), &main).unwrap();
+        assert_eq!(found.entries.len(), 1);
+        assert_eq!(found.selected, main);
+        assert!(found.entries[0].main);
+        refused(&root, &linked, "gitfile");
+    }
+
+    #[test]
+    fn exact_folder_only_with_no_nested_bare_or_administrative_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let main = root.join("main");
+        init(&main);
+        let nested = main.join("nested");
+        init(&nested);
+        refused(&root, &nested, "Nested");
+        refused(&main, &nested, "Nested");
+        refused(&root, &main.join(".git"), "administrative");
+        refused(&root, &root, "invalid Git metadata");
+        refused(&root, &root.join("main/../main"), "exact checkout");
+        refused(&root, &root.join("main/."), "exact checkout");
+        refused(Path::new("relative"), &main, "exact checkout");
+        refused(&main, &root, "exact checkout");
+        let bare = root.join("archive.git");
+        fs::create_dir(&bare).unwrap();
+        git(&bare, &["init", "-q", "--bare", "-b", "main"]);
+        refused(&root, &bare, "Bare");
+        init(&bare.join("nested"));
+        refused(&root, &bare.join("nested"), "Bare");
+        let alias = root.join("alias");
+        symlink(&main, &alias).unwrap();
+        refused(&root, &alias, "Symbolic");
+        refused(&alias, &alias, "Symbolic");
+        let fake = root.join("fake");
+        fs::create_dir_all(fake.join(".git")).unwrap();
+        assert!(discover(&root, &fake).is_err());
+        fs::remove_dir(fake.join(".git")).unwrap();
+        fs::write(fake.join(".git"), vec![b'a'; 65_537]).unwrap();
+        refused(&root, &fake, "limit");
+    }
+
+    #[test]
+    fn unborn_and_detached_heads_are_distinct_and_invalid_heads_are_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let main = root.join("main");
+        init(&main);
+        assert_eq!(discover(&root, &main).unwrap().entries[0].branch, "main");
+        git(&main, &["commit", "--allow-empty", "-qm", "first"]);
+        git(&main, &["switch", "-q", "--detach"]);
+        let sha = git(&main, &["rev-parse", "HEAD"]);
+        let found = discover(&root, &main).unwrap();
+        assert_eq!(
+            found.entries[0].branch,
+            format!("Detached HEAD  {}", &sha[..10])
+        );
+        for text in [
+            "ref: refs/heads/../../elsewhere",
+            "ref: refs/other/x",
+            "invalid",
+        ] {
+            fs::write(main.join(".git/HEAD"), text).unwrap();
+            refused(&root, &main, "HEAD");
+        }
+    }
+
+    #[test]
+    fn metadata_redirects_and_executable_settings_are_not_eligible() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let (main, linked) = family(&root);
+        let admin = main.join(".git");
+        let other = root.join("saved");
+        for name in [
+            "HEAD",
+            "config",
+            "refs",
+            "refs/heads",
+            "objects",
+            "objects/info",
+            "objects/pack",
+        ] {
+            let file = admin.join(name);
+            fs::rename(&file, &other).unwrap();
+            symlink(&other, &file).unwrap();
+            refused(&root, &main, "Symbolic");
+            refused(&root, &linked, "Symbolic");
+            fs::remove_file(&file).unwrap();
+            fs::rename(&other, &file).unwrap();
+        }
+        for name in [
+            "commondir",
+            "config.worktree",
+            "objects/info/alternates",
+            "objects/info/http-alternates",
+        ] {
+            let pointer = admin.join(name);
+            fs::write(&pointer, "../outside\n").unwrap();
+            assert!(discover(&root, &main).is_err());
+            assert!(discover(&root, &linked).is_err());
+            fs::remove_file(&pointer).unwrap();
+        }
+        let config = admin.join("config");
+        let original = fs::read_to_string(&config).unwrap();
+        for setting in [
+            "[include]\n path = ../untrusted",
+            "[IncludeIf \"gitdir:*\"]\n path = ../untrusted",
+            "[core]\n worktree = ../outside",
+            "[core]\n fsmonitor = ../untrusted",
+            "[credential]\n helper = ../untrusted",
+            "[core]\n hooksPath = ../outside",
+        ] {
+            fs::write(&config, format!("{original}\n{setting}\n")).unwrap();
+            refused(&root, &main, "settings");
+            refused(&root, &linked, "settings");
+        }
+    }
+}
