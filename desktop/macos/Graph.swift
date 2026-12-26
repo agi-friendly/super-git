@@ -79,8 +79,10 @@ private final class HistoryHeader: NSTableHeaderView {
     }
 }
 
+@MainActor
 final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-    let table = NSTableView()
+    let table = CommitList()
+    let cues = CueBoard()
     private let graphColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Graph"))
     private(set) var entries = [LogEntry]()
     private var drawsGraph = true
@@ -118,6 +120,7 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
             column.resizingMask = title == "Subject" ? [.autoresizingMask] : []
             table.addTableColumn(column)
         }
+        cues.install(in: table, after: 2)
         table.delegate = self
         table.dataSource = self
     }
@@ -145,6 +148,7 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        cues.selectionChanged()
         if entries.indices.contains(table.selectedRow) {
             onSelect(entries[table.selectedRow])
         } else {
@@ -154,6 +158,7 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         guard var key = column?.identifier else { return nil }
+        if key.rawValue == "Cues" { return cues.cell(at: row) }
         let entry = entries[row]
         let commit = entry.commit
         if column == graphColumn && !drawsGraph { key = NSUserInterfaceItemIdentifier("Source") }

@@ -154,6 +154,18 @@ before and after reading the selected commit. It reuses the first-parent
 renderer while keeping upstream-only commits outside the ordinary HEAD
 and work-receipt proof routes. See [ADR 0008](adr/0008-space-overview.md).
 
+### Interest cues
+
+The log and overview share the same AppKit cue column and keyboard
+navigation. They evaluate author and title rules locally. Rows retain
+their original checkout, full ID and page offset when the surrounding
+list is sorted or searched. The private `desktop-cues` process reads
+one validated page at a time with a batched Git tree comparison.
+A result can update the cue column only for the current generation.
+The app reuses path evidence across local filters and invalidates it
+on reload or settings changes. No data from this feature is needed
+to approve a write or start a fetch. See [ADR 0012](adr/0012-interest-cues.md).
+
 ### Reviewed Space Fetch
 
 `FetchController` groups eligible worktrees by family, checkout instance

@@ -20,8 +20,9 @@ This directory contains the current product documentation for `super-git`.
 14. [ADR 0009: Reviewed Space Fetch](adr/0009-reviewed-space-fetch.md)
 15. [ADR 0010: Reviewed HTTPS fetch](adr/0010-reviewed-https-fetch.md)
 16. [ADR 0011: Incremental fetch](adr/0011-incremental-fetch.md)
-17. [Desktop overview, fetch, history, links, staging, local commits and verification](desktop.md)
-18. [Commit messages](contributing/commit-messages.md)
+17. [ADR 0012: Interest cues](adr/0012-interest-cues.md)
+18. [Desktop overview, fetch, history, links, staging, local commits and verification](desktop.md)
+19. [Commit messages](contributing/commit-messages.md)
 
 ## Current Source Of Truth
 
@@ -63,7 +64,7 @@ Original research and dual-brain notes moved to:
 
 - [archive/original-notes](archive/original-notes/README.md)
 
-ADRs 0002 through 0011 record the desktop trials and their boundaries. The
+ADRs 0002 through 0012 record the desktop trials and their boundaries. The
 archived notes remain historical. The CLI still guards supported writes through
 the following lifecycle.
 

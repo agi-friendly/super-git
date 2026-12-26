@@ -15,6 +15,7 @@ use crate::model::WorktreeInfo;
 use crate::Result;
 
 mod changes;
+pub mod cues;
 pub mod locate;
 pub mod overview;
 pub use changes::FileChange;

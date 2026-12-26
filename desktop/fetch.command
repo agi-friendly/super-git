@@ -11,7 +11,7 @@ if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--check" ]; }; then
     echo "Usage: desktop/fetch.command [--fresh] [--check]" >&2
     exit 2
 fi
-app="$PWD/target/Super Git Incremental.app/Contents/MacOS/SuperGit"
+app="$PWD/target/Super Git Cues.app/Contents/MacOS/SuperGit"
 if [ ! -x "$app" ]; then
     desktop/build.sh
 fi

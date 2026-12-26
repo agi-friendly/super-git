@@ -9,6 +9,7 @@ final class OverviewController: NSObject {
     private(set) var panel: OverviewPanel?
     private(set) var detail: CommitDetailSheet?
     var active: Bool { panel != nil }
+    var editCues: () -> Void = {}
     var update: () -> Void = {}
     var settled: () -> Void = {}
     var openLog: (Location) -> Void = { _ in }
@@ -32,6 +33,10 @@ final class OverviewController: NSObject {
         }
         let panel = OverviewPanel(rows: rows, watch: session.watch ?? SpaceWatch())
         self.panel = panel
+        panel.cueSettings = session.cues ?? CueSettings()
+        panel.table.openDetails = { [weak self] in self?.inspect() }
+        panel.cues.configure.target = self
+        panel.cues.configure.action = #selector(openCues)
         fetch.settled = { [weak self] in self?.settled() }
         fetch.refresh = { [weak self] in self?.refresh() }
         panel.fetch.target = self
@@ -48,6 +53,11 @@ final class OverviewController: NSObject {
         update()
         if !offscreen { ui.window.beginSheet(panel.window) }
         refresh()
+    }
+
+    @objc private func openCues() {
+        guard !fetch.active, detail == nil, panel?.cues.configure.isEnabled == true else { return }
+        editCues()
     }
 
     @objc private func reviewFetch() {
@@ -97,6 +107,7 @@ final class OverviewController: NSObject {
 
     @objc private func inspect() {
         guard !fetch.active, let panel, panel.inspect.isEnabled, detail == nil, let change = panel.change else { return }
+        let focus = panel.cues.focused?.paths.first
         panel.reading = true
         panel.message("Checking this commit against local Git…")
         DispatchQueue.global(qos: .userInitiated).async {
@@ -108,6 +119,7 @@ final class OverviewController: NSObject {
                 case .success(let info):
                     let sheet = CommitDetailSheet(detail: info, location: change.checkout.location,
                                                   onClose: { [weak owner = self] in owner?.closeDetail() })
+                    sheet.focus(path: focus)
                     if change.incoming {
                         sheet.verification.stringValue = change.checkout.tracking == "remote"
                             ? "Remote-tracking ref  ·  Server not checked" : "Local upstream branch"
@@ -144,6 +156,7 @@ final class OverviewController: NSObject {
     }
 
     private func close() {
+        panel?.cues.invalidate()
         if let panel, !offscreen { ui.window.endSheet(panel.window) }
         panel = nil
         update()

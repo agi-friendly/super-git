@@ -86,6 +86,7 @@ struct Session: Codable {
     var space: [String]?
     var treeLayout: Bool?
     var watch: SpaceWatch?
+    var cues: CueSettings?
     var lastCommit: LocalCommit?
     var lastTarget: Location?
 
@@ -114,7 +115,7 @@ struct Session: Codable {
         }
         return try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                             appropriateFor: nil, create: false)
-            .appendingPathComponent("Super Git Incremental/session.json")
+            .appendingPathComponent("Super Git Cues/session.json")
     }
 
     static func load() throws -> Session {

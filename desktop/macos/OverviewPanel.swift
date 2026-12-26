@@ -5,7 +5,9 @@ final class OverviewPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate 
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1160, height: 748),
                           styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     let worktrees = SpaceRows()
-    let table = NSTableView()
+    let table = CommitList()
+    let cues = CueBoard()
+    var cueSettings = CueSettings()
     let fetch = NSButton(title: "Review Fetch…", target: nil, action: nil)
     var reviewAfterRefresh = false
     private var journal: FetchJournal?
@@ -68,19 +70,19 @@ final class OverviewPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate 
         let selection = line([notice, NSView(), open])
         worktrees.view.heightAnchor.constraint(equalToConstant: 248).isActive = true
         configureFilters(watch)
-        let mode = line([label("Changes", size: 17, weight: .semibold), feed, scope, NSView(), count])
+        let mode = line([label("Changes", size: 17, weight: .semibold), feed, scope, cues.configure, NSView(), count])
         let filters = line([search, author, noKey, reset, save])
         let scroll = changesList()
         let hint = label("One row per worktree and commit   ·   Double-click for details",
                          size: 12, color: .secondaryLabelColor)
         let footer = line([hint, NSView(), focus, inspect])
-        let parts: [NSView] = [header, bar, worktrees.view, selection, mode, filters, scroll, footer]
+        let parts: [NSView] = [header, bar, worktrees.view, selection, mode, filters, cues.strip, scroll, footer]
         let stack = Surface(views: parts)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
         stack.edgeInsets = NSEdgeInsets(top: 16, left: 18, bottom: 14, right: 18)
-        stack.detachesHiddenViews = false
+        stack.detachesHiddenViews = true
         for part in parts { part.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -36).isActive = true }
         window.contentView = stack
         window.initialFirstResponder = worktrees.table
@@ -137,6 +139,7 @@ final class OverviewPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate 
             column.resizingMask = title == "Subject" ? .autoresizingMask : []
             table.addTableColumn(column)
         }
+        cues.install(in: table, after: 1)
         table.dataSource = self
         table.delegate = self
         let scroll = NSScrollView()
@@ -149,7 +152,10 @@ final class OverviewPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate 
     }
 
     func display(_ rows: [SpaceRow], complete: Bool) {
-        if !complete && !scanning { restoreChange = changeID }
+        if !complete && !scanning {
+            restoreChange = changeID
+            cues.invalidate()
+        }
         self.rows = rows
         scanning = !complete
         let snapshots = rows.compactMap(\.snapshot)
@@ -240,6 +246,7 @@ final class OverviewPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate 
         }
         table.deselectAll(nil)
         table.reloadData()
+        showCues()
         let restored = matches.firstIndex { $0.index == previous?.index && $0.commit.sha == previous?.sha }
         if restoreChange != nil && restored == nil {
             message("The previous change is no longer in this list. Select a change to inspect.", warning: true)
@@ -257,6 +264,10 @@ final class OverviewPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate 
         controls()
     }
 
+    func showCues() {
+        cues.display(cueSettings.enabled ? matches.map(CueItem.init) : [], settings: cueSettings)
+    }
+
     private var changeID: (index: Int, sha: String)? { change.map { ($0.index, $0.commit.sha) } }
 
     private func controls() {
@@ -267,6 +278,8 @@ final class OverviewPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate 
             focus.stringValue = ""
             focus.toolTip = nil
         }
+        cues.configure.isEnabled = !scanning && !reading
+        cues.interactive = !scanning && !reading
         inspect.isEnabled = !scanning && !reading && change != nil
         open.isEnabled = !scanning && !reading && rows[selected].snapshot != nil
         fetch.isEnabled = !scanning && !reading
@@ -282,6 +295,7 @@ final class OverviewPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate 
     func tableViewSelectionDidChange(_ notification: Notification) { controls() }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
+        if column?.title == "Cues" { return cues.cell(at: row) }
         let item = matches[row]
         let location = item.checkout.location
         let text: String
