@@ -67,7 +67,7 @@ final class HistoryWindow {
     let details = label("", color: .secondaryLabelColor)
 
     init() {
-        window.title = "Super Git Fetch"
+        window.title = "Super Git HTTPS"
         overview.isEnabled = false
         overview.toolTip = "Check local worktrees and cached upstream changes (⇧⌘O)"
         past.isEnabled = false

@@ -14,6 +14,12 @@ final class FetchController: NSObject {
     #if UI_TESTS
     var loseNextResponse = false
     #endif
+    // Keep credentials out of rows, logs, journals and reusable plans.
+    // The generated demo account is available only on the local test path.
+    var demoAccount: FetchCredential?
+    private(set) var auth: CredentialSheet?
+    private(set) var authDestination = ""
+    private var attached = [String: FetchCredential]()
     private var busy = false
     var running: Bool { mode == "running" }
     var active: Bool { sheet != nil || busy }
@@ -29,7 +35,7 @@ final class FetchController: NSObject {
         self.panel = panel
         busy = true
         panel.reading = true
-        panel.message("Checking configured local remotes and tracking refs…")
+        panel.message("Reviewing configured destinations and tracking refs offline…")
         let input = panel.rows
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { () -> (FetchJournal, [FetchRow]) in
@@ -60,12 +66,14 @@ final class FetchController: NSObject {
         sheet.onToggle = { [weak self] index in
             guard let self, self.mode == "review", self.rows[index].preview != nil else { return }
             self.rows[index].checked.toggle()
+            if !self.rows[index].checked { self.forget(index) }
             self.selected = index
             self.display()
         }
         for (button, action) in [(sheet.close, #selector(close)), (sheet.execute, #selector(execute)),
                                  (sheet.retry, #selector(retry)), (sheet.stop, #selector(stop)),
-                                 (sheet.inspect, #selector(inspect))] {
+                                 (sheet.inspect, #selector(inspect)), (sheet.credential, #selector(requestCredential)),
+                                 (sheet.removeCredential, #selector(removeCredential))] {
             button.target = self
             button.action = action
         }
@@ -84,7 +92,9 @@ final class FetchController: NSObject {
         case "review":
             let count = Set(approved.flatMap(\.targets).map(\.key)).count
             summary = "\(approved.count) of \(rows.count) groups selected   ·   \(count) tracking refs"
-            note = "Check each group to approve its listed refs. Hover over the repository for its local source path."
+            note = rows.contains(where: \.isHTTPS)
+                ? "Select each group to review its URL and authentication. Only checked groups will be fetched."
+                : "Check each group to approve its listed refs. Hover over the repository for its local source path."
         case "running":
             summary = "Each repository has its own result."
             note = stopRequested ? "Stopping after this group. Completed updates will remain." :
@@ -100,10 +110,79 @@ final class FetchController: NSObject {
         sheet?.display(rows, selecting: selected, mode: mode, summary: summary, note: note)
     }
 
+    @objc private func requestCredential() {
+        guard let sheet, mode == "review", auth == nil, rows.indices.contains(selected),
+              let plan = rows[selected].preview, rows[selected].isHTTPS, !rows[selected].hasCredential else { return }
+        // Even a misconfigured test launcher must never invite real input
+        // for an endpoint using the disposable trust root.
+        guard !plan.demo || demoAccount != nil else {
+            sheet.note.stringValue = "Use the dedicated HTTPS demo launcher."
+            settled()
+            return
+        }
+        let dialog = CredentialSheet(destination: plan.source, demo: plan.demo)
+        authDestination = plan.source
+        auth = dialog
+        for (button, action) in [(dialog.cancel, #selector(cancelCredential)),
+                                 (dialog.accept, #selector(acceptCredential)),
+                                 (dialog.useDemo, #selector(acceptDemo))] {
+            button.target = self
+            button.action = action
+        }
+        if !offscreen { sheet.window.beginSheet(dialog.window) }
+        dialog.window.contentView?.layoutSubtreeIfNeeded()
+        settled()
+    }
+
+    @objc private func cancelCredential() { finishCredential(nil) }
+
+    @objc private func acceptCredential() {
+        guard let auth, auth.validate(), rows[selected].preview?.demo == false else { return }
+        finishCredential(FetchCredential(username: auth.username.stringValue, token: auth.token.stringValue))
+    }
+
+    @objc private func acceptDemo() {
+        guard let demoAccount, rows[selected].preview?.demo == true else { return }
+        finishCredential(demoAccount)
+    }
+
+    private func finishCredential(_ value: FetchCredential?) {
+        guard let auth, let sheet else { return }
+        if let value, let plan = rows[selected].preview, plan.source == authDestination {
+            attached[plan.planId] = value
+            rows[selected].hasCredential = true
+        }
+        auth.clear()
+        if !offscreen { sheet.window.endSheet(auth.window) }
+        self.auth = nil
+        authDestination = ""
+        display()
+        settled()
+    }
+
+    private func forget(_ index: Int) {
+        guard let plan = rows[index].preview else { return }
+        attached.removeValue(forKey: plan.planId)
+        rows[index].hasCredential = false
+    }
+
+    private func discardCredentials() {
+        attached.removeAll()
+        for index in rows.indices { rows[index].hasCredential = false }
+    }
+
+    @objc private func removeCredential() {
+        guard mode == "review", auth == nil, rows.indices.contains(selected) else { return }
+        forget(selected)
+        display()
+        settled()
+    }
+
     @objc private func execute() {
-        guard mode == "review", !busy, sheet?.execute.isEnabled == true else { return }
+        guard mode == "review", auth == nil, !busy, sheet?.execute.isEnabled == true else { return }
         mode = "running"
         for index in rows.indices where rows[index].status == "Ready" {
+            if !rows[index].checked { forget(index) }
             rows[index].status = rows[index].checked ? "Queued" : "Skipped"
             rows[index].time = ""
             rows[index].detail = rows[index].checked ? "Waiting for the previous group." : "Not selected."
@@ -127,6 +206,7 @@ final class FetchController: NSObject {
         }
         guard let index = rows.firstIndex(where: { $0.status == "Queued" }),
               let plan = rows[index].preview else {
+            discardCredentials()
             mode = "results"
             selected = rows.firstIndex { !$0.changes.isEmpty } ?? rows.firstIndex(where: \.checked) ?? 0
             display()
@@ -137,7 +217,7 @@ final class FetchController: NSObject {
         let targets = rows[index].targets
         let start = Date()
         do {
-            try journal.record(targets, state: "Unconfirmed", at: start)
+            try journal.record(targets, originId: plan.originId, state: "Unconfirmed", at: start)
         } catch {
             rows[index].status = "Failed"
             rows[index].time = FetchJournal.stamp(start)
@@ -146,26 +226,28 @@ final class FetchController: NSObject {
             runNext()
             return
         }
+        let credential = attached.removeValue(forKey: plan.planId)
+        rows[index].hasCredential = false
         rows[index].status = "Fetching"
         rows[index].time = FetchJournal.stamp(start)
-        rows[index].detail = "Receiving and checking local objects…"
+        rows[index].detail = "Receiving and checking Git objects…"
         display()
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try plan.execute(targets) }
+            let result = Result { try plan.execute(targets, credential: credential) }
             DispatchQueue.main.async {
                 #if UI_TESTS
                 if self.loseNextResponse {
                     self.loseNextResponse = false
-                    self.record(index, .failure(ReaderError(message: "Simulated missing response.")))
+                    self.record(index, plan, .failure(ReaderError(message: "Simulated missing response.")))
                     return
                 }
                 #endif
-                self.record(index, result)
+                self.record(index, plan, result)
             }
         }
     }
 
-    private func record(_ index: Int, _ result: Result<FetchReport, Error>) {
+    private func record(_ index: Int, _ plan: FetchReport, _ result: Result<FetchReport, Error>) {
         let end = Date()
         rows[index].time = FetchJournal.stamp(end)
         switch result {
@@ -184,7 +266,7 @@ final class FetchController: NSObject {
             }
         }
         do {
-            try journal.record(rows[index].targets, state: rows[index].status, at: end, report: try? result.get())
+            try journal.record(rows[index].targets, originId: plan.originId, state: rows[index].status, at: end, report: try? result.get())
         } catch {
             rows[index].detail += " Could not save the final result. Check refs on restart."
             stopRequested = true
@@ -212,7 +294,7 @@ final class FetchController: NSObject {
                 case .success(let info):
                     let detail = CommitDetailSheet(detail: info, location: change.checkout.location,
                                                   onClose: { [weak owner = self] in owner?.closeDetail() })
-                    detail.verification.stringValue = "Local fetch  ·  Git object only"
+                    detail.verification.stringValue = "Fetched commit  ·  Git object only"
                     self.detail = detail
                     sheet.note.stringValue = change.folder + "   ·   " + info.sha
                     if !self.offscreen { sheet.window.beginSheet(detail.window) }
@@ -235,9 +317,10 @@ final class FetchController: NSObject {
     @objc private func retry() { finish(reviewAgain: true) }
 
     private func finish(reviewAgain: Bool) {
-        guard !running, !busy, detail == nil, let sheet, let panel else { return }
+        guard !running, !busy, auth == nil, detail == nil, let sheet, let panel else { return }
         if !offscreen { panel.window.endSheet(sheet.window) }
         self.sheet = nil
+        discardCredentials()
         rows = []
         if reviewAgain { panel.reviewAfterRefresh = true }
         refresh()

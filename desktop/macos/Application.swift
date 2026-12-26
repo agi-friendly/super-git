@@ -118,6 +118,21 @@ final class Application: NSObject, NSApplicationDelegate {
             return
         }
         var args = CommandLine.arguments.dropFirst(check ? 2 : 1)
+        if args.first == "--https-demo" {
+            // The generated fixture login is supplied once through a pipe.
+            // Loading it never attaches it to a review or starts a connection.
+            let env = ProcessInfo.processInfo.environment
+            guard env["SUPER_GIT_DEMO_ROOT"] != nil, env["SUPER_GIT_TEST_CA"] != nil,
+                  env["SUPER_GIT_TEST_ORIGIN"]?.hasPrefix("https://127.0.0.1:") == true,
+                  let bytes = try? FileHandle.standardInput.read(upToCount: 4096),
+                  let login = try? JSONDecoder().decode(FetchCredential.self, from: bytes) else {
+                ui.showStatus("Start the local HTTPS example with its launcher.", warning: true)
+                finished()
+                return
+            }
+            overview.fetch.demoAccount = login
+            args = args.dropFirst()
+        }
         if args.first == "--overview" {
             openOverviewOnLaunch = true
             args = args.dropFirst()
@@ -383,7 +398,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     }
                     self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
-                    self.ui.window.title = "Super Git Fetch  ·  \(page.location.title)"
+                    self.ui.window.title = "Super Git HTTPS  ·  \(page.location.title)"
                     self.session.show(Visit(location: page.location, selection: source.selection))
                     if pinOnSuccess { self.session.target = page.location }
                     self.displayTarget(verified)
@@ -391,7 +406,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     self.restore(source.selection, available: page.selectionAvailable)
                 case .failure(let error):
                     self.displayTarget(verified)
-                    self.ui.window.title = "Super Git Fetch  ·  Log unavailable"
+                    self.ui.window.title = "Super Git HTTPS  ·  Log unavailable"
                     self.rebuildSwitcher()
                     if !FileManager.default.fileExists(atPath: source.path) {
                         self.failed(ReaderError(message: "Folder missing. Reconnect it or choose Open Folder."))

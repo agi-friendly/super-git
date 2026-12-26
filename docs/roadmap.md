@@ -318,11 +318,13 @@ prediction, and graduated execution, not from generic Git summaries.
   execute. Automatic cross-repository rollback is out of scope.
 - [Space Overview](adr/0008-space-overview.md) compares each tab to the
   configured local upstream ref, filters recent and upstream-only changes
-  and opens exact patches. Network refresh needs its own consent, outcome
-  and freshness policy before it can be offered.
+  and opens exact patches. Local refresh remains offline.
 - [Reviewed Space Fetch](adr/0009-reviewed-space-fetch.md) receives
   explicitly selected local bare branches and reports separate outcomes.
-  Credential handling, HTTPS and SSH remain unimplemented.
+- [Reviewed HTTPS fetch](adr/0010-reviewed-https-fetch.md) adds bounded
+  Smart HTTP v0 for standard HTTPS origins with optional one-time login.
+  External service validation, incremental transfer, SSH and credential
+  management remain open.
 
 ## Stage 12+: Integrations And Advanced Git
 

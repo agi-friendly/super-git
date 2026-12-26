@@ -24,6 +24,13 @@ struct FetchTarget: Encodable {
     var group: String { family + "/" + instance + "/" + remote }
 }
 
+// Only the helper's private execution request can encode this value.
+// A review row can display attachment state without ever owning the token.
+struct FetchCredential: Codable {
+    let username: String
+    let token: String
+}
+
 struct FetchReport: Decodable {
     struct Update: Decodable {
         let upstream: String
@@ -33,7 +40,8 @@ struct FetchReport: Decodable {
         let commits: [Commit]
     }
 
-    let planId, source, remote, state: String
+    let planId, originId, source, remote, state, transport: String
+    let demo: Bool
     let updates: [Update]
 
     private struct Request: Encodable {
@@ -41,23 +49,28 @@ struct FetchReport: Decodable {
         let targets: [FetchTarget]
         var approval: String?
         var confirmed: Bool?
+        var credential: FetchCredential?
     }
 
     static func preview(_ targets: [FetchTarget]) throws -> Self {
         let input = Request(action: "preview", targets: targets)
         let result: Self = try Bridge.send(input, to: "desktop-fetch")
         guard result.state == "ready", result.updates.isEmpty, !result.planId.isEmpty,
-              result.source.hasPrefix("/"), targets.allSatisfy({ $0.remote == result.remote }) else {
-            throw ReaderError(message: "Could not prepare this local fetch.")
+              !result.originId.isEmpty,
+              (result.transport == "local" && result.source.hasPrefix("/") && !result.demo) ||
+                (result.transport == "https" && result.source.hasPrefix("https://")),
+              targets.allSatisfy({ $0.remote == result.remote }) else {
+            throw ReaderError(message: "Could not prepare this fetch.")
         }
         return result
     }
 
-    func execute(_ targets: [FetchTarget]) throws -> Self {
-        let input = Request(action: "execute", targets: targets, approval: planId, confirmed: true)
+    func execute(_ targets: [FetchTarget], credential: FetchCredential?) throws -> Self {
+        let input = Request(action: "execute", targets: targets, approval: planId, confirmed: true, credential: credential)
         let result: Self = try Bridge.send(input, to: "desktop-fetch")
         let refs = Set(targets.map(\.upstream))
-        guard result.planId == planId, result.remote == remote,
+        guard result.planId == planId, result.originId == originId, result.remote == remote,
+              result.transport == transport, result.demo == demo,
               result.source.utf8.elementsEqual(source.utf8),
               ["unchanged", "updated"].contains(result.state),
               Set(result.updates.map(\.upstream)) == refs, result.updates.count == refs.count,
@@ -93,6 +106,8 @@ struct FetchChange {
 
 struct FetchRow {
     let title: String
+    var isHTTPS: Bool { preview?.transport == "https" }
+    var hasCredential = false
     var source = ""
     var path = ""
     var refs = [String]()
@@ -137,11 +152,15 @@ struct FetchRow {
         do {
             let report = try FetchReport.preview(request)
             path = report.source
-            source = URL(fileURLWithPath: path).lastPathComponent
+            if report.transport == "https" {
+                source = "HTTPS  ·  " + String(path.dropFirst("https://".count).prefix { $0 != "/" })
+            } else {
+                source = URL(fileURLWithPath: path).lastPathComponent
+            }
             preview = report
             status = "Ready"
             let names = checkouts.map { $0.location.folder }.joined(separator: ", ")
-            let previous = request.compactMap { journal.description(for: $0) }
+            let previous = request.compactMap { journal.description(for: $0, originId: report.originId) }
             detail = "Worktrees   " + names + "    ·    " + (previous.isEmpty ? "No previous check recorded." : previous.joined(separator: "   "))
             time = "Awaiting approval"
         } catch { detail = error.localizedDescription }
@@ -175,6 +194,7 @@ struct FetchJournal: Codable {
         let state: String
         let date: Date
         let tip: String?
+        let originId: String?
     }
     private var entries = [String: Observation]()
     private static func file() throws -> URL {
@@ -193,18 +213,22 @@ struct FetchJournal: Codable {
         return formatter.string(from: date)
     }
 
-    func description(for target: FetchTarget) -> String? {
+    func description(for target: FetchTarget, originId: String? = nil) -> String? {
         guard let entry = entries[target.key] else { return nil }
+        guard let originId else {
+            return "\(entry.state)  \(Self.stamp(entry.date))  ·  Origin not rechecked"
+        }
+        guard entry.originId == originId else { return "\(target.shortRef)  ·  Different origin, not checked" }
         let confirmed = entry.state == "Updated" || entry.state == "Unchanged"
         let state = confirmed && entry.tip != target.upstreamTip ? "Ref moved since fetch" : entry.state
         return "\(target.shortRef)  ·  \(state)  \(Self.stamp(entry.date))"
     }
 
-    mutating func record(_ targets: [FetchTarget], state: String, at date: Date, report: FetchReport? = nil) throws {
+    mutating func record(_ targets: [FetchTarget], originId: String, state: String, at date: Date, report: FetchReport? = nil) throws {
         var next = self
         for target in targets {
             let tip = report?.updates.first { $0.upstream == target.upstream }?.after
-            next.entries[target.key] = Observation(state: state, date: date, tip: tip)
+            next.entries[target.key] = Observation(state: state, date: date, tip: tip, originId: originId)
         }
         let url = try Self.file()
         try JSONEncoder().encode(next).write(to: url, options: .atomic)

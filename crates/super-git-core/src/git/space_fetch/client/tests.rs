@@ -93,7 +93,7 @@ fn exact_mapping_supports_main_linked_and_missing_tracking_refs() {
     let first = inspect(&main).unwrap();
     let second = inspect(&review).unwrap();
     assert_eq!(first.common, second.common);
-    assert_eq!(first.source, second.source);
+    assert!(first.source == second.source);
     assert_eq!(first.config_id, second.config_id);
     assert_eq!(first.branch, "main");
     assert_eq!(second.branch, "other/topic");
@@ -310,5 +310,141 @@ fn demo_source_rejects_parent_components_and_links_before_opening_sender_files()
         remotes,
     ] {
         assert!(check_demo_source(&path, root).is_err());
+    }
+}
+
+#[test]
+fn https_review_binds_the_exact_url_and_rejects_transport_overrides() {
+    let (_temp, main) = setup();
+    let initial = "https://code.example.com/Team/tools.v1.git";
+    git(&main.path, &["config", "remote.origin.url", initial]);
+    let first = inspect(&main).unwrap();
+    assert!(matches!(first.source, Source::Https(ref url) if url == initial));
+    let config = main.git_dir.join("config");
+    let original = fs::read_to_string(&config).unwrap();
+    assert!(source_from_config(original.as_bytes(), "main", "main")
+        .unwrap()
+        .1
+        .is_empty());
+    for change in [
+        "https://other.example.com/Team/tools.v1.git",
+        "https://code.example.com/team/tools.v1.git",
+    ] {
+        git(&main.path, &["config", "remote.origin.url", change]);
+        assert_ne!(inspect(&main).unwrap().config_id, first.config_id);
+    }
+    for extra in [
+        "[http]\n proxy = private",
+        "[http]\n followRedirects = true",
+        "[http]\n sslVerify = false",
+        "[http]\n extraHeader = private",
+        "[http \"https://code.example.com\"]\n proxy = private",
+        "[remote \"origin\"]\n proxy = private",
+        "[remote \"origin\"]\n pushUrl = private",
+        "[credential]\n helper = private",
+        "[url \"private\"]\n insteadOf = https://",
+    ] {
+        fs::write(&config, format!("{original}\n{extra}\n")).unwrap();
+        assert_eq!(inspect(&main).err(), Some(CONFIG));
+    }
+}
+
+#[test]
+fn https_hosts_require_literal_lowercase_dns_names_without_credentials_or_ports() {
+    for host in ["code.example.com", "git-v2.example.co.uk"] {
+        assert!(validate_https(&format!("https://{host}/a.git"), None).is_ok());
+    }
+    for host in [
+        "localhost",
+        "git.localhost",
+        "git.local",
+        "git.internal",
+        "git.test",
+        "git.invalid",
+        "git.home.arpa",
+        "git.onion",
+        "intranet",
+        "127.0.0.1",
+        "[::1]",
+        "0x7f.1",
+        "2130706433",
+        "code.example.com:443",
+        "code.example.com:8080",
+        "Code.example.com",
+        "code.example.com.",
+        "code..com",
+        "a-.com",
+        "-a.com",
+        "name@example.com",
+        "name:secret@example.com",
+        "xn--example.com",
+        "tést.example.com",
+        "a_b.example.com",
+        &format!("{}.com", "a".repeat(64)),
+    ] {
+        assert_eq!(
+            validate_https(&format!("https://{host}/a.git"), None),
+            Err(SOURCE)
+        );
+    }
+}
+
+#[test]
+fn https_path_is_never_decoded_or_normalized_before_review() {
+    assert!(validate_https("https://git.example.org/team-2/sub_group/tool.v1.git", None).is_ok());
+    for path in [
+        "",
+        ".git",
+        "tool",
+        "tool.git/",
+        "team//tool.git",
+        "team/./tool.git",
+        "../tool.git",
+        "team/../tool.git",
+        "team/%2e%2e/tool.git",
+        "tool.git?secret",
+        "project#tool.git",
+        "one;two.git",
+        "x%2Fy.git",
+        "a\\b.git",
+        "x\ny.git",
+        "x y.git",
+        "café.git",
+    ] {
+        assert_eq!(
+            validate_https(&format!("https://git.example.org/{path}"), None),
+            Err(SOURCE)
+        );
+    }
+    assert_eq!(
+        validate_https("http://git.example.org/a.git", None),
+        Err(SOURCE)
+    );
+}
+
+#[test]
+fn demo_https_is_bound_to_one_exact_loopback_origin() {
+    let origin = "https://127.0.0.1:8443";
+    let url = format!("{origin}/atlas.git");
+    assert!(validate_https(&url, Some(origin)).is_ok());
+    assert_eq!(validate_https(&url, None), Err(SOURCE));
+    let second = "https://127.0.0.1:8444";
+    assert_eq!(validate_https(&url, Some(second)), Err(SOURCE));
+    for other in [
+        "https://127.0.0.1:84430",
+        "https://127.0.0.1:08443",
+        "https://127.0.0.1:0",
+        "https://127.0.0.1:+8443",
+        "https://127.0.0.1:",
+        "https://localhost:8443",
+        "https://127.0.0.2:8443",
+        "https://[::1]:8443",
+        "https://code.example.org",
+        "https://127.0.0.1:8443@code.example.org",
+    ] {
+        let candidate = format!("{other}/atlas.git");
+        assert_eq!(validate_https(&candidate, Some(origin)), Err(SOURCE));
+        assert_eq!(validate_https(&url, Some(other)), Err(SOURCE));
+        assert_eq!(validate_https(&candidate, Some(other)), Err(SOURCE));
     }
 }

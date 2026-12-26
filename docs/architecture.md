@@ -169,6 +169,19 @@ local branches and applies only the reviewed tracking updates with old-tip
 checks. It reports the difference from the previous tracking tips. See
 [ADR 0009](adr/0009-reviewed-space-fetch.md) for the isolation model.
 
+### Reviewed HTTPS transport
+
+For HTTPS the private fetch helper binds the canonical URL and trust
+material to the review. A one-time credential travels separately over
+stdin. Only the confirmed group can start DNS or HTTP. The isolated
+curl processes perform an advertisement GET and an upload-pack POST.
+The app refuses redirects. The Git protocol reader validates the selected
+heads and receives a complete pack into a private bare store. Both local
+and HTTPS readers converge on the same object checks, branch guards and
+tracking-ref transaction. The latest observation uses a destination digest
+so a different origin cannot inherit a successful check. See
+[ADR 0010](adr/0010-reviewed-https-fetch.md).
+
 ## Git Strategy
 
 The project does not reimplement Git. It calls the installed system `git`

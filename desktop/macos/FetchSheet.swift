@@ -22,6 +22,8 @@ final class FetchSheet: NSObject, NSTableViewDelegate, NSTableViewDataSource {
     let execute = NSButton(title: "Fetch Selected", target: nil, action: nil)
     let stop = NSButton(title: "Stop After Current", target: nil, action: nil)
     let inspect = NSButton(title: "Inspect Change…", target: nil, action: nil)
+    let credential = NSButton(title: "Use Credential Once…", target: nil, action: nil)
+    let removeCredential = NSButton(title: "Remove Credential", target: nil, action: nil)
     let retry = NSButton(title: "Review Fetch Again…", target: nil, action: nil)
     let summary = label("", weight: .medium)
     let note = label("", weight: .medium)
@@ -32,6 +34,7 @@ final class FetchSheet: NSObject, NSTableViewDelegate, NSTableViewDataSource {
     private let focus = label("", size: 15, weight: .semibold)
     private let count = label("", size: 12, color: .secondaryLabelColor)
     private let detail = NSTextField(wrappingLabelWithString: "")
+    private let safety = label("", color: .secondaryLabelColor)
     private let refs = NSTextView()
     private let preview = NSScrollView()
     private let commits = NSScrollView()
@@ -50,6 +53,10 @@ final class FetchSheet: NSObject, NSTableViewDelegate, NSTableViewDataSource {
         window.contentMinSize = NSSize(width: 980, height: 615)
         close.keyEquivalent = "\u{1b}"
         execute.bezelColor = .systemBlue
+        credential.isHidden = true
+        removeCredential.isHidden = true
+        credential.toolTip = "Attach a credential only to this HTTPS destination for the next approved fetch."
+        removeCredential.toolTip = "Discard the credential and fetch without authentication."
         execute.isEnabled = false
         inspect.isEnabled = false
         stop.toolTip = "Finish the active fetch and skip queued repositories."
@@ -73,6 +80,8 @@ final class FetchSheet: NSObject, NSTableViewDelegate, NSTableViewDataSource {
                   columns: [("Worktree / Ref", 168), ("Subject", 386), ("Author", 150),
                             ("Commit date", 116), ("Commit", 110)])
         refs.isEditable = false
+        refs.isRichText = false
+        refs.isAutomaticLinkDetectionEnabled = false
         refs.isSelectable = true
         refs.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
         refs.textContainerInset = NSSize(width: 8, height: 10)
@@ -84,11 +93,9 @@ final class FetchSheet: NSObject, NSTableViewDelegate, NSTableViewDataSource {
         preview.borderType = .bezelBorder
         preview.documentView = refs
         preview.setContentHuggingPriority(.defaultLow, for: .vertical)
-        let safety = label("Local bare remotes only    ·    Fast-forward tracking refs only    ·    No tags, prune, pull or push",
-                           color: .secondaryLabelColor)
         let header = NSStackView(views: [title, summary])
         let heading = NSStackView(views: [focus, count])
-        let actions = NSStackView(views: [close, NSView(), retry, inspect, stop, execute])
+        let actions = NSStackView(views: [close, NSView(), credential, removeCredential, retry, inspect, stop, execute])
         for line in [header, heading, actions] { line.distribution = .fill }
         let content = Surface()
         content.orientation = .vertical
@@ -142,6 +149,8 @@ final class FetchSheet: NSObject, NSTableViewDelegate, NSTableViewDataSource {
         self.summary.toolTip = self.summary.stringValue
         self.note.stringValue = visible(note)
         self.note.toolTip = self.note.stringValue
+        let transports = rows.contains(where: \.isHTTPS) ? "HTTPS or local bare remotes" : "Local bare remotes only"
+        safety.stringValue = transports + "    ·    Fast-forward tracking refs only    ·    No tags, prune, pull or push"
         title.stringValue = reviewing ? "Review Fetch" : (running ? "Fetching" : "Fetch Results")
         close.isEnabled = !running
         stop.isHidden = !running
@@ -177,6 +186,12 @@ final class FetchSheet: NSObject, NSTableViewDelegate, NSTableViewDataSource {
     private func showSelection() {
         let results = mode == "results"
         let row = selected
+        let supportsCredential = mode == "review" && row?.status == "Ready" &&
+            row?.isHTTPS == true && row?.path.hasPrefix("https://") == true
+        credential.isHidden = !supportsCredential
+        credential.isEnabled = supportsCredential && row?.hasCredential == false
+        removeCredential.isHidden = !supportsCredential
+        removeCredential.isEnabled = supportsCredential && row?.hasCredential == true
         focus.stringValue = visible(row?.title ?? "Select a repository")
         focus.toolTip = row?.path
         detail.stringValue = visible(row?.detail ?? "")
@@ -184,7 +199,14 @@ final class FetchSheet: NSObject, NSTableViewDelegate, NSTableViewDataSource {
         let items = row?.changes ?? []
         count.stringValue = results ? "New commits   ·   \(items.count) shown   ·   Up to 50 per ref" :
             "Tracking refs   ·   \(row?.refs.count ?? 0)"
-        refs.string = row?.refs.joined(separator: "\n\n") ?? ""
+        let tracking = row?.refs.joined(separator: "\n\n") ?? ""
+        if let row, supportsCredential {
+            // Show the exact validated URL even when several remotes share a host.
+            let auth = row.hasCredential ? "One-time credential attached" : "No credential · anonymous fetch"
+            refs.string = "Destination    \(row.path)\nAuthentication \(auth)\n\n" + tracking
+        } else {
+            refs.string = tracking
+        }
         refs.scrollToBeginningOfDocument(nil)
         changes.deselectAll(nil)
         changes.reloadData()
@@ -259,6 +281,9 @@ final class FetchSheet: NSObject, NSTableViewDelegate, NSTableViewDataSource {
             cell.toolTip = item.refs.joined(separator: "\n")
             return cell
         case "Status":
+            if mode == "review" && item.isHTTPS && item.status == "Ready" {
+                return lines(item.status, item.hasCredential ? "Credential set" : "Anonymous")
+            }
             let field = label(item.status, weight: .semibold)
             switch item.status {
             case "Failed", "Unconfirmed", "Blocked": field.textColor = .systemRed

@@ -26,7 +26,8 @@ enum Probe {
         let historyWindow = app.past.detail?.window ?? app.past.browser?.window
         let mainWindow = app.links.sheet ?? app.commitSheet?.window ?? app.spacePicker?.window ?? ui.window
         let overviewWindow = app.overview.detail?.window ?? app.overview.panel?.window
-        let fetchWindow = app.overview.fetch.detail?.window ?? app.overview.fetch.sheet?.window
+        let fetch = app.overview.fetch
+        let fetchWindow = fetch.auth?.window ?? fetch.detail?.window ?? fetch.sheet?.window
         let window = fetchWindow ?? overviewWindow ?? historyWindow ?? workWindow ?? mainWindow
         let view = window.contentView!
         view.layoutSubtreeIfNeeded()

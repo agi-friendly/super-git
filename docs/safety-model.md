@@ -203,7 +203,7 @@ receipt, create a link, change the checkout or authorize a write.
 
 ### Reviewed local fetch
 
-The default overview never fetches. A separate review accepts only a
+The default overview never fetches. The local transport accepts only a
 canonical local bare SHA-1 origin and a standard clone. Reject additional
 or rewritten refspecs, includes, command settings, hooks, symbolic or
 ambiguous targets, shared storage and in-progress operations. Do not pass
@@ -223,6 +223,28 @@ an unconfirmed local record. Check the refs and start a new review.
 Use trusted local filesystems. Mounts, host compromise and adversarial
 filesystem swaps during system calls are outside this boundary. See the
 [fetch decision](adr/0009-reviewed-space-fetch.md).
+
+### Reviewed HTTPS fetch
+
+Review binds the exact validated repository URL, trusted CA bytes, local
+configuration, identities, branch tips and tracking scope before connection.
+No network access is needed for preview. An optional Basic credential
+belongs to one group and can be used on its GET and POST only. The default
+is anonymous. Do not inherit Git credential helpers, Keychain logins, curl
+configuration, proxies, cookies or netrc. Never print a credential, raw
+network response or authentication header. A refusal requires a new review.
+
+Ordinary HTTPS uses a system CA bundle and one pinned public IPv4 address.
+Always verify the server certificate and hostname. The isolated test trust
+can apply only to an explicitly bound loopback origin in a disposable
+demo. Reject URL userinfo, redirects, unsupported schemes and unreviewed
+changes. Revalidate before the POST and before publication. A failed or
+unconfirmed request cannot authorize another network attempt.
+
+Keep the verified object and ref checks from the local path. Use only
+trusted servers and hosts. This trial cannot prevent remote logging or
+guarantee erasure of all process memory. See the
+[HTTPS decision and limits](adr/0010-reviewed-https-fetch.md).
 
 ### Preview Produces A Contract
 
