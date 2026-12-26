@@ -13,6 +13,7 @@ use crate::model::WorktreeInfo;
 use crate::Result;
 
 mod changes;
+pub mod locate;
 pub use changes::FileChange;
 
 const PAGE_SIZE: usize = 100;
@@ -39,6 +40,7 @@ pub struct Cursor {
 #[derive(Debug, Serialize)]
 pub struct LogPage {
     pub family: String,
+    pub instance: String,
     pub name: String,
     pub path: PathBuf,
     pub git_dir: PathBuf,
@@ -68,6 +70,35 @@ fn invalid(message: &str) -> io::Error {
 
 fn full_id(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+// The saved family identifies a path. Related commits also need to detect
+// a replacement clone at that same path. All linked roots share this directory.
+// Neither directory mtime nor ctime is stable when Git updates its contents.
+#[cfg(unix)]
+fn repository_instance(common: &std::path::Path) -> io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = fs::metadata(common)?;
+    let mut digest = Sha256::new();
+    digest.update(b"super-git.local-instance.v1\0");
+    digest.update(metadata.dev().to_be_bytes());
+    digest.update(metadata.ino().to_be_bytes());
+    if let Some(birth) = metadata
+        .created()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+    {
+        digest.update(birth.as_nanos().to_be_bytes());
+    }
+    Ok(format!("sha256:{:x}", digest.finalize()))
+}
+
+// Normal history remains usable where the stronger local check is unavailable.
+#[cfg(not(unix))]
+fn repository_instance(_common: &std::path::Path) -> io::Result<String> {
+    Ok(String::new())
 }
 
 pub fn read_log(request: LogRequest) -> Result<LogPage> {
@@ -121,6 +152,7 @@ pub fn read_log(request: LogRequest) -> Result<LogPage> {
         .filter(|sha| !sha.bytes().all(|b| b == b'0'));
     let mut page = LogPage {
         family,
+        instance: repository_instance(&common)?,
         name,
         path,
         git_dir,

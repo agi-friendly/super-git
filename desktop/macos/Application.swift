@@ -23,9 +23,16 @@ final class Application: NSObject, NSApplicationDelegate {
     private var loading = false
     private let historyMenu = NSMenu(title: "History")
     private let check = CommandLine.arguments.dropFirst().first == "--check"
+    private(set) lazy var links = LinkController(ui: ui, offscreen: check)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenus()
+        links.navigate = { [weak self] endpoint in
+            let destination = Visit(location: endpoint.location, selection: endpoint.sha)
+            self?.open(Request(path: endpoint.location.path, visit: destination))
+        }
+        links.settled = { [weak self] in self?.finished() }
+        ui.history.onClear = { [weak self] in self?.links.select(nil) }
         ui.space.target = self
         ui.space.action = #selector(editSpace)
         ui.panel.useStaged.target = self
@@ -66,6 +73,7 @@ final class Application: NSObject, NSApplicationDelegate {
         do {
             lock = try SessionLock()
             session = try Session.load()
+            links.load()
             ui.panel.layout.selectedSegment = session.treeLayout == true ? 1 : 0
         } catch {
             // A corrupt or unreadable file must never be silently replaced.
@@ -129,6 +137,9 @@ final class Application: NSObject, NSApplicationDelegate {
 
     private func rebuildSwitcher() {
         historyMenu.removeAllItems()
+        historyMenu.addItem(withTitle: "Mark or Link Commit", action: #selector(LinkController.mark), keyEquivalent: "k").target = links
+        historyMenu.addItem(withTitle: "Linked Work…", action: #selector(LinkController.browse), keyEquivalent: "K").target = links
+        historyMenu.addItem(.separator())
         historyMenu.addItem(withTitle: "Show Target Log", action: #selector(returnToTarget), keyEquivalent: "t").target = self
         historyMenu.addItem(withTitle: "Load More", action: #selector(loadMore), keyEquivalent: "l").target = self
         historyMenu.addItem(withTitle: "Reload", action: #selector(reload), keyEquivalent: "r").target = self
@@ -239,6 +250,7 @@ final class Application: NSObject, NSApplicationDelegate {
 
     private func displayTarget(_ verified: Page?) {
         verifiedTarget = verified
+        links.lastCommit(nil)
         guard let pin = session.target else { return }
         ui.target.stringValue = verified?.location.title ?? "Unavailable  ·  \(pin.title)"
         if let viewed = page?.location {
@@ -256,6 +268,7 @@ final class Application: NSObject, NSApplicationDelegate {
             ui.panel.notice.stringValue = "Committed locally  ·  " + last.commit.prefix(12)
             ui.panel.notice.toolTip = last.commit
             ui.panel.notice.textColor = .systemGreen
+            links.lastCommit(LinkEndpoint(location: pin, sha: last.commit))
         }
     }
 
@@ -269,12 +282,13 @@ final class Application: NSObject, NSApplicationDelegate {
         ui.space.isEnabled = savingEnabled && !loading && !reviewing
         let ready = !loading && !reviewing && !executing && savingEnabled && verifiedTarget?.changes != nil
         let needsStage = ui.panel.draft?.workingPaths.isEmpty == false
+        links.enable(!loading && !reviewing && !executing && savingEnabled && commitSheet == nil && spacePicker == nil)
         ui.panel.stage.isEnabled = ready && needsStage
         ui.panel.review.isEnabled = ready && !needsStage
     }
 
     private func open(_ source: Request, pinOnSuccess: Bool = false) {
-        guard commitSheet == nil, spacePicker == nil, !executing else { return }
+        guard commitSheet == nil, spacePicker == nil, links.sheet == nil, !executing else { return }
         // A previous lookup must never replace a newer navigation choice.
         generation += 1
         let ticket = generation
@@ -284,6 +298,7 @@ final class Application: NSObject, NSApplicationDelegate {
         ui.combined.state = .off
         ui.search.stringValue = ""
         controls()
+        links.select(nil)
         ui.history.display([], graph: true)
         ui.showDetails(nil)
         ui.viewing.stringValue = URL(fileURLWithPath: source.path).lastPathComponent
@@ -317,7 +332,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     }
                     self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
-                    self.ui.window.title = "Super Git Select  ·  \(page.location.title)"
+                    self.ui.window.title = "Super Git Links  ·  \(page.location.title)"
                     self.session.show(Visit(location: page.location, selection: source.selection))
                     if pinOnSuccess { self.session.target = page.location }
                     self.displayTarget(verified)
@@ -325,7 +340,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     self.restore(source.selection, available: page.selectionAvailable)
                 case .failure(let error):
                     self.displayTarget(verified)
-                    self.ui.window.title = "Super Git Select  ·  Log unavailable"
+                    self.ui.window.title = "Super Git Links  ·  Log unavailable"
                     self.rebuildSwitcher()
                     if !FileManager.default.fileExists(atPath: source.path) {
                         self.failed(ReaderError(message: "Folder missing. Reconnect it or choose Open Folder."))
@@ -414,7 +429,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func loadMore() {
-        guard !loading, hasMore else { return }
+        guard !loading, links.sheet == nil, hasMore else { return }
         advance(searchBudget: 9)
     }
 
@@ -453,6 +468,7 @@ final class Application: NSObject, NSApplicationDelegate {
     private func render(keeping id: LogEntry.ID? = nil) {
         guard let primary else { return }
         let rows = primary.rows(including: secondary, matching: query)
+        links.select(nil)
         ui.history.display(rows, graph: !exploring)
         ui.showDetails(nil)
         let saved = session.visits.first?.selection
@@ -492,6 +508,7 @@ final class Application: NSObject, NSApplicationDelegate {
 
     private func selected(_ entry: LogEntry) {
         guard page != nil else { return }
+        links.select(entry)
         ui.showDetails(entry.commit)
         if exploring { ui.details.stringValue = entry.label + "  ·  " + ui.details.stringValue }
         count()
@@ -550,7 +567,7 @@ final class Application: NSObject, NSApplicationDelegate {
 
 extension Application {
     @objc private func editSpace() {
-        guard !loading, !reviewing, spacePicker == nil, commitSheet == nil else { return }
+        guard !loading, !reviewing, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
         let picker = SpacePicker(places: session.visits.map(\.location), current: page?.worktrees ?? [],
                                  currentFamily: page?.family, selected: tabPaths,
                                  onCancel: { [weak self] in self?.closeSpace() },
@@ -563,6 +580,7 @@ extension Application {
             self.closeSpace()
         })
         spacePicker = picker
+        links.enable(false)
         if !check { ui.window.beginSheet(picker.window) }
         finished()
     }
@@ -570,6 +588,7 @@ extension Application {
     private func closeSpace() {
         if let picker = spacePicker, !check { ui.window.endSheet(picker.window) }
         spacePicker = nil
+        controls()
         finished()
     }
 
@@ -592,7 +611,7 @@ extension Application {
 
     private func reviewSelection(staging: Bool) {
         guard let target = verifiedTarget, !loading, !reviewing, savingEnabled,
-              commitSheet == nil, spacePicker == nil else { return }
+              commitSheet == nil, spacePicker == nil, links.sheet == nil else { return }
         let input: CommitInput
         do {
             input = try liveInput()
@@ -621,6 +640,7 @@ extension Application {
                         onCancel: { [weak owner = self] in owner?.cancelReview() },
                         onConfirm: { [weak owner = self] in owner?.execute(input, plan: preview) })
                     self.commitSheet = sheet
+                    self.links.enable(false)
                     self.count()
                     if !self.check { self.ui.window.beginSheet(sheet.window) }
                 } catch {
@@ -635,6 +655,7 @@ extension Application {
         guard !executing else { return }
         if let sheet = commitSheet, !check { ui.window.endSheet(sheet.window) }
         commitSheet = nil
+        controls()
         finished()
     }
 
@@ -700,6 +721,7 @@ extension Application {
         if secondary != nil { showCombinedTitle(refresh.location) }
         controls()
         if complete {
+            links.lastCommit(nil)
             ui.panel.notice.textColor = .systemTeal
             ui.panel.notice.stringValue = "Staged \(receipt.paths.count)  ·  Review the commit next"
             ui.panel.notice.toolTip = receipt.paths.joined(separator: "\n")

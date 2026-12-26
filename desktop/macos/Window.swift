@@ -54,10 +54,16 @@ final class HistoryWindow {
     let subject = label("No commit selected", size: 15, weight: .semibold)
     let sha = label("")
     let parents = label("")
+    let mark = NSButton(title: "Mark for Link", target: nil, action: nil)
+    let unmark = NSButton(title: "Clear", target: nil, action: nil)
+    let linkedWork = NSButton(title: "Linked Work…", target: nil, action: nil)
+    let jump = NSButton(title: "Open Related", target: nil, action: nil)
+    let back = NSButton(title: "Back", target: nil, action: nil)
+    let linkSummary = label("Select a commit to start a link.", weight: .medium, color: .secondaryLabelColor)
     let details = label("", color: .secondaryLabelColor)
 
     init() {
-        window.title = "Super Git Select"
+        window.title = "Super Git Links"
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.contentMinSize = NSSize(width: 1060, height: 625)
@@ -98,6 +104,14 @@ final class HistoryWindow {
         search.isEnabled = false
         search.setContentHuggingPriority(.defaultLow, for: .horizontal)
         logLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        linkSummary.setContentHuggingPriority(NSLayoutConstraint.Priority(50), for: .horizontal)
+        let linkBar = bar([mark, unmark, linkSummary, back, jump, linkedWork], height: 38)
+        linkBar.detachesHiddenViews = true
+        unmark.isHidden = true
+        jump.isHidden = true
+        back.isHidden = true
+        mark.isEnabled = false
+        linkedWork.isEnabled = false
         let separator = NSBox()
         separator.boxType = .separator
         let rows: [NSView] = [
@@ -110,6 +124,7 @@ final class HistoryWindow {
             bar([subject, details], height: 36),
             bar([sha], height: 24),
             bar([parents], height: 28),
+            linkBar,
         ]
         let stack = Surface(views: rows)
         stack.orientation = .vertical

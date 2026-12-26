@@ -11,6 +11,11 @@ with further edits, keep the staged version or review its replacement.
 Stage and commit use separate confirmations. Other staged paths stay ready
 for the next task.
 
+[Link related commits](docs/desktop.md#link-work-across-repositories)
+under a name you choose. From either log, open the exact partner or browse a
+group spanning several repositories. The links stay local. Neither the commit
+messages nor the repository files change when you make a link.
+
 The CLI follows this safety lifecycle for supported reversible writes.
 
 ```text
@@ -191,6 +196,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0002: Read-only desktop history](docs/adr/0002-desktop-history.md)
 - [ADR 0003: Reviewed local commit](docs/adr/0003-local-commit.md)
 - [ADR 0004: Selective staging and commit](docs/adr/0004-selective-staging.md)
+- [ADR 0005: Explicit local links](docs/adr/0005-linked-work.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

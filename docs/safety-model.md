@@ -53,6 +53,21 @@ history, must remain visible as unresolved until the user acts. A missing
 target makes the draft read-only. A failed status read disables path changes
 while keeping a verified worktree's message editable.
 
+### Local Commit Links
+
+A link authorizes no Git write. The locator verifies the canonical root,
+per-worktree Git directory, common-directory identity, local filesystem
+instance, object type and full commit ID before allowing navigation. A
+missing or rewritten endpoint keeps its saved identity. The user can
+change a shortcut from the same commit in a verified sibling worktree.
+Names, timestamps and subjects never create or repair links.
+
+Keep `linked-work.json` private along with `session.json`. The separate link
+file contains local paths, labels, identities, group names and full IDs.
+It contains no patches or commit messages. An unreadable or unsupported
+link store disables link editing without replacing the file. Concurrent
+instances use the same session lock.
+
 ### Desktop Selective Staging
 
 Selecting draft paths, changing their version or opening a folder never

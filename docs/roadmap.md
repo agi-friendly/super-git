@@ -306,13 +306,13 @@ prediction, and graduated execution, not from generic Git summaries.
 - Group related worktrees in Repo Space, select files by folder or list and
   [stage and commit selected versions](adr/0004-selective-staging.md) while
   preserving unrelated index entries.
-- Evaluate local links between explicitly grouped commits before coordinating
-  writes across repositories. Resolve both directions with recorded IDs and
-  mark uncertain endpoints after a rewrite.
+- [Linked Work](adr/0005-linked-work.md) groups commits explicitly. Jump
+  between verified local endpoints, repair a checkout shortcut from the same
+  commit or inspect a missing or rewritten destination without substitution.
 - Future multi-repository operations need independent plan validation,
   per-repository results and retries for unfinished work.
-  Related commits require recorded repository IDs and full commit IDs.
-  Similar titles or timestamps cannot establish a link.
+  Start with a read-only preflight across worktrees and show independent
+  results before considering batch execution.
 
 ## Stage 12+: Integrations And Advanced Git
 

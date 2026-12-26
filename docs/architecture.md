@@ -99,6 +99,20 @@ The editor clears only the committed draft after a verified receipt. Other
 drafts and the viewed history remain independent. See
 [ADR 0004](adr/0004-selective-staging.md) and the [safety model](safety-model.md).
 
+### Linked Work
+
+The app stores one local record per named group and derives both directions
+of navigation from its members. `WorkLinks` validates and replaces the record
+file under the session lock. `LinkController` keeps temporary navigation
+separate from the draft, pin and write confirmations. The private
+`desktop-locate` reader checks a specific checkout and full object ID, and
+only reads the subject after checking reachability. The application rejects
+late answers for a different selection or group. Link edits do not use
+the stage or commit helpers.
+
+See [ADR 0005](adr/0005-linked-work.md) for local identity, portability and
+recovery limits.
+
 ## Git Strategy
 
 The project does not reimplement Git. It calls the installed system `git`

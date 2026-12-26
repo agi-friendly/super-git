@@ -22,12 +22,13 @@ enum Probe {
     static func step(_ app: Application) {
         let ui = app.ui
         let table = ui.history.table
-        let view = (app.commitSheet?.window ?? app.spacePicker?.window ?? ui.window).contentView!
+        let view = (app.links.sheet ?? app.commitSheet?.window ?? app.spacePicker?.window ?? ui.window).contentView!
         view.layoutSubtreeIfNeeded()
         let name = actions.removeFirst()
         let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
         view.cacheDisplay(in: view.bounds, to: bitmap)
         let original = table.selectedRow
+        let displayedStatus = ui.status.stringValue
         func require(_ condition: Bool, _ detail: String) {
             guard !condition else { return }
             let reason = "\(name) row \(original): \(detail)\n"
@@ -40,7 +41,7 @@ enum Probe {
             require(cell?.textField?.stringValue == String(ui.history.commits[original].sha.prefix(10)),
                     "selected row invisible or stale in \(table.visibleRect): \(cell?.textField?.stringValue ?? "none")")
         }
-        if app.commitSheet == nil && app.spacePicker == nil && original >= 0 && original + 1 < table.numberOfRows {
+        if app.links.sheet == nil && app.commitSheet == nil && app.spacePicker == nil && original >= 0 && original + 1 < table.numberOfRows {
             arrow(table, down: true)
             require(table.selectedRow == original + 1, "Down did not advance")
             arrow(table, down: false)
@@ -64,7 +65,7 @@ enum Probe {
             "elapsed_ms": elapsed,
             "viewing": ui.viewing.stringValue,
             "target": ui.target.stringValue,
-            "status": ui.status.stringValue,
+            "status": displayedStatus,
             "message": ui.panel.message.string,
             "editable": ui.panel.message.isEditable,
             "canUndo": ui.panel.message.undoManager?.canUndo == true,
@@ -101,6 +102,7 @@ enum Probe {
         if let picker = app.spacePicker {
             info["choices"] = picker.table.numberOfRows
         }
+        LinkProbe.record(app, into: &info)
         try! JSONSerialization.data(withJSONObject: info).write(to: file.appendingPathExtension("json"))
         guard !actions.isEmpty else {
             NSApp.terminate(nil)
@@ -114,6 +116,7 @@ enum Probe {
                 step(app)
             }
         }
+        if LinkProbe.handle(action, in: app, next: next) { return }
         if action == "tree" || action == "flat" {
             ui.panel.layout.selectedSegment = action == "tree" ? 1 : 0
             ui.panel.layout.sendAction(ui.panel.layout.action!, to: ui.panel.layout.target)
