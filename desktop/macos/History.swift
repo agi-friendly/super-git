@@ -116,7 +116,7 @@ struct Session: Codable {
         }
         return try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                             appropriateFor: nil, create: false)
-            .appendingPathComponent("Super Git Refs/session.json")
+            .appendingPathComponent("Super Git Review/session.json")
     }
 
     static func load() throws -> Session {
@@ -228,8 +228,9 @@ enum Bridge {
         encoder.keyEncodingStrategy = .convertToSnakeCase
         var data = try encoder.encode(request)
         defer { if tool == "desktop-fetch" { data.resetBytes(in: 0..<data.count) } }
-        guard data.count <= 1024 * 1024 else {
-            throw ReaderError(message: "This request exceeds the 1 MiB desktop limit.")
+        let limit = tool == "desktop-checkpoint" ? 8 * 1024 * 1024 : 1024 * 1024
+        guard data.count <= limit else {
+            throw ReaderError(message: "This request exceeds the desktop read limit.")
         }
         try process.run()
         try input.fileHandleForWriting.write(contentsOf: data)

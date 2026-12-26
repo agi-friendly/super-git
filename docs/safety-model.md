@@ -68,6 +68,22 @@ recovery. An abbreviated name, another checkout or an equal subject never
 substitutes for the requested scope. Ref browsing cannot fetch or switch
 a branch. The separate pinned editor keeps its own verification contract.
 
+### Local review checkpoints
+
+A checkpoint grants no Git write, link, authentication or fetch permission.
+It records the scope's complete tips and ancestors after explicit review,
+including history outside the displayed page. Keep the record private
+and separate from draft, cursor, activity and credential state. Check
+the exact checkout, administrative directory, instance, checked-out
+branch and selected history. Refuse to save if the reviewed snapshot
+or the local record file has changed.
+
+A removed ref, rewrite or unverifiable baseline cannot produce a verified
+zero count. Report uncertainty separately. Do not automatically replace
+an earlier checkpoint. The displayed result belongs to a local snapshot.
+It cannot attest server state or the integrity of every blob. See the
+[review decision](adr/0014-review-checkpoints.md).
+
 ### Local Commit Links
 
 A link authorizes no Git write. The locator verifies the canonical root,

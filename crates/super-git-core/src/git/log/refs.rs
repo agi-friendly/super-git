@@ -1,7 +1,7 @@
 //! Browsing a named ref never changes the checked-out branch or work target.
 use std::collections::HashSet;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -185,7 +185,7 @@ fn graph_boundary(git: &Git, path: &Path) -> Result<Option<[u8; 32]>> {
     }
 }
 
-fn catalog(input: &RefRequest) -> Result<(Vec<Reference>, Option<[u8; 32]>)> {
+pub(super) fn catalog(input: &RefRequest) -> Result<(Vec<Reference>, Option<[u8; 32]>)> {
     let page = read_log(LogRequest {
         path: input.path.clone(),
         family: Some(input.family.clone()),
@@ -266,7 +266,7 @@ fn catalog(input: &RefRequest) -> Result<(Vec<Reference>, Option<[u8; 32]>)> {
     Ok((refs, boundary))
 }
 
-fn resolve<'a>(
+pub(super) fn resolve<'a>(
     input: &'a RefRequest,
     refs: &'a [Reference],
     boundary: Option<[u8; 32]>,
@@ -341,16 +341,55 @@ fn reachable(path: &Path, selection: &str, tips: &[&str]) -> Result<bool> {
     if !kind.success || kind.stdout.trim() != "commit" {
         return Ok(false);
     }
-    // Exclude the union of all roots in one walk. The selected commit
-    // disappears precisely when it is reachable from one of those roots.
-    let ids = format!("{selection}\n^{}\n", tips.join("\n^"));
-    Ok(walk(path, &["rev-list", "--max-count=1"], ids)?.is_empty())
+    // Do not use "selection ^tip1 ^tip2 ... --max-count=1". Git can
+    // produce the selection before a backdated descendant excludes it.
+    // A positive walk tests membership directly in constant client memory.
+    let mut found = false;
+    visit_commits(path, tips, |id| found |= id == selection)?;
+    Ok(found)
+}
+
+pub(super) fn visit_commits(path: &Path, tips: &[&str], mut visit: impl FnMut(&str)) -> Result<()> {
+    walk_output(
+        path,
+        &["-c", "core.commitGraph=false", "rev-list"],
+        tips.join("\n") + "\n",
+        |pipe| {
+            let mut reader = BufReader::new(pipe);
+            let mut line = String::new();
+            while reader.read_line(&mut line)? > 0 {
+                let name = line.trim_end();
+                if !oid(name) {
+                    return Err(invalid("Invalid local commit ID."));
+                }
+                visit(name);
+                line.clear();
+            }
+            Ok(())
+        },
+    )
+}
+
+pub(super) fn walk(path: &Path, args: &[&str], ids: String) -> Result<Vec<u8>> {
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    walk_output(path, args, ids, |pipe| {
+        let mut data = Vec::new();
+        pipe.take(LIMIT + 1).read_to_end(&mut data)?;
+        if data.len() as u64 > LIMIT {
+            return Err(invalid("History page exceeds 8 MiB."));
+        }
+        Ok(data)
+    })
 }
 
 // Send Git only validated full IDs over stdin. Large catalogs can exceed
 // the OS argument limit. Drain output and diagnostics without blocking.
-fn walk(path: &Path, args: &[&str], ids: String) -> Result<Vec<u8>> {
-    const LIMIT: u64 = 8 * 1024 * 1024;
+fn walk_output<T>(
+    path: &Path,
+    args: &[&str],
+    ids: String,
+    read: impl FnOnce(std::process::ChildStdout) -> io::Result<T>,
+) -> Result<T> {
     let mut child = Git::default()
         .read_command()
         .arg("-C")
@@ -368,26 +407,16 @@ fn walk(path: &Path, args: &[&str], ids: String) -> Result<Vec<u8>> {
     let mut stderr = child.stderr.take().expect("piped diagnostics");
     let writer = std::thread::spawn(move || stdin.write_all(ids.as_bytes()));
     let warnings = std::thread::spawn(move || io::copy(&mut stderr, &mut io::sink()));
-    let mut data = Vec::new();
-    let read = child
-        .stdout
-        .take()
-        .expect("piped output")
-        .take(LIMIT + 1)
-        .read_to_end(&mut data);
-    if read.is_err() || data.len() as u64 > LIMIT {
+    let result = read(child.stdout.take().expect("piped output"));
+    if result.is_err() {
         let _ = child.kill();
     }
     let status = child.wait()?;
-    read?;
     if !status.success()
         || !matches!(writer.join(), Ok(Ok(())))
         || !matches!(warnings.join(), Ok(Ok(0)))
     {
         return Err(invalid("Could not read a complete local history.").into());
     }
-    if data.len() as u64 > LIMIT {
-        return Err(invalid("History page exceeds 8 MiB.").into());
-    }
-    Ok(data)
+    Ok(result?)
 }

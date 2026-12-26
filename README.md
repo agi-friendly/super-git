@@ -4,6 +4,11 @@ Browse worktrees, compare staged and unstaged edits and create a reviewed
 local commit on macOS. The JSON-first CLI provides inspection and guarded
 operations for automation.
 
+[Review changes since a checkpoint](docs/desktop.md#review-changes-since-a-checkpoint)
+without losing the surrounding history. Run `desktop/checkpoints.command`
+to explore a merge, backdated commits and path cues. Only an explicit
+confirmation records a new checkpoint.
+
 [Browse branches and tags](docs/desktop.md#browse-branches-and-tags)
 without switching your checkout. Use **All Commits** to see work beyond
 HEAD. Run `desktop/refs.command` to try an older checked-out branch beside
@@ -247,6 +252,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0011: Incremental fetch](docs/adr/0011-incremental-fetch.md)
 - [ADR 0012: Interest cues](docs/adr/0012-interest-cues.md)
 - [ADR 0013: Reference history](docs/adr/0013-reference-history.md)
+- [ADR 0014: Review checkpoints](docs/adr/0014-review-checkpoints.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

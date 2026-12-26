@@ -42,6 +42,7 @@ final class CueBoard: NSObject {
     private var cache = [CuePage: [String: PathEvidence]]()
     private var settings = CueSettings()
     private let queue = OperationQueue()
+    var onUpdate: () -> Void = {}
     var interactive = true { didSet { selectionChanged() } }
 
     var focused: CueEvidence? {
@@ -184,6 +185,7 @@ final class CueBoard: NSObject {
         if unknown > 0 { status += "   ·   \(unknown) unverified" }
         count.stringValue = status
         count.toolTip = status
+        onUpdate()
         guard enabled, let table else { return }
         let index = table.column(withIdentifier: column.identifier)
         let visible = table.rows(in: table.visibleRect)

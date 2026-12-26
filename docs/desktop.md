@@ -26,6 +26,55 @@ Use `desktop/demo.command --fresh` for another disposable set without
 resetting previous work. The regular command reopens the original set.
 Rebuild after source changes with `desktop/build.sh`.
 
+## Review changes since a checkpoint
+
+Run the disposable walkthrough from the checkout root.
+
+```sh
+desktop/checkpoints.command
+```
+
+This example starts in **All Commits** with an explicitly labeled example
+checkpoint. During fixture creation a synthetic tracking branch advances
+by four commits. Two have the same subject and timestamp. One repeats a
+previous title. Three have older dates than the previous branch tip.
+The app finds all four from the Git graph. A normal session starts
+without a checkpoint.
+
+1. In the **Review** column, **New** means newly reachable, **Prior tip**
+   marks a saved root and **Prior** identifies other commits in the
+   previous history. All rows and graph lanes stay visible.
+2. Use **Next New** (⌥⌘N) and **Previous New** (⌥⌘P). **Cued only**
+   restricts those jumps to new rows with interest cues. It leaves
+   the history, total count and saved filters unchanged. Press Return
+   to inspect the patch. In the example, two new rows touch `shared/`.
+3. The count covers the complete scope. Search can show a smaller count.
+   Clear search to resume navigation across pages. **Next New** can load
+   another page. If no matching row appears on that page, continue to
+   the next one. The two-worktree combined log has no shared checkpoint.
+4. Choose **Set Checkpoint** or **Checkpoint**. Review the worktree, scope,
+   old and current tips and any changed aliases. Confirm only if you want
+   to record the entire reachable history, including hidden rows and
+   earlier pages. Choose **Save Checkpoint** or **Update Checkpoint**.
+   **Cancel** leaves the record unchanged. **Forget Checkpoint** removes
+   only this scope's record and requires acknowledgment.
+5. After an external Git change, use ⌘R to reload the local snapshot.
+   A rewind, retag, deletion or missing evidence can produce **Unverified**.
+   Inspect the reason. If the current history can be verified, you can
+   explicitly replace the old record. Viewing or reloading never does so.
+
+HEAD, individual named references and All Commits are separate for each
+checkout and active branch. Linked worktrees can share path interests
+while keeping independent checkpoints. A different branch has its own
+review state. The last saved time is shown for context only.
+
+The sibling `review-checkpoints.json` file in the desktop session
+contains private paths, identities and full ref and object IDs. It is
+independent of draft autosaves and link or fetch records. Comparisons
+are bounded to 50,000 new commits. Missing objects, partial clones and
+unsupported histories can prevent a complete comparison. For the other
+limits see [ADR 0014](adr/0014-review-checkpoints.md).
+
 ## Browse branches and tags
 
 Try this disposable example from the checkout root.
@@ -547,7 +596,7 @@ the bundle and use ⌘O. Run without a path to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git Refs.app/Contents/MacOS/SuperGit"
+app="target/Super Git Review.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
 "$app" --all "/path/to/worktree"
 "$app" --tabs "/path/to/first" "/path/to/second"
@@ -557,10 +606,10 @@ app="target/Super Git Refs.app/Contents/MacOS/SuperGit"
 
 The optional `--tabs` list supplies up to four folder shortcuts. With a fresh
 session the first folder opens. Subsequent launches keep the saved selection.
-The normal session lives in `~/Library/Application Support/Super Git Refs/session.json`.
+The normal session lives in `~/Library/Application Support/Super Git Review/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
 to isolate it. The file contains local paths, worktree identities, branch
-labels, plain-text drafts, watch filters and interest settings. Keep it private. The Refs
+labels, plain-text drafts, watch filters and interest settings. Keep it private. The Review
 bundle uses its own default directory and never migrates a previous demo
 automatically. Desktop history does not use the CLI
 registry. The sibling `linked-work.json` file holds local marks and groups.
@@ -618,6 +667,10 @@ python3 -B desktop/tests/verify_refs.py target/refs-read
 python3 -B desktop/tests/verify_refs_ui.py target/refs-ui
 desktop/refs.command --check
 desktop/refs.command --fresh --all --check
+reviewChecks=$(mktemp -d)
+python3 -B desktop/tests/verify_checkpoints.py "$reviewChecks/reader"
+python3 -B desktop/tests/verify_checkpoints_ui.py "$reviewChecks/ui"
+desktop/checkpoints.command --check
 cmp target/desktop-check/before.json target/desktop-check/after.json
 cmp target/draft-check/before.json target/draft-check/after.json
 desktop/demo.command --check
