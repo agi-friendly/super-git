@@ -23,7 +23,8 @@ For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
 [ADR 0003](docs/adr/0003-local-commit.md),
 [ADR 0004](docs/adr/0004-selective-staging.md),
 [ADR 0005](docs/adr/0005-linked-work.md),
-[ADR 0006](docs/adr/0006-work-commit.md) and the
+[ADR 0006](docs/adr/0006-work-commit.md),
+[ADR 0007](docs/adr/0007-work-history.md) and the
 [demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions
@@ -32,6 +33,8 @@ Linked Work is private, explicit metadata. Never infer links from messages or da
 Test navigation against synthetic history and verify that Git state stays unchanged.
 Work Commit coordinates independent approvals. Never automatically repeat a successful
 or uncertain target. Exercise interruption and partial recovery on disposable data.
+History is read-only. Keep receipt verification separate from recovery, and
+never add raw arguments, environment values or output to command traces.
 
 The CLI stays JSON-first.
 

@@ -127,6 +127,19 @@ against the original work identity, checkout, branch tip and commit object.
 The app publishes only rechecked successes to a Linked Work group with the
 same UUID. See [ADR 0006](adr/0006-work-commit.md).
 
+### Work History
+
+Work Commit records dated events in its existing journal. The optional
+`trace` field on the private commit helper requests a list of measured
+Git operations. It is separate from the plan and receipt. An interrupted
+request may have no returned command data.
+
+The desktop loads active and archived records independently. The
+`desktop-history` helper checks a selected commit and its first-parent
+patch without invoking a writer. A historical receipt can refer to a
+reachable ancestor. Recovery still requires an exact tip match. See
+[ADR 0007](adr/0007-work-history.md) for the two evidence levels.
+
 ## Git Strategy
 
 The project does not reimplement Git. It calls the installed system `git`

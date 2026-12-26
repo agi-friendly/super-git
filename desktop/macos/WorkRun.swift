@@ -31,7 +31,7 @@ struct WorkTarget: Codable {
         }
     }
 
-    func preview(workId: UUID) throws -> (CommitInput, CommitPreview) {
+    func preview(workId: UUID, trace: CommandTrace) throws -> (CommitInput, CommitPreview) {
         var request = Request(path: location.path, visit: Visit(location: location))
         request.metadataOnly = true
         request.includeChanges = true
@@ -42,13 +42,14 @@ struct WorkTarget: Codable {
         guard input.head == parent, input.branch == location.branch else {
             throw ReaderError(message: "The pinned branch changed. End this work and select the intended checkout again.")
         }
-        return (input, try input.preview())
+        return (input, try input.preview(trace: trace))
     }
 
     // Reconciliation only reads completed evidence. It must never call execute.
-    func verifyReceipt(workId: UUID) throws -> LocalCommit {
+    func verifyReceipt(workId: UUID, trace: CommandTrace) throws -> LocalCommit {
         struct Check: Encodable {
             let action = "reconcile"
+            let trace = true
             let path: String
             let gitDir: String
             let family: String
@@ -63,7 +64,7 @@ struct WorkTarget: Codable {
         }
         let request = Check(path: location.path, gitDir: location.gitDir, family: location.family,
                             instance: instance, workId: workId, branch: location.branch, head: parent, planId: planId)
-        let confirmed: LocalCommit = try Bridge.send(request, to: "desktop-commit")
+        let confirmed: LocalCommit = try Bridge.send(request, to: "desktop-commit", trace: trace)
         guard confirmed.planId == planId, confirmed.parent == parent, confirmed.branch == location.branch,
               receipt == nil || receipt == confirmed else {
             throw ReaderError(message: "Receipt mismatch. Verify the target manually.")
@@ -79,6 +80,8 @@ struct WorkRun: Codable {
     var linkedCount = 0
     var linkError: String?
     private let version: Int
+    // Earlier journals have a final state but no timestamps or event log.
+    var events: [WorkEvent]?
 
     var successes: [WorkTarget] { targets.filter { $0.status == .succeeded } }
     var complete: Bool { targets.allSatisfy { $0.status == .succeeded } }
@@ -96,10 +99,12 @@ struct WorkRun: Codable {
         id = UUID()
         self.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         targets = try drafts.map { try WorkTarget(draft: $0, shared: shared) }
+        events = [WorkEvent(.prepared)]
         try validate()
     }
 
     private func validate() throws {
+        try validateEvents()
         guard version == 1, (2...4).contains(targets.count),
               Set(targets.map { $0.location.family }).count == targets.count,
               Set(targets.compactMap { $0.location.instance }).count == targets.count else {
@@ -145,6 +150,14 @@ struct WorkRun: Codable {
     static func load() throws -> WorkRun? {
         let url = try file()
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return try read(url)
+    }
+
+    static func read(_ url: URL) throws -> WorkRun {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        guard attributes[.type] as? FileAttributeType == .typeRegular else {
+            throw ReaderError(message: "Expected a regular local work record.")
+        }
         var result = try JSONDecoder().decode(WorkRun.self, from: Data(contentsOf: url))
         try result.validate()
         result.revokeApprovals()

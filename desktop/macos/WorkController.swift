@@ -132,11 +132,16 @@ final class WorkController {
         }
         display(waiting: true)
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try target.preview(workId: run.id) }
+            let trace = CommandTrace()
+            let result = Result { try target.preview(workId: run.id, trace: trace) }
             DispatchQueue.main.async {
                 guard let panel = self.dashboard else { return }
                 switch result {
                 case .success(let (input, preview)):
+                    let blocked = !preview.review.blockers.isEmpty
+                    self.run?.record(blocked ? .blocked : .reviewed, index: index,
+                                     detail: preview.review.blockers.joined(separator: " "), commands: trace.commands)
+                    guard self.persist() else { return }
                     let sheet = CommitSheet(work: run.name, preview: preview, location: target.location,
                                             message: target.message,
                                             onCancel: { [weak owner = self] in owner?.endReview() },
@@ -150,6 +155,7 @@ final class WorkController {
                     sheet.window.contentView?.layoutSubtreeIfNeeded()
                     self.settled()
                 case .failure(let error):
+                    self.run?.record(.blocked, index: index, detail: error.localizedDescription, commands: trace.commands)
                     self.run?.targets[index].status = .failed
                     self.run?.targets[index].detail = error.localizedDescription
                     if self.persist() { self.display(error.localizedDescription) }
@@ -200,22 +206,27 @@ final class WorkController {
             finish()
             return
         }
+        run?.record(.executing, index: index)
         run?.targets[index].status = .executing
         run?.targets[index].planId = plan
         run?.targets[index].detail = "Rechecking the approved plan and committing locally…"
         guard persist() else { return }
         display(waiting: true)
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try input.executeConfirmed(plan) }
+            let trace = CommandTrace()
+            let result = Result { try input.executeConfirmed(plan, trace: trace) }
             DispatchQueue.main.async {
                 switch result {
                 case .success(let receipt):
                     #if UI_TESTS
                     WorkProbe.afterReceipt(index)
                     #endif
+                    self.run?.record(.committed, index: index, detail: receipt.commit, commands: trace.commands)
                     self.succeeded(index, receipt: receipt, allowNext: true)
                 case .failure(let error):
                     let refused = (error as? ReaderError)?.outcome == "not_applied"
+                    self.run?.record(refused ? .failed : .uncertain, index: index,
+                                     detail: error.localizedDescription, commands: trace.commands)
                     self.run?.targets[index].status = refused ? .failed : .uncertain
                     self.run?.targets[index].detail = error.localizedDescription
                     self.finish()
@@ -234,6 +245,7 @@ final class WorkController {
             try consume(target)
             drafts.removeAll { $0 == target.draft }
         } catch {
+            run?.record(.sessionError, index: index)
             run?.targets[index].detail = "Commit verified. Could not save the draft update. Inspect the session."
             finish()
             return
@@ -244,14 +256,20 @@ final class WorkController {
     private func verify(_ index: Int) {
         guard !busy, storageError == nil, let run, run.targets.indices.contains(index),
               run.targets[index].status == .uncertain else { return }
+        if run.events?.last(where: { $0.index == index })?.kind == .executing {
+            self.run?.record(.uncertain, index: index, detail: "Interrupted. Checking for a completed receipt.")
+        }
         display(waiting: true)
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try run.targets[index].verifyReceipt(workId: run.id) }
+            let trace = CommandTrace()
+            let result = Result { try run.targets[index].verifyReceipt(workId: run.id, trace: trace) }
             DispatchQueue.main.async {
                 switch result {
                 case .success(let receipt):
+                    self.run?.record(.recovered, index: index, detail: receipt.commit, commands: trace.commands)
                     self.succeeded(index, receipt: receipt, allowNext: false)
                 case .failure(let error):
+                    self.run?.record(.unverified, index: index, detail: error.localizedDescription, commands: trace.commands)
                     self.run?.targets[index].detail = "Cannot verify the completed receipt. " + error.localizedDescription
                     self.run?.targets[index].manualCheckRequired = true
                     if self.persist() { self.display("No verified receipt. Do not retry. Check HEAD and the reflog.") }
@@ -273,9 +291,10 @@ final class WorkController {
         DispatchQueue.global(qos: .userInitiated).async {
             // Revalidate each successful receipt even after a restart. A
             // failed link save must never be serviced by another Git write.
+            let trace = CommandTrace()
             let result = Result {
                 try run.successes.map { target in
-                    let receipt = try target.verifyReceipt(workId: run.id)
+                    let receipt = try target.verifyReceipt(workId: run.id, trace: trace)
                     return LinkEndpoint(location: target.location, sha: receipt.commit)
                 }
             }
@@ -283,9 +302,11 @@ final class WorkController {
                 do {
                     let members = try result.get()
                     try self.links.publish(run, verified: members)
+                    self.run?.record(.linked, detail: "\(members.count) confirmed commits", commands: trace.commands)
                     self.run?.linkedCount = members.count
                     self.run?.linkError = nil
                 } catch {
+                    self.run?.record(.linkFailed, detail: error.localizedDescription, commands: trace.commands)
                     self.run?.linkError = "Link save paused. " + error.localizedDescription
                 }
                 if self.persist() { self.display() }

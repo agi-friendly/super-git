@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::reconcile::{binding, can_review_again};
 use super::{build_plan, exists, hash, invalid, preview, CommitInput, CommitPreview, Review};
+use crate::git::command::trace::TraceCommand;
 use crate::git::command::Git;
 use crate::Result;
 
@@ -125,7 +126,7 @@ fn complete_tree(input: &CommitInput, index: &[u8]) -> Result<String> {
     let written = command(input)
         .env("GIT_INDEX_FILE", copy.path())
         .arg("write-tree")
-        .output()?;
+        .traced_output()?;
     if !written.status.success() {
         return Err(invalid("Cannot create a tree from the reviewed index.").into());
     }
@@ -140,7 +141,7 @@ fn complete_tree(input: &CommitInput, index: &[u8]) -> Result<String> {
             &tree,
             "--",
         ])
-        .output()?;
+        .traced_output()?;
     if !matches.status.success() {
         return Err(invalid("Candidate tree differs from the current staged entries.").into());
     }
@@ -158,18 +159,19 @@ fn prepare_objects(input: &CommitInput, review: &Review, plan_id: &str) -> Resul
     } else {
         super::subset::selected_tree(input, review)?
     };
-    let mut child = command(input)
+    let (mut child, timer) = command(input)
         .args(["commit-tree", &tree, "-p", &input.head, "-F", "-"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()?;
+        .traced_spawn()?;
     let mut message = input.message.clone();
     if !message.ends_with('\n') {
         message.push('\n');
     }
     let write_result = child.stdin.take().unwrap().write_all(message.as_bytes());
     let output = child.wait_with_output()?;
+    timer.finish(output.status);
     write_result?;
     if !output.status.success() {
         return Err(invalid("Git could not create the reviewed commit object.").into());
@@ -184,7 +186,7 @@ fn prepare_objects(input: &CommitInput, review: &Review, plan_id: &str) -> Resul
     };
     let raw = command(input)
         .args(["cat-file", "commit", &receipt.commit])
-        .output()?;
+        .traced_output()?;
     let contents = std::str::from_utf8(&raw.stdout).unwrap_or_default();
     let (header, body) = contents
         .split_once("\n\n")
@@ -209,10 +211,10 @@ fn prepare_objects(input: &CommitInput, review: &Review, plan_id: &str) -> Resul
 fn verify_head(input: &CommitInput, expected: &str) -> Result<()> {
     let symbolic = command(input)
         .args(["symbolic-ref", "--no-recurse", "HEAD"])
-        .output()?;
+        .traced_output()?;
     let oid = command(input)
         .args(["rev-parse", "--verify", "HEAD"])
-        .output()?;
+        .traced_output()?;
     if !symbolic.status.success()
         || !oid.status.success()
         || symbolic.stdout != format!("refs/heads/{}\n", input.branch).as_bytes()
@@ -229,13 +231,13 @@ fn advance(input: &CommitInput, receipt: &Receipt, progress: &mut Progress) -> R
     let reference = format!("refs/heads/{}", input.branch);
     if !command(input)
         .args(["check-ref-format", &reference])
-        .output()?
+        .traced_output()?
         .status
         .success()
     {
         return Err(invalid("Invalid branch name.").into());
     }
-    let mut child = command(input)
+    let (mut child, timer) = command(input)
         .args([
             "update-ref",
             "-m",
@@ -245,7 +247,7 @@ fn advance(input: &CommitInput, receipt: &Receipt, progress: &mut Progress) -> R
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()?;
+        .traced_spawn()?;
     let mut output = BufReader::new(child.stdout.take().unwrap());
     let mut request = child.stdin.take().unwrap();
     let result = (|| -> Result<()> {
@@ -285,6 +287,7 @@ fn advance(input: &CommitInput, receipt: &Receipt, progress: &mut Progress) -> R
     // EOF before 'commit' aborts a prepared ref transaction.
     drop(request);
     let status = child.wait()?;
+    timer.finish(status);
     result?;
     if !status.success() {
         return Err(invalid("Git did not confirm the transaction.").into());

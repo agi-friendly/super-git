@@ -45,6 +45,8 @@ final class HistoryWindow {
     let tabs = NSSegmentedControl()
     lazy var tabsWidth = tabs.widthAnchor.constraint(equalToConstant: 0)
     let combined = NSButton(checkboxWithTitle: "Include target log", target: nil, action: nil)
+    let past = NSButton(title: "Work History…", target: nil, action: nil)
+    let inspect = NSButton(title: "Details…", target: nil, action: nil)
     let work = NSButton(title: "Work Commit…", target: nil, action: nil)
     let space = NSButton(title: "Repo Space…", target: nil, action: nil)
     let open = NSButton(title: "Open Folder…", target: nil, action: nil)
@@ -64,7 +66,11 @@ final class HistoryWindow {
     let details = label("", color: .secondaryLabelColor)
 
     init() {
-        window.title = "Super Git Work"
+        window.title = "Super Git History"
+        past.isEnabled = false
+        inspect.isEnabled = false
+        past.toolTip = "Find active and archived work on this Mac (⌘Y)"
+        inspect.toolTip = "Read the selected commit, files and patch"
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.contentMinSize = NSSize(width: 1060, height: 625)
@@ -120,9 +126,9 @@ final class HistoryWindow {
             bar([tabs, NSView(), pin], height: 32),
             bar([search, combined], height: 42),
             scroll,
-            bar([status, more], height: 42),
+            bar([status, past, more], height: 42),
             separator,
-            bar([subject, details], height: 36),
+            bar([subject, details, inspect], height: 36),
             bar([sha], height: 24),
             bar([parents], height: 28),
             linkBar,

@@ -11,7 +11,7 @@ import time
 import fixture
 
 
-BIN = Path("target/Super Git Work.app/Contents/MacOS").resolve()
+BIN = Path("target/Super Git History.app/Contents/MacOS").resolve()
 MESSAGE = "Describe the evening route\n\n저녁 버스와 연결되는 산책길을 표시합니다."
 PICKS = ["guide.md", "route notes.md"]
 AUTHOR = "Guide Editor <editor@example.invalid>"

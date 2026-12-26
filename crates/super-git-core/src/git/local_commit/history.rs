@@ -1,0 +1,329 @@
+//! Read an exact historical commit. A verified result is evidence about
+//! that commit only, never permission to resume or repeat a write.
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use serde::{Deserialize, Deserializer, Serialize};
+
+use super::reconcile::{historical_receipt, verify_contents};
+use super::{invalid, ReconcileInput};
+use crate::git::command::Git;
+use crate::git::log::locate::{locate, LocateRequest, LocateState};
+use crate::git::log::{read_log, LogRequest};
+use crate::Result;
+
+#[cfg(all(test, unix))]
+mod tests;
+
+const MAX_BYTES: u64 = 1024 * 1024;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HistoryRequest {
+    pub path: PathBuf,
+    pub git_dir: PathBuf,
+    pub family: String,
+    pub instance: String,
+    pub sha: String,
+    #[serde(default, deserialize_with = "explicit_proof")]
+    pub proof: Option<WorkProof>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkProof {
+    pub work_id: String,
+    pub plan_id: String,
+    pub parent: String,
+    pub branch: String,
+    pub tree: String,
+}
+
+// Only an omitted field means a general history lookup. Never silently
+// downgrade a broken work receipt (including an explicit null) to that mode.
+fn explicit_proof<'de, D: Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<WorkProof>, D::Error> {
+    WorkProof::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Serialize)]
+pub struct CommitDetails {
+    pub sha: String,
+    pub subject: String,
+    pub message: String,
+    pub author: String,
+    pub date: String,
+    pub parents: Vec<String>,
+    pub tree: String,
+    pub files: Vec<ChangedFile>,
+    pub patch: String,
+    pub verified: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ChangedFile {
+    pub path: String,
+    pub status: String,
+}
+
+pub fn inspect(request: HistoryRequest) -> Result<CommitDetails> {
+    let page = read_log(LogRequest {
+        path: request.path.clone(),
+        git_dir: Some(request.git_dir.clone()),
+        family: Some(request.family.clone()),
+        cursor: None,
+        selection: None,
+        metadata_only: true,
+        include_changes: false,
+    })?;
+    if page.instance.is_empty() || page.instance != request.instance {
+        return Err(invalid("The original repository instance is unavailable.").into());
+    }
+    let tip = page
+        .head
+        .ok_or_else(|| invalid("This checkout has no history."))?;
+    if !oid(&request.sha, tip.len()) {
+        return Err(
+            invalid("A full commit ID in this repository's object format is required.").into(),
+        );
+    }
+
+    let mut details = metadata(&request.path, &request.sha)?;
+    let (files, patch) = first_parent_diff(
+        &request.path,
+        &request.sha,
+        details.parents.first().map(String::as_str),
+    )?;
+    details.files = files;
+    details.patch = patch;
+
+    let evidence = if let Some(proof) = request.proof {
+        let check = ReconcileInput {
+            path: request.path.clone(),
+            git_dir: request.git_dir.clone(),
+            family: request.family.clone(),
+            instance: request.instance.clone(),
+            work_id: Some(proof.work_id),
+            plan_id: proof.plan_id,
+            head: proof.parent,
+            branch: proof.branch,
+        };
+        let receipt = historical_receipt(&check)?;
+        if receipt.commit != details.sha
+            || receipt.tree != details.tree
+            || receipt.tree != proof.tree
+            || details.parents != [receipt.parent.as_str()]
+        {
+            return Err(
+                invalid("The historical commit differs from the saved work receipt.").into(),
+            );
+        }
+        for (id, kind) in [(&receipt.tree, "tree"), (&receipt.parent, "commit")] {
+            if read(&request.path, &["cat-file", "-t", id])? != format!("{kind}\n").as_bytes() {
+                return Err(
+                    invalid("Invalid parent or tree in the historical work receipt.").into(),
+                );
+            }
+        }
+        Some((check, receipt))
+    } else {
+        None
+    };
+
+    // The branch can have advanced since the original commit. It must still
+    // contain this ID and remain stable while assembling this inspection.
+    let current = locate(LocateRequest {
+        path: request.path,
+        git_dir: request.git_dir,
+        family: request.family,
+        instance: request.instance,
+        sha: request.sha,
+    })?;
+    if current.state != LocateState::Available {
+        return Err(
+            invalid("The commit is unavailable in this checkout's current history.").into(),
+        );
+    }
+    if current.head != Some(tip) || current.branch != page.branch {
+        return Err(invalid("The current branch or HEAD changed. Reload the history.").into());
+    }
+    if let Some((check, receipt)) = evidence {
+        if historical_receipt(&check)? != receipt {
+            return Err(invalid("The receipt changed during verification.").into());
+        }
+        details.verified = true;
+    }
+    Ok(details)
+}
+
+fn oid(value: &str, length: usize) -> bool {
+    value.len() == length
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+fn metadata(path: &Path, sha: &str) -> Result<CommitDetails> {
+    let object = read(path, &["cat-file", "commit", sha])?;
+    if object.contains(&0) {
+        return Err(invalid("The commit contains an unsupported NUL byte.").into());
+    }
+    verify_contents(path, sha, &object)?;
+    let formatted = read(
+        path,
+        &[
+            "log",
+            "--no-walk",
+            "--no-show-signature",
+            "--no-notes",
+            "--no-color",
+            "--no-decorate",
+            "--no-patch",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--encoding=UTF-8",
+            "--format=format:%H%x00%T%x00%P%x00%an%x00%aI%x00%s%x00%B",
+            sha,
+            "--",
+        ],
+    )?;
+    let fields: Vec<_> = utf8(&formatted)?.split('\0').collect();
+    let [id, tree, parents, author, date, subject, message] = fields.as_slice() else {
+        return Err(invalid("Incomplete commit metadata.").into());
+    };
+    let parents: Vec<_> = parents.split_ascii_whitespace().map(String::from).collect();
+    if *id != sha || !oid(tree, sha.len()) || parents.iter().any(|p| !oid(p, sha.len())) {
+        return Err(invalid("Git returned a different or incomplete commit.").into());
+    }
+    // A shallow boundary or graft can hide or replace parents in a Git walk.
+    // Never present such a change as a root commit or compare a made-up base.
+    let mut headers = object.split(|byte| *byte == b'\n');
+    if headers.next() != Some(format!("tree {tree}").as_bytes())
+        || !headers
+            .map_while(|line| line.strip_prefix(b"parent "))
+            .eq(parents.iter().map(String::as_bytes))
+    {
+        return Err(invalid("The original commit's full parent list is unavailable.").into());
+    }
+    Ok(CommitDetails {
+        sha: sha.into(),
+        tree: (*tree).into(),
+        parents,
+        author: (*author).into(),
+        date: (*date).into(),
+        subject: (*subject).into(),
+        message: (*message).into(),
+        files: Vec::new(),
+        patch: String::new(),
+        verified: false,
+    })
+}
+
+fn first_parent_diff(
+    path: &Path,
+    sha: &str,
+    parent: Option<&str>,
+) -> Result<(Vec<ChangedFile>, String)> {
+    // Keep raw NUL-delimited names and the corresponding patch in one read.
+    // Renames become one deletion and one addition, with no name heuristics.
+    let base = parent.unwrap_or("--root");
+    let raw = read(
+        path,
+        &[
+            "diff-tree",
+            "-r",
+            "--no-commit-id",
+            "--raw",
+            "-z",
+            "--no-renames",
+            "--no-abbrev",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-color",
+            "--ignore-submodules=none",
+            "--submodule=short",
+            "--no-relative",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "--full-index",
+            "--patch",
+            base,
+            sha,
+            "--",
+        ],
+    )?;
+    if raw.is_empty() {
+        return Ok((vec![], String::new()));
+    }
+    let (names, patch) = utf8(&raw)?
+        .split_once("\0\0")
+        .ok_or_else(|| invalid("Missing patch."))?;
+    let mut fields = names.split('\0');
+    let mut files = Vec::new();
+    while let Some(header) = fields.next() {
+        let status = header.split_ascii_whitespace().last().unwrap_or_default();
+        let name = fields
+            .next()
+            .ok_or_else(|| invalid("Incomplete change list."))?;
+        if !matches!(status, "A" | "M" | "D" | "T") || name.is_empty() {
+            return Err(invalid("Unsupported change record.").into());
+        }
+        files.push(ChangedFile {
+            path: name.into(),
+            status: status.into(),
+        });
+    }
+    if !patch.starts_with("diff --git ") || patch.contains('\0') {
+        return Err(invalid("Incomplete or non-text patch.").into());
+    }
+    Ok((files, patch.into()))
+}
+
+fn utf8(data: &[u8]) -> Result<&str> {
+    std::str::from_utf8(data)
+        .map_err(|_| invalid("Commit details require UTF-8 paths and text.").into())
+}
+
+fn read(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let mut child = Git::default()
+        .read_command()
+        .arg("-C")
+        .arg(path)
+        .env("LC_ALL", "C")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .args([
+            "--no-pager",
+            "--no-lazy-fetch",
+            "--no-replace-objects",
+            "-c",
+            "core.quotePath=false",
+        ])
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let mut data = Vec::new();
+    let result = child
+        .stdout
+        .take()
+        .expect("piped stdout")
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut data);
+    if result.is_err() || data.len() as u64 > MAX_BYTES {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    result?;
+    if data.len() as u64 > MAX_BYTES {
+        return Err(
+            invalid("Commit metadata or patch exceeds 1 MiB. Partial results are hidden.").into(),
+        );
+    }
+    if !status.success() {
+        return Err(invalid("Could not read the local commit or its parent.").into());
+    }
+    Ok(data)
+}

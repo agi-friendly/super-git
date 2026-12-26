@@ -5,6 +5,9 @@ use std::process::{Command, Output, Stdio};
 
 use crate::{Result, SuperGitError};
 
+pub mod trace;
+use trace::TraceCommand;
+
 /// Build a PathBuf from raw bytes. On unix the bytes become an OsString verbatim
 /// so a non-UTF-8 filename survives; elsewhere (git emits UTF-8 on Windows) a
 /// lossy string is used. Shared by every git-path decoder so the non-UTF-8
@@ -78,7 +81,7 @@ impl Git {
             .arg("-C")
             .arg(path)
             .args(&args)
-            .output()?;
+            .traced_output()?;
 
         let mut shown_args = vec!["-C".to_string(), path.display().to_string()];
         shown_args.extend(display_args(&args));
@@ -97,7 +100,7 @@ impl Git {
             .arg("-C")
             .arg(path)
             .args(&args)
-            .output()?;
+            .traced_output()?;
 
         let mut shown_args = vec!["-C".to_string(), path.display().to_string()];
         shown_args.extend(display_args(&args));
@@ -185,7 +188,7 @@ impl Git {
             .arg("-C")
             .arg(path)
             .args(&args)
-            .output()?;
+            .traced_output()?;
 
         Ok(GitCommandResult::from_output(output))
     }

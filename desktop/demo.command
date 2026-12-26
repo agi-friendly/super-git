@@ -11,15 +11,15 @@ if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--check" ]; }; then
     echo "Usage: desktop/demo.command [--fresh] [--check]" >&2
     exit 2
 fi
-app="$PWD/target/Super Git Work.app/Contents/MacOS/SuperGit"
+app="$PWD/target/Super Git History.app/Contents/MacOS/SuperGit"
 if [ ! -x "$app" ]; then
     desktop/build.sh
 fi
 
-demo="$PWD/target/work-demo"
+demo="$PWD/target/history-demo"
 # A repeatable demo must never reset or discard a previous commit or draft.
 if [ "$fresh" = true ]; then
-    demo=$(mktemp -d "$PWD/target/work-demo.XXXXXX")
+    demo=$(mktemp -d "$PWD/target/history-demo.XXXXXX")
 fi
 if [ ! -f "$demo/repos/expected.json" ]; then
     python3 -B desktop/tests/fixture.py create "$demo/repos" --folders --work
