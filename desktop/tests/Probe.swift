@@ -58,12 +58,12 @@ enum Probe {
             try! bitmap.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent("failure.png"))
             exit(1)
         }
-        if original >= 0 {
+        if app.spacePicker == nil && original >= 0 {
             let cell = table.view(atColumn: 1, row: original, makeIfNecessary: false) as? NSTableCellView
             require(cell?.textField?.stringValue == String(ui.history.commits[original].sha.prefix(10)),
                     "selected row invisible or stale in \(table.visibleRect): \(cell?.textField?.stringValue ?? "none")")
         }
-        if window === ui.window && original >= 0 && original + 1 < table.numberOfRows {
+        if app.spacePicker == nil && window === ui.window && original >= 0 && original + 1 < table.numberOfRows {
             arrow(table, down: true)
             require(table.selectedRow == original + 1, "Down did not advance")
             arrow(table, down: false)

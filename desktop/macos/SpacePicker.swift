@@ -2,13 +2,22 @@ import AppKit
 
 @MainActor
 final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1190, height: 630),
-                          styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    let window: NSWindow
+    private let workView: NSView
+    private let workTitle: String
+    let modes = workModes(selected: 1)
+    let feedback = FolderFeedback()
+    let all = NSButton(title: "All Repositories", target: nil, action: nil)
+    let favorites = NSButton(title: "Favorites", target: nil, action: nil)
+    let recent = NSButton(title: "Recent", target: nil, action: nil)
+    private let scope = label("All Repositories", size: 18, weight: .semibold)
+    private let context = label("", weight: .medium, color: .secondaryLabelColor)
+    private var editor: NSStackView!
+    var showsEditor: Bool { !editor.isHidden }
     let repositories = RepositoryList()
     let spaces = NSTableView()
     let members = NSTableView()
     let name = NSTextField()
-    let open = NSButton(title: "Open Log", target: nil, action: nil)
     let tabs = NSButton(title: "Open Tabs", target: nil, action: nil)
     let add = NSButton(title: "Add Folders…", target: nil, action: nil)
     let plus = NSButton(title: "+", target: nil, action: nil)
@@ -24,7 +33,6 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     let status = label("", size: 13, weight: .medium)
     private let heading = label("", size: 15, weight: .semibold)
     private let count = label("", size: 12, weight: .medium, color: .secondaryLabelColor)
-    private let hint = label("", size: 12, color: .secondaryLabelColor)
     private var loading = false
     private var refreshing = false
     private var closed = false
@@ -55,9 +63,13 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         return editing || !paths.samePaths(original)
     }
 
-    init(state: RepoManagerState, tabs: [String], known: [Location],
+    init(window: NSWindow, state: RepoManagerState, tabs: [String], known: [Location], recentPaths: [String],
          store: @escaping (RepoManagerState, [String]) throws -> Void,
          finish: @escaping (Bool) -> Void) {
+        self.window = window
+        workView = window.contentView!
+        workTitle = window.title
+        repositories.recent = recentPaths
         self.state = state
         self.paths = tabs
         original = tabs
@@ -67,6 +79,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         super.init()
         configure()
         repositories.onToggle = { [weak self] in self?.toggle($0) }
+        repositories.onFavorite = { [weak self] in self?.favorite($0) }
         repositories.onOpen = { [weak self] in self?.openEntry($0) }
         repositories.onSelection = { [weak self] in self?.controls() }
         refresh()
@@ -113,12 +126,14 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
 
     private func configure() {
         window.title = "Repo Manager"
-        window.isReleasedWhenClosed = false
-        window.isRestorable = false
-        window.contentMinSize = NSSize(width: 1080, height: 530)
+        window.makeFirstResponder(nil)
+        modes.target = self
+        modes.action = #selector(switchMode)
+        feedback.retry.target = self
+        feedback.retry.action = #selector(chooseFolders)
         let actions: [(NSButton, Selector)] = [
-            (tabs, #selector(showTabs)), (plus, #selector(create)), (add, #selector(chooseFolders)),
-            (open, #selector(openSelected)), (saveAs, #selector(saveTabs)), (replace, #selector(updateSpace)),
+            (tabs, #selector(browse)), (plus, #selector(create)), (add, #selector(chooseFolders)),
+             (saveAs, #selector(saveTabs)), (replace, #selector(updateSpace)),
             (spaceUp, #selector(moveSpace)), (spaceDown, #selector(moveSpace)),
             (up, #selector(movePath)), (down, #selector(movePath)), (remove, #selector(removePath)),
             (apply, #selector(commit)), (cancel, #selector(cancelled)),
@@ -138,33 +153,107 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         name.delegate = self
         name.target = self
         name.action = #selector(commit)
-        let left = column([tabs, row([label("Repo Spaces", size: 15, weight: .semibold), NSView(), plus]),
-                           list(spaces, "Repo Spaces"), row([spaceUp, spaceDown, NSView()])])
-        left.widthAnchor.constraint(equalToConstant: 192).isActive = true
-        let center = column([row([label("All Repositories", size: 15, weight: .semibold), NSView(), add]),
-                             repositories.view, row([hint, NSView(), open])])
-        let right = column([row([heading, NSView(), count]), name, list(members, "Ordered worktrees"),
-                            row([up, down, NSView(), remove])])
-        right.widthAnchor.constraint(equalToConstant: 306).isActive = true
-        let panes = row([left, center, right])
+        for (button, icon) in [(all, "folder"), (favorites, "star"), (recent, "clock"), (tabs, "rectangle.on.rectangle")] {
+            button.target = self
+            button.action = #selector(browse)
+            button.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
+            button.imagePosition = .imageLeading
+            button.alignment = .left
+            button.isBordered = false
+            button.wantsLayer = true
+            button.layer?.cornerRadius = 6
+            button.bezelStyle = .rounded
+            button.heightAnchor.constraint(equalToConstant: 30).isActive = true
+            button.setAccessibilityLabel(button.title)
+        }
+        let browseHeading = label("BROWSE", size: 11, weight: .semibold, color: .secondaryLabelColor)
+        let groupHeading = label("REPO SPACES", size: 11, weight: .semibold, color: .secondaryLabelColor)
+        let left = column([browseHeading, all, favorites, recent, tabs,
+                           row([groupHeading, NSView(), plus]), list(spaces, "Repo Spaces"),
+                           row([spaceUp, spaceDown, NSView()])])
+        left.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        let center = column([row([scope, NSView(), add]), feedback.view, repositories.view])
+        editor = column([row([heading, NSView(), count]), name, list(members, "Ordered worktrees"),
+                         row([up, down, NSView(), remove])])
+        editor.widthAnchor.constraint(equalToConstant: 258).isActive = true
+        let panes = row([left, center, editor])
         panes.spacing = 16
         panes.alignment = .top
-        for pane in [left, center, right] { pane.heightAnchor.constraint(equalTo: panes.heightAnchor).isActive = true }
-        let top = row([label("Repo Manager", size: 22, weight: .bold), NSView(), saveAs, replace])
-        let footer = row([status, NSView(), cancel, apply])
+        for pane in panes.arrangedSubviews {
+            pane.heightAnchor.constraint(equalTo: panes.heightAnchor).isActive = true
+        }
+        let brand = label("Super Git", size: 18, weight: .bold)
+        brand.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let top = row([brand, context, NSView(), modes])
+        let footer = row([status, NSView(), replace, saveAs, cancel, apply])
         status.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        status.lineBreakMode = .byTruncatingTail
         let body = Surface(views: [top, panes, footer])
         body.orientation = .vertical
         body.alignment = .leading
         body.distribution = .fill
-        body.spacing = 16
-        body.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 18, right: 20)
+        body.spacing = 14
+        body.edgeInsets = NSEdgeInsets(top: 14, left: 18, bottom: 14, right: 18)
         for view in body.arrangedSubviews {
-            view.widthAnchor.constraint(equalTo: body.widthAnchor, constant: -40).isActive = true
+            view.widthAnchor.constraint(equalTo: body.widthAnchor, constant: -36).isActive = true
         }
+        // Keep one window and the live work view so opening the manager
+        // cannot recreate the pinned editor, search or scroll position.
         window.contentView = body
-        window.setContentSize(NSSize(width: 1190, height: 630))
-        window.initialFirstResponder = repositories.search
+        window.makeFirstResponder(repositories.search)
+    }
+
+    func restoreWork() {
+        window.makeFirstResponder(nil)
+        window.contentView = workView
+        window.title = workTitle
+    }
+
+    @objc private func switchMode() {
+        guard modes.selectedSegment == 0 else { return }
+        modes.selectedSegment = 1
+        guard !pending else {
+            message("Save, apply or cancel the pending changes first.", warning: true)
+            return
+        }
+        closed = true
+        finish(false)
+    }
+
+    @objc private func browse(_ sender: NSButton) {
+        if !pending {
+            mode = .tabs
+            paths = original
+        }
+        repositories.browse = sender === favorites ? .favorites :
+            sender === recent ? .recent : sender === tabs ? .tabs : .all
+        repositories.search.stringValue = ""
+        feedback.hide()
+        switch repositories.browse {
+        case .favorites where state.favorites?.isEmpty != false:
+            message("Use the star beside a main worktree in All Repositories to keep it here.")
+        case .recent where repositories.recent.isEmpty:
+            message("Open a log to add its worktree to Recent.")
+        case .tabs where original.isEmpty:
+            message("Open a worktree from All Repositories to start a tab.")
+        default:
+            message("Open a log or check worktrees to edit the ordered list.")
+        }
+        refresh()
+    }
+
+    private func favorite(_ entry: RepoEntry) {
+        guard entry.main, !loading else { return }
+        var next = state
+        var saved = next.favorites ?? []
+        if let i = saved.indexOfPath(entry.location.path) {
+            saved.remove(at: i)
+        } else {
+            saved.append(entry.location.path)
+        }
+        next.favorites = saved.isEmpty ? nil : saved
+        if persist(next, tabs: original) { message("Favorites saved for this profile.") }
+        refresh()
     }
 
     func load() {
@@ -179,6 +268,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         dialog.canChooseFiles = false
         dialog.allowsMultipleSelection = true
         dialog.prompt = "Add Folders"
+        dialog.message = "Select one or more Git working folders directly. Parent folders are not scanned."
         dialog.beginSheetModal(for: window) { [weak self] response in
             if response == .OK { self?.addFolders(dialog.urls.map(\.path)) }
         }
@@ -189,6 +279,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     private func read(_ roots: [String], adding: Bool) {
         guard !loading, !closed else { return }
         loading = true
+        if adding { feedback.hide() }
         message("Checking local worktree identities…")
         controls()
         let snapshot = state
@@ -202,12 +293,17 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
                 next.entries = catalog.entries
                 if self.persist(next, tabs: self.original) {
                     let missing = next.entries.filter { !$0.available }.count
-                    if catalog.refused > 0 || missing > 0 {
-                        self.message("Unavailable or changed folders were not opened. Saved paths are kept.", warning: true)
-                    } else if adding {
-                        self.message("Folders registered. Double-click a worktree to open its log.")
+                    if adding {
+                        self.repositories.browse = .all
+                        self.repositories.search.stringValue = ""
+                        self.feedback.show(catalog.results)
+                        self.message(catalog.refused > 0 ? "Choose the checkout folder itself to retry a failure." :
+                            "Open a log or check worktrees to edit the ordered list.", warning: catalog.refused > 0)
+                    } else if catalog.refused > 0 || missing > 0 {
+                        self.message("Some worktrees are unavailable. Their saved paths are kept.", warning: true)
                     } else {
-                        self.message("Check worktrees to edit the list. Apply to change Open Tabs.")
+                        self.message(next.entries.isEmpty ? "Choose Add Folders to register a Git working folder." :
+                            "Double-click to open a log. Press Space to select a worktree.")
                     }
                 }
                 self.refresh(reveal: catalog.reveal)
@@ -244,6 +340,10 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             members.selectRowIndexes([member], byExtendingSelection: false)
             members.scrollRowToVisible(member)
         }
+        repositories.spaces = state.spaces
+        repositories.favorites = state.favorites ?? []
+        repositories.openTabs = original
+        repositories.allowsOpening = mode == .tabs
         repositories.display(state.entries, checked: paths, reveal: reveal)
         refreshing = false
         controls()
@@ -253,10 +353,27 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         let i = selectedSpace
         let row = members.selectedRow
         let unlocked = !loading && !closed
-        tabs.title = "Open Tabs  ·  \(original.count)"
-        tabs.state = mode == .tabs ? .on : .off
-        tabs.isEnabled = unlocked && !pending
-        tabs.bezelColor = mode == .tabs ? .controlAccentColor : nil
+        let browsing = repositories.browse
+        let choices: [(NSButton, RepositoryBrowse, String, Int)] = [
+            (all, .all, "All Repositories", state.entries.filter(\.main).count),
+            (favorites, .favorites, "Favorites", state.favorites?.count ?? 0),
+            (recent, .recent, "Recent", repositories.recent.count),
+            (tabs, .tabs, "Open Tabs", original.count),
+        ]
+        for (button, key, title, total) in choices {
+            button.title = "  \(title)   \(total)"
+            button.layer?.backgroundColor = key == browsing ?
+                NSColor.controlAccentColor.withAlphaComponent(0.20).cgColor : nil
+            button.contentTintColor = key == browsing ? .controlAccentColor : .labelColor
+            button.isEnabled = unlocked
+            if key == browsing { scope.stringValue = title }
+        }
+        let modified = state.current.map { !original.samePaths($0.paths) } ?? false
+        if let i, browsing == .all { scope.stringValue = "Edit “" + state.spaces[i].name + "”" }
+        context.stringValue = "  /  " + (state.current?.name ?? "Open Tabs") + (modified ? "  ·  Temporary changes" : "")
+        context.toolTip = context.stringValue
+        modes.isEnabled = unlocked
+        editor.isHidden = mode == .tabs && !pending && browsing != .tabs
         spaces.isEnabled = unlocked && !pending
         plus.isEnabled = unlocked && !pending
         spaceUp.isEnabled = unlocked && (i ?? 0) > 0
@@ -266,19 +383,19 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         remove.isEnabled = unlocked && paths.indices.contains(row)
         remove.title = mode == .tabs ? "Close Tab" : "Remove from Space"
         add.isEnabled = unlocked
-        open.isEnabled = unlocked && mode == .tabs && repositories.selected?.available == true
         saveAs.isEnabled = unlocked && mode == .tabs && !paths.isEmpty
-        replace.isHidden = state.current == nil
+        replace.isHidden = state.current == nil || mode != .tabs
+        saveAs.isHidden = mode != .tabs
         replace.isEnabled = unlocked && mode == .tabs && !paths.isEmpty &&
             state.current?.paths.samePaths(paths) == false
         repositories.table.isEnabled = unlocked
         count.stringValue = "\(paths.count) / \(RepoManagerState.limit)"
         name.isHidden = mode != .create
+        apply.isHidden = mode == .tabs && !pending && browsing != .tabs
         let title = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let validName = !title.isEmpty && title.count <= 64 &&
             !state.spaces.contains { $0.name.localizedCaseInsensitiveCompare(title) == .orderedSame }
         cancel.title = mode == .tabs && !pending ? "Done" : "Cancel"
-        hint.stringValue = mode == .tabs ? "Double-click to open. Space to select." : "Check folders to edit this space."
         switch mode {
         case .tabs:
             heading.stringValue = "Open Tabs"
@@ -301,17 +418,12 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         message("Choose a unique name up to 64 characters and at least one worktree.")
     }
 
-    @objc private func showTabs() {
-        guard !pending else { return }
-        mode = .tabs
-        paths = original
-        refresh()
-    }
-
     @objc private func create() { beginCreation([]) }
     @objc private func saveTabs() { beginCreation(paths) }
     private func beginCreation(_ initial: [String]) {
         mode = .create
+        repositories.browse = .all
+        feedback.hide()
         paths = initial
         name.stringValue = ""
         repositories.search.stringValue = ""
@@ -380,10 +492,6 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         message(mode == .tabs ? "Only Open Tabs will change. Saved spaces stay as they are." :
                 "Only this space will change. Folders and other spaces stay as they are.")
         refresh(member: row)
-    }
-
-    @objc private func openSelected() {
-        if let selected = repositories.selected { openEntry(selected) }
     }
 
     private func openEntry(_ entry: RepoEntry) {
@@ -465,6 +573,9 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         }
         let space = state.spaces[i]
         mode = .saved(space.id)
+        repositories.browse = .all
+        repositories.search.stringValue = ""
+        feedback.hide()
         paths = space.paths
         message("Open this space or edit its ordered worktrees. Changes require Save Changes.")
         refresh()

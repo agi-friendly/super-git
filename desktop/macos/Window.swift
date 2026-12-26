@@ -33,13 +33,24 @@ private func bar(_ views: [NSView], height: CGFloat) -> NSStackView {
 }
 
 @MainActor
+func workModes(selected: Int) -> NSSegmentedControl {
+    let modes = NSSegmentedControl(labels: ["Work", "Manager"], trackingMode: .selectOne,
+                                   target: nil, action: nil)
+    modes.selectedSegment = selected
+    modes.setAccessibilityLabel("Switch between Work and Repo Manager")
+    modes.setToolTip("Return to the log and pinned editor", forSegment: 0)
+    modes.setToolTip("Manage repositories, worktrees and spaces", forSegment: 1)
+    return modes
+}
+
+@MainActor
 final class HistoryWindow {
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1380, height: 780),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
     let history = HistoryTable()
     let profile = label("MY WORKSPACE", size: 11, weight: .bold, color: .secondaryLabelColor)
-    var title: String { "Super Git Manager  ·  " + profile.stringValue }
+    var title: String { "Super Git Spaces  ·  " + profile.stringValue }
     let refs = ReferenceBar()
     let viewing = label("Open a Git folder", size: 18, weight: .semibold)
     let panel = DraftPanel()
@@ -55,7 +66,7 @@ final class HistoryWindow {
     let inspect = NSButton(title: "Details…", target: nil, action: nil)
     let work = NSButton(title: "Work Commit…", target: nil, action: nil)
     let overview = NSButton(title: "Overview…", target: nil, action: nil)
-    let space = NSButton(title: "Repo Manager…", target: nil, action: nil)
+    let modes = workModes(selected: 0)
     let open = NSButton(title: "Open Folder…", target: nil, action: nil)
     let switcher = NSPopUpButton(frame: .zero, pullsDown: true)
     let pin = NSButton(title: "Set as Work Target", target: nil, action: nil)
@@ -151,7 +162,7 @@ final class HistoryWindow {
         let cueLine = history.cues.strip
         cueLine.edgeInsets = NSEdgeInsets(top: 2, left: 18, bottom: 8, right: 18)
         let rows: [NSView] = [
-            bar([logLabel, viewing, work, space, switcher, open], height: 50),
+            bar([logLabel, viewing, work, switcher, open, modes], height: 50),
             bar([spaces, tabScroll, closeTab], height: 34),
             bar([profile, NSView(), overview, pin], height: 32),
             refLine,

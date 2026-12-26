@@ -2,12 +2,64 @@ import AppKit
 
 @MainActor
 enum ManagerProbe {
+    private static var transitions = [[String: Any]]()
+
+    private static func snapshot(_ app: Application) -> [String: Any] {
+        let ui = app.ui
+        let session = try! Session.load()
+        let manager = session.manager!
+        return [
+            "active": ui.spaces.titleOfSelectedItem ?? "",
+            "paths": app.openPaths, "selected": ui.tabs.selectedSegment,
+            "labelPaths": (0..<ui.tabs.segmentCount).map { ui.tabs.toolTip(forSegment: $0) ?? "" },
+            "viewing": ui.viewing.toolTip?.components(separatedBy: "\n").first ?? "",
+            "heading": ui.viewing.stringValue, "title": ui.window.title,
+            "status": ui.status.stringValue, "sha": ui.sha.stringValue,
+            "rows": ui.history.table.numberOfRows, "loading": app.readingMore,
+            "target": ui.target.toolTip?.components(separatedBy: "\n").first ?? "",
+            "message": ui.panel.message.string,
+            "diskPaths": session.space ?? [], "diskViewing": manager.viewing ?? "",
+            "diskName": manager.current?.name ?? "", "diskGroups": manager.spaces.map(\.paths),
+            "diskTarget": session.target?.path ?? "", "diskDraft": session.drafts?.first?.message ?? "",
+        ]
+    }
+
+    private static func geometry(_ picker: SpacePicker) -> [[String: Any]] {
+        let list = picker.repositories
+        return list.visible.indices.compactMap { i in
+            guard let row = list.table.view(atColumn: 0, row: i, makeIfNecessary: false) else { return nil }
+            var item: [String: Any] = ["path": list.visible[i].location.path, "width": row.bounds.width]
+            for field in row.subviews where !field.isHidden {
+                guard let id = field.identifier?.rawValue else { continue }
+                item[id] = [field.frame.minX, field.frame.width, field.frame.minY, field.frame.height]
+                if let label = field as? NSTextField { item[id + "Text"] = label.stringValue }
+                if let help = field.toolTip { item[id + "Help"] = help }
+            }
+            return item
+        }
+    }
+
     static func record(_ app: Application, into info: inout [String: Any]) {
         let picker = app.spacePicker
         let state = picker?.state ?? app.managerState ?? RepoManagerState()
         let rows = picker?.repositories.visible ?? []
         // Record saved, open and still-pending combinations independently.
         // A correct preview alone cannot prove which space will be restored.
+        info["mgrFavorites"] = state.favorites ?? []
+        info["mgrWindow"] = [app.ui.window.contentView!.bounds.width, app.ui.window.contentView!.bounds.height]
+        if let picker {
+            info["mgrGeometry"] = geometry(picker)
+            info["mgrFolderSummary"] = picker.feedback.summary.stringValue
+            info["mgrFolderDetails"] = picker.feedback.report.string
+            info["mgrRejected"] = picker.feedback.results.filter { $0.selected == nil }.map(\.path)
+            info["mgrAccepted"] = picker.feedback.results.compactMap(\.selected)
+            info["mgrEditor"] = picker.showsEditor
+        }
+        if !transitions.isEmpty {
+            info["mgrImmediate"] = transitions
+            info["mgrSettled"] = snapshot(app)
+            transitions = []
+        }
         info["mgrTabs"] = app.openPaths
         info["mgrTab"] = app.ui.tabs.selectedSegment
         info["mgrTarget"] = app.ui.target.toolTip?.components(separatedBy: "\n").first ?? ""
@@ -40,7 +92,32 @@ enum ManagerProbe {
         let words = action.split(separator: " ", maxSplits: 1)
         let value = words.count > 1 ? String(words[1]) : ""
         switch words.first {
-        case "manager": click(app.ui.space); return true
+        case "manager":
+            let modes = app.ui.modes
+            precondition(modes.isEnabled)
+            modes.selectedSegment = 1
+            modes.sendAction(modes.action!, to: modes.target)
+            return true
+        case "burst":
+            // Read before control returns to the main run loop. No Git
+            // completion can erase an incorrect intermediate selection.
+            for word in value.split(separator: ",") {
+                let menu = app.ui.spaces
+                precondition(menu.isEnabled)
+                menu.selectItem(at: Int(word)! + 1)
+                menu.sendAction(menu.action!, to: menu.target)
+                transitions.append(snapshot(app))
+                if value == "0" || value == "1" {
+                    let view = app.ui.window.contentView!
+                    view.layoutSubtreeIfNeeded()
+                    let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+                    view.cacheDisplay(in: view.bounds, to: bitmap)
+                    let evidence = URL(fileURLWithPath: ProcessInfo.processInfo.environment["EVIDENCE"]!)
+                    let url = evidence.appendingPathComponent("switch-now-" + value + ".png")
+                    try! bitmap.representation(using: .png, properties: [:])!.write(to: url)
+                }
+            }
+            return true
         case "manager-reload":
             let menu = NSApp.mainMenu!.items.compactMap(\.submenu).first { $0.title == "History" }!
             menu.performActionForItem(at: menu.indexOfItem(withTitle: "Reload"))
@@ -59,6 +136,19 @@ enum ManagerProbe {
         guard action.hasPrefix("m-"), let picker = app.spacePicker else { return false }
         let list = picker.repositories
         switch words.first {
+        case "m-size":
+            let size = value.split(separator: "x").map { Int($0)! }
+            picker.window.setContentSize(NSSize(width: size[0], height: size[1]))
+            picker.window.contentView?.layoutSubtreeIfNeeded()
+        case "m-browse":
+            let buttons = ["all": picker.all, "favorites": picker.favorites, "recent": picker.recent, "tabs": picker.tabs]
+            click(buttons[value]!)
+        case "m-work":
+            picker.modes.selectedSegment = 0
+            picker.modes.sendAction(picker.modes.action!, to: picker.modes.target)
+            if app.spacePicker == nil { return true }
+        case "m-details": click(picker.feedback.details)
+        case "m-dismiss": click(picker.feedback.dismiss)
         case "m-add":
             precondition(picker.add.isEnabled && !picker.add.isHidden, "Add Folders is unavailable")
             // Inject only the file dialog result. Discovery and identity checks
@@ -68,7 +158,7 @@ enum ManagerProbe {
         case "m-find", "m-clear":
             list.search.stringValue = value
             list.search.sendAction(list.search.action!, to: list.search.target)
-        case "m-open", "m-check", "m-fold":
+        case "m-open", "m-check", "m-fold", "m-star", "m-row-open":
             // Git records the fixture's exact spelling. A file URL on
             // macOS may decompose Korean text before the row lookup.
             let path = root.path + "/" + value
@@ -80,14 +170,17 @@ enum ManagerProbe {
                 list.table.sendAction(list.table.doubleAction!, to: list.table.target)
                 if app.spacePicker == nil { return true }
             } else {
-                let cell = list.table.view(atColumn: 0, row: row, makeIfNecessary: true) as! NSStackView
-                let index = words.first == "m-fold" ? 1 : 0
-                guard let button = cell.arrangedSubviews[index] as? NSButton else {
-                    fatalError("Worktree control not visible: \(action)")
-                }
+                let cell = list.table.view(atColumn: 0, row: row, makeIfNecessary: true)!
+                let ids = ["m-fold": "repoDisclosure", "m-star": "repoStar", "m-check": "repoCheck",
+                           "m-row-open": "repoOpen"]
+                let id = ids[String(words[0])]!
+                let button = cell.subviews.first { $0.identifier?.rawValue == id } as! NSButton
                 click(button)
+                if app.spacePicker == nil { return true }
             }
-        case "m-row": select(Int(value)!, in: picker.members)
+        case "m-row":
+            if !picker.showsEditor { click(picker.tabs) }
+            select(Int(value)!, in: picker.members)
         case "m-space": select(Int(value)!, in: picker.spaces)
         case "m-up": click(picker.up)
         case "m-down": click(picker.down)

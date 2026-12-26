@@ -1,6 +1,19 @@
 import Darwin
 import Foundation
 
+enum RepositoryBrowse {
+    case all, favorites, recent, tabs
+}
+
+// Add Folders reports one outcome per user choice, even when several
+// selections resolve to the same checkout. Only the catalog is persisted.
+struct FolderResult {
+    let path: String
+    let selected: String?
+    let reason: String
+    let existing: Bool
+}
+
 struct RepoEntry: Codable, Equatable {
     var location: Location
     var main: Bool
@@ -48,6 +61,7 @@ struct RepoManagerState: Codable {
 
     var version = 1
     var entries = [RepoEntry]()
+    var favorites: [String]?
     var spaces = [RepoSpace]()
     var active: UUID?
     var viewing: String?
@@ -116,66 +130,139 @@ struct RepoCatalog {
     var entries: [RepoEntry]
     var reveal: String?
     var refused = 0
+    var results = [FolderResult]()
 
     init(state: RepoManagerState, known: [Location], requested: [String], adding: Bool) {
         entries = state.entries
         let trusted = state.locations + known
         var checked = Set<Data>()
-        let paths = adding ? requested : requested + trusted.map(\.path) + entries.map { $0.location.path }
-        if !adding {
-            for i in entries.indices { entries[i].available = false }
+        if adding {
+            for path in requested {
+                // A previously verified sibling needs an outcome of its own,
+                // but the same Git worktree list need not be requested twice.
+                let outcome = register(path, trusted: trusted, exact: false, checked: &checked)
+                results.append(outcome)
+                if let selected = outcome.selected { reveal = selected }
+                else { refused += 1 }
+            }
+            return
         }
 
-        for path in paths {
-            if !checked.insert(Data(path.utf8)).inserted {
-                if adding { reveal = path }
-                continue
-            }
-            do {
-                let result: Response = try Bridge.send(Query(path: path), to: "desktop-catalog")
-                let group = result.entries.map(\.entry)
-                guard adding || result.selected.utf8.elementsEqual(path.utf8),
-                      let selected = group.first(where: { $0.location.path.utf8.elementsEqual(result.selected.utf8) }),
-                      selected.available, accepts(selected, trusted: trusted) else {
-                    throw ReaderError(message: "This checkout could not be verified.")
-                }
-                for row in group {
-                    let key = row.location.path
-                    if row.available { checked.insert(Data(key.utf8)) }
-                    if let root = Trial.demoRoot, !key.hasPrefix(root.path + "/") { continue }
-                    merge(row, trusted: trusted)
-                }
-                if adding { reveal = result.selected }
-            } catch {
-                refused += 1
-                if let i = entries.firstIndex(where: { $0.location.path.utf8.elementsEqual(path.utf8) }) {
-                    entries[i].available = false
-                }
-                // Retain a disconnected shortcut, but never register an invalid
-                // new folder merely because a user tried to add it.
-                if !adding, !entries.contains(where: { $0.location.path.utf8.elementsEqual(path.utf8) }) {
-                    let prior = trusted.first { $0.path.utf8.elementsEqual(path.utf8) }
-                    let name = URL(fileURLWithPath: path).lastPathComponent
-                    let place = prior ?? Location(path: path, family: "", gitDir: "", name: name,
-                                                  branch: "Unknown", instance: nil)
-                    entries.append(RepoEntry(location: place, main: prior == nil || place.gitDir == path + "/.git",
-                                             available: false))
-                }
-            }
+        // A refresh is a snapshot of known roots, not another registration.
+        // Skip siblings already verified by the same Git family read.
+        let paths = requested + trusted.map(\.path) + entries.map { $0.location.path }
+        for i in entries.indices { entries[i].available = false }
+        for path in paths where checked.insert(Data(path.utf8)).inserted {
+            let outcome = register(path, trusted: trusted, exact: true, checked: &checked)
+            guard outcome.selected == nil else { continue }
+            refused += 1
+            // Keep disconnected shortcuts on refresh only.
+            guard !entries.contains(where: { $0.location.path.utf8.elementsEqual(path.utf8) }) else { continue }
+            let prior = trusted.first { $0.path.utf8.elementsEqual(path.utf8) }
+            let name = URL(fileURLWithPath: path).lastPathComponent
+            let place = prior ?? Location(path: path, family: "", gitDir: "", name: name,
+                                          branch: "Unknown", instance: nil)
+            entries.append(RepoEntry(location: place, main: prior == nil || place.gitDir == path + "/.git",
+                                     available: false))
+        }
+    }
+
+    private mutating func register(_ path: String, trusted: [Location], exact: Bool,
+                                   checked: inout Set<Data>) -> FolderResult {
+        func rejected(_ reason: String) -> FolderResult {
+            FolderResult(path: path, selected: nil, reason: reason, existing: false)
+        }
+
+        guard path.hasPrefix("/"), !path.utf8.contains(0) else {
+            return rejected("Choose a valid absolute folder path.")
+        }
+        guard !Self.administrative(path) else {
+            return rejected("Git administrative folder. Choose the working folder.")
+        }
+        let requested = exact ? path : RepoManagerState.shortcut(path)
+        if !exact, checked.contains(Data(requested.utf8)),
+           let prior = entries.first(where: { $0.location.path.utf8.elementsEqual(requested.utf8) }), prior.available {
+            return FolderResult(path: path, selected: prior.location.path, reason: "Already registered.", existing: true)
+        }
+        let result: Response
+        do {
+            result = try Bridge.send(Query(path: path), to: "desktop-catalog")
+        } catch {
+            markUnavailable(requested)
+            return rejected(Self.reason(for: error))
+        }
+        let selected = result.selected
+        let group = result.entries.map(\.entry)
+        // A missing nested checkout can resolve to a parent repository.
+        // Only a new subfolder selection may resolve to a different root.
+        if !selected.utf8.elementsEqual(requested.utf8),
+           exact || trusted.contains(where: { $0.path.utf8.elementsEqual(requested.utf8) }) ||
+            entries.contains(where: { $0.location.path.utf8.elementsEqual(requested.utf8) }) {
+            markUnavailable(requested)
+            return rejected("Checkout identity changed. The original registration was kept.")
+        }
+        guard !Self.administrative(selected),
+              let entry = group.first(where: { $0.location.path.utf8.elementsEqual(selected.utf8) }),
+              entry.available, Trial.demoRoot.map({ selected.hasPrefix($0.path + "/") }) ?? true else {
+            markUnavailable(requested)
+            return rejected("Cannot verify this working folder. Choose the original checkout.")
+        }
+        guard accepts(entry, trusted: trusted) else {
+            markUnavailable(selected)
+            return rejected("Checkout identity changed. The original registration was kept.")
+        }
+        let existing = entries.contains { $0.location.sameWorktree(as: entry.location) }
+        for row in group {
+            let key = row.location.path
+            if Self.administrative(key) { continue }
+            if let root = Trial.demoRoot, !key.hasPrefix(root.path + "/") { continue }
+            if merge(row, trusted: trusted) { checked.insert(Data(key.utf8)) }
+        }
+        return FolderResult(path: path, selected: selected, reason: existing ? "Already registered." : "Registered.",
+                            existing: existing)
+    }
+
+    private static func administrative(_ path: String) -> Bool {
+        path.split(separator: "/").contains { $0.lowercased() == ".git" }
+    }
+
+    private static func reason(for error: Error) -> String {
+        // Raw Git diagnostics can contain private paths or configuration.
+        let message = (error as? ReaderError)?.message ?? ""
+        if message.hasPrefix("path does not exist:") { return "Folder unavailable. Reconnect the original checkout." }
+        if message.hasPrefix("path is not a directory:") { return "Choose a folder containing a Git checkout." }
+        if message.contains("must be run in a work tree") { return "Choose a working checkout with local files." }
+        if message.contains("--show-toplevel") || message.localizedCaseInsensitiveContains("not a git repository") {
+            return "Choose the Git checkout itself. Subfolders are not scanned."
+        }
+        return "Could not verify this checkout. Check access to the folder and its Git metadata."
+    }
+
+    private mutating func markUnavailable(_ path: String) {
+        if let i = entries.firstIndex(where: { $0.location.path.utf8.elementsEqual(path.utf8) }) {
+            entries[i].available = false
         }
     }
 
     private func accepts(_ row: RepoEntry, trusted: [Location]) -> Bool {
-        trusted.filter { $0.path.utf8.elementsEqual(row.location.path.utf8) }
-            .allSatisfy { row.location.sameWorktree(as: $0) }
+        let place = row.location
+        // Include entries just discovered during this batch. A disconnected
+        // sibling may have a known family but no verified admin path yet.
+        if let prior = entries.first(where: { $0.location.path.utf8.elementsEqual(place.path.utf8) })?.location {
+            if !prior.gitDir.isEmpty && !place.sameWorktree(as: prior) { return false }
+            if !prior.family.isEmpty && (place.family != prior.family || place.instance != prior.instance) { return false }
+        }
+        return trusted.filter { $0.path.utf8.elementsEqual(place.path.utf8) }
+            .allSatisfy { place.sameWorktree(as: $0) }
     }
 
-    private mutating func merge(_ row: RepoEntry, trusted: [Location]) {
+    private mutating func merge(_ row: RepoEntry, trusted: [Location]) -> Bool {
         let existing = entries.firstIndex { $0.location.path.utf8.elementsEqual(row.location.path.utf8) }
         if !accepts(row, trusted: trusted) {
             if let existing { entries[existing].available = false }
-            return
+            return false
         }
         if let existing { entries[existing] = row } else { entries.append(row) }
+        return row.available
     }
 }
