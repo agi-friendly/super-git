@@ -81,6 +81,55 @@ checkout changes during inspection, refresh and select the change again.
 Refresh keeps the selected checkout and commit if available. A selection
 that disappeared leaves the change list unselected.
 
+## Fetch from local bare repositories
+
+Run the prepared walkthrough from this checkout. It uses three disposable
+local bare origins, three clones and one linked worktree. Reopening this
+example keeps previous results. Pass `--fresh` for a clean example.
+
+```sh
+desktop/fetch.command
+```
+
+1. **Overview** initially shows one upstream-only commit for `atlas`.
+   **Refresh Local** only rereads local state. Choose **Review Fetch**.
+   No group is checked. Hover over a repository to see its local source
+   path. The `atlas` and `Atlas Review` tabs share one origin and one review.
+2. Check all three groups, then choose **Fetch Selected**. Each repository
+   has its own outcome. **Stop After Current** finishes the active group
+   and skips the remaining queue. Closing an unapproved review receives
+   no objects.
+3. The first group advances `origin/main` by two commits and
+   `origin/review` by one. The second advances `origin/main` by one.
+   The third reports a missing remote branch and keeps the old tracking
+   ref. Neither unrelated branches nor tags follow the fetch.
+4. Select a successful group and choose **Inspect Change** to read a new
+   commit and its first-parent patch. Results show the change since the
+   old tracking tip. A first observation includes all reachable commits.
+   Up to 50 rows are shown per ref. Overview compares the local branch
+   with the tracking tip, so its list can contain older arrivals too.
+5. **Back to Overview** refreshes the local comparison. The original
+   draft, selected files and log stay in place. **Review Fetch Again**
+   recomputes the entire review with no selections. Choose only the
+   groups to retry. The automated walkthrough restores the missing branch
+   in its own disposable origin and retries just that group.
+
+The latest attempt for each local instance and upstream lives in
+`fetch.json` beside the session. Times use the local clock. A successful
+time marks completion of the verified local operation. A failed attempt
+cannot establish upstream freshness. An interrupted intent can retain its
+start time with **Unconfirmed**. Check the actual refs before another
+review. The app never starts a retry automatically.
+
+This version accepts a standard `origin` with an absolute, canonical local
+path to a full SHA-1 bare store. It restricts branch names and settings.
+It refuses URLs including file URLs, SSH, HTTPS, credentials, rewinds,
+alternate storage, custom refspecs, links, hooks and unsupported layouts.
+Use trusted local volumes only. Sender inspection copies up to 512 MiB
+of object data into private temporary storage and limits each inspected
+directory tree to 100,000 entries. A verified pack can remain after a late
+refusal. No repository is pruned. See [ADR 0009](adr/0009-reviewed-space-fetch.md).
+
 ## Find past work
 
 For a ready-to-explore example, run the following command from the checkout.
@@ -302,7 +351,7 @@ the bundle and use ⌘O. Run without a path to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git Overview.app/Contents/MacOS/SuperGit"
+app="target/Super Git Fetch.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
 "$app" --tabs "/path/to/first" "/path/to/second"
 "$app" --overview
@@ -311,10 +360,10 @@ app="target/Super Git Overview.app/Contents/MacOS/SuperGit"
 
 The optional `--tabs` list supplies up to four folder shortcuts. With a fresh
 session the first folder opens. Subsequent launches keep the saved selection.
-The normal session lives in `~/Library/Application Support/Super Git Overview/session.json`.
+The normal session lives in `~/Library/Application Support/Super Git Fetch/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
 to isolate it. The file contains local paths, worktree identities, branch
-labels, plain-text drafts and watch filters. Keep it private. The Overview
+labels, plain-text drafts and watch filters. Keep it private. The Fetch
 bundle uses its own default directory and never migrates a previous demo
 automatically. Desktop history does not use the CLI
 registry. The sibling `linked-work.json` file holds local marks and groups.
@@ -354,6 +403,9 @@ desktop/history.command --check
 python3 -B desktop/tests/verify_overview.py target/overview-read
 python3 -B desktop/tests/verify_overview_ui.py target/overview-ui
 desktop/overview.command --check
+python3 -B desktop/tests/verify_fetch.py target/fetch-read
+python3 -B desktop/tests/verify_fetch_ui.py target/fetch-ui
+desktop/fetch.command --check
 cmp target/desktop-check/before.json target/desktop-check/after.json
 cmp target/draft-check/before.json target/draft-check/after.json
 desktop/demo.command --check

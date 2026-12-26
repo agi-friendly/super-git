@@ -40,7 +40,7 @@ enum OverviewProbe {
             click(app.ui.overview)
             return true
         }
-        guard let panel = app.overview.panel, app.overview.detail == nil else { return false }
+        guard let panel = app.overview.panel, app.overview.detail == nil, !app.overview.fetch.active else { return false }
         let parts = action.split(separator: " ", maxSplits: 1)
         let value = parts.count > 1 ? String(parts[1]) : ""
         switch parts.first {

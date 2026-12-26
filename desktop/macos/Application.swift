@@ -147,7 +147,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        executing || work.busy ? .terminateCancel : .terminateNow
+        executing || work.busy || overview.fetch.running ? .terminateCancel : .terminateNow
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -383,7 +383,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     }
                     self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
-                    self.ui.window.title = "Super Git Overview  ·  \(page.location.title)"
+                    self.ui.window.title = "Super Git Fetch  ·  \(page.location.title)"
                     self.session.show(Visit(location: page.location, selection: source.selection))
                     if pinOnSuccess { self.session.target = page.location }
                     self.displayTarget(verified)
@@ -391,7 +391,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     self.restore(source.selection, available: page.selectionAvailable)
                 case .failure(let error):
                     self.displayTarget(verified)
-                    self.ui.window.title = "Super Git Overview  ·  Log unavailable"
+                    self.ui.window.title = "Super Git Fetch  ·  Log unavailable"
                     self.rebuildSwitcher()
                     if !FileManager.default.fileExists(atPath: source.path) {
                         self.failed(ReaderError(message: "Folder missing. Reconnect it or choose Open Folder."))
@@ -458,6 +458,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func find() {
+        if overview.fetch.active { return }
         if let panel = overview.panel {
             panel.window.makeFirstResponder(panel.search)
             return

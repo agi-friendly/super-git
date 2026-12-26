@@ -154,6 +154,21 @@ before and after reading the selected commit. It reuses the first-parent
 renderer while keeping upstream-only commits outside the ordinary HEAD
 and work-receipt proof routes. See [ADR 0008](adr/0008-space-overview.md).
 
+### Reviewed Space Fetch
+
+`FetchController` groups eligible worktrees by family, checkout instance
+and remote. It requires a new unchecked review for every batch and waits
+for each helper result independently. The local fetch journal records the
+latest attempt per upstream, separately from command history and drafts.
+
+`desktop-fetch` is a separate private process. Its Rust client validates
+local paths, settings, identities and exact refs. The transport constructs
+a private sender and receiver, performs one local Git fetch per selected
+group and verifies a self-contained pack. The publication layer guards the
+local branches and applies only the reviewed tracking updates with old-tip
+checks. It reports the difference from the previous tracking tips. See
+[ADR 0009](adr/0009-reviewed-space-fetch.md) for the isolation model.
+
 ## Git Strategy
 
 The project does not reimplement Git. It calls the installed system `git`

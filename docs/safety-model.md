@@ -201,6 +201,29 @@ tips, and the selected ID must still belong to the bounded upstream-only
 list. Neither a watch match nor an upstream inspection can verify a work
 receipt, create a link, change the checkout or authorize a write.
 
+### Reviewed local fetch
+
+The default overview never fetches. A separate review accepts only a
+canonical local bare SHA-1 origin and a standard clone. Reject additional
+or rewritten refspecs, includes, command settings, hooks, symbolic or
+ambiguous targets, shared storage and in-progress operations. Do not pass
+a configured URL or arbitrary arguments to a transport. Fetch from a
+private projection into quarantine with file transport as the only allowed
+protocol. No credential lookup, tag following, pruning, submodule recursion
+or automatic maintenance is part of this operation.
+
+Confirm the exact group and revalidate the review before publishing.
+Guard every reviewed local branch and HEAD separately. Only approved
+tracking refs can advance or be created. A verified pack can remain
+unreferenced after a late refusal. No change to an index, working file,
+local branch, HEAD reflog or FETCH_HEAD is permitted. Never replay or
+roll back a completed group. A missing response stops the queue and leaves
+an unconfirmed local record. Check the refs and start a new review.
+
+Use trusted local filesystems. Mounts, host compromise and adversarial
+filesystem swaps during system calls are outside this boundary. See the
+[fetch decision](adr/0009-reviewed-space-fetch.md).
+
 ### Preview Produces A Contract
 
 `preview` creates a plan with action kind, preconditions, state fingerprint,

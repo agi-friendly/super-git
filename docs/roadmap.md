@@ -320,6 +320,9 @@ prediction, and graduated execution, not from generic Git summaries.
   configured local upstream ref, filters recent and upstream-only changes
   and opens exact patches. Network refresh needs its own consent, outcome
   and freshness policy before it can be offered.
+- [Reviewed Space Fetch](adr/0009-reviewed-space-fetch.md) receives
+  explicitly selected local bare branches and reports separate outcomes.
+  Credential handling, HTTPS and SSH remain unimplemented.
 
 ## Stage 12+: Integrations And Advanced Git
 

@@ -4,6 +4,7 @@ import AppKit
 final class OverviewController: NSObject {
     private let ui: HistoryWindow
     private let offscreen: Bool
+    private(set) lazy var fetch = FetchController(offscreen: offscreen)
     private var identities = [Location?]()
     private(set) var panel: OverviewPanel?
     private(set) var detail: CommitDetailSheet?
@@ -31,6 +32,10 @@ final class OverviewController: NSObject {
         }
         let panel = OverviewPanel(rows: rows, watch: session.watch ?? SpaceWatch())
         self.panel = panel
+        fetch.settled = { [weak self] in self?.settled() }
+        fetch.refresh = { [weak self] in self?.refresh() }
+        panel.fetch.target = self
+        panel.fetch.action = #selector(reviewFetch)
         panel.saveWatch = saveWatch
         panel.worktrees.onOpen = { [weak self] in self?.navigate() }
         for (button, action) in [(panel.close, #selector(dismiss)), (panel.refresh, #selector(refresh)),
@@ -45,8 +50,13 @@ final class OverviewController: NSObject {
         refresh()
     }
 
+    @objc private func reviewFetch() {
+        guard let panel, detail == nil else { return }
+        fetch.review(panel)
+    }
+
     @objc private func refresh() {
-        guard let panel, !panel.reading, detail == nil else { return }
+        guard !fetch.active, let panel, !panel.reading, detail == nil else { return }
         // At most four tabs. Let a fast checkout report its own state even
         // when another tab cannot be read. Discard replies after dismissal.
         let pending = panel.rows.map { SpaceRow(path: $0.path, viewed: $0.viewed, pinned: $0.pinned) }
@@ -67,7 +77,14 @@ final class OverviewController: NSObject {
                     }
                     let complete = rows.allSatisfy { $0.snapshot != nil || $0.error != nil }
                     panel.display(rows, complete: complete)
-                    if complete { self.settled() }
+                    if complete {
+                        if panel.reviewAfterRefresh {
+                            panel.reviewAfterRefresh = false
+                            self.reviewFetch()
+                        } else {
+                            self.settled()
+                        }
+                    }
                 }
             }
         }
@@ -79,7 +96,7 @@ final class OverviewController: NSObject {
     }
 
     @objc private func inspect() {
-        guard let panel, panel.inspect.isEnabled, detail == nil, let change = panel.change else { return }
+        guard !fetch.active, let panel, panel.inspect.isEnabled, detail == nil, let change = panel.change else { return }
         panel.reading = true
         panel.message("Checking this commit against local Git…")
         DispatchQueue.global(qos: .userInitiated).async {
@@ -114,14 +131,14 @@ final class OverviewController: NSObject {
     }
 
     @objc private func navigate() {
-        guard let panel, panel.open.isEnabled, detail == nil,
+        guard !fetch.active, let panel, panel.open.isEnabled, detail == nil,
               let checkout = panel.rows[panel.selected].snapshot else { return }
         close()
         openLog(checkout.location)
     }
 
     @objc private func dismiss() {
-        guard detail == nil else { return }
+        guard !fetch.active, detail == nil else { return }
         close()
         settled()
     }

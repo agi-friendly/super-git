@@ -4,8 +4,8 @@ set -eu
 # Resolve all helpers from this checkout so a stale installed CLI cannot
 # supply the desktop reader, even when launched from Finder.
 cd "$(dirname "$0")/.."
-app="target/Super Git Overview.app/Contents"
-helpers="desktop-reader desktop-commit desktop-stage desktop-locate desktop-history desktop-overview desktop-incoming"
+app="target/Super Git Fetch.app/Contents"
+helpers="desktop-reader desktop-commit desktop-stage desktop-locate desktop-history desktop-overview desktop-incoming desktop-fetch"
 build_helpers() {
     for name in $helpers; do
         set -- "$@" --example "$name"
@@ -31,4 +31,4 @@ if [ "${1:-}" = "--tests" ]; then
     copy_helpers target/ui-tests
     build_swift -D UI_TESTS desktop/tests/*.swift -o target/ui-tests/Probe
 fi
-printf '%s\n' "Built target/Super Git Overview.app"
+printf '%s\n' "Built target/Super Git Fetch.app"
