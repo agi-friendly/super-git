@@ -7,6 +7,7 @@ from http.server import BaseHTTPRequestHandler
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 from socketserver import ThreadingTCPServer
 import ssl
@@ -20,6 +21,7 @@ from fixture import git
 
 HOST = "127.0.0.1"
 REPOS = tuple(name + ".git" for name in TABS[:3])
+PACK_PREFIX = re.compile(rb"(?:[0-9a-f]{4}(?:NAK|ACK [0-9a-f]{40})\n)+(?=PACK)")
 
 
 def prepare(root):
@@ -81,6 +83,38 @@ authorityKeyIdentifier = keyid
     return context
 
 
+def transfer(method, path, status, request, response):
+    # Keep only the negotiated object IDs, never the raw request or headers.
+    ids = {b"want": [], b"have": []}
+    offset = 0
+    while offset + 4 <= len(request):
+        try:
+            size = int(request[offset:offset + 4], 16)
+        except ValueError:
+            break
+        if size == 0:
+            offset += 4
+            continue
+        if size < 4 or offset + size > len(request):
+            break
+        fields = request[offset + 4:offset + size].split()
+        if len(fields) >= 2 and fields[0] in ids and re.fullmatch(rb"[0-9a-f]{40}", fields[1]):
+            ids[fields[0]].append(fields[1].decode("ascii"))
+        offset += size
+
+    # Smart HTTP v0 sends a raw pack after its acknowledgment. Count the
+    # entire HTTP body separately so negotiation overhead stays visible.
+    pack_bytes = objects = 0
+    prefix = PACK_PREFIX.match(response)
+    if prefix and len(response) >= prefix.end() + 12:
+        pack_bytes = len(response) - prefix.end()
+        objects = int.from_bytes(response[prefix.end() + 8:prefix.end() + 12], "big")
+    if not re.fullmatch(r"/(atlas|comet|beacon|alias)\.git/(info/refs|git-upload-pack)", path):
+        path = "<unknown>"
+    return dict(method=method, path=path, status=status, response_bytes=len(response),
+                wants=ids[b"want"], haves=ids[b"have"], pack_bytes=pack_bytes, objects=objects)
+
+
 class Listener(ThreadingTCPServer):
     # Wrap in the worker so a stalled handshake cannot delay another group.
     def process_request_thread(self, request, address):
@@ -108,6 +142,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def respond(self):
         owner = self.server.owner
+        self.upload = b""
         path, _, query = self.path.partition("?")
         header = self.headers.get("Authorization", "").encode("latin1")
         auth = "none" if not header else "valid" if hmac.compare_digest(header, owner.basic) else "invalid"
@@ -115,7 +150,9 @@ class Handler(BaseHTTPRequestHandler):
             status, headers, body = self.route(owner, path, query, auth)
         except (OSError, ValueError, subprocess.SubprocessError):
             status, headers, body = 500, {}, b""
+        stats = transfer(self.command, path, status, self.upload, body)
         with owner.lock:
+            owner.transfers.append(stats)
             owner.events.append(dict(method=self.command, path=path, auth=auth, status=status))
         self.send_response(status)
         for key, value in headers.items():
@@ -123,11 +160,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+        if self.command == "POST" and status == 200 and stats["pack_bytes"]:
+            owner.sent_pack(path)
 
     def route(self, owner, path, query, auth):
         if self.server.sink:
             return 403, {}, b""
         repo, _, endpoint = path[1:].partition("/")
+        repo = owner.aliases.get(repo, repo)
         if repo not in REPOS or self.headers.get("Host") != self.server.authority:
             return 404, {}, b""
         if self.command == "GET":
@@ -153,16 +193,15 @@ class Handler(BaseHTTPRequestHandler):
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
             "GIT_ALLOW_PROTOCOL": "", "GIT_NO_LAZY_FETCH": "1",
             "GIT_PROJECT_ROOT": str(owner.root / "remotes"), "GIT_HTTP_EXPORT_ALL": "1",
-            "REQUEST_METHOD": self.command, "PATH_INFO": path, "QUERY_STRING": query,
+            "REQUEST_METHOD": self.command, "PATH_INFO": f"/{repo}/{endpoint}", "QUERY_STRING": query,
         }
         if self.headers.get("Git-Protocol") == "version=2":
             env["GIT_PROTOCOL"] = "version=2"
-        data = b""
         if self.command == "POST":
             size = int(self.headers.get("Content-Length", "-1"))
             if not 0 <= size <= 1024 * 1024:
                 return 413, {}, b""
-            data = self.rfile.read(size)
+            self.upload = self.rfile.read(size)
             env["CONTENT_TYPE"] = "application/x-git-upload-pack-request"
             env["CONTENT_LENGTH"] = str(size)
             if mode == "corrupt":
@@ -171,12 +210,17 @@ class Handler(BaseHTTPRequestHandler):
         raw = subprocess.check_output(["git", "-c", "http.receivepack=false",
                                        "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
                                        "http-backend"],
-                                      cwd=home, env=env, input=data, stderr=subprocess.DEVNULL, timeout=10)
+                                      cwd=home, env=env, input=self.upload, stderr=subprocess.DEVNULL, timeout=10)
         headers, separator, body = raw.partition(b"\r\n\r\n")
         if not separator or b"Status:" in headers:
             return 500, {}, b""
         if self.command == "GET" and owner.after_advertisement:
             owner.after_advertisement()
+        if self.command == "POST" and (prefix := PACK_PREFIX.match(body)):
+            if mode == "bad-ack":
+                body = b"0031ACK " + b"f" * 40 + b"\n" + body[prefix.end():]
+            elif mode == "truncated":
+                body = body[:-16]
         suffix = "advertisement" if self.command == "GET" else "result"
         return 200, {"Content-Type": "application/x-git-upload-pack-" + suffix}, body
 
@@ -186,12 +230,20 @@ class Server:
         self.wrong_name = wrong_name
         self.root = Path(root).resolve()
         self.events = []
+        self.transfers = []
         self.lock = Lock()
         self.mode = "normal"
         self.after_advertisement = None
+        self.aliases = {}
+
+    def sent_pack(self, path):
+        pass
+
+    def prepare(self):
+        prepare(self.root)
 
     def __enter__(self):
-        prepare(self.root)
+        self.prepare()
         self.username = "demo-" + secrets.token_hex(8)
         self.token = secrets.token_urlsafe(24)
         self.basic = b"Basic " + base64.b64encode(f"{self.username}:{self.token}".encode())

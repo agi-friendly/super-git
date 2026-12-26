@@ -323,8 +323,10 @@ prediction, and graduated execution, not from generic Git summaries.
   explicitly selected local bare branches and reports separate outcomes.
 - [Reviewed HTTPS fetch](adr/0010-reviewed-https-fetch.md) adds bounded
   Smart HTTP v0 for standard HTTPS origins with optional one-time login.
-  External service validation, incremental transfer, SSH and credential
-  management remain open.
+- [Incremental fetch](adr/0011-incremental-fetch.md) uses verified prior
+  upstream tips, checks unchanged branches without requesting a pack and
+  shows transfer sizes. External service validation, larger histories,
+  SSH and credential management remain open.
 
 ## Stage 12+: Integrations And Advanced Git
 

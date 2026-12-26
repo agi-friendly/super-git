@@ -203,7 +203,8 @@ final class FetchSheet: NSObject, NSTableViewDelegate, NSTableViewDataSource {
         if let row, supportsCredential {
             // Show the exact validated URL even when several remotes share a host.
             let auth = row.hasCredential ? "One-time credential attached" : "No credential · anonymous fetch"
-            refs.string = "Destination    \(row.path)\nAuthentication \(auth)\n\n" + tracking
+            let last = row.previous.map { "\nPrevious       " + $0.totals } ?? ""
+            refs.string = "Destination    \(row.path)\nAuthentication \(auth)\nTransfer       \(row.range)\(last)\n\n" + tracking
         } else {
             refs.string = tracking
         }
@@ -293,7 +294,15 @@ final class FetchSheet: NSObject, NSTableViewDelegate, NSTableViewDataSource {
             }
             return field
         default:
-            let text = mode == "review" && item.status == "Ready" ? "Worktrees  \(item.checkouts.count)   ·   Refs  \(item.refs.count)" : visible(item.detail)
+            let text: String
+            if let transfer = item.transfer {
+                text = transfer.totals
+            } else if mode == "review" && item.status == "Ready" {
+                let scope = item.isHTTPS ? (item.preview?.incremental == true ? "Incremental" : "Full if changed") : "Local"
+                text = "\(scope)   ·   Refs  \(item.refs.count)"
+            } else {
+                text = visible(item.detail)
+            }
             let cell = lines(item.time.isEmpty ? text : item.time, item.time.isEmpty ? "" : text)
             cell.toolTip = visible(item.detail)
             return cell

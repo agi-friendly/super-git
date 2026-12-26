@@ -21,6 +21,11 @@ pulls or pushes.
 while another stays anonymous. The local server also demonstrates a blocked
 redirect. No external account or system trust change is needed.
 
+[Compare incremental transfers](docs/desktop.md#compare-incremental-transfers)
+with `desktop/incremental.command`. Review a full pack, one small update
+and an unchanged result. Check how many Git objects and bytes arrived.
+Negotiation uses only previously verified tips from the approved upstreams.
+
 [Try the desktop demo](docs/desktop.md) to review changed files, write a
 local draft and search two histories while keeping the work target pinned.
 Choose files or whole folders in a flat list or directory tree. For a file
@@ -229,6 +234,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0008: Local Repo Space overview](docs/adr/0008-space-overview.md)
 - [ADR 0009: Reviewed Space Fetch](docs/adr/0009-reviewed-space-fetch.md)
 - [ADR 0010: Reviewed HTTPS fetch](docs/adr/0010-reviewed-https-fetch.md)
+- [ADR 0011: Incremental fetch](docs/adr/0011-incremental-fetch.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

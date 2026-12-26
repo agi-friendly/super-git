@@ -7,11 +7,15 @@ from pathlib import Path
 import subprocess
 
 from https_fixture import Server, TABS
+from incremental_fixture import IncrementalServer
 
 
-def run(demo, binary, check):
+def run(demo, binary, check, incremental=False):
     root = demo / "repos"
-    with Server(root) as server:
+    service = IncrementalServer(root) if incremental else Server(root)
+    if incremental:
+        service.auto_advance = True
+    with service as server:
         home = str(root / ".home")
         env = {
             "PATH": os.environ["PATH"], "HOME": home, "XDG_CONFIG_HOME": home,
@@ -36,5 +40,6 @@ if __name__ == "__main__":
     parser.add_argument("demo", type=Path)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--incremental", action="store_true")
     options = parser.parse_args()
-    raise SystemExit(run(options.demo.resolve(), options.binary.resolve(), options.check))
+    raise SystemExit(run(options.demo.resolve(), options.binary.resolve(), options.check, options.incremental))

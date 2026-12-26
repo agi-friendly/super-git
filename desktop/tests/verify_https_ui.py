@@ -17,9 +17,8 @@ from verify_locate import snapshot as fingerprint
 from verify_overview_ui import feed
 
 
-def check(output, server):
+def launch_ui(output, server, actions="", overview=True):
     root, screens, state = output / "repos", output / "screens", output / "state"
-    screens.mkdir()
     login = json.dumps({"username": server.username, "token": server.token}).encode()
     basic = base64.b64encode(f"{server.username}:{server.token}".encode())
     private = (server.username.encode(), server.token.encode(), basic)
@@ -29,34 +28,41 @@ def check(output, server):
         if any(value in data for value in private):
             raise AssertionError("Demo login appeared outside its input pipe")
 
+    home = str(root / ".home")
+    env = {
+        "PATH": os.environ["PATH"], "HOME": home, "XDG_CONFIG_HOME": home,
+        "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_ALLOW_PROTOCOL": "", "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0",
+        "SUPER_GIT_DESKTOP_HOME": str(state), "SUPER_GIT_HOME": str(output / "cli"),
+        "SUPER_GIT_DEMO_ROOT": str(root), "SUPER_GIT_TEST_CA": str(server.ca),
+        "SUPER_GIT_TEST_ORIGIN": server.base,
+    }
+    if actions:
+        env.update(FIXTURE=str(root), EVIDENCE=str(screens), ACTIONS=actions, STARTED=str(time.time()))
+    args = [PROBE if actions else APP, "--check", "--https-demo"]
+    if overview:
+        args.append("--overview")
+    args += ["--tabs", *(root / name for name in TABS)]
+    result = subprocess.run(args, env=env, input=login, capture_output=True, timeout=45)
+    check_private(result.stdout)
+    check_private(result.stderr)
+    check_private(json.dumps(server.events).encode())
+    for file in output.rglob("*"):
+        if file.is_file() and not file.is_symlink():
+            check_private(file.read_bytes())
+    assert result.returncode == 0, ("App exited", result.returncode)
+    return result.stdout.decode().strip()
+
+
+def check(output, server):
+    root, screens = output / "repos", output / "screens"
+    screens.mkdir()
+
     def screen(name):
         return read(screens / (name + ".json"))
 
     def launch(actions="", overview=True):
-        home = str(root / ".home")
-        env = {
-            "PATH": os.environ["PATH"], "HOME": home, "XDG_CONFIG_HOME": home,
-            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_ALLOW_PROTOCOL": "", "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0",
-            "SUPER_GIT_DESKTOP_HOME": str(state), "SUPER_GIT_HOME": str(output / "cli"),
-            "SUPER_GIT_DEMO_ROOT": str(root), "SUPER_GIT_TEST_CA": str(server.ca),
-            "SUPER_GIT_TEST_ORIGIN": server.base,
-        }
-        if actions:
-            env.update(FIXTURE=str(root), EVIDENCE=str(screens), ACTIONS=actions, STARTED=str(time.time()))
-        args = [PROBE if actions else APP, "--check", "--https-demo"]
-        if overview:
-            args.append("--overview")
-        args += ["--tabs", *(root / name for name in TABS)]
-        result = subprocess.run(args, env=env, input=login, capture_output=True, timeout=45)
-        check_private(result.stdout)
-        check_private(result.stderr)
-        check_private(json.dumps(server.events).encode())
-        for file in output.rglob("*"):
-            if file.is_file() and not file.is_symlink():
-                check_private(file.read_bytes())
-        assert result.returncode == 0, ("App exited", result.returncode)
-        return result.stdout.decode().strip()
+        return launch_ui(output, server, actions, overview)
 
     untouched = fingerprint(root)
     assert launch() == "Space Overview 4 of 4 worktrees 1 incoming 1 matches"

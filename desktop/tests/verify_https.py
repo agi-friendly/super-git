@@ -43,11 +43,13 @@ def check_files(markers, folder):
 
 def helper(server, request, markers, env_changes=None):
     home = server.root / ".home"
+    state = server.root.parent / "state"
+    state.mkdir(mode=0o700, exist_ok=True)
     env = {
         "PATH": "/usr/bin:/bin",
         "HOME": str(home),
         "XDG_CONFIG_HOME": str(home),
-        "SUPER_GIT_DESKTOP_HOME": str(home / "desktop"),
+        "SUPER_GIT_DESKTOP_HOME": str(state),
         "SUPER_GIT_HOME": str(home / "cli"),
         "SUPER_GIT_DEMO_ROOT": str(server.root),
         "SUPER_GIT_TEST_CA": str(server.ca),

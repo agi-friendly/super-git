@@ -15,6 +15,8 @@ enum FetchProbe {
         data["fetchNote"] = sheet.note.stringValue
         data["fetchStates"] = fetch.rows.map(\.status)
         data["fetchChecked"] = fetch.rows.map(\.checked)
+        data["fetchTransfers"] = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(fetch.rows.map(\.transfer)))
+        data["fetchIncremental"] = fetch.rows.map { $0.preview?.incremental == true }
         data["fetchTimes"] = fetch.rows.map(\.time)
         data["fetchDetails"] = fetch.rows.map(\.detail)
         data["fetchChanges"] = fetch.rows.map { $0.changes.map(\.commit.sha) }
