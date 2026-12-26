@@ -1,4 +1,4 @@
-# Desktop staging, review and local commit
+# Desktop history, linked work and local commits
 
 The macOS app can update the Git index and create a real local commit. Try it first with the
 disposable repositories. Use a single message editor while reading other
@@ -16,8 +16,8 @@ desktop/demo.command
 ```
 
 This builds the app if missing, creates synthetic histories once under
-`target/select-demo/repos` and runs the app with its own session in
-`target/select-demo/state`. The generator creates commits and staged and
+`target/links-demo/repos` and runs the app with its own session in
+`target/links-demo/state`. The generator creates commits and staged and
 unstaged changes **only in the new fixture**. The demo launcher restricts the
 commit sheet to its examples. The standalone bundle can change trusted
 repositories after explicit confirmation.
@@ -25,6 +25,42 @@ repositories after explicit confirmation.
 Use `desktop/demo.command --fresh` for another disposable set without
 resetting previous work. The regular command reopens the original set.
 Rebuild after source changes with `desktop/build.sh`.
+
+## Link work across repositories
+
+1. On **atlas**, choose a commit and click **Mark for Link** (⌘K).
+   To try an older row, load more and choose row 101. A mark alone creates
+   no relationship. **Clear** drops it. It survives a restart.
+2. Switch to **comet**, select a commit, click **Link to Mark** (⌘K),
+   inspect the two worktrees and full IDs, then give the work a name.
+   **Create Link** saves this group locally.
+3. A linked row shows ↗. **Open Related** jumps to a single partner.
+   **Back** returns to the source commit in its own log. **Related** opens
+   the group. Select a member, check the complete SHA and click **Open Commit**.
+   The work target and draft remain pinned. Temporary filters and combined
+   scopes close when opening a specific checkout.
+4. Select a third commit and use **Linked Work** (⇧⌘K) to find a group by
+   name. **Add Current** adds the selected commit. You can rename a group
+   or remove a member. Removing one end of a pair requires confirmation
+   to unlink the group. The commits remain in Git.
+5. After a reviewed local commit you can use **Mark** or **Link** beside its
+   result in the left panel. This selects the new commit even when the log
+   shows another checkout. Each commit requires its own independent review.
+
+The app checks the selected group on demand, then verifies the destination
+again before opening it. **Outside history** means the commit still exists
+locally but is unreachable from the saved checkout's current HEAD. A branch
+change or rewrite can cause this. **Missing commit** means the object
+is absent. A missing folder or changed repository identity also blocks
+navigation. These checks never fetch or check out another branch.
+
+For a missing linked checkout, select the exact same full commit in a
+sibling log from the same repository. Open the group and choose **Use This
+Checkout** to update only its saved destination. A different clone, a move
+of the repository family or a rewritten commit requires an explicit new
+association. No cross-device sync or automatic matching is provided.
+
+## Browse and resume a draft
 
 1. On **atlas**, use **Load More** (⌘L) and select row 101. The graph
    continues across the first page. Inspect the two parents of the merge
@@ -113,7 +149,7 @@ the bundle and use ⌘O. Run without a path to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git Select.app/Contents/MacOS/SuperGit"
+app="target/Super Git Links.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
 "$app" --tabs "/path/to/first" "/path/to/second"
 "$app"
@@ -121,11 +157,15 @@ app="target/Super Git Select.app/Contents/MacOS/SuperGit"
 
 The optional `--tabs` list supplies up to four folder shortcuts. With a fresh
 session the first folder opens. Subsequent launches keep the saved selection.
-The normal session lives in `~/Library/Application Support/Super Git Select/session.json`.
+The normal session lives in `~/Library/Application Support/Super Git Links/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
 to isolate it. The file contains local paths, worktree identities, branch labels
 and plain-text drafts. Keep it private. Desktop history does not use the CLI
-registry. A nonblocking file lock prevents a second instance from overwriting
+registry. The sibling `linked-work.json` file holds local marks and groups.
+It stores plain-text group names, repository paths, checkout labels and
+commit IDs. Keep the whole directory private. Desktop sessions created before
+local instance verification may require explicitly reopening a folder.
+A nonblocking file lock prevents a second instance from overwriting
 the same session. Use separate directories to run independent instances.
 
 Opening a missing or mismatched saved checkout reports an error. Reconnect
@@ -147,6 +187,8 @@ python3 -B desktop/tests/verify_commit.py target/commit-check
 python3 -B desktop/tests/verify_commit_ui.py target/commit-ui-check
 python3 -B desktop/tests/verify_selective.py target/selection-check
 python3 -B desktop/tests/verify_selective_ui.py target/selection-ui-check
+python3 -B desktop/tests/verify_locate.py target/locate-check
+python3 -B desktop/tests/verify_links.py target/links-check
 cmp target/desktop-check/before.json target/desktop-check/after.json
 cmp target/draft-check/before.json target/draft-check/after.json
 desktop/demo.command --check
@@ -195,6 +237,14 @@ verify the unselected staged files after commit and exercise concurrent
 approvals. See `results.json` in each selection directory and `screens/` in
 the UI run. All tests use new disposable repositories.
 
+The locator test checks identity, object loss, revision syntax and identical
+hashes in independent repositories. The link UI suite covers two independently
+confirmed local commits, a bidirectional jump across a page boundary, pending
+marks, restart, search, group edits, checkout repair, identity changes and
+stale endpoints. The test verifies repository contents and metadata before and
+after link-only operations. Check `receipts/screens/`, `history/screens/` and
+`stale/screens/` under its output directory.
+
 ## Interpreting timings
 
 First open and restore start immediately before spawning a fresh process.
@@ -205,16 +255,16 @@ encoding are excluded. The empty session and restored session both use the
 machine's existing OS cache. This measures a usable offscreen table. It does
 not measure Finder startup, display latency or a cold disk.
 
-### Sample with the selective staging panel
+### Sample with the Linked Work controls
 
 One arm64 run on macOS 27.3 with Git 2.98.0, Rust 1.100.1 and Swift 6.4.4
 used the release reader and an optimized Swift probe.
 
 | Action | Samples | Median | Range |
 | --- | ---: | ---: | ---: |
-| New session to first usable log | 3 | 354.9 ms | 349.8–391.5 ms |
-| Switch between logs | 12 | 193.0 ms | 173.0–259.8 ms |
-| Relaunch into row 101 of the review checkout | 3 | 428.9 ms | 421.4–473.5 ms |
+| New session to first usable log | 3 | 382.2 ms | 377.5–384.2 ms |
+| Switch between logs | 12 | 195.5 ms | 188.0–274.4 ms |
+| Relaunch into row 101 of the review checkout | 3 | 467.2 ms | 445.8–472.6 ms |
 
 All three runs returned to the same full commit ID on the review worktree.
 The five history-only before/after snapshots matched. Empty, missing folder, mismatched

@@ -41,6 +41,7 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
     let message: NSTextView = MessageEditor()
     let saved = label("", size: 12, color: .secondaryLabelColor)
     let selection = label("0 selected", size: 12, weight: .medium)
+    let linkLast = NSButton(title: "Mark", target: nil, action: nil)
     let notice = label("", size: 12, weight: .medium, color: .systemOrange)
     var onLayoutChange: (Bool) -> Void = { _ in }
     var onUpdate: (Draft) -> Void = { _ in }
@@ -148,7 +149,13 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         layout.widthAnchor.constraint(equalToConstant: 116).isActive = true
         let actions = NSStackView(views: [stage, review])
         actions.distribution = .fillEqually
-        for item in [heading, target, summary, filter, options, list, picks, notice, subheading, editor, reminder, actions] {
+        linkLast.controlSize = .small
+        linkLast.isHidden = true
+        let receipt = NSStackView(views: [notice, linkLast])
+        receipt.distribution = .fill
+        receipt.detachesHiddenViews = true
+        notice.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        for item in [heading, target, summary, filter, options, list, picks, receipt, subheading, editor, reminder, actions] {
             view.addArrangedSubview(item)
             item.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -32).isActive = true
         }
@@ -182,6 +189,7 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
             summary.stringValue = page == nil ? "Target unavailable" : "Status unavailable  ·  Reload to retry"
         }
         summary.toolTip = page?.changesError ?? summary.stringValue
+        linkLast.isHidden = true
         notice.stringValue = ""
         notice.toolTip = nil
         notice.textColor = .systemOrange

@@ -27,9 +27,12 @@ struct Location: Codable, Equatable {
     let gitDir: String
     let name: String
     let branch: String
+    let instance: String?
 
     func sameWorktree(as other: Location) -> Bool {
-        family == other.family && path.utf8.elementsEqual(other.path.utf8) &&
+        family == other.family &&
+            instance == other.instance &&
+            path.utf8.elementsEqual(other.path.utf8) &&
             gitDir.utf8.elementsEqual(other.gitDir.utf8)
     }
 
@@ -47,6 +50,7 @@ struct Location: Codable, Equatable {
 }
 
 struct Page: Decodable {
+    let instance: String
     let path: String
     let family: String
     let gitDir: String
@@ -62,7 +66,7 @@ struct Page: Decodable {
 
     var location: Location {
         let branchName = branch ?? "Detached HEAD  \(head?.prefix(10) ?? "")"
-        return Location(path: path, family: family, gitDir: gitDir, name: name, branch: branchName)
+        return Location(path: path, family: family, gitDir: gitDir, name: name, branch: branchName, instance: instance)
     }
 }
 
@@ -109,7 +113,7 @@ struct Session: Codable {
         }
         return try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                             appropriateFor: nil, create: false)
-            .appendingPathComponent("Super Git Select/session.json")
+            .appendingPathComponent("Super Git Links/session.json")
     }
 
     static func load() throws -> Session {
@@ -159,6 +163,7 @@ struct Request: Encodable {
     let family: String?
     let gitDir: String?
     let selection: String?
+    private let expectedInstance: String?
     var cursor: Cursor?
     var metadataOnly = false
     var includeChanges = false
@@ -168,10 +173,19 @@ struct Request: Encodable {
         self.family = visit?.location.family ?? family
         gitDir = visit?.location.gitDir
         selection = visit?.selection
+        expectedInstance = visit?.location.instance
     }
 
     func read() throws -> Page {
-        try Bridge.send(self, to: "desktop-reader")
+        guard gitDir == nil || expectedInstance != nil else {
+            throw ReaderError(message: "Older saved checkout without a local identity. Reopen the folder explicitly.")
+        }
+        let page: Page = try Bridge.send(self, to: "desktop-reader")
+        // A different clone can occupy the exact same canonical path.
+        if let expectedInstance, page.instance != expectedInstance {
+            throw ReaderError(message: "Repository identity changed. Open the intended folder explicitly.")
+        }
+        return page
     }
 }
 

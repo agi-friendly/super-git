@@ -1,0 +1,218 @@
+use std::fs;
+use std::process::Command;
+
+use super::*;
+use LocateState::*;
+
+fn git(tree: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .current_dir(tree)
+        .args([
+            "-c",
+            "user.name=Example",
+            "-c",
+            "user.email=demo@example.invalid",
+        ])
+        .args(args)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TEMPLATE_DIR", "")
+        .env("GIT_AUTHOR_DATE", "1735689600 +0000")
+        .env("GIT_COMMITTER_DATE", "1735689600 +0000")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim_end().into()
+}
+
+fn record(tree: &Path) -> LocateRequest {
+    let page = read_log(LogRequest {
+        path: tree.to_owned(),
+        family: None,
+        git_dir: None,
+        cursor: None,
+        selection: None,
+        metadata_only: true,
+        include_changes: false,
+    })
+    .unwrap();
+    LocateRequest {
+        path: page.path,
+        git_dir: page.git_dir,
+        family: page.family,
+        instance: page.instance,
+        sha: page.head.unwrap(),
+    }
+}
+
+fn create(tree: &Path) -> LocateRequest {
+    fs::create_dir_all(tree).unwrap();
+    git(tree, &["init", "-q", "-b", "main"]);
+    fs::write(tree.join("guide"), "base").unwrap();
+    git(tree, &["add", "guide"]);
+    git(tree, &["commit", "-qm", "첫 번째 경로"]);
+    record(tree)
+}
+
+#[test]
+fn linked_roots_share_instance_but_use_their_own_head_and_git_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let first = create(&temp.path().join("main"));
+    let linked = temp.path().join("other checkout");
+    git(
+        &first.path,
+        &["worktree", "add", "-qb", "other", linked.to_str().unwrap()],
+    );
+    git(
+        &linked,
+        &["commit", "--allow-empty", "-qm", "Other version"],
+    );
+    let second = record(&linked);
+    assert_eq!(first.family, second.family);
+    assert_eq!(first.instance, second.instance);
+    assert_eq!(first.instance, record(&first.path).instance);
+    assert_ne!(first.git_dir, second.git_dir);
+
+    fs::write(linked.join("guide"), "staged").unwrap();
+    git(&linked, &["add", "guide"]);
+    fs::write(linked.join("guide"), "working").unwrap();
+    let before = fs::read(second.git_dir.join("index")).unwrap();
+    let result = locate(LocateRequest {
+        sha: first.sha.clone(),
+        ..second.clone()
+    })
+    .unwrap();
+    assert_eq!(result.state, Available);
+    assert_eq!(result.subject.as_deref(), Some("첫 번째 경로"));
+    assert_eq!(result.branch.as_deref(), Some("other"));
+    assert_eq!(result.head.as_ref(), Some(&second.sha));
+    let outside = locate(LocateRequest {
+        sha: second.sha.clone(),
+        ..first.clone()
+    })
+    .unwrap();
+    assert_eq!(outside.state, OutsideHistory);
+    assert!(outside.subject.is_none());
+    assert_eq!(
+        locate(LocateRequest {
+            git_dir: first.git_dir,
+            ..second.clone()
+        })
+        .unwrap()
+        .state,
+        IdentityChanged
+    );
+    assert_eq!(fs::read(second.git_dir.join("index")).unwrap(), before);
+    assert_eq!(fs::read(linked.join("guide")).unwrap(), b"working");
+    assert_eq!(git(&linked, &["rev-parse", "HEAD"]), second.sha);
+}
+
+#[test]
+fn reused_path_is_rejected_even_if_the_new_clone_has_an_identical_commit() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("guide");
+    let original = create(&repo);
+    fs::rename(&repo, temp.path().join("retired")).unwrap();
+    assert_eq!(locate(original.clone()).unwrap().state, MissingCheckout);
+    let replacement = create(&repo);
+    assert_eq!(replacement.sha, original.sha);
+    assert_eq!(replacement.family, original.family);
+    assert_ne!(replacement.instance, original.instance);
+    assert_eq!(locate(original).unwrap().state, IdentityChanged);
+    assert_eq!(locate(replacement).unwrap().state, Available);
+}
+
+#[test]
+fn loss_of_nested_repository_never_selects_its_parent() {
+    let temp = tempfile::tempdir().unwrap();
+    let parent = create(temp.path());
+    let child = create(&parent.path.join("nested"));
+    assert_eq!(child.sha, parent.sha);
+    fs::rename(&child.git_dir, parent.path.join("moved-metadata")).unwrap();
+    assert_eq!(locate(child).unwrap().state, IdentityChanged);
+}
+
+#[test]
+fn only_full_native_commit_ids_are_accepted_and_replacements_are_ignored() {
+    let temp = tempfile::tempdir().unwrap();
+    let request = create(temp.path());
+    git(&request.path, &["tag", "-a", "release", "-m", "tag"]);
+    for sha in [
+        "--help".into(),
+        "release".into(),
+        "HEAD".into(),
+        request.sha[..12].into(),
+        git(&request.path, &["rev-parse", "release"]),
+        git(&request.path, &["rev-parse", "HEAD:guide"]),
+        git(&request.path, &["rev-parse", "HEAD^{tree}"]),
+        "a".repeat(64),
+    ] {
+        assert_eq!(
+            locate(LocateRequest {
+                sha,
+                ..request.clone()
+            })
+            .unwrap()
+            .state,
+            InvalidId
+        );
+    }
+    assert_eq!(
+        locate(LocateRequest {
+            sha: "a".repeat(40),
+            ..request.clone()
+        })
+        .unwrap()
+        .state,
+        MissingCommit
+    );
+    let alternate = git(
+        &request.path,
+        &["commit-tree", "HEAD^{tree}", "-m", "Replacement"],
+    );
+    git(&request.path, &["replace", &request.sha, &alternate]);
+    assert_eq!(
+        locate(request).unwrap().subject.as_deref(),
+        Some("첫 번째 경로")
+    );
+}
+
+#[test]
+fn sha256_prefix_is_not_a_full_sha1_id_and_unborn_head_has_no_history() {
+    let temp = tempfile::tempdir().unwrap();
+    git(
+        temp.path(),
+        &["init", "-q", "-b", "main", "--object-format=sha256"],
+    );
+    git(temp.path(), &["commit", "--allow-empty", "-qm", "Initial"]);
+    let request = record(temp.path());
+    assert_eq!(request.sha.len(), 64);
+    assert_eq!(locate(request.clone()).unwrap().state, Available);
+    assert_eq!(
+        locate(LocateRequest {
+            sha: request.sha[..40].into(),
+            ..request.clone()
+        })
+        .unwrap()
+        .state,
+        InvalidId
+    );
+    git(temp.path(), &["switch", "--orphan", "unborn"]);
+    assert_eq!(locate(request).unwrap().state, OutsideHistory);
+}
+
+#[test]
+fn final_check_discards_results_if_branch_or_tip_moves() {
+    let temp = tempfile::tempdir().unwrap();
+    let original = create(temp.path());
+    let result = locate(original.clone()).unwrap();
+    git(temp.path(), &["switch", "-qc", "same-tip"]);
+    assert!(recheck(&original, result).is_err());
+    let result = locate(original.clone()).unwrap();
+    git(temp.path(), &["commit", "--allow-empty", "-qm", "Advance"]);
+    assert!(recheck(&original, result).is_err());
+}

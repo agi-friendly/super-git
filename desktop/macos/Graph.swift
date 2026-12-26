@@ -86,6 +86,16 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     private var drawsGraph = true
     private(set) var graphs = [GraphRow]()
     var commits: [Commit] { entries.map(\.commit) }
+    var linked = Set<LogEntry.ID>() {
+        didSet {
+            guard oldValue != linked else { return }
+            let visible = table.rows(in: table.visibleRect)
+            guard visible.length > 0 else { return }
+            table.reloadData(forRowIndexes: IndexSet(integersIn: visible.location..<(visible.location + visible.length)),
+                             columnIndexes: IndexSet(integer: 2))
+        }
+    }
+    var onClear: () -> Void = {}
     var onSelect: (LogEntry) -> Void = { _ in }
 
     override init() {
@@ -135,7 +145,11 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        if entries.indices.contains(table.selectedRow) { onSelect(entries[table.selectedRow]) }
+        if entries.indices.contains(table.selectedRow) {
+            onSelect(entries[table.selectedRow])
+        } else {
+            onClear()
+        }
     }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
@@ -177,7 +191,11 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
             cell.textField?.font = .systemFont(ofSize: 13, weight: .semibold)
             cell.textField?.lineBreakMode = .byTruncatingMiddle
         case "Commit": value = String(commit.sha.prefix(10))
-        case "Subject": value = commit.subject.isEmpty ? "(No subject)" : commit.subject
+        case "Subject":
+            let subject = commit.subject.isEmpty ? "(No subject)" : commit.subject
+            let member = linked.contains(entry.id)
+            value = member ? "↗  " + subject : subject
+            cell.textField?.setAccessibilityLabel(member ? "Linked commit, " + subject : subject)
         case "Author": value = commit.author
         default: value = commit.date
         }

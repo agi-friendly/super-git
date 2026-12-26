@@ -7,9 +7,10 @@ struct LogEntry {
 
     struct ID: Hashable {
         let family: String
+        let instance: String?
         let sha: String
     }
-    var id: ID { ID(family: source.family, sha: commit.sha) }
+    var id: ID { ID(family: source.family, instance: source.instance, sha: commit.sha) }
 
     func matches(_ query: String) -> Bool {
         query.isEmpty || [commit.subject, commit.sha, commit.author, label].contains {
