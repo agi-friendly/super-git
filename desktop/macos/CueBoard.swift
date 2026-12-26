@@ -1,6 +1,6 @@
 import AppKit
 
-final class CommitList: NSTableView {
+class CommitList: NSTableView {
     var openDetails: () -> Void = {}
     var moveCue: (Int) -> Void = { _ in }
 
@@ -46,7 +46,7 @@ final class CueBoard: NSObject {
     var interactive = true { didSet { selectionChanged() } }
 
     var focused: CueEvidence? {
-        guard let row = table?.selectedRow, evidence.indices.contains(row) else { return nil }
+        guard let table, table.numberOfSelectedRows == 1, let row = table.selectedRowIndexes.first, evidence.indices.contains(row) else { return nil }
         return evidence[row]
     }
 
@@ -212,7 +212,8 @@ final class CueBoard: NSObject {
         let canMove = enabled && interactive && !destinations.isEmpty
         previous.isEnabled = canMove
         next.isEnabled = canMove
-        reason.stringValue = focused?.reason ?? "Select a row to see the reasons."
+        reason.stringValue = (table?.numberOfSelectedRows ?? 0) > 1 ?
+            "Select one commit to inspect its cues." : focused?.reason ?? "Select a row to see the reasons."
         reason.toolTip = ([reason.stringValue] + (focused?.paths ?? [])).joined(separator: "\n")
     }
 

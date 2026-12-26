@@ -58,20 +58,22 @@ final class CheckpointBar {
         }
     }
 
+    func text(at row: Int) -> String {
+        if additions.contains(row) { return "New" }
+        return tips.contains(row) ? "Prior tip" : "Prior"
+    }
+
     func cell(at row: Int) -> NSView {
-        let text: String
+        let text = text(at: row)
         let hint: String
         let color: NSColor
         if additions.contains(row) {
-            text = "New"
             hint = "Newly reachable since the saved checkpoint"
             color = .systemBlue
         } else if tips.contains(row) {
-            text = "Prior tip"
             hint = "A tip in the saved checkpoint"
             color = .systemTeal
         } else {
-            text = "Prior"
             hint = "Already reachable at the saved checkpoint"
             color = .secondaryLabelColor
         }

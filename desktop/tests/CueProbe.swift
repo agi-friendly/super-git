@@ -18,7 +18,7 @@ enum CueProbe {
             ["folder": row.item.page.location.folder, "sha": row.item.commit.sha,
              "kinds": row.kinds, "paths": row.paths, "reason": row.reason, "unknown": row.unknown]
         }
-        guard board.enabled, board.evidence.indices.contains(table.selectedRow) else { return }
+        guard board.enabled, table.numberOfSelectedRows == 1, board.evidence.indices.contains(table.selectedRow) else { return }
         let index = table.column(withIdentifier: NSUserInterfaceItemIdentifier("Cues"))
         precondition(index >= 0 && !table.tableColumns[index].isHidden)
         let text = table.view(atColumn: index, row: table.selectedRow, makeIfNecessary: true) as? NSTextField

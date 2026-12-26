@@ -348,6 +348,11 @@ prediction, and graduated execution, not from generic Git summaries.
   selected local folders on request. Review candidates individually or
   remember search roots for a later manual rescan. Try the
   [discovery walkthrough](desktop.md#find-repositories-under-a-folder).
+- [Work log selection](adr/0019-log-selection.md) supports ranges and
+  separate rows, copies visible text in column order and offers explicit
+  full IDs, a single verified message or worktree paths with full IDs.
+  [Review Fetch](desktop.md#review-fetch-from-work) is available directly
+  from Work and stays scoped to the upstreams of Open Tabs.
   Automatic profile migration, creating worktrees from Manager, Windows
   validation and release packaging remain open.
 

@@ -35,7 +35,8 @@ For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
 [ADR 0015](docs/adr/0015-unified-trial.md),
 [ADR 0016](docs/adr/0016-repo-manager.md),
 [ADR 0017](docs/adr/0017-manager-navigation.md),
-[ADR 0018](docs/adr/0018-repository-discovery.md) and the
+[ADR 0018](docs/adr/0018-repository-discovery.md),
+[ADR 0019](docs/adr/0019-log-selection.md) and the
 [demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions
@@ -53,6 +54,12 @@ selected checkouts before saving. Test hidden folders, nested checkouts,
 linked metadata outside a root, partial results, cancellation and stale
 selections on external fixtures. Compare Git and working-file fingerprints.
 Remembering a search root grants no background scan or Git approval.
+Test log selection across page boundaries, reordered columns and identical
+SHAs in different checkouts. Keep multi-selection temporary and preserve
+the last single reading position. Use synthetic data and an isolated copy
+destination in QA. Never inspect or replace a user's clipboard in tests.
+Review Fetch uses Open Tabs upstreams independently of the log selection.
+Verify that review and cancellation never start a connection or sign-in.
 Linked Work is private, explicit metadata. Never infer links from messages or dates.
 Test navigation against synthetic history and verify that Git state stays unchanged.
 Work Commit coordinates independent approvals. Never automatically repeat a successful

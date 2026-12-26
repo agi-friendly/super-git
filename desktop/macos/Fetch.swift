@@ -189,14 +189,27 @@ struct FetchRow {
         for row in rows {
             guard let snapshot = row.snapshot, let target = FetchTarget(snapshot) else {
                 var unavailable = FetchRow(title: row.folder)
-                unavailable.detail = "No verified remote-tracking branch. Check the worktree in Overview."
+                // Explain the local prerequisite without copying raw Git errors
+                // or paths into the review. The helper still decides eligibility.
+                switch row.snapshot?.tracking {
+                case "detached": unavailable.detail = "Detached HEAD has no branch upstream."
+                case "unborn": unavailable.detail = "This branch has no commits yet."
+                case "none": unavailable.detail = "This branch has no configured upstream."
+                case "local": unavailable.detail = "The upstream is a local branch. Fetch requires a remote upstream."
+                case nil: unavailable.detail = "Cannot verify this worktree. Check its location in Overview."
+                default: unavailable.detail = "No verified remote-tracking branch. Check the upstream in Overview."
+                }
                 groups.append(unavailable)
                 continue
             }
             if let index = groups.firstIndex(where: { $0.targets.first?.group == target.group }) {
                 groups[index].checkouts.append(snapshot)
             } else {
-                var entry = FetchRow(title: snapshot.name + "  /  " + target.remote)
+                let duplicate = rows.compactMap(\.snapshot).first {
+                    $0.name == snapshot.name && ($0.family != snapshot.family || $0.instance != snapshot.instance)
+                }
+                let display = duplicate.map { snapshot.location.logLabel(comparedTo: $0.location) } ?? snapshot.name
+                var entry = FetchRow(title: display + "  /  " + target.remote)
                 entry.checkouts = [snapshot]
                 groups.append(entry)
             }

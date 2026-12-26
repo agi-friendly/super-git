@@ -35,7 +35,7 @@ final class FetchController: NSObject {
         self.panel = panel
         busy = true
         panel.reading = true
-        panel.message("Reviewing configured destinations and tracking refs offline…")
+        panel.message("Reviewing destinations and upstreams for Open Tabs offline…")
         let input = panel.rows
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { () -> (FetchJournal, [FetchRow]) in
@@ -96,9 +96,16 @@ final class FetchController: NSObject {
             let limit = rows.reduce(0) { $0 + $1.checkouts.count } > FetchRow.checkoutLimit
                 ? "   ·   \(FetchRow.approvedCheckouts(rows)) of \(FetchRow.checkoutLimit) worktrees allowed" : ""
             summary = "\(approved.count) of \(rows.count) groups selected   ·   \(count) tracking refs" + limit
-            note = rows.contains(where: \.isHTTPS)
-                ? "Select each group to review its URL and authentication. Only checked groups will be fetched."
-                : "Check each group to approve its listed refs. Hover over the repository for its local source path."
+            let scope = "Open Tabs upstreams only. Log selections and filters have no effect."
+            if !rows.contains(where: { $0.preview != nil }) {
+                note = scope + " No eligible groups. Select a blocked row to see why."
+            } else if approved.isEmpty {
+                note = scope + " Check a group, then choose Fetch Selected."
+            } else {
+                note = rows.contains(where: \.isHTTPS)
+                    ? "Review each URL and authentication choice. Only checked groups will be fetched."
+                    : "Only checked groups will be fetched. Hover over the repository for its local source path."
+            }
         case "running":
             summary = "Each repository has its own result."
             note = stopRequested ? "Stopping after this group. Completed updates will remain." :

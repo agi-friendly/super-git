@@ -1,4 +1,4 @@
-# Repo Manager, desktop history and local commits
+# Desktop log, Repo Manager and local commits
 
 The macOS app can update the Git index and create a real local commit. Try it first with the
 disposable repositories. Use a single message editor while reading other
@@ -16,8 +16,8 @@ root run
 desktop/trial.command
 ```
 
-It builds **Super Git Discovery** if missing. After source changes rebuild with
-`desktop/build.sh`. You can also open **Super Git Discovery.app** in `target`
+It builds **Super Git Log** if missing. After source changes rebuild with
+`desktop/build.sh`. You can also open **Super Git Log.app** in `target`
 directly from Finder. The build signs this local bundle ad hoc and verifies
 its nested helpers. No developer account or installation is required. This
 trial is not a notarized release.
@@ -43,6 +43,72 @@ separate reviews. Only the example's own repositories are accessible in
 Example Space. Unsaved approvals never carry over. Work History starts
 without fabricated activity. Use the history walkthrough below for prepared
 success and failure records.
+
+## Select and copy log rows
+
+Choose **Open Example Space** and focus the log in **Work**. Drag a column
+header to move it. The order lasts for this window. Try moving **Author** before **Subject**.
+
+1. Click one commit, then ⌘-click another to add or remove an individual
+   row. Shift-click to select a range. Check the selection count and
+   the number of selected commits from each source checkout.
+2. Use ↑ and ↓ to move through rows. Hold Shift to extend a selection.
+   ⌘A selects all loaded rows in the displayed list.
+3. Press ⌘C with the table focused, use the **Copy** menu, or right-click
+   a selected row. Right-clicking an unselected row selects it alone.
+   When a text field has focus, ⌘C and ⌘A apply to the text being edited.
+4. **Load More** (⌘L) keeps the selected commits as older rows arrive.
+   If a selected source or commit disappears, the app clears the batch.
+   Changing the search, toggling the combined log, switching references
+   or opening a different checkout also resets it. On restart the app
+   restores the last saved single selection.
+
+| Action | Result |
+|---|---|
+| **Copy Row** or **Copy 2 Rows** for a pair (⌘C) | Tab-separated values (TSV) in table order, one line per selected row. Columns follow the current header order. |
+| **Copy Full SHA** or **Copy Full SHAs** | Complete commit IDs, one per line. |
+| **Copy Subject** or **Copy Subjects** | Commit subjects without reference and link labels. |
+| **Copy Full Message** | One verified commit message, preserving line breaks and the body. |
+| **Copy Worktree Path & Full SHA** or **Copy Worktree Paths & Full SHAs** | Each source checkout's private absolute path and full commit ID separated by a tab. |
+| **Details…** in the context menu | The selected commit, files and patch for a single row. |
+
+Row copy uses the 10-character SHA and decorated subject shown in the log.
+It includes **Source**, **Review** and **Cues** when displayed. The drawn
+graph has no text to copy. Embedded tabs, carriage returns and line breaks
+become spaces in tab-separated cells. Use the full ID action for exact
+references. When two repositories contain the same commit, the path action
+keeps the sources distinct. It refuses paths containing tabs or line breaks.
+Check the destination before sharing paths, author names or private messages.
+
+Select exactly one row to inspect details, mark a commit for linking or copy
+a full message. Full-message copy uses the existing Git detail reader. The
+same UTF-8 and 1 MiB limits apply to the commit object, metadata and combined
+path and patch output. An oversized patch can prevent copying even a short
+message. If you change the selection or copy something else during the read,
+the earlier message is discarded. All log copy actions require nonempty
+output up to 8 MiB. See [ADR 0019](adr/0019-log-selection.md).
+
+## Review Fetch from Work
+
+Choose **Review Fetch…** in **Work** or **History → Review Fetch for Open
+Tabs…**. Overview reads local state, then opens the review for the
+configured upstreams of **Open Tabs**. The selected commits, search filter
+and displayed reference do not determine which tracking refs to fetch.
+A pinned checkout outside the current tabs has no separate entry here.
+
+1. All groups start unchecked. No remote connection or login starts on
+   opening the review. Select a blocked row to see why. A detached HEAD,
+   an unborn branch or a branch without a remote upstream cannot supply
+   a fetch target.
+2. Review the destination and tracking refs for each group. Linked
+   worktrees can share a group. Check only the groups you want, up to four
+   worktrees in total. **Fetch Selected** starts the transfers. If a group
+   exceeds the limit, reduce its open tabs before reviewing.
+3. For a read-only trial, leave the groups unchecked and choose **Back to
+   Overview**, then **Close** to return to **Work**. The pinned draft
+   stays with its original checkout. To practice actual transfers, use the
+   [local bare walkthrough](#fetch-from-local-bare-repositories) or the
+   [loopback HTTPS walkthrough](#try-https-fetch).
 
 ## Organize worktrees with Repo Manager
 
@@ -256,9 +322,9 @@ The first configured choice wins.
 2. For Finder launches from this checkout, put one absolute path in the
    ignored UTF-8 file `target/dogfood-root.txt`. Recreate it after cleaning
    build output. A standalone copy of the app does not use this preference.
-3. The default is `~/Library/Application Support/Super Git Discovery/Dogfood`
+3. The default is `~/Library/Application Support/Super Git Log/Dogfood`
    on macOS. Portable Python scripts otherwise use
-   `~/.local/share/super-git-discovery/dogfood`.
+   `~/.local/share/super-git-log/dogfood`.
 
 Use a private directory on a trusted local volume. Avoid symbolic links,
 Git checkouts, bare repositories and IDE project directories. An invalid
@@ -266,7 +332,7 @@ setting fails without falling back to another root. For example, choose an
 external directory in the shell before launching
 
 ```sh
-export SUPER_GIT_DOGFOOD_ROOT="$HOME/Super Git Discovery Examples"
+export SUPER_GIT_DOGFOOD_ROOT="$HOME/Super Git Log Examples"
 desktop/trial.command --example
 ```
 
@@ -857,7 +923,7 @@ the bundle, choose My Workspace and use ⌘O. Use `--workspace` to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git Discovery.app/Contents/MacOS/SuperGit"
+app="target/Super Git Log.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
 "$app" --all "/path/to/worktree"
 "$app" --tabs "/path/to/first" "/path/to/second"
@@ -868,7 +934,7 @@ app="target/Super Git Discovery.app/Contents/MacOS/SuperGit"
 The optional `--tabs` list supplies up to 32 initial folder shortcuts.
 The first folder opens in a fresh session. Existing saved tabs take precedence.
 The normal session lives in
-`~/Library/Application Support/Super Git Discovery/Workspace/session.json`.
+`~/Library/Application Support/Super Git Log/Workspace/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
 to isolate it. The file contains local paths, worktree identities, branch
 labels, search roots, named spaces, favorites, plain-text drafts, watch
@@ -890,19 +956,20 @@ UTF-8 paths. Bare repositories need a working checkout.
 
 ## Try a copy of a previous workspace
 
-**Super Git Discovery** (trial 17) starts with a separate workspace.
-There is no automatic migration. A private copy of a closed **Super Git
-Spaces** (16.1) workspace keeps the existing catalog, named spaces,
-favorites, tabs, pinned editor and drafts. It starts without search roots.
-A 16.0 copy starts without favorites. A trial 15 copy can open its tabs
-without creating a space. The [upgrade checks](#verify) use only
-disposable data.
+**Super Git Log** (trial 18) starts with a separate workspace. There is
+no automatic migration. A private copy of a closed **Super Git Discovery**
+(trial 17) profile keeps its search roots, registered worktrees, named
+spaces, favorites, tabs, pinned draft and single reading position. A 16.1
+copy starts without search roots. A 16.0 copy starts without favorites.
+A trial 15 copy can open its tabs without creating a named space.
+The [upgrade checks](#verify) use only disposable data.
 
 To try a copy of an existing trusted workspace on the same Mac, follow
 these steps.
 
-1. Quit both builds. Locate the previous workspace. The default for 16.1
-   is `~/Library/Application Support/Super Git Spaces/Workspace`.
+1. Quit both builds. Locate the old workspace. The default for trial 17
+   is `~/Library/Application Support/Super Git Discovery/Workspace`.
+   For 16.1 use `~/Library/Application Support/Super Git Spaces/Workspace`.
    For 16.0 use `~/Library/Application Support/Super Git Manager/Workspace`.
    For 15 use `~/Library/Application Support/Super Git Trial/Workspace`.
    If you set `SUPER_GIT_DESKTOP_HOME`, use the directory you specified.
@@ -917,21 +984,20 @@ these steps.
    SUPER_GIT_DESKTOP_HOME="/path/to/private/state-copy" desktop/trial.command --workspace
    ```
 
-4. Check saved spaces and their order, favorites, tabs, pinned checkout,
-   draft versions and reading position. To try discovery, use a disposable
-   search root. Reopen the copy with the same override to check persistence.
-   The copy still references the original repositories. An approved Git
-   write affects those repositories. Use disposable repositories for write
-   tests.
-5. To roll back, quit **Super Git Discovery** and reopen the earlier app with
+4. Check search roots, registered worktrees, spaces and their order,
+   favorites, tabs, pinned checkout, draft versions and reading position.
+   Select multiple log rows and reopen the copy with the same override.
+   Expect the previous single cursor. This copy still references the
+   original repositories. Use disposable repositories for write tests.
+5. To roll back, quit **Super Git Log** and reopen the earlier app with
    its original profile and settings. Keep the copy separate. Never replace
-   the original with Discovery state or open newer state in an older build.
+   the original with the new copy or open newer state in an older build.
    That build can drop fields it does not recognize. Rolling back a profile
    cannot undo Git operations.
 
 Choose a fresh `SUPER_GIT_DOGFOOD_ROOT` if you override the bundled example
 location. Do not reuse a previous build's example or QA directory. See
-[ADR 0018](adr/0018-repository-discovery.md) for discovery and compatibility.
+[ADR 0019](adr/0019-log-selection.md) for copy behavior and compatibility.
 
 ## Verify
 
@@ -958,6 +1024,10 @@ python3 -B desktop/tests/verify_discovery_ui.py
 python3 -B desktop/tests/verify_discovery_scope.py
 python3 -B desktop/tests/verify_discovery_limits.py
 python3 -B desktop/tests/verify_discovery_upgrade.py
+python3 -B desktop/tests/selection_fixture.py
+python3 -B desktop/tests/verify_selection_ui.py
+python3 -B desktop/tests/verify_selection_upgrade.py
+python3 -B desktop/tests/verify_selection_fetch.py
 python3 -B desktop/tests/verify.py
 python3 -B desktop/tests/verify_drafts.py
 python3 -B desktop/tests/verify_commit.py
@@ -998,6 +1068,31 @@ python3 -B desktop/tests/verify_checkpoints_ui.py
 desktop/checkpoints.command --check
 desktop/demo.command --check
 ```
+
+The log selection fixture prints the external location of two `atlas`
+checkouts with matching histories, a linked worktree, an empty checkout
+and local bare senders. For manual practice use a separate empty state
+directory. Open `north/atlas`, then `south/atlas` and enable **Include
+target log**. Compare the Source labels for matching SHAs. The top
+commit has a tab in its subject and a multiline message. Use disposable
+data for clipboard tests.
+
+The selection UI checks use a private test pasteboard. Compare column
+order, selection across pages and copied text. The separate Fetch checks
+use disposable bare origins and a loopback HTTPS server. They verify that
+opening and cancelling a review makes no server requests. An approved
+local transfer can update a different repository from the one supplying
+the selected commits. Check the returned log, draft and Git fingerprints.
+
+The trial 18 upgrade check opens a copy of a closed synthetic Discovery
+profile. It checks saved roots, selected registrations, both spaces, a
+pinned working version and restoration of the last single cursor. To use
+the previous build, set `SUPER_GIT_DISCOVERY_PROBE` to the absolute path
+of a trusted, separately built trial 17 `target/ui-tests/Probe` beside its
+helpers. Rerun `python3 -B desktop/tests/verify_selection_upgrade.py`.
+The older probe creates the source profile and tests rollback on another
+copy. Without it, the verifier constructs the previous schema. Check
+`previous_probe` and `rollback_reopened` in `upgrade.json`.
 
 The catalog checks compare main and linked roles, branches, admin paths and
 local identity against actual Git worktrees. The manager UI test uses
@@ -1092,7 +1187,7 @@ other checkout. A branch ref is visible across its family. Only that one
 ref is expected to change during the successful commit. See `screens/` and
 `receipt.json` in the UI verification directory.
 
-The selection checks cover mixed file versions, collapsed folders, filtered
+The staging checks cover mixed file versions, collapsed folders, filtered
 bulk selection, real staging, cancellation and drift. They compare Git blob
 IDs and modes against the entire expected tree, check the old index backup,
 verify the unselected staged files after commit and exercise concurrent

@@ -113,7 +113,7 @@ def check_links_and_paging(output):
     before = snapshot(root)
     with ThreadPoolExecutor(max_workers=1) as pool:
         task = pool.submit(launch, PROBE, root, screens, output / "state",
-                           actions="ready|ref-drift-more|refused|ref-reload|fresh", tabs=TABS)
+                           actions="ready|multi 0,2|batch|ref-drift-more|refused|ref-reload|fresh", tabs=TABS)
         deadline = time.monotonic() + 15
         while not (screens / "ready.json").exists():
             if task.done():
@@ -128,6 +128,7 @@ def check_links_and_paging(output):
         (screens / "continue").touch()
         task.result()
     assert changed == snapshot(root)
+    assert screen("batch")["selectedRows"] == [0, 2] and not screen("refused")["selectedRows"]
     assert screen("refused")["rows"] == screen("ready")["rows"] and screen("refused")["refError"]
     assert screen("fresh")["refSnapshot"] != screen("ready")["refSnapshot"]
     assert screen("fresh")["sha"] == screen("ready")["sha"]

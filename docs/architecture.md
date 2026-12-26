@@ -77,12 +77,23 @@ an empty list. The editor saves its own path choices and message per family,
 canonical root and worktree Git directory. A sibling lock protects atomic
 session saves against a second app instance.
 
-The single log retains its full commit selection. Search and the combined
-view use temporary selections. They show a source label in the graph column
-to avoid suggesting edges between unrelated commits. Combined rows sort by
-committer time within the pages loaded so far. Only identical family IDs and
-full hashes collapse shared ancestry. Equal timestamps preserve input order.
-The viewer uses no title or date heuristic for related work.
+The saved cursor tracks a single full commit ID. Searches, combined
+views and multi-row selections are temporary. The combined log displays
+source labels in place of graph edges and orders loaded commits by time,
+preserving input order on ties. Shared ancestry collapses only within one
+repository family and local instance at an exact full ID. Titles and dates
+never establish related work.
+
+[Work log selection](adr/0019-log-selection.md) follows the source
+checkout and history scope. When a page is appended, each selected row
+is matched by family, instance, worktree path, Git directory, full SHA and
+applicable reference scope and snapshot. An index alone cannot restore
+a row after another source inserts an earlier commit.
+
+Copy Rows follows the table's current visible text columns. Source text
+can occupy the graph column when the graph is hidden. Drawing geometry is
+excluded. Explicit full-message copy uses the same checkout and scope
+verification as Details, including its size and patch limits.
 
 The work target changes only on first open or an explicit pin. Switching
 the tab list can leave the target outside it. The draft remains bound to
@@ -260,6 +271,11 @@ on reload or settings changes. No data from this feature is needed
 to approve a write or start a fetch. See [ADR 0012](adr/0012-interest-cues.md).
 
 ### Reviewed Space Fetch
+
+Work and the History menu can request a review after the next offline
+Overview refresh. The request belongs to that panel and is consumed once.
+It carries no commit selection, credentials or approval. Closing the
+review returns to Overview. An ordinary refresh never queues a transfer.
 
 `FetchController` groups eligible worktrees by family, checkout instance
 and remote. The review accepts up to four worktrees across checked

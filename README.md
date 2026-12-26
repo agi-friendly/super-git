@@ -4,11 +4,16 @@ Browse worktrees, compare staged and unstaged edits and create a reviewed
 local commit on macOS. The JSON-first CLI provides inspection and guarded
 operations for automation.
 
-On macOS, run **`desktop/trial.command`** or open **Super Git Discovery.app** after
+On macOS, run **`desktop/trial.command`** or open **Super Git Log.app** after
 building. Choose **Open Example Space** for real Git histories in a private
 external directory, or **Open My Workspace** for your own folders. Reopening
 a profile restores its tabs, draft and reading position. Neither choice
 performs an automatic fetch. [Start the trial](docs/desktop.md#start-the-trial).
+
+[Select and copy log rows](docs/desktop.md#select-and-copy-log-rows).
+In **Work**, use ⌘-click for individual commits or Shift-click for a range.
+Drag column headers into the order you want and press ⌘C in the log for
+tab-separated text. Use **Copy** for full IDs or a single commit message.
 
 [Find repositories under a folder](docs/desktop.md#find-repositories-under-a-folder).
 In **Manager**, choose **Add Folders…**. Select an existing worktree to
@@ -44,11 +49,11 @@ the log and across tabs. Try `desktop/cues.command` to see independent
 author, title, missing issue key and repository path cues. Jump between
 matching rows while keeping the surrounding history visible.
 
-[Review a multi-repository fetch](docs/desktop.md#fetch-from-local-bare-repositories)
-with `desktop/fetch.command`. Choose groups explicitly, receive only the
-reviewed branch histories and inspect new commits by repository. This
-macOS trial also supports a restricted subset of HTTPS origins. It never
-pulls or pushes.
+[Review Fetch from Work](docs/desktop.md#review-fetch-from-work) to see
+the upstreams for **Open Tabs**. Review starts offline with no groups
+checked. Only **Fetch Selected** starts the approved transfers. Try
+`desktop/fetch.command` with local bare repositories. This macOS trial
+also supports a restricted subset of HTTPS origins. It never pulls or pushes.
 
 [Try HTTPS fetch](docs/desktop.md#try-https-fetch) with
 `desktop/https.command`. Use a temporary demo account for one repository
@@ -276,6 +281,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0016: Repo Manager and named spaces](docs/adr/0016-repo-manager.md)
 - [ADR 0017: Work and Manager navigation](docs/adr/0017-manager-navigation.md)
 - [ADR 0018: Repository discovery](docs/adr/0018-repository-discovery.md)
+- [ADR 0019: Work log selection and copying](docs/adr/0019-log-selection.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

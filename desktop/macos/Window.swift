@@ -50,7 +50,7 @@ final class HistoryWindow {
                           backing: .buffered, defer: false)
     let history = HistoryTable()
     let profile = label("MY WORKSPACE", size: 11, weight: .bold, color: .secondaryLabelColor)
-    var title: String { "Super Git Discovery  ·  " + profile.stringValue }
+    var title: String { "Super Git Log  ·  " + profile.stringValue }
     let refs = ReferenceBar()
     let viewing = label("Open a Git folder", size: 18, weight: .semibold)
     let panel = DraftPanel()
@@ -65,6 +65,8 @@ final class HistoryWindow {
     let past = NSButton(title: "Work History…", target: nil, action: nil)
     let inspect = NSButton(title: "Details…", target: nil, action: nil)
     let work = NSButton(title: "Work Commit…", target: nil, action: nil)
+    let copyRows = NSPopUpButton(frame: .zero, pullsDown: true)
+    let fetch = NSButton(title: "Review Fetch…", target: nil, action: nil)
     let overview = NSButton(title: "Overview…", target: nil, action: nil)
     let modes = workModes(selected: 0)
     let open = NSButton(title: "Open Folder…", target: nil, action: nil)
@@ -85,6 +87,14 @@ final class HistoryWindow {
 
     init() {
         window.title = title
+        fetch.isEnabled = false
+        fetch.setAccessibilityLabel("Review Fetch for Open Tabs")
+        fetch.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
+        fetch.imagePosition = .imageLeading
+        copyRows.addItem(withTitle: "Copy")
+        copyRows.isEnabled = false
+        copyRows.setAccessibilityLabel("Copy selected commits")
+        copyRows.toolTip = "Copy visible text columns in order (⌘C), full IDs, paths or a single commit message"
         overview.isEnabled = false
         overview.toolTip = "Check local worktrees and cached upstream changes (⇧⌘O)"
         past.isEnabled = false
@@ -164,13 +174,13 @@ final class HistoryWindow {
         let rows: [NSView] = [
             bar([logLabel, viewing, work, switcher, open, modes], height: 50),
             bar([spaces, tabScroll, closeTab], height: 34),
-            bar([profile, NSView(), overview, pin], height: 32),
+            bar([profile, NSView(), fetch, overview, pin], height: 32),
             refLine,
             checkLine,
             bar([search, combined, history.cues.configure], height: 42),
             cueLine,
             scroll,
-            bar([status, past, more], height: 42),
+            bar([status, copyRows, past, more], height: 42),
             separator,
             bar([subject, details, inspect], height: 36),
             bar([sha], height: 24),

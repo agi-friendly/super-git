@@ -42,7 +42,7 @@ def check_drift(output):
     many = read(screens / "many.json")
     assert many["sha"].endswith(old) and many["selected"] >= 100
     before = snapshot(root)
-    actions = ("reopen-first|cue-pick 99|boundary|new-next|next-page|new-prev|previous-page|more|paged|checkpoint|approve|check-ack|ready|"
+    actions = ("reopen-first|multi 98,99|boundary|new-next|next-page|new-prev|previous-page|more|paged|checkpoint|approve|check-ack|ready|"
                "check-save-drift|refused|check-cancel|cancelled")
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(launch, PROBE, root, screens, output / "state", actions=actions, tabs=TABS)
