@@ -6,13 +6,15 @@ from pathlib import Path
 import subprocess
 import sys
 
+from dogfood import external_path, fixture_path
 from cue_fixture import create
 
 
 def prepare(demo, reader):
     root = demo / "repos"
     state = demo / "state"
-    state.mkdir(mode=0o700, parents=True, exist_ok=False)
+    external_path(root)
+    external_path(state).mkdir(mode=0o700, parents=True, exist_ok=False)
     create(root)
     home = str(root / ".home")
     env = {"PATH": os.environ["PATH"], "HOME": home, "XDG_CONFIG_HOME": home,
@@ -29,4 +31,6 @@ def prepare(demo, reader):
 
 
 if __name__ == "__main__":
-    prepare(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    if len(sys.argv) != 3:
+        raise SystemExit("Usage: python3 -B desktop/tests/cues_demo.py <demo-directory> <helper>")
+    prepare(fixture_path(sys.argv[1]), Path(sys.argv[2]).resolve())

@@ -2,9 +2,8 @@
 
 from concurrent.futures import ThreadPoolExecutor
 import json
-from pathlib import Path
-import sys
 
+from dogfood import qa_output
 from checkpoint_fixture import REMOTE, TABS, advance, advance_many, create
 from fixture import git
 from verify import PROBE, launch, read
@@ -163,6 +162,4 @@ def run(output):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/verify_checkpoints_ui.py <new-output-directory>")
-    run(Path(sys.argv[1]).resolve())
+    run(qa_output())

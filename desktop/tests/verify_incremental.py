@@ -1,12 +1,11 @@
 """Compare the incremental fetch report with the loopback server's packet observations."""
 
 import json
-from pathlib import Path
 import re
 import shutil
-import sys
 import time
 
+from dogfood import qa_output
 from fixture import git
 from incremental_fixture import IncrementalServer
 from verify_fetch import ATLAS, COMET, PAIR, check_updates, expected, history, snapshot, targets
@@ -289,6 +288,4 @@ def run(output):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/verify_incremental.py <new-output-directory>")
-    run(Path(sys.argv[1]).resolve())
+    run(qa_output())

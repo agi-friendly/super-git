@@ -1,9 +1,8 @@
 """Check independent interest cues in the offscreen log and Repo Space."""
 
 import json
-from pathlib import Path
-import sys
 
+from dogfood import qa_output
 from cue_fixture import TABS, create
 from fixture import git
 from verify import PROBE, launch, read
@@ -176,6 +175,4 @@ def run(output):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/verify_cues_ui.py <new-output-directory>")
-    run(Path(sys.argv[1]).resolve())
+    run(qa_output())

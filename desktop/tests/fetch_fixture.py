@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
+from dogfood import external_path, fixture_path, qa_path
 from fixture import expected_log, git
 from morning_fixture import dated_git, incoming
 
@@ -42,7 +43,7 @@ def dirty(tree):
 
 
 def create(root):
-    root = Path(root).resolve()
+    root = external_path(Path(root))
     root.mkdir(parents=True, exist_ok=True)
     if any(root.iterdir()):
         raise SystemExit("Choose a new or empty fixture directory.")
@@ -98,7 +99,7 @@ def create(root):
 
 
 def fixture_remote(root, name):
-    root = Path(root).resolve()
+    root = external_path(Path(root))
     remote = root / "remotes" / (name + ".git")
     if not (root / "expected.json").is_file() or remote.resolve() != remote or not remote.is_dir():
         raise ValueError("Expected a completed fetch fixture")
@@ -128,5 +129,6 @@ def advance(root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", type=Path)
-    create(parser.parse_args().root)
+    parser.add_argument("root", nargs="?")
+    arg = parser.parse_args().root
+    create(fixture_path(arg) if arg is not None else qa_path(None, "fetch_fixture"))

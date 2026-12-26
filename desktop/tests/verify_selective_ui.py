@@ -3,10 +3,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import json
-from pathlib import Path
-import sys
 import time
 
+from dogfood import qa_output
 import fixture
 from verify import APP, PROBE, launch, read, snapshot
 from verify_selective import entries, staged
@@ -157,6 +156,4 @@ def run(output):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/verify_selective_ui.py <new-output-directory>")
-    run(Path(sys.argv[1]).resolve())
+    run(qa_output())

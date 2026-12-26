@@ -7,6 +7,8 @@ import os
 from pathlib import Path
 import subprocess
 
+from dogfood import external_path, fixture_path, qa_path
+
 
 TREES = ("atlas", "Atlas Review", "Atlas Notes", "comet", "empty")
 
@@ -31,7 +33,8 @@ def git(tree, *args, step=0):
         "GIT_COMMITTER_EMAIL": "demo@example.invalid",
         "GIT_COMMITTER_DATE": date,
     }
-    return subprocess.check_output(["git", *args], cwd=tree, env=env)
+    # Background repacking can change snapshots and create unsupported indexes during setup.
+    return subprocess.check_output(["git", "-c", "maintenance.auto=false", "-c", "gc.auto=0", *args], cwd=tree, env=env)
 
 
 def commit(tree, file, subject, step):
@@ -101,7 +104,8 @@ def expected_log(tree):
 
 
 def create(root, folders=False, work=False):
-    root.mkdir(parents=True, exist_ok=True)
+    root = external_path(root)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if any(root.iterdir()):
         raise SystemExit("Choose a new or empty fixture directory.")
     (root / ".home").mkdir()
@@ -170,11 +174,13 @@ def snapshot(tree):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["create", "snapshot"])
-    parser.add_argument("root", type=Path)
+    parser.add_argument("root", nargs="?")
     parser.add_argument("--folders", action="store_true")
     parser.add_argument("--work", action="store_true")
     args = parser.parse_args()
-    root = args.root.resolve()
+    if args.root is None and args.action == "snapshot":
+        parser.error("Supply the existing fixture directory.")
+    root = fixture_path(args.root) if args.root is not None else qa_path(None, "fixture")
     if args.action == "create":
         create(root, args.folders, args.work)
     else:

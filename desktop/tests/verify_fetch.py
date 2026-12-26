@@ -2,12 +2,11 @@
 
 import json
 import os
-from pathlib import Path
 import re
 import shlex
 import subprocess
-import sys
 
+from dogfood import qa_output
 from fetch_fixture import TABS, advance, create, repair
 from fixture import git
 from verify_commit import BIN, invoke
@@ -37,10 +36,10 @@ def expected(root, names):
     return updates
 
 
-def snapshot(root):
+def snapshot(root, names=TABS):
     """Capture all client files and logical refs, plus the untouched bare sources."""
     clients = {}
-    for name in TABS:
+    for name in names:
         tree = root / name
         refs = {}
         raw = git(tree, "for-each-ref", "--format=%(refname) %(objectname) %(symref)")
@@ -60,7 +59,7 @@ def snapshot(root):
 
 def check_updates(root, before, approved, *, orphan_packs=()):
     """Permit only approved tracking refs, their logs and newly imported packs."""
-    after = snapshot(root)
+    after = snapshot(root, before["clients"])
     assert after["remotes"] == before["remotes"], "bare source changed"
     for name, old in before["clients"].items():
         now = after["clients"][name]
@@ -311,6 +310,4 @@ def run(output):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/verify_fetch.py <new-output-directory>")
-    run(Path(sys.argv[1]).resolve())
+    run(qa_output())

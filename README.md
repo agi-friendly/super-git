@@ -4,6 +4,12 @@ Browse worktrees, compare staged and unstaged edits and create a reviewed
 local commit on macOS. The JSON-first CLI provides inspection and guarded
 operations for automation.
 
+On macOS, run **`desktop/trial.command`** or open **Super Git Trial.app** after
+building. Choose **Open Example Space** for real Git histories in a private
+external directory, or **Open My Workspace** for your own folders. Reopening
+a profile restores its tabs, draft and reading position. Neither choice
+performs an automatic fetch. [Start the trial](docs/desktop.md#start-the-trial).
+
 [Review changes since a checkpoint](docs/desktop.md#review-changes-since-a-checkpoint)
 without losing the surrounding history. Run `desktop/checkpoints.command`
 to explore a merge, backdated commits and path cues. Only an explicit
@@ -193,8 +199,8 @@ Implemented in the CLI:
 
 ## Quick Start
 
-On macOS with Swift, Cargo, Git and Python 3, run `desktop/demo.command` for
-an isolated example. It builds the app on first use. See the
+On macOS with Swift, Cargo, Git and Python 3, run `desktop/trial.command`.
+The launcher builds the app on first use. See the
 [desktop guide](docs/desktop.md) for requirements, controls and tests.
 
 For the CLI, run the following commands from a checkout.
@@ -253,6 +259,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0012: Interest cues](docs/adr/0012-interest-cues.md)
 - [ADR 0013: Reference history](docs/adr/0013-reference-history.md)
 - [ADR 0014: Review checkpoints](docs/adr/0014-review-checkpoints.md)
+- [ADR 0015: Unified trial and external examples](docs/adr/0015-unified-trial.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

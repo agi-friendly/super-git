@@ -15,6 +15,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import Lock, Thread
 
+from dogfood import external_path
 from fetch_fixture import TABS, create
 from fixture import git
 
@@ -25,6 +26,7 @@ PACK_PREFIX = re.compile(rb"(?:[0-9a-f]{4}(?:NAK|ACK [0-9a-f]{40})\n)+(?=PACK)")
 
 
 def prepare(root):
+    root = external_path(root)
     marker = root / ".https-fixture.json"
     fresh = not root.exists() or not any(root.iterdir())
     if fresh:
@@ -228,7 +230,7 @@ class Handler(BaseHTTPRequestHandler):
 class Server:
     def __init__(self, root, *, wrong_name=False):
         self.wrong_name = wrong_name
-        self.root = Path(root).resolve()
+        self.root = external_path(Path(root))
         self.events = []
         self.transfers = []
         self.lock = Lock()

@@ -6,11 +6,15 @@ import os
 from pathlib import Path
 import subprocess
 
+from dogfood import external_path, fixture_path
 from https_fixture import Server, TABS
 from incremental_fixture import IncrementalServer
 
 
 def run(demo, binary, check, incremental=False):
+    demo = external_path(demo)
+    for name in ("state", "cli"):
+        external_path(demo / name)
     root = demo / "repos"
     service = IncrementalServer(root) if incremental else Server(root)
     if incremental:
@@ -37,9 +41,9 @@ def run(demo, binary, check, incremental=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("demo", type=Path)
+    parser.add_argument("demo")
     parser.add_argument("binary", type=Path)
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--incremental", action="store_true")
     options = parser.parse_args()
-    raise SystemExit(run(options.demo.resolve(), options.binary.resolve(), options.check, options.incremental))
+    raise SystemExit(run(fixture_path(options.demo), options.binary.resolve(), options.check, options.incremental))

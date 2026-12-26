@@ -38,6 +38,8 @@ final class HistoryWindow {
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
     let history = HistoryTable()
+    let profile = label("MY WORKSPACE", size: 11, weight: .bold, color: .secondaryLabelColor)
+    var title: String { "Super Git Trial  ·  " + profile.stringValue }
     let refs = ReferenceBar()
     let viewing = label("Open a Git folder", size: 18, weight: .semibold)
     let panel = DraftPanel()
@@ -68,7 +70,7 @@ final class HistoryWindow {
     let details = label("", color: .secondaryLabelColor)
 
     init() {
-        window.title = "Super Git Review"
+        window.title = title
         overview.isEnabled = false
         overview.toolTip = "Check local worktrees and cached upstream changes (⇧⌘O)"
         past.isEnabled = false
@@ -134,7 +136,7 @@ final class HistoryWindow {
         cueLine.edgeInsets = NSEdgeInsets(top: 2, left: 18, bottom: 8, right: 18)
         let rows: [NSView] = [
             bar([logLabel, viewing, work, space, switcher, open], height: 50),
-            bar([tabs, NSView(), overview, pin], height: 32),
+            bar([tabs, NSView(), profile, overview, pin], height: 32),
             refLine,
             checkLine,
             bar([search, combined, history.cues.configure], height: 42),
