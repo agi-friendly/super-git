@@ -43,7 +43,96 @@ final class Application: NSObject, NSApplicationDelegate {
     private var openOverviewOnLaunch = false
     private var openHistoryOnLaunch = false
 
+    private var chooser: TrialChooser?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let args = CommandLine.arguments.dropFirst(check ? 2 : 1).filter { !$0.hasPrefix("-psn_") }
+        let env = ProcessInfo.processInfo.environment
+        let legacy = env["SUPER_GIT_DEMO_ROOT"] != nil
+        if legacy && (env["SUPER_GIT_DEMO_ROOT"]?.hasPrefix("/") != true ||
+                      env["SUPER_GIT_DESKTOP_HOME"]?.hasPrefix("/") != true) {
+            FileHandle.standardError.write(Data("Use the demo launcher with an isolated state directory.\n".utf8))
+            exit(2)
+        }
+        let direct = args.first == "--workspace"
+        let sessionArgs = args.dropFirst(direct ? 1 : 0)
+        if (legacy || !args.isEmpty), !(direct && legacy), Trial.validSession(sessionArgs, demo: legacy) {
+            startSession(sessionArgs)
+            return
+        }
+        let example = args == ["--example"] || (check && args == ["--trial", "--example"])
+        let workspace = check && args == ["--trial", "--workspace"]
+        let invalid = legacy || !(args.isEmpty || args == ["--trial"] || example || workspace)
+        if invalid && (check || legacy) {
+            FileHandle.standardError.write(Data("Choose --example or --workspace [folder].\n".utf8))
+            exit(2)
+        }
+
+        let welcome = TrialChooser()
+        chooser = welcome
+        if invalid { welcome.showError("Unknown launch options. Choose a profile to continue.") }
+        welcome.example.target = self
+        welcome.example.action = #selector(openExample)
+        welcome.workspace.target = self
+        welcome.workspace.action = #selector(openWorkspace)
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Quit Super Git", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let main = NSMenu()
+        main.addItem(NSMenuItem())
+        main.items[0].submenu = appMenu
+        NSApp.mainMenu = main
+        if !check {
+            welcome.window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        #if UI_TESTS
+        if check { Probe.capture(welcome) }
+        #endif
+        if example {
+            welcome.example.performClick(nil)
+        } else if workspace {
+            welcome.workspace.performClick(nil)
+        } else if check {
+            print("Welcome", welcome.example.title, welcome.workspace.title)
+            NSApp.terminate(nil)
+        }
+    }
+
+    @objc private func openExample() {
+        chooser?.setBusy("Preparing Example Space… The first setup creates local Git histories.")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let prepared = try? ExampleSpace.prepare()
+            DispatchQueue.main.async {
+                guard let prepared else {
+                    let message = "Example unavailable. Check the external data folder and developer tools. Existing files were kept."
+                    if self.check {
+                        FileHandle.standardError.write(Data((message + "\n").utf8))
+                        exit(1)
+                    }
+                    self.chooser?.showError(message)
+                    return
+                }
+                Trial.example = prepared
+                self.startSession([])
+            }
+        }
+    }
+
+    @objc private func openWorkspace() {
+        startSession([])
+    }
+
+    private func startSession(_ arguments: ArraySlice<String>) {
+        chooser?.window.orderOut(nil)
+        chooser = nil
+        if Trial.demoRoot != nil {
+            ui.profile.stringValue = Trial.example == nil ? "DEMO" : "EXAMPLE SPACE"
+            ui.profile.textColor = .systemOrange
+            ui.open.isEnabled = false
+            ui.open.toolTip = "Quit and choose My Workspace to open your own folders."
+        }
+        ui.window.title = ui.title
+        if check && ProcessInfo.processInfo.environment["SUPER_GIT_DEMO_ROOT"] == nil { print("Profile", ui.profile.stringValue) }
         checkpoints.settled = { [weak self] in self?.finished() }
         checkpoints.update = { [weak self] in self?.controls() }
         checkpoints.more = { [weak self] in self?.advance(searchBudget: 0) }
@@ -152,7 +241,7 @@ final class Application: NSObject, NSApplicationDelegate {
             finished()
             return
         }
-        var args = CommandLine.arguments.dropFirst(check ? 2 : 1)
+        var args = arguments
         if args.first == "--https-demo" {
             // The generated fixture login is supplied once through a pipe.
             // Loading it never attaches it to a review or starts a connection.
@@ -211,7 +300,9 @@ final class Application: NSObject, NSApplicationDelegate {
         let app = NSMenu()
         app.addItem(withTitle: "Quit Super Git", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let file = NSMenu(title: "File")
-        file.addItem(withTitle: "Open Folder…", action: #selector(chooseFolder), keyEquivalent: "o").target = self
+        if Trial.demoRoot == nil {
+            file.addItem(withTitle: "Open Folder…", action: #selector(chooseFolder), keyEquivalent: "o").target = self
+        }
         file.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
@@ -304,6 +395,7 @@ final class Application: NSObject, NSApplicationDelegate {
 
     @objc private func chooseFolder() {
         guard !checkpoints.active, references.picker == nil, cueSheet == nil, !overview.active else { return }
+        guard Trial.demoRoot == nil else { return }
         let dialog = NSOpenPanel()
         dialog.canChooseDirectories = true
         dialog.canChooseFiles = false
@@ -377,7 +469,7 @@ final class Application: NSObject, NSApplicationDelegate {
     private func controls() {
         let different = session.target.map { page?.location.sameWorktree(as: $0) == false } ?? false
         ui.tabs.isEnabled = !checkpoints.active
-        ui.open.isEnabled = !checkpoints.active
+        ui.open.isEnabled = Trial.demoRoot == nil && !checkpoints.active
         ui.panel.showLog.isEnabled = !checkpoints.active && verifiedTarget != nil
         ui.pin.isEnabled = !checkpoints.active && different && secondary == nil && !loading && !references.active
         ui.combined.isEnabled = !checkpoints.active && different && verifiedTarget != nil && !loading && !references.active
@@ -453,7 +545,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     }
                     self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
-                    self.ui.window.title = "Super Git Review  ·  \(page.location.title)"
+                    self.ui.window.title = self.ui.title + "  ·  \(page.location.title)"
                     self.session.show(Visit(location: page.location, selection: source.selection))
                     if pinOnSuccess { self.session.target = page.location }
                     self.displayTarget(verified)
@@ -471,7 +563,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     }
                 case .failure(let error):
                     self.displayTarget(verified)
-                    self.ui.window.title = "Super Git Review  ·  Log unavailable"
+                    self.ui.window.title = self.ui.title + "  ·  Log unavailable"
                     self.rebuildSwitcher()
                     if !FileManager.default.fileExists(atPath: source.path) {
                         self.failed(ReaderError(message: "Folder missing. Reconnect it or choose Open Folder."))

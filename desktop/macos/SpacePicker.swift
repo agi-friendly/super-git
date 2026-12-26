@@ -72,6 +72,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         search.setContentHuggingPriority(.defaultLow, for: .horizontal)
         search.target = self
         search.action = #selector(refresh)
+        add.isHidden = Trial.demoRoot != nil
         add.target = self
         add.action = #selector(chooseFolders)
         cancel.target = self

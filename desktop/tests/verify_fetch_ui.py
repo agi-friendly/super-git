@@ -1,8 +1,6 @@
 """Exercise explicit fetch approval, recovery and stopping in the offscreen app."""
 
-from pathlib import Path
-import sys
-
+from dogfood import qa_output
 from fetch_fixture import TABS, create, repair
 from fixture import git
 from verify import PROBE, launch, read
@@ -145,6 +143,4 @@ def check(output):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/verify_fetch_ui.py <new-output-directory>")
-    check(Path(sys.argv[1]).resolve())
+    check(qa_output())

@@ -45,7 +45,7 @@ struct CommitInput: Encodable, Equatable {
     private let scope = "selected"
 
     init(page: Page, draft: Draft, workId: UUID? = nil) throws {
-        if let demo = ProcessInfo.processInfo.environment["SUPER_GIT_DEMO_ROOT"] {
+        if let demo = Trial.environment["SUPER_GIT_DEMO_ROOT"] {
             let root = URL(fileURLWithPath: demo).resolvingSymlinksInPath().path
             let folder = URL(fileURLWithPath: page.path).deletingLastPathComponent().path
             guard root == folder, page.gitDir.hasPrefix(root + "/") else {

@@ -1,10 +1,9 @@
 """Drive the offscreen Repo Space overview against local, disposable Git data."""
 
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
-import sys
 import time
 
+from dogfood import qa_output
 from fixture import git
 from morning_fixture import TABS, create
 from verify import APP, PROBE, launch, read
@@ -205,6 +204,4 @@ def check(output):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/verify_overview_ui.py <new-output-directory>")
-    check(Path(sys.argv[1]).resolve())
+    check(qa_output())

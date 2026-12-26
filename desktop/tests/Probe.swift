@@ -19,6 +19,16 @@ enum Probe {
         table.keyDown(with: event)
     }
 
+    static func capture(_ welcome: TrialChooser) {
+        let view = welcome.window.contentView!
+        view.layoutSubtreeIfNeeded()
+        precondition(welcome.example.isEnabled && welcome.workspace.isEnabled)
+        precondition(welcome.example.keyEquivalent == "1" && welcome.workspace.keyEquivalent == "2")
+        let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        try! bitmap.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent("welcome.png"))
+    }
+
     static func step(_ app: Application) {
         if app.checkpoints.pending || app.ui.history.cues.pending > 0 || (app.overview.panel?.cues.pending ?? 0) > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { step(app) }
@@ -71,6 +81,8 @@ enum Probe {
             return cell?.arrangedSubviews.first as? NSButton
         }
         var info: [String: Any] = [
+            "profile": ui.profile.stringValue,
+            "canOpenFolder": ui.open.isEnabled,
             "tabs": (0..<ui.tabs.segmentCount).map { ui.tabs.label(forSegment: $0) ?? "" },
             "checked": boxes.map { $0.state == .on },
             "enabled": boxes.map(\.isEnabled),

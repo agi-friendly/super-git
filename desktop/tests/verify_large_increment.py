@@ -1,9 +1,8 @@
 """Check an existing clone whose complete response exceeds the HTTPS limit."""
 
 import json
-from pathlib import Path
-import sys
 
+from dogfood import qa_output
 from fixture import git
 from incremental_fixture import IncrementalServer
 from verify_fetch import ATLAS, PAIR, check_updates, expected, snapshot
@@ -51,6 +50,4 @@ def check(output):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/verify_large_increment.py <new-output-directory>")
-    check(Path(sys.argv[1]).resolve())
+    check(qa_output())

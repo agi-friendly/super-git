@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
+from dogfood import external_path, fixture_path, qa_path
 import fixture
 from fixture import git
 from morning_fixture import TABS, dated_git, track_main, upstream
@@ -35,7 +36,7 @@ def add_local(tree, hour, author, subject, path, text):
 
 
 def create(root):
-    root = Path(root).resolve()
+    root = external_path(Path(root))
     fixture.create(root, folders=True, work=True)
     atlas, comet, beacon, review = (root / name for name in TABS)
 
@@ -76,5 +77,6 @@ def create(root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", type=Path)
-    create(parser.parse_args().root)
+    parser.add_argument("root", nargs="?")
+    arg = parser.parse_args().root
+    create(fixture_path(arg) if arg is not None else qa_path(None, "cue_fixture"))

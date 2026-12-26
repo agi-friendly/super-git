@@ -2,8 +2,8 @@
 
 import json
 from pathlib import Path
-import sys
 
+from dogfood import qa_output
 from fixture import commit, digest, git
 from verify_commit import init_repo, invoke
 
@@ -137,6 +137,4 @@ def run(output):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/verify_locate.py <new-output-directory>")
-    run(Path(sys.argv[1]).resolve())
+    run(qa_output())

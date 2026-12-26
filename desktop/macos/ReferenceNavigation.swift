@@ -132,7 +132,7 @@ final class ReferenceNavigation: NSObject {
         ui.refs.select(log.scope, moved: log.moved, unavailable: !log.error.isEmpty)
         ui.viewing.stringValue = log.checkout.location.folder + "   ·   " + log.scope.title
         ui.viewing.toolTip = log.checkout.path + "\nViewing " + log.scope.key
-        ui.window.title = "Super Git Review  ·  " + ui.viewing.stringValue
+        ui.window.title = ui.title + "  ·  " + ui.viewing.stringValue
     }
 
     func select(_ sha: String) { log?.selected = sha }

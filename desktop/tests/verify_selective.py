@@ -3,9 +3,9 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
-import sys
 import time
 
+from dogfood import qa_output
 from fixture import git
 from verify_commit import commit_input, execute, init_repo, invoke, snapshot
 
@@ -335,6 +335,4 @@ def run(output):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/verify_selective.py <new-output-directory>")
-    run(Path(sys.argv[1]).resolve())
+    run(qa_output())

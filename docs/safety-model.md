@@ -68,6 +68,21 @@ recovery. An abbreviated name, another checkout or an equal subject never
 substitutes for the requested scope. Ref browsing cannot fetch or switch
 a branch. The separate pinned editor keeps its own verification contract.
 
+### Desktop trial profiles
+
+Keep [example and workspace state](adr/0015-unified-trial.md) separate.
+Opening the chooser selects no repository. Only open trusted local checkouts
+selected by the user or saved in that workspace. Reject unexpected launch
+options before restoring a session. In example mode restrict repository
+requests to the example directory, including saved log locations and links.
+Do not carry Git selectors or test credentials across profiles.
+
+Create synthetic repositories in external directories. Reject checkout,
+bare Git, IDE and symlink ancestors. Never migrate existing fixtures or
+replace an incomplete example. Treat example directories and QA evidence
+as private. These controls assume trusted local tools and storage. Concurrent
+malicious replacement of the profile or executable is outside this model.
+
 ### Local review checkpoints
 
 A checkpoint grants no Git write, link, authentication or fetch permission.

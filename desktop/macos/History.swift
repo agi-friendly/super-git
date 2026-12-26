@@ -108,15 +108,26 @@ struct Session: Codable {
     }
 
     static func file() throws -> URL {
-        if let home = ProcessInfo.processInfo.environment["SUPER_GIT_DESKTOP_HOME"] {
+        let location: URL
+        if let home = Trial.environment["SUPER_GIT_DESKTOP_HOME"] {
             guard home.hasPrefix("/") else {
                 throw ReaderError(message: "SUPER_GIT_DESKTOP_HOME must be absolute.")
             }
-            return URL(fileURLWithPath: home).appendingPathComponent("session.json")
+            location = URL(fileURLWithPath: home)
+        } else {
+            guard Trial.demoRoot == nil else { throw ReaderError(message: "Missing isolated demo state.") }
+            location = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                   appropriateFor: nil, create: false)
+                .appendingPathComponent("Super Git Trial/Workspace")
         }
-        return try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                            appropriateFor: nil, create: false)
-            .appendingPathComponent("Super Git Review/session.json")
+        let directory = location.resolvingSymlinksInPath()
+        let parent = directory.deletingLastPathComponent()
+        let markers = [".trial-ready.json", ".super-git-demo.json"]
+        if markers.contains(where: { FileManager.default.fileExists(atPath: parent.appendingPathComponent($0).path) }),
+           parent.appendingPathComponent("repos").path != Trial.demoRoot?.path {
+            throw ReaderError(message: "Choose a workspace directory separate from example data.")
+        }
+        return directory.appendingPathComponent("session.json")
     }
 
     static func load() throws -> Session {
@@ -213,7 +224,7 @@ enum Bridge {
         process.executableURL = Bundle.main.executableURL!.deletingLastPathComponent()
             .appendingPathComponent(tool)
         // A missing object must stay missing. Never prompt for a remote or credentials.
-        var env = ProcessInfo.processInfo.environment
+        var env = Trial.environment
         env["GIT_ALLOW_PROTOCOL"] = ""
         env["GIT_TERMINAL_PROMPT"] = "0"
         if tool == "desktop-fetch" {
@@ -232,6 +243,7 @@ enum Bridge {
         guard data.count <= limit else {
             throw ReaderError(message: "This request exceeds the desktop read limit.")
         }
+        if let root = Trial.demoRoot { try ExampleSpace.validate(data, under: root) }
         try process.run()
         try input.fileHandleForWriting.write(contentsOf: data)
         try input.fileHandleForWriting.close()

@@ -5,26 +5,83 @@ disposable repositories. Use a single message editor while reading other
 histories, then check the exact staged patch before confirming. No system-wide
 keyboard input or screen recording is needed for the automated tests.
 
-## Try the demo
+## Start the trial
 
-Use a macOS development machine with Swift and the macOS SDK, Cargo, Rust,
-Python 3.9 or later and a Git build that supports `git --no-lazy-fetch --version`.
-The build targets macOS 13 or later. From the checkout root, run
+On a macOS 13 or newer development machine, use Swift and the macOS SDK,
+Cargo, Rust, Python 3.9 or later and Git with `--no-lazy-fetch` support.
+Example setup uses `/usr/bin/python3` and the system Git. From the checkout
+root run
 
 ```sh
-desktop/demo.command
+desktop/trial.command
 ```
 
-This builds the app if missing, creates synthetic histories once under
-`target/history-demo/repos` and runs the app with its own session in
-`target/history-demo/state`. The generator creates commits and staged and
-unstaged changes **only in the new fixture**. The demo launcher restricts the
-commit sheet to its examples. The standalone bundle can change trusted
-repositories after explicit confirmation.
+It builds **Super Git Trial** if missing. After source changes rebuild with
+`desktop/build.sh`. You can also open **Super Git Trial.app** in `target`
+directly from Finder. The build signs this local bundle ad hoc and verifies
+its nested helpers. No developer account or installation is required. This
+trial is not a notarized release.
 
-Use `desktop/demo.command --fresh` for another disposable set without
-resetting previous work. The regular command reopens the original set.
-Rebuild after source changes with `desktop/build.sh`.
+- **Open Example Space** (⌘1) prepares local repositories once. The first
+  run can take a few seconds. Later runs reopen the same data. Try **Next
+  New**, press Return for the patch and use **Open Related** on the top
+  merge to follow the link to **comet**. The editor stays pinned to
+  **atlas** on **develop**. **All Commits** shows the later cached main
+  branch. **Overview** offers two local bare origins for an explicit Fetch.
+  The empty checkout has no upstream. No fetch runs when you open the app.
+- **Open My Workspace** (⌘2) starts empty on first use. Choose a trusted
+  checkout with **Open Folder** (⌘O), or add up to four tabs with **Repo
+  Space**. It restores only this profile's saved session. Loading a history
+  never checks out a branch, stages changes or starts a fetch.
+
+The window shows **EXAMPLE SPACE** or **MY WORKSPACE**. Quit and reopen to
+switch profiles. To skip the chooser use `desktop/trial.command --example`
+or `desktop/trial.command --workspace [folder]`. A plain folder argument
+also opens the workspace. Both profiles support real Git writes after
+separate reviews. Only the example's own repositories are accessible in
+Example Space. Unsaved approvals never carry over. Work History starts
+without fabricated activity. Use the history walkthrough below for prepared
+success and failure records.
+
+## External example data
+
+The bundle, walkthroughs and QA use one resolver. Run
+`python3 -B desktop/tests/dogfood.py` to print the selected data root.
+The first configured choice wins.
+
+1. Set `SUPER_GIT_DOGFOOD_ROOT` to an absolute directory for this process.
+2. For Finder launches from this checkout, put one absolute path in the
+   ignored UTF-8 file `target/dogfood-root.txt`. Recreate it after cleaning
+   build output. A standalone copy of the app does not use this preference.
+3. The default is `~/Library/Application Support/Super Git Trial/Dogfood`
+   on macOS. Portable Python scripts otherwise use
+   `~/.local/share/super-git-trial/dogfood`.
+
+Use a private directory on a trusted local volume. Avoid symbolic links,
+Git checkouts, bare repositories and IDE project directories. An invalid
+setting fails without falling back to another root. For example, choose an
+external directory in the shell before launching
+
+```sh
+export SUPER_GIT_DOGFOOD_ROOT="$HOME/Super Git Examples"
+desktop/trial.command --example
+```
+
+The root contains `trial/example/repos` and `trial/example/state` for the
+integrated example, `demos/` for specialized walkthroughs and `qa/` for
+verification. Existing checkout-local fixtures and previous app sessions
+are left in place. Never move linked checkouts or copy their state as a
+way to switch profiles. If setup is interrupted or identity checks fail,
+preserve the original directory and choose a new external root. No reset
+or cleanup runs automatically. See [ADR 0015](adr/0015-unified-trial.md).
+
+## Specialized walkthroughs
+
+The original commands still open focused examples in the same app.
+`desktop/demo.command` opens `demos/history-demo`, including staged and
+working versions for the same file. Use `desktop/demo.command --fresh`
+for a new disposable set. Repeating the regular command resumes the
+original set. Where supported, `--fresh` leaves the fixed profile intact.
 
 ## Review changes since a checkpoint
 
@@ -130,7 +187,7 @@ desktop/overview.command
 ```
 
 The first run builds the app if missing and creates the example in
-`target/overview-demo`. Repeat to reopen that session or pass `--fresh` to
+`demos/overview-demo`. Repeat to reopen that session or pass `--fresh` to
 create a new one. In any normal window, choose **Overview** or press ⇧⌘O.
 Choose **Repo Space** to change the set of up to four worktrees.
 
@@ -229,7 +286,7 @@ Only loaded pages are examined. For the exact limits see
 
 Run this walkthrough from the checkout. It uses the same prerequisites
 and loopback trust as the [HTTPS example](#try-https-fetch). Each launch
-creates a new disposable folder under `target`. Keep the app running for
+creates a new external folder under `demos/`. Keep the app running for
 all three reviews. The example server advances its own Atlas branch once
 after serving the first pack.
 
@@ -281,7 +338,7 @@ desktop/https.command
 
 A server runs only on `127.0.0.1` for the lifetime of this example. Every
 launch generates a private test CA, a server certificate and a new demo
-account. The launcher uses its own clones under `target/https-demo`.
+account. The launcher uses its own clones under `demos/https-demo`.
 It updates their disposable origin ports on relaunch. Use `--fresh` for
 a separate example. The system trust store stays unchanged.
 
@@ -384,7 +441,7 @@ desktop/history.command
 
 The first launch builds the test driver if needed and uses it to prepare
 two real Work Commit scenarios in new disposable repositories under
-`target/history-walkthrough`. This can take a minute. The script refuses to
+`demos/history-walkthrough`. This can take a minute. The script refuses to
 overwrite an existing unfinished fixture. Later launches open the same
 session. In a normal window click **Work History** or press ⌘Y. The normal
 demo and the walkthrough use different local state.
@@ -592,24 +649,24 @@ selected SHA and the pinned editor. Filters and temporary row choices expire.
 ## Open a trusted local folder
 
 The app also starts independently. Build it once and pass a folder, or launch
-the bundle and use ⌘O. Run without a path to resume.
+the bundle, choose My Workspace and use ⌘O. Use `--workspace` to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git Review.app/Contents/MacOS/SuperGit"
+app="target/Super Git Trial.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
 "$app" --all "/path/to/worktree"
 "$app" --tabs "/path/to/first" "/path/to/second"
 "$app" --overview
-"$app"
+"$app" --workspace
 ```
 
 The optional `--tabs` list supplies up to four folder shortcuts. With a fresh
 session the first folder opens. Subsequent launches keep the saved selection.
-The normal session lives in `~/Library/Application Support/Super Git Review/session.json`.
+The normal session lives in `~/Library/Application Support/Super Git Trial/Workspace/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
 to isolate it. The file contains local paths, worktree identities, branch
-labels, plain-text drafts, watch filters and interest settings. Keep it private. The Review
+labels, plain-text drafts, watch filters and interest settings. Keep it private. The Trial
 bundle uses its own default directory and never migrates a previous demo
 automatically. Desktop history does not use the CLI
 registry. The sibling `linked-work.json` file holds local marks and groups.
@@ -628,53 +685,63 @@ UTF-8 paths. Bare repositories need a working checkout.
 ## Verify
 
 Run the Rust checks in [the contributor guide](../AGENTS.md), then use a new
-output directory for each verification run.
+output directory for each verification run. With no output argument each
+runner selects a unique external directory. A relative argument, including
+a legacy `target/name`, maps to `qa/name` below the data root. An explicit
+absolute output must also be new and external. Set `TMPDIR` to a writable
+external directory when running Rust tests to choose the temporary volume.
 
 ```sh
 desktop/build.sh --tests
-python3 -B desktop/tests/verify.py target/desktop-check
-python3 -B desktop/tests/verify_drafts.py target/draft-check
-python3 -B desktop/tests/verify_commit.py target/commit-check
-python3 -B desktop/tests/verify_commit_ui.py target/commit-ui-check
-python3 -B desktop/tests/verify_selective.py target/selection-check
-python3 -B desktop/tests/verify_selective_ui.py target/selection-ui-check
-python3 -B desktop/tests/verify_locate.py target/locate-check
-python3 -B desktop/tests/verify_links.py target/links-check
-python3 -B desktop/tests/verify_receipt.py target/receipt-check
-python3 -B desktop/tests/verify_work.py target/work-check
+desktop/trial.command --check
+python3 -B desktop/tests/verify_trial_paths.py
+python3 -B desktop/tests/verify_trial_ui.py
+python3 -B desktop/tests/verify.py
+python3 -B desktop/tests/verify_drafts.py
+python3 -B desktop/tests/verify_commit.py
+python3 -B desktop/tests/verify_commit_ui.py
+python3 -B desktop/tests/verify_selective.py
+python3 -B desktop/tests/verify_selective_ui.py
+python3 -B desktop/tests/verify_locate.py
+python3 -B desktop/tests/verify_links.py
+python3 -B desktop/tests/verify_receipt.py
+python3 -B desktop/tests/verify_work.py
 cargo test --locked -p super-git-core --example desktop-commit
-python3 -B desktop/tests/verify_history_reader.py target/reader-check
-python3 -B desktop/tests/verify_history_ui.py target/history-check
+python3 -B desktop/tests/verify_history_reader.py
+python3 -B desktop/tests/verify_history_ui.py
 desktop/history.command --check
-python3 -B desktop/tests/verify_overview.py target/overview-read
-python3 -B desktop/tests/verify_overview_ui.py target/overview-ui
+python3 -B desktop/tests/verify_overview.py
+python3 -B desktop/tests/verify_overview_ui.py
 desktop/overview.command --check
-python3 -B desktop/tests/verify_fetch.py target/fetch-read
-python3 -B desktop/tests/verify_fetch_ui.py target/fetch-ui
+python3 -B desktop/tests/verify_fetch.py
+python3 -B desktop/tests/verify_fetch_ui.py
 desktop/fetch.command --check
-python3 -B desktop/tests/verify_https.py target/https-read
-python3 -B desktop/tests/verify_https_ui.py target/https-ui
+python3 -B desktop/tests/verify_https.py
+python3 -B desktop/tests/verify_https_ui.py
 desktop/https.command --check
-python3 -B desktop/tests/verify_incremental.py target/incremental-read
-python3 -B desktop/tests/verify_incremental_ui.py target/incremental-ui
-python3 -B desktop/tests/verify_large_increment.py target/large-check
+python3 -B desktop/tests/verify_incremental.py
+python3 -B desktop/tests/verify_incremental_ui.py
+python3 -B desktop/tests/verify_large_increment.py
 desktop/incremental.command --check
-python3 -B desktop/tests/verify_cues.py target/cue-check
-python3 -B desktop/tests/verify_cues_ui.py target/cues-ui
-python3 -B desktop/tests/measure_cues.py target/cue-timing
+python3 -B desktop/tests/verify_cues.py
+python3 -B desktop/tests/verify_cues_ui.py
+python3 -B desktop/tests/measure_cues.py
 desktop/cues.command --check
-python3 -B desktop/tests/verify_refs.py target/refs-read
-python3 -B desktop/tests/verify_refs_ui.py target/refs-ui
+python3 -B desktop/tests/verify_refs.py
+python3 -B desktop/tests/verify_refs_ui.py
 desktop/refs.command --check
 desktop/refs.command --fresh --all --check
-reviewChecks=$(mktemp -d)
-python3 -B desktop/tests/verify_checkpoints.py "$reviewChecks/reader"
-python3 -B desktop/tests/verify_checkpoints_ui.py "$reviewChecks/ui"
+python3 -B desktop/tests/verify_checkpoints.py
+python3 -B desktop/tests/verify_checkpoints_ui.py
 desktop/checkpoints.command --check
-cmp target/desktop-check/before.json target/desktop-check/after.json
-cmp target/draft-check/before.json target/draft-check/after.json
 desktop/demo.command --check
 ```
+
+The trial checks open the chooser, resume an example and a separate
+synthetic workspace, and compare full Git and working-file fingerprints.
+Another isolated example exercises approved local fetches and a selective
+commit, including the partial index and remaining working version. Neither
+test needs a personal repository or an external account.
 
 The Swift probe adds a test driver to the same window and entrypoint. It
 renders the window content offscreen and delivers arrow-key events directly
@@ -687,7 +754,7 @@ and patches to Git diffs. They also compare worktree files and Git metadata
 before and after reads, including raw indexes, refs, reflogs and object files.
 A separate drift test moves a synthetic tracking ref while a row is selected.
 The old comparison must fail even when the selected commit remains reachable.
-The UI test saves synthetic screen images under `target/overview-ui/screens`.
+The UI test saves synthetic screen images in the output’s `screens/` directory.
 
 The ordinary log fixture has 119 commits on `atlas`, 120 on each linked worktree, four on
 `comet` and none on `empty`. The merge's first parent appears at row 110.

@@ -5,6 +5,7 @@ from datetime import date
 import json
 from pathlib import Path
 
+from dogfood import external_path, fixture_path, qa_path
 import fixture
 from fixture import git
 from morning_fixture import incoming, upstream
@@ -31,7 +32,7 @@ def add_file(tree, step, name, subject, path, text):
 
 
 def create(root):
-    root = Path(root).resolve()
+    root = external_path(Path(root))
     fixture.create(root, folders=True)
     atlas = root / "atlas"
     git(atlas, "branch", "-m", "develop")
@@ -84,5 +85,6 @@ def create(root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", type=Path)
-    create(parser.parse_args().root)
+    parser.add_argument("root", nargs="?")
+    arg = parser.parse_args().root
+    create(fixture_path(arg) if arg is not None else qa_path(None, "ref_fixture"))

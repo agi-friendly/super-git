@@ -7,9 +7,9 @@ from pathlib import Path
 import re
 import secrets
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 
+from dogfood import qa_output
 from fixture import git
 from https_fixture import Server, TABS, certificate
 from verify_commit import BIN
@@ -259,6 +259,4 @@ def run(output):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/verify_https.py <new-output-directory>")
-    run(Path(sys.argv[1]).resolve())
+    run(qa_output())

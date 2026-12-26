@@ -7,13 +7,15 @@ import subprocess
 import sys
 import time
 
+from dogfood import external_path, fixture_path
 from checkpoint_fixture import advance, create
 from verify_refs import CHECKOUT
 
 
 def prepare(demo, binaries):
     root, state = demo / "repos", demo / "state"
-    state.mkdir(mode=0o700, parents=True, exist_ok=False)
+    external_path(root)
+    external_path(state).mkdir(mode=0o700, parents=True, exist_ok=False)
     create(root)
     home = root / ".home"
     env = {"PATH": os.environ["PATH"], "HOME": str(home), "XDG_CONFIG_HOME": str(home),
@@ -46,4 +48,6 @@ def prepare(demo, binaries):
 
 
 if __name__ == "__main__":
-    prepare(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    if len(sys.argv) != 3:
+        raise SystemExit("Usage: python3 -B desktop/tests/checkpoint_demo.py <demo-directory> <helper>")
+    prepare(fixture_path(sys.argv[1]), Path(sys.argv[2]).resolve())

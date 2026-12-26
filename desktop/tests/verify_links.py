@@ -1,9 +1,8 @@
 """Exercise explicit links from the native log, including stale Git history."""
 
 import json
-from pathlib import Path
-import sys
 
+from dogfood import qa_output
 import fixture
 import verify_locate
 from fixture import git
@@ -217,9 +216,7 @@ def stale(output):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/verify_links.py <new-output-directory>")
-    output = Path(sys.argv[1]).resolve()
+    output = qa_output()
     output.mkdir(parents=True, exist_ok=False)
     result = {"receipts": separate_commits(output / "receipts"),
               "history": history(output / "history"), "stale": stale(output / "stale")}

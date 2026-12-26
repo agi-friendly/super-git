@@ -335,8 +335,9 @@ prediction, and graduated execution, not from generic Git summaries.
   Checkout and branch mutation are independent future decisions.
 - [Review checkpoints](adr/0014-review-checkpoints.md) compare explicit
   per-scope Git roots and navigate new commits alongside interest cues.
-  A unified trial launcher and isolated example storage are candidates
-  for the next desktop iteration.
+- [Unified trial](adr/0015-unified-trial.md) separates resumable local
+  examples and personal sessions in one AppKit build. Standalone release
+  packaging and migration from older profiles remain open.
 
 ## Stage 12+: Integrations And Advanced Git
 

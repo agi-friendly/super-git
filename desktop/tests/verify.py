@@ -2,17 +2,16 @@
 
 import json
 import os
-from pathlib import Path
 import statistics
 import subprocess
-import sys
 import time
 
+from dogfood import CHECKOUT, qa_output
 import fixture
 
 
-APP = Path("target/Super Git Review.app/Contents/MacOS/SuperGit")
-PROBE = Path("target/ui-tests/Probe")
+APP = CHECKOUT / "target/Super Git Trial.app/Contents/MacOS/SuperGit"
+PROBE = CHECKOUT / "target/ui-tests/Probe"
 
 
 def read(path):
@@ -174,6 +173,4 @@ def run(output):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/verify.py <new-output-directory>")
-    run(Path(sys.argv[1]).resolve())
+    run(qa_output())

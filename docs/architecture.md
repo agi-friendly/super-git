@@ -4,6 +4,16 @@ The Rust core serves a JSON-first CLI and a native macOS prototype. The
 desktop has separate entrypoints for read-only history, selective staging
 and a reviewed local commit. The public CLI commands keep their existing contracts.
 
+## Trial entry point
+
+The native [profile chooser](adr/0015-unified-trial.md) runs before session
+loading. It selects one profile per process. The shell launcher resolves the
+same bundle while preserving the caller's working directory. Example setup
+runs in a separate process using only packaged Python modules, system tools
+and the app's own Git helpers. The shell walkthroughs and test scripts share
+its external path resolver. Build products can remain inside the checkout.
+The app never locates a repository by scanning the example data directory.
+
 ## Layers
 
 ### Core Library

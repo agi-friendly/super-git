@@ -3,11 +3,10 @@
 import base64
 import json
 import os
-from pathlib import Path
 import subprocess
-import sys
 import time
 
+from dogfood import qa_output
 from fixture import git
 from https_fixture import Server, TABS
 from verify import APP, PROBE, read
@@ -149,9 +148,7 @@ def check(output, server):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/verify_https_ui.py <new-output-directory>")
-    directory = Path(sys.argv[1]).resolve()
+    directory = qa_output()
     directory.mkdir(parents=True, exist_ok=False)
     with Server(directory / "repos") as service:
         check(directory, service)

@@ -5,20 +5,20 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import time
 
+from dogfood import CHECKOUT, external_path, qa_output
 import fixture
 
 
-BIN = Path("target/Super Git Review.app/Contents/MacOS").resolve()
+BIN = CHECKOUT / "target/Super Git Trial.app/Contents/MacOS"
 MESSAGE = "Describe the evening route\n\n저녁 버스와 연결되는 산책길을 표시합니다."
 PICKS = ["guide.md", "route notes.md"]
 AUTHOR = "Guide Editor <editor@example.invalid>"
 
 
 def init_repo(tree):
-    tree.mkdir()
+    external_path(tree).mkdir()
     fixture.git(tree, "init", "-q", "-b", "main", "--object-format=sha1")
     fixture.git(tree, "config", "user.name", "Guide Editor")
     fixture.git(tree, "config", "user.email", "editor@example.invalid")
@@ -320,6 +320,4 @@ def run(output):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/verify_commit.py <new-output-directory>")
-    run(Path(sys.argv[1]).resolve())
+    run(qa_output())

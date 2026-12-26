@@ -1,15 +1,13 @@
 """Build two real Work Commit records in an exclusively new demo folder."""
 
-from pathlib import Path
-import sys
-
+from dogfood import external_path, qa_output
 from fixture import git
 from verify import read
 from verify_work import APPROVE, TWO, Case
 
 
 def prepare(output):
-    case = Case(output)
+    case = Case(external_path(output))
     work = case.screens
 
     def run(name, setup, tree):
@@ -45,6 +43,4 @@ def prepare(output):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/history_demo.py <new-output-directory>")
-    prepare(Path(sys.argv[1]).resolve())
+    prepare(qa_output())

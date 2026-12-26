@@ -4,7 +4,7 @@ set -eu
 # Resolve all helpers from this checkout so a stale installed CLI cannot
 # supply the desktop reader, even when launched from Finder.
 cd "$(dirname "$0")/.."
-app="target/Super Git Review.app/Contents"
+app="target/Super Git Trial.app/Contents"
 helpers="desktop-reader desktop-commit desktop-stage desktop-locate desktop-history desktop-overview desktop-incoming desktop-fetch desktop-cues desktop-refs desktop-ref-detail desktop-ref-locate desktop-checkpoint"
 build_helpers() {
     for name in $helpers; do
@@ -18,7 +18,15 @@ copy_helpers() {
         cp "target/release/examples/$name" "$1/"
     done
 }
+copy_trial() {
+    # A Finder launch has no source checkout or shell working directory.
+    mkdir -p "$1/Trial"
+    for name in dogfood trial_fixture checkpoint_fixture ref_fixture cue_fixture morning_fixture fixture; do
+        cp "desktop/tests/$name.py" "$1/Trial/"
+    done
+}
 build_helpers
+copy_trial "$app/Resources"
 copy_helpers "$app/MacOS"
 cp desktop/macos/Info.plist "$app/Info.plist"
 build_swift() {
@@ -27,8 +35,13 @@ build_swift() {
         desktop/macos/*.swift "$@"
 }
 build_swift -o "$app/MacOS/SuperGit"
+# Seal the complete local bundle, including the packaged example modules.
+# Ad hoc signing needs no developer identity, timestamp service or account.
+/usr/bin/codesign --force --sign - --timestamp=none "${app%/Contents}"
+/usr/bin/codesign --verify --strict --deep "${app%/Contents}"
 if [ "${1:-}" = "--tests" ]; then
     copy_helpers target/ui-tests
+    copy_trial target/ui-tests
     build_swift -D UI_TESTS desktop/tests/*.swift -o target/ui-tests/Probe
 fi
-printf '%s\n' "Built target/Super Git Review.app"
+printf '%s\n' "Built target/Super Git Trial.app"

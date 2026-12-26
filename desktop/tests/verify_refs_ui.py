@@ -3,10 +3,9 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import time
-from pathlib import Path
 import re
-import sys
 
+from dogfood import qa_output
 from fixture import git
 from ref_fixture import REMOTE, TABS, create
 from verify import PROBE, launch, read
@@ -234,6 +233,4 @@ def run(output):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        raise SystemExit("Usage: python3 -B desktop/tests/verify_refs_ui.py <new-output-directory>")
-    run(Path(sys.argv[1]).resolve())
+    run(qa_output())

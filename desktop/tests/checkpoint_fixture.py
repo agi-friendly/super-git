@@ -4,8 +4,10 @@ import argparse
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 
+from dogfood import external_path, fixture_path, qa_path
 import ref_fixture
 from cue_fixture import add_incoming
 from fixture import git
@@ -22,20 +24,40 @@ def identity(root):
 
 
 def create(root):
-    root = Path(root).resolve()
+    root = external_path(Path(root))
     ref_fixture.create(root)
-    (root / MARKER).write_text(json.dumps(identity(root)))
+    with (root / MARKER).open("x") as marker:
+        json.dump(identity(root), marker)
 
 
 def source(root):
     # A later invocation may only update the disposable family created here.
-    root = Path(root).resolve()
+    root = external_path(Path(root))
     marker = root / MARKER
-    if not marker.is_file() or marker.is_symlink() or json.loads(marker.read_text()) != identity(root):
-        raise ValueError("Expected a completed checkpoint fixture")
     tree = root / "atlas"
-    if (tree / ".git/commondir").exists() or any(p.is_symlink() for p in tree.rglob("*")):
-        raise ValueError("Unexpected link inside the fixture")
+    admin = tree / ".git"
+    # A gitfile or commondir pointer can redirect writes outside the
+    # fixture even when the supplied root itself is a plain directory.
+    if (marker.is_symlink() or not marker.is_file() or marker.stat().st_nlink != 1
+            or marker.stat().st_size > 4096 or tree.is_symlink() or admin.is_symlink()
+            or not admin.is_dir() or (admin / "commondir").exists() or (root / ".home").is_symlink()
+            or (tree / ".idea").exists() or (root / "expected.json").is_symlink()
+            or json.loads(marker.read_text()) != identity(root)):
+        raise ValueError("Expected a completed checkpoint fixture with its original Git directory")
+    for item in tree.rglob("*"):
+        info = item.lstat()
+        if not (stat.S_ISDIR(info.st_mode) or (stat.S_ISREG(info.st_mode) and info.st_nlink == 1)):
+            raise ValueError("Unexpected link or special file inside the fixture")
+    if (admin / "hooks").exists():
+        raise ValueError("Unexpected Git hooks in the checkpoint fixture")
+    keys = git(tree, "config", "--file", ".git/config", "--no-includes", "--name-only", "--list", "-z")
+    allowed = {b"core.repositoryformatversion", b"core.filemode", b"core.bare",
+               b"core.logallrefupdates", b"core.ignorecase", b"core.precomposeunicode",
+               b"core.symlinks", b"user.name", b"user.email", b"remote.origin.fetch",
+               b"remote.origin.url"}
+    for key in keys.rstrip(b"\0").split(b"\0"):
+        if key not in allowed and not (key.startswith(b"branch.") and key.endswith((b".remote", b".merge"))):
+            raise ValueError("Unexpected Git settings in the checkpoint fixture")
     ref = git(tree, "for-each-ref", "--format=%(refname) %(objectname) %(symref)", REMOTE)
     name, oid, alias = ref.decode().rstrip("\n").split(" ", 2)
     if name != REMOTE or alias:
@@ -95,14 +117,20 @@ def advance_many(root, count=105):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", type=Path)
+    parser.add_argument("root", nargs="?")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--advance", action="store_true")
     mode.add_argument("--many", type=int)
     args = parser.parse_args()
-    if args.advance:
-        print(json.dumps(advance(args.root)))
-    elif args.many is not None:
-        print(json.dumps(advance_many(args.root, args.many)))
-    else:
-        create(args.root)
+    if args.root is None and (args.advance or args.many is not None):
+        parser.error("Supply the existing checkpoint fixture directory.")
+    root = fixture_path(args.root) if args.root is not None else qa_path(None, "checkpoint_fixture")
+    try:
+        if args.advance:
+            print(json.dumps(advance(root)))
+        elif args.many is not None:
+            print(json.dumps(advance_many(root, args.many)))
+        else:
+            create(root)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
