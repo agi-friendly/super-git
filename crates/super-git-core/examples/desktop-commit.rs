@@ -2,7 +2,9 @@
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::io::{self, Read};
-use super_git_core::git::local_commit::{execute, preview, CommitInput};
+use super_git_core::git::local_commit::{
+    execute_with_outcome, preview, reconcile, CommitInput, ReconcileInput,
+};
 use super_git_core::Result;
 
 #[derive(Deserialize)]
@@ -11,6 +13,7 @@ enum Request {
     Preview {
         input: CommitInput,
     },
+    Reconcile(ReconcileInput),
     Execute {
         input: CommitInput,
         plan_id: String,
@@ -30,14 +33,23 @@ fn run() -> Result<Value> {
         .into());
     }
     let request = serde_json::from_slice(&bytes)?;
-    Ok(match request {
+    let data = match request {
         Request::Preview { input } => serde_json::to_value(preview(&input)?)?,
+        Request::Reconcile(input) => serde_json::to_value(reconcile(&input)?)?,
         Request::Execute {
             input,
             plan_id,
             confirmed,
-        } => serde_json::to_value(execute(&input, &plan_id, confirmed)?)?,
-    })
+        } => match execute_with_outcome(&input, &plan_id, confirmed) {
+            Ok(receipt) => serde_json::to_value(receipt)?,
+            Err(failure) => {
+                return Ok(json!({"ok": false, "error": {
+                    "message": failure.error.to_string(), "outcome": failure.outcome,
+                }}))
+            }
+        },
+    };
+    Ok(json!({"ok": true, "data": data}))
 }
 
 fn main() {
@@ -51,8 +63,10 @@ fn main() {
     std::env::set_var("GIT_ALLOW_PROTOCOL", "");
     std::env::set_var("GIT_TERMINAL_PROMPT", "0");
     let response = match run() {
-        Ok(data) => json!({"ok": true, "data": data}),
-        Err(error) => json!({"ok": false, "error": {"message": error.to_string()}}),
+        Ok(response) => response,
+        Err(error) => {
+            json!({"ok": false, "error": {"message": error.to_string(), "outcome": "uncertain"}})
+        }
     };
     println!("{response}");
 }

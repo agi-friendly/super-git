@@ -123,6 +123,28 @@ struct WorkLinks: Codable {
         groups.filter { $0.commits.contains { $0.id == endpoint.id } }
     }
 
+    // The operation ID, never a similar name, determines which group can
+    // receive new receipts after a partial success or a link-only retry.
+    mutating func publish(work id: UUID, name: String, linkedCount: Int, verified: [LinkEndpoint]) throws {
+        guard verified.count >= 2 else { throw ReaderError(message: "Two verified receipts are required.") }
+        if let i = groups.firstIndex(where: { $0.id == id }) {
+            // A crash may have saved the group but not its progress counter.
+            // Manual membership edits must never be silently reversed.
+            let recorded = groups[i].commits.map(\.id)
+            if recorded == verified.map(\.id) { return }
+            guard recorded == verified.prefix(linkedCount).map(\.id) else {
+                throw ReaderError(message: "Group membership changed. Check Linked Work before continuing.")
+            }
+            groups[i].commits.append(contentsOf: verified.dropFirst(linkedCount))
+        } else {
+            guard linkedCount == 0 else {
+                throw ReaderError(message: "The earlier group was removed. Archive and link these commits manually.")
+            }
+            groups.insert(WorkGroup(id: id, name: name, commits: verified), at: 0)
+        }
+        try validate()
+    }
+
     mutating func create(_ name: String, second: LinkEndpoint) throws {
         guard let first = pending, first.id != second.id else {
             throw ReaderError(message: "Choose a different commit for the other end of the link.")

@@ -39,6 +39,8 @@ fn request(repo: &Path, files: &[&str]) -> CommitInput {
         path: fs::canonicalize(repo).unwrap(),
         git_dir: PathBuf::from(git(repo, &["rev-parse", "--absolute-git-dir"])),
         family: SavedRepository::from_path(repo).unwrap().id,
+        instance: None,
+        work_id: None,
         head: git(repo, &["rev-parse", "HEAD"]),
         branch: git(repo, &["branch", "--show-current"]),
         message: "Update guide".into(),
@@ -406,4 +408,218 @@ fn pending_staging_receipt_blocks_both_scopes() {
     }
     assert!(execute(&part, &plan.plan_id, true).is_err());
     assert_eq!(git(repo, &["rev-parse", "HEAD"]), part.head);
+}
+
+#[cfg(unix)]
+mod recovery {
+    use super::*;
+    use crate::git::local_commit::{
+        execute_with_outcome, reconcile, reconcile::binding, Outcome, Receipt, ReconcileInput,
+    };
+    use std::os::unix::fs::symlink;
+
+    fn prepare(repo: &Path) -> (CommitInput, ReconcileInput) {
+        fs::write(repo.join("guide"), "staged version\n").unwrap();
+        git(repo, &["add", "guide"]);
+        let mut input = request(repo, &["guide"]);
+        let old = preview(&input).unwrap();
+        let instance = read_log(LogRequest {
+            path: input.path.clone(),
+            family: None,
+            git_dir: None,
+            cursor: None,
+            selection: None,
+            metadata_only: true,
+            include_changes: false,
+        })
+        .unwrap()
+        .instance;
+        input.instance = Some(instance.clone());
+        let plan = preview(&input).unwrap();
+        assert_ne!(old.plan_id, plan.plan_id);
+        let query = ReconcileInput {
+            path: input.path.clone(),
+            git_dir: input.git_dir.clone(),
+            family: input.family.clone(),
+            instance,
+            work_id: None,
+            branch: input.branch.clone(),
+            head: input.head.clone(),
+            plan_id: plan.plan_id,
+        };
+        (input, query)
+    }
+
+    #[test]
+    fn identical_git_inputs_do_not_share_work_run_authority() {
+        let temp = setup();
+        let (mut input, mut query) = prepare(temp.path());
+        assert!(serde_json::to_value(&input)
+            .unwrap()
+            .get("work_id")
+            .is_none());
+        assert!(serde_json::to_value(&query)
+            .unwrap()
+            .get("work_id")
+            .is_none());
+        let first = "20A3FAC0-AE81-433C-B816-7C845C94961A";
+        let other = "aadd3a57-e024-4316-9656-321145bc3399";
+        input.work_id = Some(first.into());
+        let plan = preview(&input).unwrap();
+        assert_ne!(plan.plan_id, query.plan_id);
+        input.work_id = Some(other.into());
+        assert_ne!(preview(&input).unwrap().plan_id, plan.plan_id);
+        assert!(execute(&input, &plan.plan_id, true).is_err());
+        input.work_id = None;
+        assert!(execute(&input, &plan.plan_id, true).is_err());
+        input.work_id = Some("not-a-run".into());
+        assert!(preview(&input).is_err());
+        input.work_id = Some(first.into());
+        input.instance = None;
+        assert!(preview(&input).is_err());
+
+        input.instance = Some(query.instance.clone());
+        let receipt = execute(&input, &plan.plan_id, true).unwrap();
+        query.plan_id = plan.plan_id;
+        assert!(reconcile(&query).is_err());
+        query.work_id = Some(other.into());
+        assert!(reconcile(&query).is_err());
+        query.work_id = Some(first.into());
+        assert_eq!(reconcile(&query).unwrap(), receipt);
+    }
+
+    #[test]
+    fn refusal_is_distinct_from_replay_or_an_uncertain_writer() {
+        let temp = setup();
+        let repo = temp.path();
+        let (mut input, query) = prepare(repo);
+        let outcome = |input: &CommitInput, confirm| {
+            execute_with_outcome(input, &query.plan_id, confirm)
+                .unwrap_err()
+                .outcome
+        };
+        assert_eq!(outcome(&input, false), Outcome::NotApplied);
+        input.instance = Some("replaced".into());
+        assert!(preview(&input).is_err());
+        assert_eq!(outcome(&input, true), Outcome::Uncertain);
+        input.instance = Some(query.instance.clone());
+        let lock = input.git_dir.join("index.lock");
+        fs::write(&lock, "occupied").unwrap();
+        assert_eq!(outcome(&input, true), Outcome::Uncertain);
+        assert_eq!(fs::read(&lock).unwrap(), b"occupied");
+        fs::remove_file(lock).unwrap();
+
+        fs::write(repo.join("guide"), "new working version").unwrap();
+        assert_eq!(outcome(&input, true), Outcome::NotApplied);
+        git(repo, &["commit", "-qm", "Different operation"]);
+        assert_eq!(outcome(&input, true), Outcome::NotApplied);
+        assert!(reconcile(&query).is_err());
+    }
+
+    #[test]
+    fn only_a_complete_local_record_at_the_current_tip_can_be_reconciled() {
+        let temp = setup();
+        let repo = temp.path();
+        let (input, mut query) = prepare(repo);
+        let receipt = execute_with_outcome(&input, &query.plan_id, true).unwrap();
+        let index = fs::read(input.git_dir.join("index")).unwrap();
+        let reflog = fs::read(input.git_dir.join("logs/HEAD")).unwrap();
+        assert_eq!(reconcile(&query).unwrap(), receipt);
+        assert_eq!(reconcile(&query).unwrap(), receipt);
+        assert_eq!(
+            execute_with_outcome(&input, &query.plan_id, true)
+                .unwrap_err()
+                .outcome,
+            Outcome::Uncertain
+        );
+
+        let dir = input.git_dir.join("super-git-commits");
+        let pending = dir.join("pending.json");
+        fs::write(&pending, "{}").unwrap();
+        assert!(reconcile(&query).is_err());
+        assert_eq!(fs::read(&pending).unwrap(), b"{}");
+        fs::remove_file(pending).unwrap();
+        let completed = dir.join(format!("{}.json", receipt.plan_id));
+        let proof = dir.join(format!("{}.binding", receipt.plan_id));
+        for file in [&completed, &proof] {
+            let backup = input.git_dir.join("elsewhere");
+            fs::rename(file, &backup).unwrap();
+            symlink(&backup, file).unwrap();
+            assert!(reconcile(&query).is_err());
+            fs::remove_file(file).unwrap();
+            fs::hard_link(&backup, file).unwrap();
+            assert!(reconcile(&query).is_err());
+            fs::remove_file(file).unwrap();
+            fs::rename(&backup, file).unwrap();
+        }
+        let moved = input.git_dir.join("moved");
+        fs::rename(&dir, &moved).unwrap();
+        symlink(&moved, &dir).unwrap();
+        assert!(reconcile(&query).is_err());
+        fs::remove_file(&dir).unwrap();
+        fs::rename(&moved, &dir).unwrap();
+        assert_eq!(reconcile(&query).unwrap(), receipt);
+        query.plan_id = "../outside".into();
+        assert!(reconcile(&query).is_err());
+        query.plan_id = receipt.plan_id.clone();
+        assert_eq!(fs::read(input.git_dir.join("index")).unwrap(), index);
+        assert_eq!(fs::read(input.git_dir.join("logs/HEAD")).unwrap(), reflog);
+        git(repo, &["commit", "--allow-empty", "-qm", "Advance"]);
+        assert!(reconcile(&query).is_err());
+        assert_eq!(
+            execute_with_outcome(&input, &query.plan_id, true)
+                .unwrap_err()
+                .outcome,
+            Outcome::Uncertain
+        );
+    }
+
+    #[test]
+    fn a_consistent_receipt_cannot_replace_git_object_verification() {
+        let temp = setup();
+        let repo = temp.path();
+        let (input, query) = prepare(repo);
+        let mut receipt = execute(&input, &query.plan_id, true).unwrap();
+        let dir = input.git_dir.join("super-git-commits");
+        let put = |receipt: &Receipt| {
+            let token = binding(
+                &query.path,
+                &query.git_dir,
+                &query.family,
+                &query.instance,
+                query.work_id.as_deref(),
+                receipt,
+            )
+            .unwrap();
+            fs::write(dir.join(format!("{}.binding", query.plan_id)), token).unwrap();
+            fs::write(
+                dir.join(format!("{}.json", query.plan_id)),
+                serde_json::to_vec(receipt).unwrap(),
+            )
+            .unwrap();
+        };
+        let actual_tree = receipt.tree.clone();
+        receipt.tree = git(repo, &["rev-parse", "HEAD^1^{tree}"]);
+        put(&receipt);
+        assert!(reconcile(&query).is_err());
+
+        // A valid tree and first parent are insufficient for a merge.
+        receipt.tree = actual_tree;
+        receipt.commit = git(
+            repo,
+            &[
+                "commit-tree",
+                &receipt.tree,
+                "-p",
+                &query.head,
+                "-p",
+                "HEAD",
+                "-m",
+                "Merge",
+            ],
+        );
+        git(repo, &["update-ref", "HEAD", &receipt.commit]);
+        put(&receipt);
+        assert!(reconcile(&query).is_err());
+    }
 }

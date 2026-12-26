@@ -113,6 +113,20 @@ the stage or commit helpers.
 See [ADR 0005](adr/0005-linked-work.md) for local identity, portability and
 recovery limits.
 
+### Work Commit
+
+The app collects staged choices from current Repo Space tabs, with at most
+one checkout per repository family. Each approved plan is bound to its own
+checkout, instance and work UUID. The coordinator tracks a single active run
+in the session directory. A successful target is persisted before the next
+operation begins. The run stops at the first failure or uncertain outcome.
+
+The private commit helper accepts an optional work UUID and local repository
+instance. Its read-only reconciliation operation verifies a specific receipt
+against the original work identity, checkout, branch tip and commit object.
+The app publishes only rechecked successes to a Linked Work group with the
+same UUID. See [ADR 0006](adr/0006-work-commit.md).
+
 ## Git Strategy
 
 The project does not reimplement Git. It calls the installed system `git`

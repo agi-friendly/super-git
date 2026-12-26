@@ -16,8 +16,8 @@ desktop/demo.command
 ```
 
 This builds the app if missing, creates synthetic histories once under
-`target/links-demo/repos` and runs the app with its own session in
-`target/links-demo/state`. The generator creates commits and staged and
+`target/work-demo/repos` and runs the app with its own session in
+`target/work-demo/state`. The generator creates commits and staged and
 unstaged changes **only in the new fixture**. The demo launcher restricts the
 commit sheet to its examples. The standalone bundle can change trusted
 repositories after explicit confirmation.
@@ -25,6 +25,50 @@ repositories after explicit confirmation.
 Use `desktop/demo.command --fresh` for another disposable set without
 resetting previous work. The regular command reopens the original set.
 Rebuild after source changes with `desktop/build.sh`.
+
+## Commit one task across repositories
+
+Each repository receives its own local commit. The sequence stops on the
+first problem. Earlier commits remain in Git. There is no automatic rollback
+or push.
+
+1. Start a fresh demo. In **atlas**, check `draft.txt` and leave its version
+   on **Staged**. Write a message. The later edit stays in the working file.
+2. Open **comet** and click **Set as Work Target**. Check `route notes.md`
+   and write its message. Repeat with **beacon** to try a third repository.
+   Browsing a tab alone never changes the pinned editor.
+3. Click **Work Commit** and give the work a unique name. Choose two to
+   four drafts in the current tabs, one checkout per repository. Working
+   versions must go through **Review Stage** first. A shared message is
+   optional. Leave it blank for individual messages. Unused original text
+   remains in the draft after a shared-message commit.
+4. Choose **Prepare Reviews**. On each target, open **Review Selected**,
+   inspect the checkout, branch, parent, message, included and excluded
+   versions, then acknowledge and click **Approve This Repository**.
+   Preparing and approving reviews make no Git changes.
+5. Once all remaining targets are approved, click **Commit Locally**.
+   Results show each full ID on row selection. **Open Linked Work** goes
+   directly to the group when two or more commits have been verified.
+
+The work button reopens the current run after closing or restarting.
+The run freezes the initial drafts and checkout identities. Closing clears
+approvals. After a failure, review each unfinished target again and click
+**Commit Remaining**. If a draft, parent or branch no longer matches,
+end the run and prepare a new one with only the unfinished work.
+
+If the outcome is uncertain, use **Check Receipt**. It checks Git and local
+proof without executing a commit. A failed check leaves the target uncertain.
+Inspect HEAD, reflog and the receipt files before considering a manual
+archive. Never assume a missing response means a commit failed. For a link
+error, **Retry Link Save** affects only local metadata. See the
+[recovery guide](safety-model.md#work-commit-and-interrupted-operations).
+
+**New Work** archives the completed result. **End Work** requires separate
+confirmation for unfinished work. The app keeps `work-run.json` beside the
+session and archives ended records as `work-<UUID>.json`. The files contain
+local paths, work names, draft messages, selected path metadata and results.
+Keep them private. No background queue, archive browser or automatic pruning
+is provided.
 
 ## Link work across repositories
 
@@ -149,7 +193,7 @@ the bundle and use ⌘O. Run without a path to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git Links.app/Contents/MacOS/SuperGit"
+app="target/Super Git Work.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
 "$app" --tabs "/path/to/first" "/path/to/second"
 "$app"
@@ -157,7 +201,7 @@ app="target/Super Git Links.app/Contents/MacOS/SuperGit"
 
 The optional `--tabs` list supplies up to four folder shortcuts. With a fresh
 session the first folder opens. Subsequent launches keep the saved selection.
-The normal session lives in `~/Library/Application Support/Super Git Links/session.json`.
+The normal session lives in `~/Library/Application Support/Super Git Work/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
 to isolate it. The file contains local paths, worktree identities, branch labels
 and plain-text drafts. Keep it private. Desktop history does not use the CLI
@@ -189,6 +233,8 @@ python3 -B desktop/tests/verify_selective.py target/selection-check
 python3 -B desktop/tests/verify_selective_ui.py target/selection-ui-check
 python3 -B desktop/tests/verify_locate.py target/locate-check
 python3 -B desktop/tests/verify_links.py target/links-check
+python3 -B desktop/tests/verify_receipt.py target/receipt-check
+python3 -B desktop/tests/verify_work.py target/work-check
 cmp target/desktop-check/before.json target/desktop-check/after.json
 cmp target/draft-check/before.json target/draft-check/after.json
 desktop/demo.command --check
@@ -245,6 +291,16 @@ stale endpoints. The test verifies repository contents and metadata before and
 after link-only operations. Check `receipts/screens/`, `history/screens/` and
 `stale/screens/` under its output directory.
 
+The work tests add `beacon` for a third independent repository. They
+exercise separate approvals, an index edit after review, partial results,
+fresh retry, process loss after publication and a failed link save.
+The offscreen driver exits deliberately at one boundary. The verifier
+requires the exact exit code and starts a new process to check recovery.
+Compare the initial and final Git objects, reflogs, raw indexes, working
+files and other checkouts. See each scenario's `screens/` and the top-level
+`results.json`. The receipt verifier separately checks read-only recovery,
+copied evidence, stale identities and integrity failures.
+
 ## Interpreting timings
 
 First open and restore start immediately before spawning a fresh process.
@@ -255,16 +311,16 @@ encoding are excluded. The empty session and restored session both use the
 machine's existing OS cache. This measures a usable offscreen table. It does
 not measure Finder startup, display latency or a cold disk.
 
-### Sample with the Linked Work controls
+### Sample with the Work Commit controls
 
 One arm64 run on macOS 27.3 with Git 2.98.0, Rust 1.100.1 and Swift 6.4.4
 used the release reader and an optimized Swift probe.
 
 | Action | Samples | Median | Range |
 | --- | ---: | ---: | ---: |
-| New session to first usable log | 3 | 382.2 ms | 377.5–384.2 ms |
-| Switch between logs | 12 | 195.5 ms | 188.0–274.4 ms |
-| Relaunch into row 101 of the review checkout | 3 | 467.2 ms | 445.8–472.6 ms |
+| New session to first usable log | 3 | 384.9 ms | 372.6–403.6 ms |
+| Switch between logs | 12 | 193.0 ms | 180.4–220.7 ms |
+| Relaunch into row 101 of the review checkout | 3 | 437.2 ms | 422.8–454.8 ms |
 
 All three runs returned to the same full commit ID on the review worktree.
 The five history-only before/after snapshots matched. Empty, missing folder, mismatched

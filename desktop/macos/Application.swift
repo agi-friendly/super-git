@@ -24,9 +24,18 @@ final class Application: NSObject, NSApplicationDelegate {
     private let historyMenu = NSMenu(title: "History")
     private let check = CommandLine.arguments.dropFirst().first == "--check"
     private(set) lazy var links = LinkController(ui: ui, offscreen: check)
+    private(set) lazy var work = WorkController(ui: ui, links: links, offscreen: check)
+    private var reloadAfterWork = false
+    private var groupAfterReload: UUID?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenus()
+        ui.work.isEnabled = false
+        ui.work.target = self
+        ui.work.action = #selector(showWork)
+        work.settled = { [weak self] in self?.finished() }
+        work.consume = { [weak self] target in try self?.recordWorkResult(target) }
+        work.dismissed = { [weak self] group in self?.dismissedWork(group: group) }
         links.navigate = { [weak self] endpoint in
             let destination = Visit(location: endpoint.location, selection: endpoint.sha)
             self?.open(Request(path: endpoint.location.path, visit: destination))
@@ -74,6 +83,8 @@ final class Application: NSObject, NSApplicationDelegate {
             lock = try SessionLock()
             session = try Session.load()
             links.load()
+            work.load()
+            ui.work.isEnabled = true
             ui.panel.layout.selectedSegment = session.treeLayout == true ? 1 : 0
         } catch {
             // A corrupt or unreadable file must never be silently replaced.
@@ -105,7 +116,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        executing ? .terminateCancel : .terminateNow
+        executing || work.busy ? .terminateCancel : .terminateNow
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -279,16 +290,19 @@ final class Application: NSObject, NSApplicationDelegate {
         let joining = ui.combined.state == .on && secondary == nil
         ui.search.isEnabled = page != nil && !joining && (!loading || !ui.history.entries.isEmpty || !query.isEmpty)
         ui.more.isEnabled = hasMore && !loading
-        ui.space.isEnabled = savingEnabled && !loading && !reviewing
-        let ready = !loading && !reviewing && !executing && savingEnabled && verifiedTarget?.changes != nil
+        let available = savingEnabled && !loading && !reviewing && !executing && work.dashboard == nil
+        ui.work.isEnabled = available && commitSheet == nil && spacePicker == nil
+        ui.space.isEnabled = available
+        let uncertain = verifiedTarget.map { work.unresolved($0.location) } ?? false
+        let ready = !uncertain && work.dashboard == nil && !loading && !reviewing && !executing && savingEnabled && verifiedTarget?.changes != nil
         let needsStage = ui.panel.draft?.workingPaths.isEmpty == false
-        links.enable(!loading && !reviewing && !executing && savingEnabled && commitSheet == nil && spacePicker == nil)
+        links.enable(available && commitSheet == nil && spacePicker == nil)
         ui.panel.stage.isEnabled = ready && needsStage
         ui.panel.review.isEnabled = ready && !needsStage
     }
 
     private func open(_ source: Request, pinOnSuccess: Bool = false) {
-        guard commitSheet == nil, spacePicker == nil, links.sheet == nil, !executing else { return }
+        guard work.dashboard == nil, commitSheet == nil, spacePicker == nil, links.sheet == nil, !executing else { return }
         // A previous lookup must never replace a newer navigation choice.
         generation += 1
         let ticket = generation
@@ -332,7 +346,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     }
                     self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
-                    self.ui.window.title = "Super Git Links  ·  \(page.location.title)"
+                    self.ui.window.title = "Super Git Work  ·  \(page.location.title)"
                     self.session.show(Visit(location: page.location, selection: source.selection))
                     if pinOnSuccess { self.session.target = page.location }
                     self.displayTarget(verified)
@@ -340,7 +354,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     self.restore(source.selection, available: page.selectionAvailable)
                 case .failure(let error):
                     self.displayTarget(verified)
-                    self.ui.window.title = "Super Git Links  ·  Log unavailable"
+                    self.ui.window.title = "Super Git Work  ·  Log unavailable"
                     self.rebuildSwitcher()
                     if !FileManager.default.fileExists(atPath: source.path) {
                         self.failed(ReaderError(message: "Folder missing. Reconnect it or choose Open Folder."))
@@ -429,7 +443,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func loadMore() {
-        guard !loading, links.sheet == nil, hasMore else { return }
+        guard work.dashboard == nil, !loading, links.sheet == nil, hasMore else { return }
         advance(searchBudget: 9)
     }
 
@@ -551,6 +565,11 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     private func finished() {
+        if let id = groupAfterReload {
+            groupAfterReload = nil
+            if links.openWork(id) { return }
+            ui.showStatus("The saved work group is unavailable. Check Linked Work.", warning: true)
+        }
         guard check else { return }
         DispatchQueue.main.async {
             self.ui.window.contentView?.layoutSubtreeIfNeeded()
@@ -566,8 +585,55 @@ final class Application: NSObject, NSApplicationDelegate {
 }
 
 extension Application {
+    @objc private func showWork() {
+        guard ui.work.isEnabled, savingEnabled, !loading, !executing, !reviewing,
+              work.dashboard == nil, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
+        guard !ui.panel.message.hasMarkedText() else {
+            ui.showStatus("Finish typing the message before preparing a review.", warning: true)
+            return
+        }
+        do { try session.save() }
+        catch { ui.showStatus(error.localizedDescription, warning: true); return }
+        // Restrict this operation to the user's active space and tab order.
+        // A recently visited but unrelated checkout must never join implicitly.
+        let candidates = tabPaths.compactMap { path in
+            session.drafts?.first { $0.location.path.utf8.elementsEqual(path.utf8) }
+        }
+        work.show(drafts: candidates)
+        controls()
+    }
+
+    private func recordWorkResult(_ target: WorkTarget) throws {
+        guard let receipt = target.receipt else { return }
+        reloadAfterWork = true
+        session.lastTarget = target.location
+        session.lastCommit = receipt
+        if session.draft(for: target.location) == target.draft {
+            // A shared message may replace the individual one for this
+            // commit only. Keep unsent text, but consume the committed picks.
+            let original = target.draft.message
+            let keep = original.utf8.elementsEqual(target.message.utf8) ? "" : original
+            session.update(Draft(location: target.location, head: receipt.commit, message: keep))
+        }
+        if let i = session.visits.firstIndex(where: { $0.location.sameWorktree(as: target.location) }) {
+            session.visits[i].selection = receipt.commit
+        }
+        try session.save()
+    }
+
+    private func dismissedWork(group: UUID?) {
+        groupAfterReload = group
+        controls()
+        if reloadAfterWork, let visit = session.visits.first {
+            reloadAfterWork = false
+            open(Request(path: visit.location.path, visit: visit))
+        } else {
+            finished()
+        }
+    }
+
     @objc private func editSpace() {
-        guard !loading, !reviewing, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
+        guard work.dashboard == nil, !loading, !reviewing, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
         let picker = SpacePicker(places: session.visits.map(\.location), current: page?.worktrees ?? [],
                                  currentFamily: page?.family, selected: tabPaths,
                                  onCancel: { [weak self] in self?.closeSpace() },
@@ -610,7 +676,8 @@ extension Application {
     @objc private func reviewStage() { reviewSelection(staging: true) }
 
     private func reviewSelection(staging: Bool) {
-        guard let target = verifiedTarget, !loading, !reviewing, savingEnabled,
+        guard let target = verifiedTarget, !work.unresolved(target.location), work.dashboard == nil,
+              !loading, !reviewing, savingEnabled,
               commitSheet == nil, spacePicker == nil, links.sheet == nil else { return }
         let input: CommitInput
         do {

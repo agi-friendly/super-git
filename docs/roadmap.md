@@ -297,7 +297,7 @@ prediction, and graduated execution, not from generic Git summaries.
 - documentation-oriented output for weaker or older coding models
 - no fake execution magic: guides teach how to use the existing safety contract
 
-## Stage 11: Desktop Prototype (single-worktree local commit available)
+## Stage 11: Desktop Prototype (independent work commits available)
 
 - [Try the macOS log](desktop.md) with a folder, linked worktrees, a pinned
   work target, paged history and exact commit restoration.
@@ -309,10 +309,11 @@ prediction, and graduated execution, not from generic Git summaries.
 - [Linked Work](adr/0005-linked-work.md) groups commits explicitly. Jump
   between verified local endpoints, repair a checkout shortcut from the same
   commit or inspect a missing or rewritten destination without substitution.
-- Future multi-repository operations need independent plan validation,
-  per-repository results and retries for unfinished work.
-  Start with a read-only preflight across worktrees and show independent
-  results before considering batch execution.
+- [Work Commit](adr/0006-work-commit.md) coordinates separate reviews,
+  commits verified targets sequentially and links successes. Retry only
+  remaining work after fresh approval. Check uncertain receipts separately.
+- Evaluate a read-only work history for archived results, investigations
+  and manual recovery. Automatic cross-repository rollback is out of scope.
 
 ## Stage 12+: Integrations And Advanced Git
 

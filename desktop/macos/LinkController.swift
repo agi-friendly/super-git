@@ -41,6 +41,29 @@ final class LinkController: NSObject {
         enable(true)
     }
 
+    func checkWorkName(_ name: String) throws {
+        if let loadError { throw ReaderError(message: loadError) }
+        guard !links.groups.contains(where: { $0.name.lowercased() == name.lowercased() }) else {
+            throw ReaderError(message: "That name is already used in Linked Work. Choose another.")
+        }
+    }
+
+    func publish(_ run: WorkRun, verified: [LinkEndpoint]) throws {
+        if let loadError { throw ReaderError(message: loadError) }
+        var next = links
+        try next.publish(work: run.id, name: run.name, linkedCount: run.linkedCount, verified: verified)
+        try next.save()
+        links = next
+        refreshBadges()
+        refresh()
+    }
+
+    func openWork(_ id: UUID) -> Bool {
+        guard enabled, !busy, sheet == nil, links.groups.contains(where: { $0.id == id }) else { return false }
+        openBrowser(focused: id)
+        return true
+    }
+
     func enable(_ active: Bool) {
         enabled = active
         refresh()

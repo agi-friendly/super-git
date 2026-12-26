@@ -18,7 +18,7 @@ struct CommitPreview: Decodable {
     let review: CommitReview
 }
 
-struct LocalCommit: Codable {
+struct LocalCommit: Codable, Equatable {
     let planId: String
     let branch: String
     let parent: String
@@ -29,6 +29,8 @@ struct LocalCommit: Codable {
 struct CommitInput: Encodable, Equatable {
     let path: String
     let family: String
+    let instance: String
+    let workId: UUID?
     let gitDir: String
     let branch: String
     let head: String
@@ -38,11 +40,11 @@ struct CommitInput: Encodable, Equatable {
 
     // Never fall back to a full-index commit when a selection is invalid.
     private enum CodingKeys: String, CodingKey {
-        case path, family, gitDir, branch, head, message, selected, scope
+        case path, family, instance, workId, gitDir, branch, head, message, selected, scope
     }
     private let scope = "selected"
 
-    init(page: Page, draft: Draft) throws {
+    init(page: Page, draft: Draft, workId: UUID? = nil) throws {
         if let demo = ProcessInfo.processInfo.environment["SUPER_GIT_DEMO_ROOT"] {
             let root = URL(fileURLWithPath: demo).resolvingSymlinksInPath().path
             let folder = URL(fileURLWithPath: page.path).deletingLastPathComponent().path
@@ -62,6 +64,8 @@ struct CommitInput: Encodable, Equatable {
         }
         self.path = page.path
         self.family = page.family
+        self.instance = page.instance
+        self.workId = workId
         self.gitDir = page.gitDir
         self.head = head
         self.branch = branch

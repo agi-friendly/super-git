@@ -11,21 +11,21 @@ if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--check" ]; }; then
     echo "Usage: desktop/demo.command [--fresh] [--check]" >&2
     exit 2
 fi
-app="$PWD/target/Super Git Links.app/Contents/MacOS/SuperGit"
+app="$PWD/target/Super Git Work.app/Contents/MacOS/SuperGit"
 if [ ! -x "$app" ]; then
     desktop/build.sh
 fi
 
-demo="$PWD/target/links-demo"
+demo="$PWD/target/work-demo"
 # A repeatable demo must never reset or discard a previous commit or draft.
 if [ "$fresh" = true ]; then
-    demo=$(mktemp -d "$PWD/target/links-demo.XXXXXX")
+    demo=$(mktemp -d "$PWD/target/work-demo.XXXXXX")
 fi
 if [ ! -f "$demo/repos/expected.json" ]; then
-    python3 -B desktop/tests/fixture.py create "$demo/repos" --folders
+    python3 -B desktop/tests/fixture.py create "$demo/repos" --folders --work
 fi
 export HOME="$demo/repos/.home" XDG_CONFIG_HOME="$demo/repos/.home"
 export SUPER_GIT_DESKTOP_HOME="$demo/state" SUPER_GIT_HOME="$demo/cli"
 export GIT_CONFIG_NOSYSTEM=1 SUPER_GIT_DEMO_ROOT="$demo/repos"
 exec "$app" "$@" --tabs "$demo/repos/atlas" "$demo/repos/comet" \
-    "$demo/repos/Atlas Review" "$demo/repos/Atlas Notes"
+    "$demo/repos/beacon" "$demo/repos/Atlas Review"
