@@ -50,7 +50,7 @@ final class HistoryWindow {
                           backing: .buffered, defer: false)
     let history = HistoryTable()
     let profile = label("MY WORKSPACE", size: 11, weight: .bold, color: .secondaryLabelColor)
-    var title: String { "Super Git Spaces  ·  " + profile.stringValue }
+    var title: String { "Super Git Discovery  ·  " + profile.stringValue }
     let refs = ReferenceBar()
     let viewing = label("Open a Git folder", size: 18, weight: .semibold)
     let panel = DraftPanel()

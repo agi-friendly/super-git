@@ -12,12 +12,14 @@ struct FolderResult {
     let selected: String?
     let reason: String
     let existing: Bool
+    var searchRoot: ScanRoot?
 }
 
 struct RepoEntry: Codable, Equatable {
     var location: Location
     var main: Bool
     var available: Bool
+    var discoveredIn: ScanRoot?
 }
 
 struct RepoSpace: Codable {
@@ -62,6 +64,7 @@ struct RepoManagerState: Codable {
     var version = 1
     var entries = [RepoEntry]()
     var favorites: [String]?
+    var scanRoots: [ScanRoot]?
     var spaces = [RepoSpace]()
     var active: UUID?
     var viewing: String?
@@ -97,7 +100,11 @@ struct RepoManagerState: Codable {
             paths.allSatisfy { $0.hasPrefix("/") && !$0.utf8.contains(0) } &&
             Set(paths.map { Data($0.utf8) }).count == paths.count
         }
-        guard version == 1, valid(entries.map { $0.location.path }),
+        let roots = scanRoots ?? []
+        guard roots.count <= Self.limit, valid(roots.map(\.path)),
+              roots.allSatisfy({ !$0.identity.isEmpty && $0.path != "/" }),
+              entries.allSatisfy({ $0.discoveredIn.map(roots.contains) != false }),
+              version == 1, valid(entries.map { $0.location.path }),
               valid(tabs), tabs.count <= Self.limit,
               active == nil || current != nil, viewing?.hasPrefix("/") != false,
               Set(spaces.map(\.id)).count == spaces.count,
@@ -112,7 +119,7 @@ struct RepoManagerState: Codable {
 // cannot inherit its saved membership, tab, draft or permission to write.
 struct RepoCatalog {
     private struct Query: Encodable { let path: String }
-    private struct Response: Decodable {
+    struct Response: Decodable {
         struct Row: Decodable {
             let path, gitDir, family, instance, name, branch: String
             let main, available: Bool
@@ -131,19 +138,21 @@ struct RepoCatalog {
     var reveal: String?
     var refused = 0
     var results = [FolderResult]()
+    private let savedRoots: [ScanRoot]
 
     init(state: RepoManagerState, known: [Location], requested: [String], adding: Bool) {
         entries = state.entries
+        savedRoots = state.scanRoots ?? []
         let trusted = state.locations + known
         var checked = Set<Data>()
         if adding {
             for path in requested {
                 // A previously verified sibling needs an outcome of its own,
                 // but the same Git worktree list need not be requested twice.
-                let outcome = register(path, trusted: trusted, exact: false, checked: &checked)
+                let outcome = add(path, trusted: trusted, checked: &checked)
                 results.append(outcome)
                 if let selected = outcome.selected { reveal = selected }
-                else { refused += 1 }
+                else if outcome.searchRoot == nil { refused += 1 }
             }
             return
         }
@@ -153,6 +162,18 @@ struct RepoCatalog {
         let paths = requested + trusted.map(\.path) + entries.map { $0.location.path }
         for i in entries.indices { entries[i].available = false }
         for path in paths where checked.insert(Data(path.utf8)).inserted {
+            // A saved root is not permission to walk it at startup. Only
+            // recheck a previously approved checkout at its original path.
+            if let i = entries.firstIndex(where: { $0.location.path.utf8.elementsEqual(path.utf8) }),
+               let root = entries[i].discoveredIn {
+                if let row = try? DiscoveryScan.verifyKnown(path, root: root),
+                   accepts(row, trusted: trusted) {
+                    entries[i] = row
+                } else {
+                    refused += 1
+                }
+                continue
+            }
             let outcome = register(path, trusted: trusted, exact: true, checked: &checked)
             guard outcome.selected == nil else { continue }
             refused += 1
@@ -167,8 +188,46 @@ struct RepoCatalog {
         }
     }
 
+    private mutating func add(_ path: String, trusted: [Location], checked: inout Set<Data>) -> FolderResult {
+        // Resolve ordinary parents without invoking Git there. In particular,
+        // a directory inside someone else's checkout cannot register its parent.
+        do {
+            let (folder, kind) = try DiscoveryWalker.inspect(path)
+            switch kind {
+            case .checkout:
+                if let index = entries.firstIndex(where: { $0.location.path.utf8.elementsEqual(folder.path.utf8) }),
+                   let scope = entries[index].discoveredIn {
+                    // Re-selecting one discovered checkout cannot silently add
+                    // siblings the user previously left unchecked.
+                    guard let row = try? DiscoveryScan.verifyKnown(folder.path, root: scope),
+                          accepts(row, trusted: trusted) else {
+                        entries[index].available = false
+                        return FolderResult(path: path, selected: nil, reason: "The saved checkout or search root changed.",
+                                            existing: false)
+                    }
+                    entries[index] = row
+                    return FolderResult(path: path, selected: folder.path, reason: "Already registered.", existing: true)
+                }
+                return register(folder.path, trusted: trusted, exact: false, checked: &checked, original: folder)
+            case .folder:
+                guard Trial.demoRoot == nil,
+                      !entries.contains(where: { $0.location.path.utf8.elementsEqual(folder.path.utf8) }),
+                      !trusted.contains(where: { $0.path.utf8.elementsEqual(folder.path.utf8) }) else {
+                    markUnavailable(folder.path)
+                    return FolderResult(path: path, selected: nil, reason: "The original checkout is unavailable.", existing: false)
+                }
+                return FolderResult(path: folder.path, selected: nil, reason: "Choose Find Repositories to search this folder.",
+                                    existing: false, searchRoot: folder)
+            case .blocked(let reason):
+                return FolderResult(path: path, selected: nil, reason: reason, existing: false)
+            }
+        } catch {
+            return FolderResult(path: path, selected: nil, reason: error.localizedDescription, existing: false)
+        }
+    }
+
     private mutating func register(_ path: String, trusted: [Location], exact: Bool,
-                                   checked: inout Set<Data>) -> FolderResult {
+                                   checked: inout Set<Data>, original: ScanRoot? = nil) -> FolderResult {
         func rejected(_ reason: String) -> FolderResult {
             FolderResult(path: path, selected: nil, reason: reason, existing: false)
         }
@@ -193,11 +252,10 @@ struct RepoCatalog {
         }
         let selected = result.selected
         let group = result.entries.map(\.entry)
-        // A missing nested checkout can resolve to a parent repository.
-        // Only a new subfolder selection may resolve to a different root.
-        if !selected.utf8.elementsEqual(requested.utf8),
-           exact || trusted.contains(where: { $0.path.utf8.elementsEqual(requested.utf8) }) ||
-            entries.contains(where: { $0.location.path.utf8.elementsEqual(requested.utf8) }) {
+        // A removed checkout may now resolve to an ancestor. Never promote
+        // that ancestor or a symlink replacement into this registration.
+        let changed = original.map { (try? DiscoveryWalker.inspect(requested).0) != $0 } ?? false
+        if changed || !selected.utf8.elementsEqual(requested.utf8) {
             markUnavailable(requested)
             return rejected("Checkout identity changed. The original registration was kept.")
         }
@@ -215,6 +273,14 @@ struct RepoCatalog {
         for row in group {
             let key = row.location.path
             if Self.administrative(key) { continue }
+            if exact {
+                // Reading a registered family must not silently accept new
+                // siblings inside a search root or widen a prior selection.
+                if entries.contains(where: { $0.discoveredIn != nil && $0.location.path.utf8.elementsEqual(key.utf8) }) { continue }
+                if !key.utf8.elementsEqual(requested.utf8),
+                   savedRoots.contains(where: { key.hasPrefix($0.path + "/") }),
+                   !trusted.contains(where: { $0.path.utf8.elementsEqual(key.utf8) }) { continue }
+            }
             if let root = Trial.demoRoot, !key.hasPrefix(root.path + "/") { continue }
             if merge(row, trusted: trusted) { checked.insert(Data(key.utf8)) }
         }
@@ -262,7 +328,13 @@ struct RepoCatalog {
             if let existing { entries[existing].available = false }
             return false
         }
-        if let existing { entries[existing] = row } else { entries.append(row) }
+        if let existing {
+            let scope = entries[existing].discoveredIn
+            entries[existing] = row
+            entries[existing].discoveredIn = scope
+        } else {
+            entries.append(row)
+        }
         return row.available
     }
 }

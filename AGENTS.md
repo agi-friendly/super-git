@@ -34,7 +34,8 @@ For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
 [ADR 0014](docs/adr/0014-review-checkpoints.md),
 [ADR 0015](docs/adr/0015-unified-trial.md),
 [ADR 0016](docs/adr/0016-repo-manager.md),
-[ADR 0017](docs/adr/0017-manager-navigation.md) and the
+[ADR 0017](docs/adr/0017-manager-navigation.md),
+[ADR 0018](docs/adr/0018-repository-discovery.md) and the
 [demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions
@@ -46,6 +47,12 @@ synthetic state. Leave the original checkout locations and profiles in place.
 Check one result per folder in mixed batches. Test the Work and Manager views
 with long names, favorite families, recent checkouts and shared members.
 A space switch must never move a pin or display a late reply for another tab.
+Discovery needs a separate user action for each search or rescan. Keep
+candidate selection empty initially. Verify root identities and recheck
+selected checkouts before saving. Test hidden folders, nested checkouts,
+linked metadata outside a root, partial results, cancellation and stale
+selections on external fixtures. Compare Git and working-file fingerprints.
+Remembering a search root grants no background scan or Git approval.
 Linked Work is private, explicit metadata. Never infer links from messages or dates.
 Test navigation against synthetic history and verify that Git state stays unchanged.
 Work Commit coordinates independent approvals. Never automatically repeat a successful

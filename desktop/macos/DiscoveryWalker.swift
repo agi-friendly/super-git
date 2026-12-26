@@ -1,0 +1,262 @@
+import Darwin
+import Foundation
+
+struct ScanRoot: Codable, Equatable {
+    let path: String
+    let identity: String
+
+    static func == (lhs: ScanRoot, rhs: ScanRoot) -> Bool {
+        lhs.identity == rhs.identity && lhs.path.utf8.elementsEqual(rhs.path.utf8)
+    }
+}
+
+enum FolderKind {
+    case checkout
+    case folder
+    case blocked(String)
+}
+
+enum DiscoveryWalker {
+    private static let depthLimit = 5
+    private static let directoryLimit = 2_000
+    private static let entryLimit = 20_000
+    private static let directoryFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK
+    private static let excluded: Set<String> = [
+        "build", "target", "out", "dist", "deriveddata", "bin", "obj", "coverage", "artifacts",
+        "cache", "caches", "__pycache__", "node_modules", "bower_components", "vendor", "pods",
+        "carthage", "venv", "site-packages", "packages", "dependencies", "third_party",
+    ]
+
+    private struct Failure: LocalizedError {
+        let reason: String
+        init(_ reason: String) { self.reason = reason }
+        var errorDescription: String? { reason }
+    }
+
+    private static func identity(_ info: stat) -> String {
+        let birth = info.st_birthtimespec
+        return "\(info.st_dev):\(info.st_ino):\(birth.tv_sec):\(birth.tv_nsec)"
+    }
+
+    private static func metadata(_ parent: Int32, _ name: String) throws -> stat? {
+        var info = stat()
+        if fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 { return info }
+        if errno == ENOENT { return nil }
+        throw Failure("Cannot inspect this entry. Check read permissions.")
+    }
+
+    private static func directory(_ parent: Int32, _ name: String, _ info: stat) throws -> Int32 {
+        let type = info.st_mode & S_IFMT
+        guard type != S_IFLNK else { throw Failure("Symbolic links are not followed.") }
+        guard type == S_IFDIR else { throw Failure("Choose a directory.") }
+        let fd = openat(parent, name, directoryFlags)
+        guard fd >= 0 else { throw Failure("Cannot open this folder. Check read permissions.") }
+        // A rename between enumeration and open must not redirect the visit.
+        var opened = stat()
+        guard fstat(fd, &opened) == 0, identity(opened) == identity(info) else {
+            close(fd)
+            throw Failure("Folder changed during discovery.")
+        }
+        return fd
+    }
+
+    private static func path(of fd: Int32) throws -> String {
+        var bytes = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        let result = bytes.withUnsafeMutableBufferPointer { fcntl(fd, F_GETPATH, $0.baseAddress!) }
+        guard result == 0, let path = String(validatingUTF8: bytes), path.hasPrefix("/") else {
+            throw Failure("Folder path is too long, unavailable or not UTF-8.")
+        }
+        return path
+    }
+
+    private static func skip(_ name: String, _ info: stat) -> Bool {
+        let lower = name.lowercased()
+        return lower.hasPrefix(".") || (info.st_flags & UInt32(UF_HIDDEN)) != 0 || excluded.contains(lower) ||
+            lower.hasSuffix(".app") || lower.hasSuffix(".xcodeproj") || lower.hasSuffix(".xcworkspace")
+    }
+
+    private static func kind(_ fd: Int32, _ info: stat) throws -> FolderKind {
+        // A gitfile may refer to a linked worktree or submodule. Its contents
+        // belong to the catalog verifier. Never descend through a broken marker.
+        if let marker = try metadata(fd, ".git") {
+            guard marker.st_dev == info.st_dev else { return .blocked("Git marker crosses a volume boundary.") }
+            switch marker.st_mode & S_IFMT {
+            case S_IFDIR, S_IFREG: return .checkout
+            case S_IFLNK: return .blocked("Symbolic .git links are not followed.")
+            default: return .blocked("Unsupported .git marker.")
+            }
+        }
+        if try metadata(fd, "HEAD") != nil {
+            for name in ["objects", "refs", "packed-refs", "commondir"] {
+                if try metadata(fd, name) != nil {
+                    return .blocked("Bare repositories and Git administrative folders are skipped.")
+                }
+            }
+        }
+        return .folder
+    }
+
+    private static func withRoot<T>(_ path: String, _ body: (Int32, ScanRoot, stat, FolderKind) throws -> T) throws -> T {
+        guard path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count < Int(MAXPATHLEN) else {
+            throw Failure("Choose an absolute local folder path.")
+        }
+        // Split on the actual slash bytes. Each openat receives exactly one
+        // component, so O_NOFOLLOW applies to every ancestor, not just the leaf.
+        let parts = path.utf8.split(separator: 47).map { String(decoding: $0, as: UTF8.self) }
+        guard !parts.isEmpty, !parts.contains("."), !parts.contains("..") else {
+            throw Failure("Choose a narrower folder without relative components.")
+        }
+        var fd = Darwin.open("/", directoryFlags)
+        guard fd >= 0 else { throw Failure("Cannot access the filesystem root.") }
+        defer { close(fd) }
+        var info = stat()
+        var excludedRoot = false
+        var insideRepository = false
+        for (index, name) in parts.enumerated() {
+            guard name.lowercased() != ".git" else { throw Failure("Git administrative paths are not scanned.") }
+            guard let item = try metadata(fd, name) else { throw Failure("Folder missing. Reconnect the original folder.") }
+            let child = try directory(fd, name, item)
+            close(fd)
+            fd = child
+            info = item
+            var filesystem = statfs()
+            guard fstatfs(fd, &filesystem) == 0,
+                  filesystem.f_flags & UInt32(MNT_LOCAL) != 0 else {
+                throw Failure("Search is limited to locally mounted folders.")
+            }
+            if skip(name, item) { excludedRoot = true }
+            if index + 1 < parts.count && !insideRepository {
+                // Selecting a checkout explicitly is allowed. Selecting one
+                // of its ordinary subfolders must not start a nested scan.
+                switch try kind(fd, item) {
+                case .folder: break
+                case .checkout, .blocked: insideRepository = true
+                }
+            }
+        }
+        let actual = try self.path(of: fd)
+        guard actual == "/" + parts.joined(separator: "/") else {
+            throw Failure("The selected folder moved or has a different spelling. Choose it again.")
+        }
+        let root = ScanRoot(path: actual, identity: identity(info))
+        let wide = ["/", "/Users", "/Volumes", "/private", "/private/tmp", "/Library", "/System", "/Applications"]
+        if wide.contains(actual) || (parts.count == 2 && ["users", "volumes"].contains(parts[0].lowercased())) {
+            return try body(fd, root, info, .blocked("Choose a specific project folder, not a home or volume root."))
+        }
+        let type = try kind(fd, info)
+        if case .folder = type {
+            if insideRepository {
+                return try body(fd, root, info, .blocked("This folder is inside a repository. Choose the checkout itself."))
+            }
+            if excludedRoot {
+                return try body(fd, root, info, .blocked("Hidden, build, cache and dependency folders are skipped."))
+            }
+        }
+        return try body(fd, root, info, type)
+    }
+
+    static func inspect(_ path: String) throws -> (ScanRoot, FolderKind) {
+        try withRoot(path) { _, root, _, kind in (root, kind) }
+    }
+
+    static func walk(_ root: ScanRoot, stop: () -> Bool, visit: (ScanRoot) -> Bool,
+                     issue: (String, String) -> Void, progress: (Int) -> Void) -> Int {
+        var directories = 0
+        var entries = 0
+
+        // Depth-first traversal bounds the number of live descriptors. A
+        // false return propagates cancellation or a global limit to the root.
+        func descend(_ fd: Int32, _ node: ScanRoot, _ info: stat, _ type: FolderKind, _ depth: Int) -> Bool {
+            guard !stop() else { return false }
+            directories += 1
+            progress(directories)
+            switch type {
+            case .blocked(let reason): issue(node.path, reason); return true
+            case .checkout: return !stop() && visit(node)
+            case .folder: break
+            }
+
+            let copy = fcntl(fd, F_DUPFD_CLOEXEC, 0)
+            guard copy >= 0, let stream = fdopendir(copy) else {
+                if copy >= 0 { close(copy) }
+                issue(node.path, "Cannot list this folder. Check read permissions.")
+                return true
+            }
+            defer { closedir(stream) }
+            while !stop() {
+                errno = 0
+                guard let entry = readdir(stream) else {
+                    if errno != 0 { issue(node.path, "Folder listing was interrupted.") }
+                    return true
+                }
+                let length = Int(entry.pointee.d_namlen)
+                let name = withUnsafeBytes(of: &entry.pointee.d_name) {
+                    String(bytes: $0.prefix(length), encoding: .utf8)
+                }
+                if name == "." || name == ".." { continue }
+                guard entries < entryLimit else {
+                    issue(node.path, "Stopped at the \(entryLimit) entry limit.")
+                    return false
+                }
+                entries += 1
+                guard let name else {
+                    issue(node.path, "Skipped a filename that is not UTF-8.")
+                    continue
+                }
+                let path = node.path + "/" + name
+                do {
+                    guard let item = try metadata(fd, name) else {
+                        issue(path, "Entry disappeared during discovery.")
+                        continue
+                    }
+                    let type = item.st_mode & S_IFMT
+                    if type == S_IFLNK {
+                        issue(path, "Symbolic links are not followed.")
+                        continue
+                    }
+                    guard type == S_IFDIR, !skip(name, item) else { continue }
+                    guard item.st_dev == info.st_dev else {
+                        issue(path, "Skipped a different volume.")
+                        continue
+                    }
+                    guard depth < depthLimit else {
+                        issue(path, "Skipped beyond the depth limit of \(depthLimit).")
+                        continue
+                    }
+                    guard directories < directoryLimit else {
+                        issue(path, "Stopped at the \(directoryLimit) directory limit.")
+                        return false
+                    }
+                    let child = try directory(fd, name, item)
+                    defer { close(child) }
+                    let actual = try self.path(of: child)
+                    // readdir and F_GETPATH can spell a Korean name using
+                    // different normalization forms. Use the descriptor's
+                    // spelling only for the exact same filesystem object.
+                    guard actual == path, let current = try metadata(fd, name),
+                          identity(current) == identity(item) else {
+                        issue(path, "Folder moved during discovery.")
+                        continue
+                    }
+                    let next = ScanRoot(path: actual, identity: identity(item))
+                    let childKind = try kind(child, item)
+                    if !descend(child, next, item, childKind, depth + 1) { return false }
+                } catch {
+                    issue(path, error.localizedDescription)
+                }
+            }
+            return false
+        }
+
+        guard !stop() else { return 0 }
+        do {
+            try withRoot(root.path) { fd, actual, info, type in
+                guard actual == root else { throw Failure("The selected folder changed. Choose it again.") }
+                _ = descend(fd, root, info, type, 0)
+            }
+        } catch {
+            issue(root.path, error.localizedDescription)
+        }
+        return directories
+    }
+}

@@ -45,13 +45,32 @@ enum ManagerProbe {
         let rows = picker?.repositories.visible ?? []
         // Record saved, open and still-pending combinations independently.
         // A correct preview alone cannot prove which space will be restored.
+        info["mgrRoots"] = (state.scanRoots ?? []).map(\.path)
+        info["mgrRegistered"] = state.entries.map { $0.location.path }
         info["mgrFavorites"] = state.favorites ?? []
         info["mgrWindow"] = [app.ui.window.contentView!.bounds.width, app.ui.window.contentView!.bounds.height]
         if let picker {
             info["mgrGeometry"] = geometry(picker)
             info["mgrFolderSummary"] = picker.feedback.summary.stringValue
             info["mgrFolderDetails"] = picker.feedback.report.string
-            info["mgrRejected"] = picker.feedback.results.filter { $0.selected == nil }.map(\.path)
+            info["mgrRejected"] = picker.feedback.results.filter { $0.selected == nil && $0.searchRoot == nil }.map(\.path)
+            info["mgrSearchable"] = picker.feedback.results.compactMap { $0.searchRoot?.path }
+            info["mgrCanScan"] = !picker.feedback.scan.isHidden && !picker.feedback.view.isHidden
+            info["mgrCanRescan"] = !picker.rescan.isHidden && picker.rescan.isEnabled
+            if let panel = picker.discovery {
+                let rows = panel.result?.rows ?? []
+                info["scanNew"] = rows.filter(\.selectable).map(\.path)
+                info["scanChecked"] = panel.selected.map { rows[$0].path }
+                info["scanRows"] = rows.map { ["path": $0.path, "status": $0.status, "detail": $0.detail] }
+                info["scanRoots"] = panel.roots.map(\.path)
+                info["scanSummary"] = panel.summary.stringValue
+                info["scanNote"] = panel.note.stringValue
+                info["scanDirs"] = panel.result?.directories ?? 0
+                info["scanPartial"] = panel.result?.partial ?? ""
+                info["scanSelectAll"] = panel.selectAll.state.rawValue
+                info["scanCanRegister"] = panel.register.isEnabled
+                info["scanCanRemember"] = panel.remember.isEnabled
+            }
             info["mgrAccepted"] = picker.feedback.results.compactMap(\.selected)
             info["mgrEditor"] = picker.showsEditor
         }
@@ -149,6 +168,38 @@ enum ManagerProbe {
             if app.spacePicker == nil { return true }
         case "m-details": click(picker.feedback.details)
         case "m-dismiss": click(picker.feedback.dismiss)
+        case "m-scan", "m-scan-stop":
+            click(picker.feedback.scan)
+            if words.first == "m-scan-stop" {
+                let stop = picker.discovery!.stop
+                stop.sendAction(stop.action!, to: stop.target)
+            }
+            return true
+        case "m-rescan":
+            picker.roots.selectItem(at: Int(value) ?? 0)
+            click(picker.rescan)
+            return true
+        case "m-save-root": click(picker.discovery!.remember); return true
+        case "m-scan-back": click(picker.discovery!.back); return true
+        case "m-scan-all": click(picker.discovery!.selectAll)
+        case "m-scan-pick":
+            let panel = picker.discovery!
+            let path = root.path + "/" + value
+            let row = panel.result!.rows.firstIndex { $0.path.utf8.elementsEqual(path.utf8) }!
+            let box = panel.table.view(atColumn: 0, row: row, makeIfNecessary: true) as! NSButton
+            click(box)
+        case "m-register", "m-register-drift":
+            if words.first == "m-register-drift" {
+                let output = URL(fileURLWithPath: ProcessInfo.processInfo.environment["EVIDENCE"]!)
+                let gate = output.appendingPathComponent("continue").path
+                let deadline = Date().addingTimeInterval(15)
+                while !FileManager.default.fileExists(atPath: gate) && Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.01)
+                }
+                precondition(FileManager.default.fileExists(atPath: gate))
+            }
+            click(picker.discovery!.register)
+            return true
         case "m-add":
             precondition(picker.add.isEnabled && !picker.add.isHidden, "Add Folders is unavailable")
             // Inject only the file dialog result. Discovery and identity checks

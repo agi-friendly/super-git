@@ -1,12 +1,29 @@
 //! Private offline registration of one selected checkout and its linked trees.
 use std::io::{self, Read};
+use std::path::PathBuf;
 
+use serde::Deserialize;
 use serde_json::json;
-use super_git_core::git::log::catalog::{read, Catalog};
+use super_git_core::git::log::catalog::{discover, read, Catalog, CatalogRequest};
 use super_git_core::Result;
 
 #[path = "support/offline.rs"]
 mod offline;
+
+// A malformed or null discovery root must never fall back to direct mode.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Request {
+    Direct(CatalogRequest),
+    Discover(DiscoveryRequest),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiscoveryRequest {
+    path: PathBuf,
+    discovery_root: PathBuf,
+}
 
 fn run() -> Result<Catalog> {
     const LIMIT: u64 = 64 * 1024;
@@ -19,7 +36,11 @@ fn run() -> Result<Catalog> {
         )
         .into());
     }
-    read(serde_json::from_slice(&bytes)?)
+    match serde_json::from_slice(&bytes)? {
+        Request::Direct(request) => read(request),
+        Request::Discover(request) => discover(&request.discovery_root, &request.path)
+            .map_err(|reason| io::Error::new(io::ErrorKind::InvalidData, reason).into()),
+    }
 }
 
 fn main() {

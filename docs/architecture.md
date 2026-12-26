@@ -150,9 +150,30 @@ collapsed parent can show how many linked worktrees belong to spaces.
 An Add Folders request keeps one transient result per chosen path, in
 input order. A successful result identifies the canonical checkout.
 Another selection from an already verified family can reuse its catalog
-entry. Registration never recursively searches the chosen directory.
-Refreshing existing roots updates availability separately. The history
-loader checks its request generation before publishing a new selection.
+entry. An ordinary parent folder offers a separate search. Refreshing
+known locations updates availability without searching for new folders.
+The history loader checks its request generation before publishing a new
+selection.
+
+### Repository discovery
+
+On macOS, `DiscoveryWalker` classifies explicitly selected paths. Only
+**Find Repositories…** and **Rescan** start a directory walk. The walker
+opens one component at a time, checks filesystem identities, stays on
+the selected volume and stops descending at checkout markers.
+`DiscoveryScan` owns the candidate list, limits and cancellation for one
+search. Each candidate goes to the existing private `desktop-catalog`
+helper with its search root. This Rust path checks the exact checkout,
+Git directories and linked pointers within that root. It does not ask
+Git to enumerate sibling worktrees.
+
+`manager.scanRoots` records paths and local directory identities. A
+discovered catalog entry retains its approving root in `discoveredIn`.
+The app rechecks roots and selected entries before saving the updated
+session. A later availability check of that entry can verify the exact
+path without walking the root. Search results, progress and pending
+choices stay transient. See [ADR 0018](adr/0018-repository-discovery.md)
+for search limits and registration rules.
 
 ### Work Commit
 

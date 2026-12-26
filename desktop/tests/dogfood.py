@@ -14,7 +14,7 @@ def checkout_for(module: Path) -> Optional[Path]:
     folder = module.resolve().parent
     if folder.parts[-2:] == ("desktop", "tests"):
         return folder.parents[1]
-    if folder.parts[-5:] == ("target", "Super Git Spaces.app", "Contents", "Resources", "Trial"):
+    if folder.parts[-5:] == ("target", "Super Git Discovery.app", "Contents", "Resources", "Trial"):
         checkout = folder.parents[4]
     elif folder.parts[-3:] == ("target", "ui-tests", "Trial"):
         checkout = folder.parents[2]
@@ -80,8 +80,8 @@ def dogfood_root() -> Path:
             raise SystemExit("Expected exactly one absolute directory in dogfood-root.txt.")
         return external_path(Path(lines[0]))
     if sys.platform == "darwin":
-        return external_path(Path.home() / "Library/Application Support/Super Git Spaces/Dogfood")
-    return external_path(Path.home() / ".local/share/super-git-spaces/dogfood")
+        return external_path(Path.home() / "Library/Application Support/Super Git Discovery/Dogfood")
+    return external_path(Path.home() / ".local/share/super-git-discovery/dogfood")
 
 
 def fixture_path(arg: str) -> Path:

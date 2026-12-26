@@ -120,7 +120,7 @@ struct Session: Codable {
             guard Trial.demoRoot == nil else { throw ReaderError(message: "Missing isolated demo state.") }
             location = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                    appropriateFor: nil, create: false)
-                .appendingPathComponent("Super Git Spaces/Workspace")
+                .appendingPathComponent("Super Git Discovery/Workspace")
         }
         let directory = location.resolvingSymlinksInPath()
         let parent = directory.deletingLastPathComponent()
@@ -223,7 +223,7 @@ enum Bridge {
     }
 
     static func send<Input: Encodable, Output: Decodable>(_ request: Input, to tool: String,
-                                                         trace: CommandTrace? = nil) throws -> Output {
+                                                         trace: CommandTrace? = nil, scan: ScanControl? = nil) throws -> Output {
         let process = Process()
         process.executableURL = Bundle.main.executableURL!.deletingLastPathComponent()
             .appendingPathComponent(tool)
@@ -248,7 +248,10 @@ enum Bridge {
             throw ReaderError(message: "This request exceeds the desktop read limit.")
         }
         if let root = Trial.demoRoot { try ExampleSpace.validate(data, under: root) }
+        if scan?.stopped == true { throw ReaderError(message: "Search stopped.") }
         try process.run()
+        let monitor = scan?.monitor(process)
+        defer { monitor?.cancel() }
         try input.fileHandleForWriting.write(contentsOf: data)
         try input.fileHandleForWriting.close()
         let bytes = output.fileHandleForReading.readDataToEndOfFile()

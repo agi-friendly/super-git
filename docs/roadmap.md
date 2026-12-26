@@ -344,8 +344,12 @@ prediction, and graduated execution, not from generic Git summaries.
   favorite families, recent checkouts, space membership labels and
   per-folder registration results. Try [two spaces and a shared
   checkout](desktop.md#organize-worktrees-with-repo-manager).
-  Automatic migration, folder scanning, creating new worktrees from the
-  manager, Windows validation and release packaging remain open.
+- [Repository discovery](adr/0018-repository-discovery.md) searches
+  selected local folders on request. Review candidates individually or
+  remember search roots for a later manual rescan. Try the
+  [discovery walkthrough](desktop.md#find-repositories-under-a-folder).
+  Automatic profile migration, creating worktrees from Manager, Windows
+  validation and release packaging remain open.
 
 ## Stage 12+: Integrations And Advanced Git
 

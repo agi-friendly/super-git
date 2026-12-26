@@ -8,6 +8,7 @@ final class FolderFeedback: NSObject {
     let summary = label("", weight: .semibold)
     let details = NSButton(title: "Details", target: nil, action: nil)
     let retry = NSButton(title: "Choose Again…", target: nil, action: nil)
+    let scan = NSButton(title: "Find Repositories…", target: nil, action: nil)
     let dismiss = NSButton(title: "Dismiss", target: nil, action: nil)
     let report = NSTextView()
     private let scroll = NSScrollView()
@@ -19,7 +20,9 @@ final class FolderFeedback: NSObject {
         view.alignment = .leading
         view.spacing = 4
         view.detachesHiddenViews = true
-        let bar = NSStackView(views: [summary, NSView(), details, retry, dismiss])
+        let bar = NSStackView(views: [summary, NSView(), details, retry, scan, dismiss])
+        bar.detachesHiddenViews = true
+        scan.bezelColor = .controlAccentColor
         bar.distribution = .fill
         details.target = self
         details.action = #selector(toggle)
@@ -48,21 +51,25 @@ final class FolderFeedback: NSObject {
 
     func show(_ outcomes: [FolderResult]) {
         results = outcomes
-        let failures = outcomes.filter { $0.selected == nil }
+        let parents = outcomes.filter { $0.searchRoot != nil }
+        let failures = outcomes.filter { $0.selected == nil && $0.searchRoot == nil }
         let existing = outcomes.filter(\.existing).count
-        let added = outcomes.count - failures.count - existing
-        summary.stringValue = "\(outcomes.count) selected    ·    \(added) added    ·    \(existing) already registered    ·    \(failures.count) failed"
+        let added = outcomes.count - failures.count - existing - parents.count
+        let search = parents.isEmpty ? "" : "    ·    \(parents.count) to search"
+        summary.stringValue = "\(outcomes.count) selected    ·    \(added) added    ·    \(existing) already registered" + search + "    ·    \(failures.count) failed"
         summary.textColor = failures.isEmpty ? .systemGreen : .systemOrange
         summary.toolTip = summary.stringValue
-        report.string = (failures + outcomes.filter { $0.selected != nil }).map { item in
-            let status = item.selected == nil ? "Failed" : (item.existing ? "Existing" : "Added")
+        report.string = (failures + parents + outcomes.filter { $0.selected != nil }).map { item in
+            let status = item.searchRoot != nil ? "Folder" :
+                (item.selected == nil ? "Failed" : (item.existing ? "Existing" : "Added"))
             let folder = URL(fileURLWithPath: item.path).lastPathComponent
             return "\(status)   \(folder)  —  \(item.reason)\n\(item.path)"
         }.joined(separator: "\n\n")
         report.scrollToBeginningOfDocument(nil)
+        scan.isHidden = parents.isEmpty
         retry.isHidden = failures.isEmpty
         view.isHidden = outcomes.isEmpty
-        scroll.isHidden = failures.isEmpty
+        scroll.isHidden = failures.isEmpty && parents.isEmpty
         details.title = scroll.isHidden ? "Details" : "Hide Details"
         NSAccessibility.post(element: summary, notification: .valueChanged)
     }

@@ -11,6 +11,16 @@ use crate::git::command::Git;
 use crate::model::WorktreeInfo;
 use crate::Result;
 
+#[cfg(unix)]
+mod discovery;
+#[cfg(unix)]
+pub use discovery::discover;
+
+#[cfg(not(unix))]
+pub fn discover(_root: &Path, _path: &Path) -> std::result::Result<Catalog, &'static str> {
+    Err("Discovery requires local checkout identity support.")
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CatalogRequest {

@@ -7,6 +7,9 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     private let workTitle: String
     let modes = workModes(selected: 1)
     let feedback = FolderFeedback()
+    let roots = NSPopUpButton()
+    let rescan = NSButton(title: "Rescan", target: nil, action: nil)
+    private(set) var discovery: DiscoveryPanel?
     let all = NSButton(title: "All Repositories", target: nil, action: nil)
     let favorites = NSButton(title: "Favorites", target: nil, action: nil)
     let recent = NSButton(title: "Recent", target: nil, action: nil)
@@ -131,6 +134,14 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         modes.action = #selector(switchMode)
         feedback.retry.target = self
         feedback.retry.action = #selector(chooseFolders)
+        feedback.scan.target = self
+        feedback.scan.action = #selector(discover)
+        rescan.target = self
+        rescan.action = #selector(scanAgain)
+        rescan.toolTip = "Search the selected saved folder for additional worktrees"
+        roots.setAccessibilityLabel("Saved search roots")
+        roots.widthAnchor.constraint(equalToConstant: 218).isActive = true
+        rebuildRoots()
         let actions: [(NSButton, Selector)] = [
             (tabs, #selector(browse)), (plus, #selector(create)), (add, #selector(chooseFolders)),
              (saveAs, #selector(saveTabs)), (replace, #selector(updateSpace)),
@@ -172,7 +183,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
                            row([groupHeading, NSView(), plus]), list(spaces, "Repo Spaces"),
                            row([spaceUp, spaceDown, NSView()])])
         left.widthAnchor.constraint(equalToConstant: 180).isActive = true
-        let center = column([row([scope, NSView(), add]), feedback.view, repositories.view])
+        let center = column([row([scope, NSView(), roots, rescan, add]), feedback.view, repositories.view])
         editor = column([row([heading, NSView(), count]), name, list(members, "Ordered worktrees"),
                          row([up, down, NSView(), remove])])
         editor.widthAnchor.constraint(equalToConstant: 258).isActive = true
@@ -264,14 +275,80 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     @objc private func chooseFolders() {
         guard Trial.demoRoot == nil, !loading else { return }
         let dialog = NSOpenPanel()
+        dialog.resolvesAliases = false
         dialog.canChooseDirectories = true
         dialog.canChooseFiles = false
         dialog.allowsMultipleSelection = true
         dialog.prompt = "Add Folders"
-        dialog.message = "Select one or more Git working folders directly. Parent folders are not scanned."
+        dialog.message = "Choose worktrees to register directly, or parent folders to search for repositories. Search results require your approval."
         dialog.beginSheetModal(for: window) { [weak self] response in
             if response == .OK { self?.addFolders(dialog.urls.map(\.path)) }
         }
+    }
+
+    private func rebuildRoots() {
+        let saved = state.scanRoots ?? []
+        let previous = roots.indexOfSelectedItem
+        roots.removeAllItems()
+        roots.addItem(withTitle: "All search roots (\(saved.count))")
+        for root in saved {
+            let folder = URL(fileURLWithPath: root.path).lastPathComponent
+            let item = NSMenuItem(title: folder + "   ·   " + root.path, action: nil, keyEquivalent: "")
+            item.toolTip = root.path
+            roots.menu?.addItem(item)
+        }
+        roots.selectItem(at: (0...saved.count).contains(previous) ? previous : 0)
+        roots.toolTip = saved.map(\.path).joined(separator: "\n")
+        roots.isHidden = saved.isEmpty || Trial.demoRoot != nil
+        rescan.isHidden = roots.isHidden
+    }
+
+    @objc private func discover() {
+        var requested = [ScanRoot]()
+        for root in feedback.results.compactMap(\.searchRoot) where !requested.contains(root) {
+            requested.append(root)
+        }
+        showDiscovery(requested)
+    }
+
+    @objc private func scanAgain() {
+        let saved = state.scanRoots ?? []
+        let i = roots.indexOfSelectedItem - 1
+        if i == -1 { showDiscovery(saved) }
+        else if saved.indices.contains(i) { showDiscovery([saved[i]]) }
+    }
+
+    private func showDiscovery(_ requested: [ScanRoot]) {
+        guard !loading, !closed, discovery == nil, !requested.isEmpty, Trial.demoRoot == nil else { return }
+        guard requested.count <= RepoManagerState.limit else {
+            message("Choose up to 32 search folders at a time.", warning: true)
+            settled()
+            return
+        }
+        let panel = DiscoveryPanel(window: window, roots: requested, state: state, known: known)
+        discovery = panel
+        panel.settled = { [weak self] in self?.settled() }
+        panel.onFinish = { [weak self, weak panel] updated, reveal in
+            guard let self, let panel, panel === self.discovery else { return }
+            if let updated {
+                // Registering folders cannot apply pending edits to tabs or
+                // spaces. Only the separately reviewed catalog is published.
+                try self.store(updated, self.original)
+                let added = updated.entries.count - self.state.entries.count
+                self.state = updated
+                self.rebuildRoots()
+                self.feedback.hide()
+                self.repositories.browse = .all
+                self.repositories.search.stringValue = ""
+                self.message("Registered \(added) worktrees. Search roots saved. Tabs and work target unchanged.")
+            }
+            panel.restoreManager()
+            self.discovery = nil
+            self.refresh(reveal: reveal)
+            self.window.makeFirstResponder(self.repositories.search)
+            self.settled()
+        }
+        panel.start()
     }
 
     func addFolders(_ paths: [String]) { read(paths, adding: true) }
@@ -297,8 +374,12 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
                         self.repositories.browse = .all
                         self.repositories.search.stringValue = ""
                         self.feedback.show(catalog.results)
-                        self.message(catalog.refused > 0 ? "Choose the checkout folder itself to retry a failure." :
-                            "Open a log or check worktrees to edit the ordered list.", warning: catalog.refused > 0)
+                        if catalog.results.contains(where: { $0.searchRoot != nil }) {
+                            self.message("Choose Find Repositories to review worktrees inside the selected folders.")
+                        } else {
+                            self.message(catalog.refused > 0 ? "Check the folder results and choose again." :
+                                "Open a log or check worktrees to edit the ordered list.", warning: catalog.refused > 0)
+                        }
                     } else if catalog.refused > 0 || missing > 0 {
                         self.message("Some worktrees are unavailable. Their saved paths are kept.", warning: true)
                     } else {
@@ -355,7 +436,9 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         let unlocked = !loading && !closed
         let browsing = repositories.browse
         let choices: [(NSButton, RepositoryBrowse, String, Int)] = [
-            (all, .all, "All Repositories", state.entries.filter(\.main).count),
+            (all, .all, "All Repositories", Set(state.entries.map {
+                $0.location.family.isEmpty ? $0.location.path : $0.location.family
+            }).count),
             (favorites, .favorites, "Favorites", state.favorites?.count ?? 0),
             (recent, .recent, "Recent", repositories.recent.count),
             (tabs, .tabs, "Open Tabs", original.count),
@@ -382,6 +465,8 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         down.isEnabled = unlocked && row >= 0 && row + 1 < paths.count
         remove.isEnabled = unlocked && paths.indices.contains(row)
         remove.title = mode == .tabs ? "Close Tab" : "Remove from Space"
+        roots.isEnabled = unlocked
+        rescan.isEnabled = unlocked
         add.isEnabled = unlocked
         saveAs.isEnabled = unlocked && mode == .tabs && !paths.isEmpty
         replace.isHidden = state.current == nil || mode != .tabs

@@ -103,13 +103,33 @@ and Git metadata alone.
 favorites and verified visits. A star or space label grants no authority
 over a related checkout. Treat each folder request independently. Report
 invalid choices without adopting an enclosing repository for an existing
-missing checkout. Never turn a parent selection into a recursive scan.
-Use a short failure reason in place of raw Git diagnostics.
+missing checkout. Use a short failure reason in place of raw Git diagnostics.
 
-Super Git Spaces has separate workspace and example defaults. Test older
-state only on a separate copy of a closed profile. Retain the original for
-rollback. Older encoders can discard favorites or named spaces. A profile
-copy still points to the same repositories and cannot isolate Git writes.
+Super Git Discovery has separate workspace and example defaults. Test older
+state only on a private copy of a closed profile. Retain the original for
+rollback. Older encoders can discard search roots, favorites or named
+spaces. A profile copy still points to the same repositories and cannot
+isolate Git writes.
+
+### Repository discovery
+
+Selecting an ordinary parent in Add Folders offers a search. Require a
+separate action to search or rescan. A saved root never authorizes a
+watcher, background traversal or network request. Keep root paths and
+directory identities private.
+
+Stay inside each reviewed root. Skip symbolic links, other volumes,
+bare and administrative directories, and unexpected Git layouts. Stop
+at the first checkout marker in each branch of the walk. Verify a linked
+checkout only when its reciprocal administrative pointers remain inside
+the same root. Never follow an outside sibling during discovery.
+
+Only verified new candidates may be selected. Start unchecked and recheck
+the root, folder, Git identity, role and branch before registering any
+selection. Reject stale choices and cancelled searches. Report partial
+coverage and retain existing registrations, including unavailable paths.
+An absent result cannot prove deletion. A search grants no tab, space,
+pin or Git write permission. See [ADR 0018](adr/0018-repository-discovery.md).
 
 ### Local review checkpoints
 

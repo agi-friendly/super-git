@@ -80,9 +80,10 @@ def run(output):
            "m-browse all|all|m-row-open north/Atlas Review|single")
     mixed = screen("mixed")
     assert mixed["mgrAccepted"] == paths(4) and mixed["mgrMain"] == paths(4)
-    assert mixed["mgrRejected"] == [str(root / name) for name in ("north", "south")]
-    assert "2 failed" in mixed["mgrFolderSummary"]
-    assert mixed["mgrFolderDetails"].count("Subfolders are not scanned") == 2
+    assert mixed["mgrSearchable"] == [str(root / name) for name in ("north", "south")]
+    assert not mixed["mgrRejected"]
+    assert "2 to search" in mixed["mgrFolderSummary"]
+    assert mixed["mgrFolderDetails"].count("Choose Find Repositories") == 2
     batch = screen("batch")
     assert batch["mgrAccepted"] == paths(0, 2, 4, 1) and not batch["mgrRejected"]
     assert batch["mgrFolderSummary"] == "4 selected    ·    2 added    ·    2 already registered    ·    0 failed"
