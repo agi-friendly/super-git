@@ -72,7 +72,7 @@ final class LinkController: NSObject {
     }
 
     func select(_ entry: LogEntry?) {
-        current = entry.map { LinkEndpoint(location: $0.source, sha: $0.commit.sha) }
+        current = entry.map { LinkEndpoint(location: $0.source, sha: $0.commit.sha, scope: $0.reference?.scope.live) }
         refresh()
     }
 

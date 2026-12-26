@@ -4,6 +4,11 @@ Browse worktrees, compare staged and unstaged edits and create a reviewed
 local commit on macOS. The JSON-first CLI provides inspection and guarded
 operations for automation.
 
+[Browse branches and tags](docs/desktop.md#browse-branches-and-tags)
+without switching your checkout. Use **All Commits** to see work beyond
+HEAD. Run `desktop/refs.command` to try an older checked-out branch beside
+a newer cached remote branch. Your draft stays on the pinned worktree.
+
 [Check a Repo Space](docs/desktop.md#check-a-repo-space) with
 `desktop/overview.command`. Compare up to four worktrees with their locally
 stored upstream refs, see uncommitted changes and inspect incoming patches
@@ -241,6 +246,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0010: Reviewed HTTPS fetch](docs/adr/0010-reviewed-https-fetch.md)
 - [ADR 0011: Incremental fetch](docs/adr/0011-incremental-fetch.md)
 - [ADR 0012: Interest cues](docs/adr/0012-interest-cues.md)
+- [ADR 0013: Reference history](docs/adr/0013-reference-history.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

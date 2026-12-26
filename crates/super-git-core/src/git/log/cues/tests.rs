@@ -63,6 +63,8 @@ fn query(repo: &Path, shas: Vec<String>) -> CuesRequest {
         family: page.family,
         instance: page.instance,
         head: page.head.unwrap(),
+        branch: None,
+        scope: None,
         upstream: None,
         upstream_tip: None,
         offset: 0,
@@ -292,4 +294,72 @@ fn grafted_parent_never_marks_unchanged_paths_as_added() {
     fs::write(repo.join(".git/info/grafts"), format!("{sha}\n")).unwrap();
     let row = inspect(input).unwrap().rows.remove(0);
     assert!(row.matches.is_empty() && row.error.is_some());
+}
+
+fn ref_query(mut input: CuesRequest, name: Option<&str>) -> CuesRequest {
+    let mut scope = Scope {
+        kind: if name.is_some() { "ref" } else { "all" }.into(),
+        name: name.map(str::to_owned),
+        snapshot: None,
+    };
+    let page = refs::read(RefRequest {
+        path: input.path.clone(),
+        git_dir: input.git_dir.clone(),
+        family: input.family.clone(),
+        instance: input.instance.clone(),
+        head: (!input.head.is_empty()).then(|| input.head.clone()),
+        branch: input.branch.clone(),
+        scope: scope.clone(),
+        offset: 0,
+        selection: None,
+    })
+    .unwrap();
+    scope.snapshot = Some(page.snapshot);
+    input.scope = Some(scope);
+    input
+}
+
+#[test]
+fn named_cues_require_the_exact_current_snapshot_and_exclude_incoming_filters() {
+    let temp = setup();
+    let repo = temp.path();
+    git(repo, &["switch", "-qc", "side"]);
+    git(repo, &["rm", "app/f"]);
+    git(repo, &["commit", "-qm", "Only side"]);
+    let side = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["switch", "-q", "main"]);
+    git(repo, &["branch", "--set-upstream-to=side"]);
+    let mut input = query(repo, vec![side.clone()]);
+    input.branch = Some("main".into());
+    let scoped = ref_query(input.clone(), Some("refs/heads/side"));
+    assert_eq!(inspect(scoped.clone()).unwrap().rows[0].matches, ["app/f"]);
+    assert!(inspect(ref_query(input.clone(), Some("refs/heads/main"))).is_err());
+    let mut mixed = scoped.clone();
+    mixed.upstream = Some("refs/heads/side".into());
+    mixed.upstream_tip = Some(side);
+    assert!(inspect(mixed).is_err());
+    let mut incomplete = scoped.clone();
+    incomplete.scope.as_mut().unwrap().snapshot = None;
+    assert!(inspect(incomplete).is_err());
+    // Moving a branch can leave the selected SHA on the same page.
+    let next = git(
+        repo,
+        &["commit-tree", "side^{tree}", "-p", "side", "-m", "Next"],
+    );
+    git(repo, &["update-ref", "refs/heads/side", &next]);
+    assert!(inspect(scoped).is_err());
+    assert!(inspect(ref_query(input, Some("refs/heads/side"))).is_ok());
+}
+
+#[test]
+fn only_scoped_cues_accept_an_unborn_head() {
+    let temp = setup();
+    let repo = temp.path();
+    let mut input = query(repo, vec![git(repo, &["rev-parse", "HEAD"])]);
+    git(repo, &["switch", "--orphan", "new"]);
+    input.head.clear();
+    assert!(inspect(input.clone()).is_err());
+    input.branch = Some("new".into());
+    let result = inspect(ref_query(input, None)).unwrap();
+    assert_eq!(result.rows[0].matched_count, 6);
 }

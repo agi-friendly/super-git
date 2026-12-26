@@ -5,6 +5,7 @@ use std::process::Stdio;
 
 use serde::{Deserialize, Serialize};
 
+use super::refs::{self, RefRequest, Scope};
 use super::{full_id, invalid, read_log, LogRequest};
 use crate::git::command::Git;
 use crate::{Result, SuperGitError};
@@ -140,32 +141,7 @@ pub fn locate(request: LocateRequest) -> Result<LocateResult> {
         LocateState::InvalidId
     };
     let subject = if state == LocateState::Available {
-        let log = git.run_in(
-            &request.path,
-            [
-                "--no-lazy-fetch",
-                "--no-replace-objects",
-                "log",
-                "--no-walk",
-                "--no-show-signature",
-                "--no-notes",
-                "--no-color",
-                "--no-decorate",
-                "--no-patch",
-                "--encoding=UTF-8",
-                "--format=%H%x00%s",
-                &sha,
-                "--",
-            ],
-        )?;
-        let line = log.stdout.strip_suffix('\n').unwrap_or(&log.stdout);
-        let (actual, subject) = line
-            .split_once('\0')
-            .ok_or_else(|| invalid("Incomplete commit record."))?;
-        if actual != sha {
-            return Err(invalid("Git resolved a different commit.").into());
-        }
-        Some(subject.to_owned())
+        Some(read_subject(&git, &request.path, &sha)?)
     } else {
         None
     };
@@ -178,6 +154,80 @@ pub fn locate(request: LocateRequest) -> Result<LocateResult> {
             branch,
         },
     )
+}
+
+fn read_subject(git: &Git, path: &Path, sha: &str) -> Result<String> {
+    let log = git.run_in(
+        path,
+        [
+            "--no-lazy-fetch",
+            "--no-replace-objects",
+            "log",
+            "--no-walk",
+            "--no-show-signature",
+            "--no-notes",
+            "--no-color",
+            "--no-decorate",
+            "--no-patch",
+            "--encoding=UTF-8",
+            "--format=%H%x00%s",
+            sha,
+            "--",
+        ],
+    )?;
+    let line = log.stdout.strip_suffix('\n').unwrap_or(&log.stdout);
+    let (actual, subject) = line
+        .split_once('\0')
+        .ok_or_else(|| invalid("Incomplete commit record."))?;
+    if actual != sha {
+        return Err(invalid("Git resolved a different commit.").into());
+    }
+    Ok(subject.to_owned())
+}
+
+// Links retain a scope name, never an old page approval. Rediscover the
+// checkout and require current reachability even when HEAD contains the ID.
+pub fn locate_ref(request: LocateRequest, scope: Scope) -> Result<LocateResult> {
+    if !matches!(scope.kind.as_str(), "ref" | "all") || scope.snapshot.is_some() {
+        return Err(
+            invalid("A saved link requires a named or combined scope without a snapshot.").into(),
+        );
+    }
+    // Reuse the ordinary checkout, instance, object type and ID checks.
+    // OutsideHistory here means only that HEAD cannot reach the commit.
+    let mut result = locate(request.clone())?;
+    if !matches!(
+        result.state,
+        LocateState::Available | LocateState::OutsideHistory
+    ) {
+        return Ok(result);
+    }
+    let sha = request.sha.to_ascii_lowercase();
+    let mut query = RefRequest {
+        path: request.path,
+        git_dir: request.git_dir,
+        family: request.family,
+        instance: request.instance,
+        head: result.head.clone(),
+        branch: result.branch.clone(),
+        scope,
+        offset: 0,
+        selection: Some(sha.clone()),
+    };
+    let page = refs::read(query.clone())?;
+    if !page.selection_available {
+        result.state = LocateState::OutsideHistory;
+        result.subject = None;
+    } else if result.state == LocateState::OutsideHistory {
+        let subject = read_subject(&Git::default(), &query.path, &sha)?;
+        query.scope.snapshot = Some(page.snapshot);
+        if !refs::read(query)?.selection_available {
+            return Err(invalid("The saved history changed. Reopen the link.").into());
+        }
+        result.state = LocateState::Available;
+        result.subject = Some(subject);
+    }
+    Ok(result)
 }
 
 fn verify_commit(git: &Git, path: &Path, sha: &str, head: Option<&str>) -> Result<LocateState> {

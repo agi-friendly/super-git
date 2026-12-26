@@ -26,6 +26,50 @@ Use `desktop/demo.command --fresh` for another disposable set without
 resetting previous work. The regular command reopens the original set.
 Rebuild after source changes with `desktop/build.sh`.
 
+## Browse branches and tags
+
+Try this disposable example from the checkout root.
+
+```sh
+desktop/refs.command
+```
+
+The initial checkout is `develop`. Its latest commit is from June. The
+local `main` branch and the cached `origin/main` have distinct December
+commits. The latter is a merge. No server is needed for this example.
+
+1. Choose **All Commits** to see the union of HEAD, local branches,
+   remote-tracking refs and tags pointing to commits. The example shows
+   129 commits after **Load More**, including a tag-only commit. Stash,
+   other private refs and reflog-only commits are excluded as roots.
+2. Choose **View origin/main** to read the cached remote history. When
+   available, the shortcut uses the local symbolic `origin/HEAD` target
+   or the cached `origin/main`. Its date belongs to the tip commit.
+   The checked-out branch still reads `develop` and the work target stays
+   pinned. Press Return on the merge to see its first-parent patch.
+3. Open **Branches & Tags** with ⇧⌘B. Filter by type or search by name,
+   subject or ID. Try `release`. A local branch and an annotated tag use
+   this name. The full names and object IDs distinguish them. Choose
+   **Open Log** or double-click a commit-bearing ref. The `assets` tag
+   points to a blob and cannot be opened as a commit history.
+4. Search the displayed history, enable path cues for `shared` or load
+   another page. Clear search to return to the saved commit. A Linked
+   Work destination remembers its original scope and verifies it again
+   before navigation. **Use This Log** can explicitly update the saved
+   destination for the same repository and commit.
+5. Choose **HEAD** to return to the original selection. Each worktree
+   remembers its most recent scope and separate full-ID bookmarks.
+   A missing ref or an unreachable selection is shown without silently
+   switching histories. Use ⌘R to reload after external ref changes.
+   The two-worktree comparison and reassignment of the work target are
+   available from the single-checkout HEAD view.
+
+Pass `--fresh` to create another example or `--all` to start in All Commits.
+For a trusted folder, use the [standalone entrypoint](#open-a-trusted-local-folder).
+The first default is HEAD. The viewer shows local data only. If no
+remote-tracking refs are cached, the Remote filter explains that state.
+Fetching remains a separate reviewed action. See [ADR 0013](adr/0013-reference-history.md).
+
 ## Check a Repo Space
 
 From the same checkout, run the following command for a separate disposable
@@ -402,7 +446,8 @@ is provided.
 
 The app checks the selected group on demand, then verifies the destination
 again before opening it. **Outside history** means the commit still exists
-locally but is unreachable from the saved checkout's current HEAD. A branch
+locally but is unreachable from the saved scope. HEAD links use the current
+checkout history. A named link checks the full branch or tag name. A branch
 change or rewrite can cause this. **Missing commit** means the object
 is absent. A missing folder or changed repository identity also blocks
 navigation. These checks never fetch or check out another branch.
@@ -502,8 +547,9 @@ the bundle and use ⌘O. Run without a path to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git Cues.app/Contents/MacOS/SuperGit"
+app="target/Super Git Refs.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
+"$app" --all "/path/to/worktree"
 "$app" --tabs "/path/to/first" "/path/to/second"
 "$app" --overview
 "$app"
@@ -511,10 +557,10 @@ app="target/Super Git Cues.app/Contents/MacOS/SuperGit"
 
 The optional `--tabs` list supplies up to four folder shortcuts. With a fresh
 session the first folder opens. Subsequent launches keep the saved selection.
-The normal session lives in `~/Library/Application Support/Super Git Cues/session.json`.
+The normal session lives in `~/Library/Application Support/Super Git Refs/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
 to isolate it. The file contains local paths, worktree identities, branch
-labels, plain-text drafts, watch filters and interest settings. Keep it private. The Cues
+labels, plain-text drafts, watch filters and interest settings. Keep it private. The Refs
 bundle uses its own default directory and never migrates a previous demo
 automatically. Desktop history does not use the CLI
 registry. The sibling `linked-work.json` file holds local marks and groups.
@@ -526,8 +572,8 @@ the same session. Use separate directories to run independent instances.
 
 Opening a missing or mismatched saved checkout reports an error. Reconnect
 the checkout or explicitly open a folder. An unavailable SHA leaves the table
-unselected until the user chooses a commit. The log covers the current HEAD's
-ancestry, so a commit may still exist on another branch. The viewer expects
+unselected until the user chooses a commit. A commit outside the current
+scope may still exist on another branch. The viewer expects
 UTF-8 paths. Bare repositories need a working checkout.
 
 ## Verify
@@ -568,6 +614,10 @@ python3 -B desktop/tests/verify_cues.py target/cue-check
 python3 -B desktop/tests/verify_cues_ui.py target/cues-ui
 python3 -B desktop/tests/measure_cues.py target/cue-timing
 desktop/cues.command --check
+python3 -B desktop/tests/verify_refs.py target/refs-read
+python3 -B desktop/tests/verify_refs_ui.py target/refs-ui
+desktop/refs.command --check
+desktop/refs.command --fresh --all --check
 cmp target/desktop-check/before.json target/desktop-check/after.json
 cmp target/draft-check/before.json target/draft-check/after.json
 desktop/demo.command --check

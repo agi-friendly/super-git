@@ -14,6 +14,7 @@ use crate::git::log::{read_log, LogRequest};
 use crate::Result;
 
 pub mod incoming;
+pub mod ref_detail;
 #[cfg(all(test, unix))]
 mod tests;
 
@@ -159,7 +160,7 @@ fn oid(value: &str, length: usize) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-// Both history views use the same object checks and first-parent patch.
+// All history views use the same object checks and first-parent patch.
 // Each caller separately establishes that its own history includes the SHA.
 fn commit_details(path: &Path, sha: &str) -> Result<CommitDetails> {
     let mut details = metadata(path, sha)?;

@@ -33,7 +33,7 @@ enum Probe {
         let fetch = app.overview.fetch
         let fetchWindow = fetch.auth?.window ?? fetch.detail?.window ?? fetch.sheet?.window
         let activityWindow = fetchWindow ?? overviewWindow ?? historyWindow ?? workWindow ?? mainWindow
-        let window = app.cueSheet?.window ?? activityWindow
+        let window = app.references.picker?.window ?? app.cueSheet?.window ?? activityWindow
         let view = window.contentView!
         view.layoutSubtreeIfNeeded()
         let name = actions.removeFirst()
@@ -115,6 +115,7 @@ enum Probe {
             info["choices"] = picker.table.numberOfRows
         }
         FetchProbe.record(app, into: &info)
+        ReferenceProbe.record(app, into: &info)
         CueProbe.record(app, into: &info)
         OverviewProbe.record(app, into: &info)
         HistoryProbe.record(app, into: &info)
@@ -134,6 +135,7 @@ enum Probe {
             }
         }
         if FetchProbe.handle(action, in: app, next: next) { return }
+        if ReferenceProbe.handle(action, in: app, next: next) { return }
         if CueProbe.handle(action, in: app, next: next) { return }
         if OverviewProbe.handle(action, in: app, output: output, next: next) { return }
         if HistoryProbe.handle(action, in: app, next: next) { return }

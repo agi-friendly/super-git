@@ -12,11 +12,17 @@ final class Application: NSObject, NSApplicationDelegate {
     private var executing = false
     private var primary: Timeline?
     private var secondary: Timeline?
+    private(set) lazy var references = ReferenceNavigation(ui: ui, offscreen: check)
+    private var openAllOnLaunch = false
+    var checkout: Page? { page }
     private var page: Page? { primary?.page }
     private var verifiedTarget: Page?
     private var query: String { ui.search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var exploring: Bool { secondary != nil || !query.isEmpty }
-    private var hasMore: Bool { page?.next != nil || secondary?.page.next != nil }
+    private var hasMore: Bool {
+        if let ref = references.log { return ref.next != nil }
+        return page?.next != nil || secondary?.page.next != nil
+    }
     private var destinations = [Request]()
     private var tabPaths = [String]()
     private var generation = 0
@@ -34,6 +40,18 @@ final class Application: NSObject, NSApplicationDelegate {
     private var openHistoryOnLaunch = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        references.settled = { [weak self] in self?.finished() }
+        references.restoreStatus = { [weak self] in
+            guard let self else { return }
+            if let error = self.references.log?.error, !error.isEmpty {
+                self.ui.showStatus(error, warning: true)
+            } else {
+                self.count()
+            }
+        }
+        references.update = { [weak self] in self?.controls() }
+        references.showHead = { [weak self] in self?.showHead() }
+        references.choose = { [weak self] scope, expected in self?.showReference(scope, expected: expected) }
         ui.history.cues.configure.target = self
         ui.history.cues.configure.action = #selector(configureCues)
         ui.history.cues.configure.isEnabled = false
@@ -43,7 +61,7 @@ final class Application: NSObject, NSApplicationDelegate {
         overview.openLog = { [weak self] location in
             guard let self else { return }
             let prior = self.session.visits.first { $0.location.sameWorktree(as: location) }
-            self.open(Request(path: location.path, visit: prior ?? Visit(location: location)))
+            self.open(Request(path: location.path, visit: prior ?? Visit(location: location)), forceHead: true)
         }
         ui.overview.target = self
         ui.overview.action = #selector(showOverview)
@@ -52,7 +70,7 @@ final class Application: NSObject, NSApplicationDelegate {
         past.resume = { [weak self] in self?.showWork() }
         past.openLog = { [weak self] endpoint in
             let visit = Visit(location: endpoint.location, selection: endpoint.sha)
-            self?.open(Request(path: endpoint.location.path, visit: visit))
+            self?.open(Request(path: endpoint.location.path, visit: visit), forceHead: true)
         }
         installMenus()
         ui.work.isEnabled = false
@@ -62,8 +80,12 @@ final class Application: NSObject, NSApplicationDelegate {
         work.consume = { [weak self] target in try self?.recordWorkResult(target) }
         work.dismissed = { [weak self] group in self?.dismissedWork(group: group) }
         links.navigate = { [weak self] endpoint in
-            let destination = Visit(location: endpoint.location, selection: endpoint.sha)
-            self?.open(Request(path: endpoint.location.path, visit: destination))
+            guard let self else { return }
+            let place = endpoint.location
+            let prior = self.session.visits.first { $0.location.sameWorktree(as: place) }
+            let destination = Visit(location: place, selection: endpoint.scope == nil ? endpoint.sha : prior?.selection)
+            self.open(Request(path: place.path, visit: destination), forceHead: endpoint.scope == nil,
+                      destination: endpoint)
         }
         links.settled = { [weak self] in self?.finished() }
         ui.history.onClear = { [weak self] in
@@ -138,6 +160,10 @@ final class Application: NSObject, NSApplicationDelegate {
             overview.fetch.demoAccount = login
             args = args.dropFirst()
         }
+        if args.first == "--all" {
+            openAllOnLaunch = true
+            args = args.dropFirst()
+        }
         if args.first == "--overview" {
             openOverviewOnLaunch = true
             args = args.dropFirst()
@@ -199,6 +225,8 @@ final class Application: NSObject, NSApplicationDelegate {
 
     private func rebuildSwitcher() {
         historyMenu.removeAllItems()
+        historyMenu.addItem(withTitle: "Branches & Tags…", action: #selector(ReferenceNavigation.browse),
+                            keyEquivalent: "B").target = references
         historyMenu.addItem(withTitle: "Space Overview…", action: #selector(showOverview), keyEquivalent: "O").target = self
         historyMenu.addItem(withTitle: "Work History…", action: #selector(HistoryController.browse), keyEquivalent: "y").target = past
         historyMenu.addItem(withTitle: "Mark or Link Commit", action: #selector(LinkController.mark), keyEquivalent: "k").target = links
@@ -267,7 +295,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func chooseFolder() {
-        guard cueSheet == nil, !overview.active else { return }
+        guard references.picker == nil, cueSheet == nil, !overview.active else { return }
         let dialog = NSOpenPanel()
         dialog.canChooseDirectories = true
         dialog.canChooseFiles = false
@@ -304,11 +332,11 @@ final class Application: NSObject, NSApplicationDelegate {
     @objc private func returnToTarget() {
         guard let target = session.target else { return }
         let visit = session.visits.first { $0.location.sameWorktree(as: target) }
-        open(Request(path: target.path, visit: visit ?? Visit(location: target)))
+        open(Request(path: target.path, visit: visit ?? Visit(location: target)), forceHead: true)
     }
 
     @objc private func pinViewed() {
-        guard let page, !loading, secondary == nil else { return }
+        guard let page, !references.active, !loading, secondary == nil else { return }
         // Recheck the worktree before assigning the editor to a new location.
         open(Request(path: page.path, visit: session.visits.first), pinOnSuccess: true)
     }
@@ -325,6 +353,7 @@ final class Application: NSObject, NSApplicationDelegate {
                 ui.target.stringValue += "    " + place.shortIdentity
             }
         }
+        if references.active { references.display() }
         ui.target.toolTip = pin.path + "\n" + pin.family
         ui.panel.present(verified, pinned: pin, existing: session.draft(for: pin), draftEnabled: savingEnabled)
         if let last = session.lastCommit, session.lastTarget?.sameWorktree(as: pin) == true,
@@ -339,12 +368,15 @@ final class Application: NSObject, NSApplicationDelegate {
 
     private func controls() {
         let different = session.target.map { page?.location.sameWorktree(as: $0) == false } ?? false
-        ui.pin.isEnabled = different && secondary == nil && !loading
-        ui.combined.isEnabled = different && verifiedTarget != nil && !loading
+        ui.pin.isEnabled = different && secondary == nil && !loading && !references.active
+        ui.combined.isEnabled = different && verifiedTarget != nil && !loading && !references.active
         let joining = ui.combined.state == .on && secondary == nil
-        ui.search.isEnabled = page != nil && !joining && (!loading || !ui.history.entries.isEmpty || !query.isEmpty)
+        ui.search.isEnabled = page != nil && !joining && references.picker == nil &&
+            (!references.active || (!loading && references.log?.error.isEmpty == true)) && (!loading || !ui.history.entries.isEmpty || !query.isEmpty)
         ui.more.isEnabled = hasMore && !loading
-        let available = savingEnabled && cueSheet == nil && !loading && !reviewing && !executing && work.dashboard == nil && !overview.active && !past.active
+        let available = savingEnabled && cueSheet == nil && references.picker == nil && !loading &&
+            !reviewing && !executing && work.dashboard == nil && !overview.active && !past.active
+        ui.refs.enable(available && commitSheet == nil && spacePicker == nil && links.sheet == nil && page != nil)
         ui.past.isEnabled = available && commitSheet == nil && spacePicker == nil
         ui.history.cues.configure.isEnabled = available && commitSheet == nil && spacePicker == nil
         ui.history.cues.interactive = ui.history.cues.configure.isEnabled && links.sheet == nil
@@ -360,13 +392,15 @@ final class Application: NSObject, NSApplicationDelegate {
         ui.panel.review.isEnabled = ready && !needsStage
     }
 
-    private func open(_ source: Request, pinOnSuccess: Bool = false) {
-        guard cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, commitSheet == nil, spacePicker == nil, links.sheet == nil, !executing else { return }
+    private func open(_ source: Request, pinOnSuccess: Bool = false, forceHead: Bool = false,
+                      destination: LinkEndpoint? = nil) {
+        guard references.picker == nil, cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, commitSheet == nil, spacePicker == nil, links.sheet == nil, !executing else { return }
         // A previous lookup must never replace a newer navigation choice.
         generation += 1
         let ticket = generation
         loading = true
         primary = nil
+        references.reset(nil)
         secondary = nil
         ui.combined.state = .off
         ui.search.stringValue = ""
@@ -401,20 +435,30 @@ final class Application: NSObject, NSApplicationDelegate {
                     if source.gitDir == nil, let prior = self.session.visits.first(where: {
                         $0.location.sameWorktree(as: page.location) && $0.selection != nil
                     }) {
-                        self.open(Request(path: page.path, visit: prior))
+                        self.open(Request(path: page.path, visit: prior), forceHead: forceHead, destination: destination)
                         return
                     }
                     self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
-                    self.ui.window.title = "Super Git Cues  ·  \(page.location.title)"
+                    self.ui.window.title = "Super Git Refs  ·  \(page.location.title)"
                     self.session.show(Visit(location: page.location, selection: source.selection))
                     if pinOnSuccess { self.session.target = page.location }
                     self.displayTarget(verified)
                     self.rebuildSwitcher()
-                    self.restore(source.selection, available: page.selectionAvailable)
+                    self.references.reset(page)
+                    let remembered = self.session.currentRef(page.location)
+                    let scope = self.openAllOnLaunch ? RefScope.all : destination?.scope ?? remembered
+                    self.openAllOnLaunch = false
+                    if !forceHead, let scope {
+                        self.showReference(scope, selected: destination?.sha)
+                    } else {
+                        if forceHead { self.session.remember(nil, in: page.location) }
+                        self.references.catalog()
+                        self.restore(source.selection, available: page.selectionAvailable)
+                    }
                 case .failure(let error):
                     self.displayTarget(verified)
-                    self.ui.window.title = "Super Git Cues  ·  Log unavailable"
+                    self.ui.window.title = "Super Git Refs  ·  Log unavailable"
                     self.rebuildSwitcher()
                     if !FileManager.default.fileExists(atPath: source.path) {
                         self.failed(ReaderError(message: "Folder missing. Reconnect it or choose Open Folder."))
@@ -446,7 +490,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func toggleCombined() {
-        guard !loading, let target = verifiedTarget else { return }
+        guard !references.active, !loading, let target = verifiedTarget else { return }
         if ui.combined.state == .off {
             secondary = nil
             if let location = page?.location {
@@ -476,12 +520,12 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func editDraft() {
-        guard cueSheet == nil, !overview.active else { return }
+        guard references.picker == nil, cueSheet == nil, !overview.active else { return }
         if ui.panel.message.isEditable { ui.window.makeFirstResponder(ui.panel.message) }
     }
 
     @objc private func find() {
-        if overview.fetch.active || cueSheet != nil { return }
+        if overview.fetch.active || cueSheet != nil || references.picker != nil { return }
         if let panel = overview.panel {
             panel.window.makeFirstResponder(panel.search)
             return
@@ -509,11 +553,15 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func loadMore() {
-        guard cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, !loading, links.sheet == nil, hasMore else { return }
+        guard references.picker == nil, cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, !loading, links.sheet == nil, hasMore else { return }
         advance(searchBudget: 9)
     }
 
     private func advance(searchBudget: Int) {
+        if references.active {
+            readReference(first: false, searchBudget: searchBudget)
+            return
+        }
         let first = primary?.nextRequest()
         let second = secondary?.nextRequest()
         ui.showStatus(query.isEmpty ? "Loading older commits…" : "Searching older commits…")
@@ -547,15 +595,16 @@ final class Application: NSObject, NSApplicationDelegate {
 
     private func render(keeping id: LogEntry.ID? = nil) {
         guard let primary else { return }
-        let rows = primary.rows(including: secondary, matching: query)
+        let rows = references.log?.rows(matching: query) ?? primary.rows(including: secondary, matching: query)
         links.select(nil)
         ui.history.display(rows, graph: !exploring)
         showLogCues()
         ui.showDetails(nil)
-        let saved = session.visits.first?.selection
+        let saved = references.active ? references.log?.selected : session.visits.first?.selection
         if !exploring, let saved {
             guard let index = rows.firstIndex(where: { $0.commit.sha == saved }) else {
-                ui.showStatus("Saved commit \(saved) unavailable in this HEAD history. Select a commit.", warning: true)
+                let scope = references.log?.scope.title ?? "HEAD"
+                ui.showStatus("Saved commit \(saved) unavailable in this \(scope) history. Select a commit.", warning: true)
                 return
             }
             select(index)
@@ -592,11 +641,19 @@ final class Application: NSObject, NSApplicationDelegate {
         ui.inspect.isEnabled = ui.past.isEnabled
         links.select(entry)
         ui.showDetails(entry.commit)
+        if !entry.names.isEmpty {
+            ui.details.toolTip = entry.names.joined(separator: "\n")
+        }
         if exploring { ui.details.stringValue = entry.label + "  ·  " + ui.details.stringValue }
         count()
         // Searching and comparing are temporary. Neither moves a saved cursor.
         if !exploring {
-            session.visits[0].selection = entry.commit.sha
+            if let scope = entry.reference?.scope {
+                references.select(entry.commit.sha)
+                session.remember(RefBookmark(scope: scope, selection: entry.commit.sha), in: entry.source)
+            } else {
+                session.visits[0].selection = entry.commit.sha
+            }
             save()
         }
     }
@@ -655,7 +712,7 @@ final class Application: NSObject, NSApplicationDelegate {
         guard check else { return }
         // Offscreen fixtures wait for the same async evidence shown on
         // screen. Normal users can read and navigate while it loads.
-        if ui.history.cues.pending > 0 || (overview.panel?.cues.pending ?? 0) > 0 {
+        if references.catalogPending || ui.history.cues.pending > 0 || (overview.panel?.cues.pending ?? 0) > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { self.finished() }
             return
         }
@@ -665,6 +722,10 @@ final class Application: NSObject, NSApplicationDelegate {
             #if UI_TESTS
             Probe.step(self)
             #else
+            if let log = self.references.log {
+                print("Viewing", log.scope.key, "Checked out", log.checkout.branch ?? "Detached",
+                      log.commits.count, "loaded", log.error)
+            }
             if let panel = self.overview.panel {
                 let loaded = panel.rows.compactMap(\.snapshot)
                 if panel.cues.enabled {
@@ -685,6 +746,76 @@ final class Application: NSObject, NSApplicationDelegate {
 }
 
 extension Application {
+    private func showHead() {
+        guard let page else { return }
+        let saved = session.visits.first { $0.location.sameWorktree(as: page.location) }
+        open(Request(path: page.path, visit: saved ?? Visit(location: page.location)), forceHead: true)
+    }
+
+    private func showReference(_ scope: RefScope, expected: Reference? = nil, selected: String? = nil) {
+        guard let page else { return }
+        guard scope.validLink else {
+            references.begin(scope, selection: nil)
+            let error = ReaderError(message: "Saved history scope is invalid. Choose HEAD or another reference.")
+            references.failed(error)
+            failed(error)
+            return
+        }
+        let prior = session.bookmark(scope, in: page.location)
+        generation += 1
+        secondary = nil
+        ui.combined.state = .off
+        ui.search.stringValue = ""
+        ui.history.cues.invalidate()
+        ui.history.display([], graph: true)
+        ui.showDetails(nil)
+        links.select(nil)
+        references.begin(prior?.scope ?? scope, selection: selected ?? prior?.selection)
+        readReference(first: true, expected: expected)
+    }
+
+    private func readReference(first: Bool, expected: Reference? = nil, searchBudget: Int? = nil) {
+        guard let log = references.log else { return }
+        let ticket = generation
+        let row = ui.history.table.selectedRow
+        let previous = ui.history.entries.indices.contains(row) ? ui.history.entries[row].id : nil
+        loading = true
+        controls()
+        ui.showStatus("Reading \(log.scope.title) from local objects…")
+        references.readPage(first: first, expected: expected) { result in
+            guard self.generation == ticket else { return }
+            switch result {
+            case .failure(let error):
+                self.references.failed(error)
+                self.failed(error)
+            case .success(let data):
+                self.references.append(data)
+                guard let current = self.references.log else { return }
+                if first {
+                    let bookmark = RefBookmark(scope: current.scope, selection: current.selected)
+                    self.session.remember(bookmark, in: current.checkout.location)
+                    self.save()
+                }
+                // Restore the precise saved commit even when it moved
+                // past a page boundary. A missing commit stays unselected.
+                if searchBudget == nil, let sha = current.selected, current.next != nil,
+                   (data.selectionAvailable || !first), !current.commits.contains(where: { $0.sha == sha }) {
+                    self.readReference(first: false)
+                    return
+                }
+                self.loading = false
+                self.controls()
+                self.render(keeping: previous)
+                if let searchBudget {
+                    self.searchOlder(remaining: searchBudget)
+                } else {
+                    self.ui.window.makeFirstResponder(self.ui.history.table)
+                    self.finished()
+                }
+            }
+        }
+    }
+
     private func showLogCues() {
         let settings = session.cues ?? CueSettings()
         ui.history.cues.display(settings.enabled ? ui.history.entries.map(CueItem.init) : [], settings: settings)
@@ -753,7 +884,7 @@ extension Application {
     }
 
     @objc private func showWork() {
-        guard cueSheet == nil, !overview.active, !past.active, ui.work.isEnabled, savingEnabled, !loading, !executing, !reviewing,
+        guard references.picker == nil, cueSheet == nil, !overview.active, !past.active, ui.work.isEnabled, savingEnabled, !loading, !executing, !reviewing,
               work.dashboard == nil, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
         guard !ui.panel.message.hasMarkedText() else {
             ui.showStatus("Finish typing the message before preparing a review.", warning: true)
@@ -800,7 +931,7 @@ extension Application {
     }
 
     @objc private func editSpace() {
-        guard cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, !loading, !reviewing, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
+        guard references.picker == nil, cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, !loading, !reviewing, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
         let picker = SpacePicker(places: session.visits.map(\.location), current: page?.worktrees ?? [],
                                  currentFamily: page?.family, selected: tabPaths,
                                  onCancel: { [weak self] in self?.closeSpace() },
@@ -843,7 +974,7 @@ extension Application {
     @objc private func reviewStage() { reviewSelection(staging: true) }
 
     private func reviewSelection(staging: Bool) {
-        guard cueSheet == nil, !overview.active, !past.active, let target = verifiedTarget, !work.unresolved(target.location), work.dashboard == nil,
+        guard references.picker == nil, cueSheet == nil, !overview.active, !past.active, let target = verifiedTarget, !work.unresolved(target.location), work.dashboard == nil,
               !loading, !reviewing, savingEnabled,
               commitSheet == nil, spacePicker == nil, links.sheet == nil else { return }
         let input: CommitInput
@@ -985,7 +1116,9 @@ extension Application {
             return
         }
         if page?.location.sameWorktree(as: target) == true {
-            returnToTarget()
+            // A commit changes the real HEAD, invalidating every previous
+            // snapshot. Reopen the user's chosen view on the fresh checkout.
+            if references.active { openFolder(target.path) } else { returnToTarget() }
             return
         }
         if secondary != nil, let refresh {

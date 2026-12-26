@@ -330,6 +330,9 @@ prediction, and graduated execution, not from generic Git summaries.
 - [Interest cues](adr/0012-interest-cues.md) highlight independent reasons
   in the loaded log and Space Overview. Author, title and path cues can
   guide navigation without grouping or ranking commits.
+- [Reference history](adr/0013-reference-history.md) covers named local
+  and remote-tracking branches, commit tags and all visible local tips.
+  Checkout and branch mutation are independent future decisions.
 
 ## Stage 12+: Integrations And Advanced Git
 

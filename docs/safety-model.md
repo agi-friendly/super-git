@@ -48,10 +48,25 @@ snapshot and cannot determine which bytes to commit. Conflicts and ambiguous
 paths cannot be newly selected. Keep the session and its lock outside the
 repositories. Paths and draft text are stored locally in plain text.
 
-A missing or mismatched worktree, or a commit outside the current HEAD
+A missing or mismatched worktree, or a commit outside the selected local
 history, must remain visible as unresolved until the user acts. A missing
 target makes the draft read-only. A failed status read disables path changes
 while keeping a verified worktree's message editable.
+
+### Browsing references
+
+Changing the displayed history cannot select a write target. Resolve full
+names from the exact checkout's local heads, remotes and tags only. A tag
+must peel to a commit. Read detached HEAD explicitly and exclude stash,
+other private namespaces and reflog-only objects from the root set.
+The union can still contain commits reachable from multiple namespaces.
+
+Bind each scope to the checkout identity, branch, HEAD, shallow boundary
+and applicable references. Check membership before using a detail, path
+cue or linked destination. A missing ref or changed page requires explicit
+recovery. An abbreviated name, another checkout or an equal subject never
+substitutes for the requested scope. Ref browsing cannot fetch or switch
+a branch. The separate pinned editor keeps its own verification contract.
 
 ### Local Commit Links
 

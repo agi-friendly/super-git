@@ -216,3 +216,73 @@ fn final_check_discards_results_if_branch_or_tip_moves() {
     git(temp.path(), &["commit", "--allow-empty", "-qm", "Advance"]);
     assert!(recheck(&original, result).is_err());
 }
+
+#[test]
+fn saved_ref_resolves_only_against_its_current_ancestry() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = create(temp.path());
+    let repo = &base.path;
+    git(repo, &["switch", "-qc", "side"]);
+    git(
+        repo,
+        &["commit", "-q", "--allow-empty", "-m", "Side version"],
+    );
+    let saved = record(repo);
+    git(repo, &["switch", "-q", "main"]);
+    git(repo, &["commit", "-q", "--allow-empty", "-m", "Only main"]);
+    let current = record(repo);
+    let mut scope = Scope {
+        kind: "ref".into(),
+        name: Some("refs/heads/side".into()),
+        snapshot: None,
+    };
+    assert_eq!(locate(saved.clone()).unwrap().state, OutsideHistory);
+    let found = locate_ref(saved.clone(), scope.clone()).unwrap();
+    assert_eq!(found.state, Available);
+    assert_eq!(found.subject.as_deref(), Some("Side version"));
+    assert_eq!(found.head.as_ref(), Some(&current.sha));
+    assert_eq!(found.branch.as_deref(), Some("main"));
+    let excluded = locate_ref(current, scope.clone()).unwrap();
+    assert_eq!(excluded.state, OutsideHistory);
+    assert!(excluded.subject.is_none());
+    let mut stale = saved.clone();
+    stale.instance = "other".into();
+    assert_eq!(
+        locate_ref(stale, scope.clone()).unwrap().state,
+        IdentityChanged
+    );
+
+    // The old commit still exists in the object database after both moves.
+    git(repo, &["update-ref", "refs/heads/side", &base.sha]);
+    assert_eq!(
+        locate_ref(saved.clone(), scope.clone()).unwrap().state,
+        OutsideHistory
+    );
+    git(repo, &["update-ref", "-d", "refs/heads/side"]);
+    assert!(locate_ref(saved.clone(), scope.clone()).is_err());
+    scope.snapshot = Some("old".into());
+    assert!(locate_ref(saved, scope).is_err());
+}
+
+#[test]
+fn combined_link_can_resolve_a_tagged_commit_from_an_unborn_checkout() {
+    let temp = tempfile::tempdir().unwrap();
+    let saved = create(temp.path());
+    let repo = &saved.path;
+    git(repo, &["tag", "-a", "saved", "-m", "Saved"]);
+    git(repo, &["switch", "--orphan", "new"]);
+    git(repo, &["update-ref", "-d", "refs/heads/main"]);
+    let scope = Scope {
+        kind: "all".into(),
+        name: None,
+        snapshot: None,
+    };
+    let result = locate_ref(saved.clone(), scope.clone()).unwrap();
+    assert_eq!(result.state, Available);
+    assert_eq!(result.head, None);
+    assert_eq!(result.branch.as_deref(), Some("new"));
+    assert_eq!(locate(saved.clone()).unwrap().state, OutsideHistory);
+    let mut missing = saved;
+    missing.sha = "a".repeat(40);
+    assert_eq!(locate_ref(missing, scope).unwrap().state, MissingCommit);
+}

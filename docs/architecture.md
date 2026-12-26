@@ -13,7 +13,7 @@ storage, status/worktree parsing, repository inspection, preview plan creation,
 execute validation, and undo validation.
 
 The core library is independent of terminal and desktop rendering. It also
-owns the paged, single-HEAD history reader in `git::log`.
+owns the paged HEAD and reference readers in `git::log`.
 
 ### CLI
 
@@ -139,6 +139,21 @@ The desktop loads active and archived records independently. The
 patch without invoking a writer. A historical receipt can refer to a
 reachable ancestor. Recovery still requires an exact tip match. See
 [ADR 0007](adr/0007-work-history.md) for the two evidence levels.
+
+### Reference history
+
+The ordinary checkout page supplies the worktree identity, HEAD, branch,
+siblings and any verified file status. The reference timeline holds a
+separate set of commit rows. The private `desktop-refs` helper resolves
+the catalog and walks immutable full IDs. It passes the roots through
+stdin, avoiding argument list limits and revision parsing of user text.
+
+Each continuation and path batch carries its original scope and snapshot.
+`desktop-ref-detail` verifies exact row membership before and after patch
+inspection. `desktop-ref-locate` resolves linked endpoints against their
+current scope. Neither path accepts a work receipt. A saved HEAD selection
+survives scope changes, and each reference keeps its own bookmark. See
+[ADR 0013](adr/0013-reference-history.md).
 
 ### Space Overview
 

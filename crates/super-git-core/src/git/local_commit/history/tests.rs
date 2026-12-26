@@ -229,3 +229,79 @@ fn oversized_patch_returns_an_error_instead_of_truncating_the_review() {
         .to_string()
         .contains("1 MiB"));
 }
+
+fn displayed(path: &Path, name: Option<&str>, sha: &str) -> crate::git::log::refs::RefRequest {
+    use crate::git::log::refs::{read, RefRequest, Scope};
+    let saved = request(path);
+    let mut query = RefRequest {
+        path: saved.path,
+        git_dir: saved.git_dir,
+        family: saved.family,
+        instance: saved.instance,
+        head: Some(saved.sha),
+        branch: Some("main".to_owned()),
+        scope: Scope {
+            kind: if name.is_some() { "ref" } else { "all" }.into(),
+            name: name.map(str::to_owned),
+            snapshot: None,
+        },
+        offset: 0,
+        selection: Some(sha.to_owned()),
+    };
+    query.scope.snapshot = Some(read(query.clone()).unwrap().snapshot);
+    query
+}
+
+#[test]
+fn ref_details_follow_only_the_displayed_tag_or_combined_snapshot() {
+    let temp = setup();
+    let path = temp.path();
+    let head = request(path);
+    git(path, &["switch", "-qc", "release"]);
+    fs::write(path.join("guide"), "Tagged edit\n").unwrap();
+    git(path, &["commit", "-qam", "Printed edition"]);
+    let sha = git(path, &["rev-parse", "HEAD"]);
+    git(path, &["tag", "-a", "release", "-m", "Edition"]);
+    git(path, &["switch", "-q", "main"]);
+    git(path, &["update-ref", "refs/heads/release", &head.sha]);
+
+    let tag = displayed(path, Some("refs/tags/release"), &sha);
+    let combined = displayed(path, None, &sha);
+    let result = ref_detail::inspect(tag.clone()).unwrap();
+    assert_eq!(result.sha, sha);
+    assert!(!result.verified);
+    assert!(result.patch.contains("+Tagged edit"));
+    assert_eq!(ref_detail::inspect(combined.clone()).unwrap().sha, sha);
+    assert!(ref_detail::inspect(displayed(path, Some("refs/heads/release"), &sha)).is_err());
+    assert!(inspect(HistoryRequest { sha, ..head }).is_err());
+    for mut invalid in [tag.clone(), combined.clone()] {
+        invalid.scope.snapshot = None;
+        assert!(ref_detail::inspect(invalid).is_err());
+    }
+    git(path, &["tag", "-d", "release"]);
+    assert!(ref_detail::inspect(tag).is_err());
+    assert!(ref_detail::inspect(combined).is_err());
+}
+
+#[test]
+fn ref_details_require_the_actual_page_even_if_the_commit_is_reachable() {
+    let temp = setup();
+    let path = temp.path();
+    let root = request(path).sha;
+    let mut tip = root.clone();
+    for _ in 0..100 {
+        tip = git(
+            path,
+            &["commit-tree", "HEAD^{tree}", "-p", &tip, "-m", "Next"],
+        );
+    }
+    git(path, &["update-ref", "refs/remotes/origin/other", &tip]);
+    let mut page = displayed(path, Some("refs/remotes/origin/other"), &root);
+    assert!(ref_detail::inspect(page.clone()).is_err());
+    page.offset = 100;
+    assert_eq!(ref_detail::inspect(page.clone()).unwrap().sha, root);
+    page.selection = Some(tip);
+    assert!(ref_detail::inspect(page.clone()).is_err());
+    page.selection = None;
+    assert!(ref_detail::inspect(page).is_err());
+}

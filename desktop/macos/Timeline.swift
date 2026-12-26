@@ -6,6 +6,8 @@ struct LogEntry {
     let label: String
     let head: String
     let offset: Int
+    var reference: RefQuery?
+    var names: [String] = []
 
     struct ID: Hashable {
         let family: String
@@ -15,7 +17,7 @@ struct LogEntry {
     var id: ID { ID(family: source.family, instance: source.instance, sha: commit.sha) }
 
     func matches(_ query: String) -> Bool {
-        query.isEmpty || [commit.subject, commit.sha, commit.author, label].contains {
+        query.isEmpty || ([commit.subject, commit.sha, commit.author, label] + names).contains {
             $0.localizedCaseInsensitiveContains(query)
         }
     }
