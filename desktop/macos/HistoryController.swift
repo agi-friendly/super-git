@@ -98,7 +98,8 @@ final class HistoryController: NSObject {
         let row = ui.history.table.selectedRow
         guard !active, links.sheet == nil, ui.inspect.isEnabled, ui.history.entries.indices.contains(row) else { return }
         let selected = ui.history.entries[row]
-        read(LinkEndpoint(location: selected.source, sha: selected.commit.sha), proof: nil, navigate: false)
+        read(LinkEndpoint(location: selected.source, sha: selected.commit.sha), proof: nil, navigate: false,
+             reference: selected.reference)
     }
 
     @objc private func inspectResult() { checkResult(navigate: false) }
@@ -112,7 +113,8 @@ final class HistoryController: NSObject {
         read(LinkEndpoint(location: target.location, sha: receipt.commit), proof: proof, navigate: navigate)
     }
 
-    private func read(_ endpoint: LinkEndpoint, proof: CommitDetail.Proof?, navigate: Bool) {
+    private func read(_ endpoint: LinkEndpoint, proof: CommitDetail.Proof?, navigate: Bool,
+                      reference: RefQuery? = nil) {
         busy = true
         let focus = browser == nil ? ui.history.cues.focused?.paths.first : nil
         let id = browser?.record?.run.id
@@ -122,7 +124,7 @@ final class HistoryController: NSObject {
         update()
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
-                let info = try CommitDetail.read(endpoint, proof: proof)
+                let info = try reference?.details() ?? CommitDetail.read(endpoint, proof: proof)
                 if let target { try info.checkSelection(target) }
                 return info
             }
@@ -137,7 +139,8 @@ final class HistoryController: NSObject {
                     let row = log.table.selectedRow
                     guard log.entries.indices.contains(row),
                           log.entries[row].source.sameWorktree(as: endpoint.location),
-                          log.entries[row].commit.sha == endpoint.sha else {
+                          log.entries[row].commit.sha == endpoint.sha,
+                          log.entries[row].reference?.scope == reference?.scope else {
                         self.settled()
                         return
                     }
@@ -156,6 +159,10 @@ final class HistoryController: NSObject {
                     self.browser?.message("Verified this receipt, commit, tree and parent against local Git.")
                     let sheet = CommitDetailSheet(detail: info, location: endpoint.location,
                                                   onClose: { [weak owner = self] in owner?.closeDetail() })
+                    if let reference {
+                        sheet.verification.stringValue = "Local history  ·  " + reference.scope.title
+                        sheet.verification.toolTip = reference.scope.key
+                    }
                     sheet.focus(path: focus)
                     self.detail = sheet
                     self.update()

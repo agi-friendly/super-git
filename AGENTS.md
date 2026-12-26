@@ -29,7 +29,8 @@ For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
 [ADR 0009](docs/adr/0009-reviewed-space-fetch.md),
 [ADR 0010](docs/adr/0010-reviewed-https-fetch.md),
 [ADR 0011](docs/adr/0011-incremental-fetch.md),
-[ADR 0012](docs/adr/0012-interest-cues.md) and the
+[ADR 0012](docs/adr/0012-interest-cues.md),
+[ADR 0013](docs/adr/0013-reference-history.md) and the
 [demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions
@@ -45,6 +46,8 @@ Overview is offline. Never present local ref movement as a server check.
 Keep working status, upstream availability and historical proof independent.
 Interest cues preserve every row and its order. Keep the saved watch independent.
 Verify paths against the selected checkout and commit. Unknown never means no match.
+Keep the browsed reference independent from HEAD and the pinned target.
+Check full ref names, snapshot continuity and branch/tag collisions on fixtures.
 Exercise explicit fetch only with disposable local bare sources and clones.
 For HTTPS use a loopback-only fixture, disposable credentials and process-local
 test trust. Never alter system trust or use saved credentials for tests.

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use super::overview::{inspect_history, OverviewRequest};
+use super::refs::{self, RefRequest, Scope};
 use super::{full_id, invalid, read_log, Cursor, LogRequest, PAGE_SIZE};
 use crate::git::command::Git;
 use crate::Result;
@@ -28,11 +29,22 @@ pub struct CuesRequest {
     pub family: String,
     pub instance: String,
     pub head: String,
+    pub branch: Option<String>,
+    #[serde(default, deserialize_with = "explicit_scope")]
+    pub scope: Option<Scope>,
     pub upstream: Option<String>,
     pub upstream_tip: Option<String>,
     pub offset: usize,
     pub shas: Vec<String>,
     pub prefixes: Vec<String>,
+}
+
+// Only omission means a legacy HEAD or incoming query. A malformed ref
+// selection, including null, must not become a HEAD lookup.
+fn explicit_scope<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Scope>, D::Error> {
+    Scope::deserialize(d).map(Some)
 }
 
 #[derive(Debug, Serialize)]
@@ -79,6 +91,17 @@ pub fn inspect(input: CuesRequest) -> Result<Cues> {
 }
 
 fn validate(input: &CuesRequest) -> Result<Vec<&str>> {
+    if let Some(scope) = &input.scope {
+        if !matches!(scope.kind.as_str(), "ref" | "all")
+            || scope.snapshot.as_deref().is_none_or(str::is_empty)
+            || input.upstream.is_some()
+            || input.upstream_tip.is_some()
+        {
+            return Err(invalid("Use one current ref snapshot without incoming filters.").into());
+        }
+    } else if input.branch.is_some() {
+        return Err(invalid("A branch expectation requires a ref snapshot.").into());
+    }
     let limit = match (&input.upstream, &input.upstream_tip) {
         (Some(reference), Some(tip))
             if input.offset == 0
@@ -100,17 +123,25 @@ fn validate(input: &CuesRequest) -> Result<Vec<&str>> {
             )
         }
     };
+    // A checkout can be unborn while another local branch or tag has
+    // history. Use the requested row length until Git confirms membership.
+    let unborn = input.scope.is_some() && input.head.is_empty();
+    let length = if unborn {
+        input.shas.first().map_or(0, String::len)
+    } else {
+        input.head.len()
+    };
     let mut seen = HashSet::new();
     if !input.path.is_absolute()
         || !input.git_dir.is_absolute()
         || input.family.is_empty()
         || input.instance.is_empty()
-        || !full_id(&input.head)
+        || (!unborn && !full_id(&input.head))
         || !(1..=limit).contains(&input.shas.len())
         || !input
             .shas
             .iter()
-            .all(|sha| full_id(sha) && sha.len() == input.head.len() && seen.insert(sha))
+            .all(|sha| full_id(sha) && sha.len() == length && seen.insert(sha))
     {
         return Err(
             invalid("Supply one checkout and distinct full IDs from the visible page.").into(),
@@ -146,7 +177,23 @@ struct Window {
 }
 
 fn window(input: &CuesRequest) -> Result<Window> {
-    let (branch, commits) = if input.upstream.is_some() {
+    let (branch, commits) = if let Some(scope) = &input.scope {
+        let page = refs::read(RefRequest {
+            path: input.path.clone(),
+            git_dir: input.git_dir.clone(),
+            family: input.family.clone(),
+            instance: input.instance.clone(),
+            head: (!input.head.is_empty()).then(|| input.head.clone()),
+            branch: input.branch.clone(),
+            scope: scope.clone(),
+            offset: input.offset,
+            selection: None,
+        })?;
+        if scope.snapshot.as_ref() != Some(&page.snapshot) {
+            return Err(invalid("The selected history changed. Refresh the log.").into());
+        }
+        (input.branch.clone(), page.commits)
+    } else if input.upstream.is_some() {
         // The saved upstream is only an expectation, never a Git argument.
         let page = inspect_history(OverviewRequest {
             path: input.path.clone(),

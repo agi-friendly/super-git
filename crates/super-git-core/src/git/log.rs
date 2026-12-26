@@ -18,6 +18,7 @@ mod changes;
 pub mod cues;
 pub mod locate;
 pub mod overview;
+pub mod refs;
 pub use changes::FileChange;
 
 const PAGE_SIZE: usize = 100;

@@ -39,11 +39,13 @@ final class LinkBrowser: NSObject, NSTableViewDelegate, NSTableViewDataSource, N
         let id: LogEntry.ID
         let root: Data
         let gitDir: Data
+        let scope: RefScope?
 
         init(_ endpoint: LinkEndpoint) {
             id = endpoint.id
             root = Data(endpoint.location.path.utf8)
             gitDir = Data(endpoint.location.gitDir.utf8)
+            scope = endpoint.scope
         }
     }
     private var checks = [CheckKey: EndpointStatus]()
@@ -204,8 +206,8 @@ final class LinkBrowser: NSObject, NSTableViewDelegate, NSTableViewDataSource, N
         open.isEnabled = !confirming && selected.flatMap { checks[CheckKey($0)] }?.state == "available"
         remove.isEnabled = !confirming && selected != nil
         let existing = rows.first { $0.id == current?.id }
-        let replace = current.map { existing?.location.sameWorktree(as: $0.location) == false } ?? false
-        add.title = replace ? "Use This Checkout" : "Add Current"
+        let replace = current.map { existing?.location.sameWorktree(as: $0.location) == false || existing?.scope != $0.scope } ?? false
+        add.title = replace ? (existing?.scope != current?.scope ? "Use This Log" : "Use This Checkout") : "Add Current"
         add.toolTip = replace ? "Replace this commit’s saved checkout with the one in the log." :
             "Link the current log commit to this group."
         add.isEnabled = !confirming && current != nil && group != nil && (existing == nil || replace)
@@ -227,7 +229,7 @@ final class LinkBrowser: NSObject, NSTableViewDelegate, NSTableViewDataSource, N
             status.stringValue = "A different checkout occupies the saved path. No new repository was linked."
             status.textColor = .systemOrange
         case "outside_history":
-            status.stringValue = "The object exists outside this HEAD history. A branch switch or rewrite may explain it."
+            status.stringValue = selected.scope == nil ? "The object exists outside this HEAD history. A branch switch or rewrite may explain it." : "The saved reference was removed or no longer contains this commit."
             status.textColor = .systemOrange
         case "missing_commit":
             status.stringValue = "This commit is absent locally. No fetch or replacement was attempted."
@@ -299,7 +301,7 @@ final class LinkBrowser: NSObject, NSTableViewDelegate, NSTableViewDataSource, N
         let here = current.map { $0.location.sameWorktree(as: location) } == true
         let suffix = here ? "  ·  Current" : "  ·  Same commit"
         let repo = label(location.folder + (endpoint.id == current?.id ? suffix : ""), weight: .semibold)
-        let ref = state == "available" ? (check?.branchLabel ?? "") : "Saved: " + location.branch
+        let ref = endpoint.scope?.title ?? (state == "available" ? (check?.branchLabel ?? "") : "Saved: " + location.branch)
         let identity = String(location.family.dropFirst("sha256:".count).prefix(8))
         let branch = label("\(ref)    ·    \(identity)", size: 12, color: .secondaryLabelColor)
         let short = label(String(endpoint.sha.prefix(12)), color: .secondaryLabelColor)

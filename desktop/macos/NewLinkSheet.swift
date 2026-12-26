@@ -40,7 +40,7 @@ final class NewLinkSheet: NSObject {
             let subject = check.subject ?? ""
             let line = NSBox()
             line.boxType = .separator
-            let location = label(endpoint.location.folder + "  ·  " + check.branchLabel + "     " + endpoint.location.shortIdentity,
+            let location = label(endpoint.location.folder + "  ·  " + (endpoint.scope?.title ?? check.branchLabel) + "     " + endpoint.location.shortIdentity,
                                  size: 14, weight: .semibold, color: .systemTeal)
             location.toolTip = endpoint.location.path
             let message = label(subject.isEmpty ? "(No subject)" : subject, size: 14)

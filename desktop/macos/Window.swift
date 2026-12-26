@@ -38,6 +38,7 @@ final class HistoryWindow {
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
     let history = HistoryTable()
+    let refs = ReferenceBar()
     let viewing = label("Open a Git folder", size: 18, weight: .semibold)
     let panel = DraftPanel()
     var target: NSTextField { panel.target }
@@ -67,7 +68,7 @@ final class HistoryWindow {
     let details = label("", color: .secondaryLabelColor)
 
     init() {
-        window.title = "Super Git Cues"
+        window.title = "Super Git Refs"
         overview.isEnabled = false
         overview.toolTip = "Check local worktrees and cached upstream changes (⇧⌘O)"
         past.isEnabled = false
@@ -124,11 +125,14 @@ final class HistoryWindow {
         linkedWork.isEnabled = false
         let separator = NSBox()
         separator.boxType = .separator
+        let refLine = bar([refs.head, refs.all, refs.browse, refs.caption, refs.quick], height: 36)
+        refLine.detachesHiddenViews = true
         let cueLine = history.cues.strip
         cueLine.edgeInsets = NSEdgeInsets(top: 2, left: 18, bottom: 8, right: 18)
         let rows: [NSView] = [
             bar([logLabel, viewing, work, space, switcher, open], height: 50),
             bar([tabs, NSView(), overview, pin], height: 32),
+            refLine,
             bar([search, combined, history.cues.configure], height: 42),
             cueLine,
             scroll,
@@ -176,6 +180,7 @@ final class HistoryWindow {
         subject.stringValue = commit?.subject ?? "No commit selected"
         subject.toolTip = commit?.subject
         sha.stringValue = commit.map { "Commit    " + $0.sha } ?? ""
+        details.toolTip = nil
         details.stringValue = commit.map { "\($0.author)   ·   \($0.date)" } ?? ""
         parents.stringValue = commit.map { row in
             if row.parents.isEmpty { return "Root commit" }

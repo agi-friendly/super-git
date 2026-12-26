@@ -62,9 +62,11 @@ struct CuePage: Hashable {
     let upstream: String?
     let upstreamTip: String?
     let offset: Int
+    var scope: RefScope?
+    var branch: String?
 
     static func == (a: Self, b: Self) -> Bool {
-        a.location.sameWorktree(as: b.location) && a.head == b.head && a.offset == b.offset &&
+        a.location.sameWorktree(as: b.location) && a.scope == b.scope && a.branch == b.branch && a.head == b.head && a.offset == b.offset &&
         a.upstreamTip == b.upstreamTip && a.upstream.map { Data($0.utf8) } == b.upstream.map { Data($0.utf8) }
     }
 
@@ -75,6 +77,8 @@ struct CuePage: Hashable {
         hasher.combine(upstream)
         hasher.combine(upstreamTip)
         hasher.combine(offset)
+        hasher.combine(scope)
+        hasher.combine(branch)
     }
 }
 
@@ -84,7 +88,8 @@ struct CueItem {
 
     init(_ row: LogEntry) {
         commit = row.commit
-        page = CuePage(location: row.source, head: row.head, upstream: nil, upstreamTip: nil, offset: row.offset)
+        page = CuePage(location: row.source, head: row.head, upstream: nil, upstreamTip: nil, offset: row.offset,
+                       scope: row.reference?.scope, branch: row.reference?.branch)
     }
 
     init(_ row: SpaceChange) {
@@ -107,6 +112,8 @@ struct PathEvidence: Decodable {
         let upstream, upstreamTip: String?
         let offset: Int
         let shas, prefixes: [String]
+        let scope: RefScope?
+        let branch: String?
     }
     private struct Response: Decodable { let rows: [PathEvidence] }
 
@@ -115,7 +122,7 @@ struct PathEvidence: Decodable {
         let request = Request(path: place.path, gitDir: place.gitDir, family: place.family,
                               instance: place.instance ?? "", head: page.head,
                               upstream: page.upstream, upstreamTip: page.upstreamTip, offset: page.offset,
-                              shas: shas, prefixes: prefixes)
+                              shas: shas, prefixes: prefixes, scope: page.scope, branch: page.branch)
         do {
             let result: Response = try Bridge.send(request, to: "desktop-cues")
             guard result.rows.map(\.sha) == shas else {

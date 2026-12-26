@@ -5,6 +5,7 @@ import Foundation
 struct LinkEndpoint: Codable, Equatable {
     let location: Location
     let sha: String
+    var scope: RefScope?
 
     var id: LogEntry.ID {
         LogEntry.ID(family: location.family, instance: location.instance, sha: sha)
@@ -14,7 +15,7 @@ struct LinkEndpoint: Codable, Equatable {
 
     func validate() throws {
         let hex = CharacterSet(charactersIn: "0123456789abcdef")
-        guard [40, 64].contains(sha.utf8.count), sha.unicodeScalars.allSatisfy(hex.contains),
+        guard scope?.validLink != false, [40, 64].contains(sha.utf8.count), sha.unicodeScalars.allSatisfy(hex.contains),
               location.family.hasPrefix("sha256:"), location.instance?.isEmpty == false,
               location.path.hasPrefix("/"), location.gitDir.hasPrefix("/") else {
             throw ReaderError(message: "Invalid local repository or full commit ID.")
@@ -27,13 +28,14 @@ struct LinkEndpoint: Codable, Equatable {
         let family: String
         let instance: String
         let sha: String
+        let scope: RefScope?
     }
 
     func locate() throws -> EndpointStatus {
         try validate()
         let lookup = Lookup(path: location.path, gitDir: location.gitDir, family: location.family,
-                            instance: location.instance ?? "", sha: sha)
-        return try Bridge.send(lookup, to: "desktop-locate")
+                            instance: location.instance ?? "", sha: sha, scope: scope)
+        return try Bridge.send(lookup, to: scope == nil ? "desktop-locate" : "desktop-ref-locate")
     }
 }
 
@@ -52,7 +54,8 @@ struct EndpointStatus: Decodable {
         case "missing_checkout": reason = "Saved worktree missing."
         case "identity_changed": reason = "Repository identity changed."
         case "missing_commit": reason = "Commit object missing locally."
-        case "outside_history": reason = "Commit outside this HEAD history. The branch may have changed."
+        case "outside_history": reason = endpoint.scope == nil ? "Commit outside this HEAD history. The branch may have changed." :
+            "Commit outside the saved reference history. Check the selected branch or tag."
         case "invalid_id": reason = "Invalid commit ID."
         default: reason = "Could not verify this commit."
         }

@@ -1,0 +1,393 @@
+//! Browsing a named ref never changes the checked-out branch or work target.
+use std::collections::HashSet;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use super::{
+    bounded_read, full_id, invalid, parse_log, read_log, LogCommit, LogRequest, PAGE_SIZE,
+};
+use crate::git::command::Git;
+use crate::Result;
+
+#[cfg(all(test, unix))]
+mod tests;
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefRequest {
+    pub path: PathBuf,
+    pub git_dir: PathBuf,
+    pub family: String,
+    pub instance: String,
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub scope: Scope,
+    pub offset: usize,
+    pub selection: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scope {
+    pub kind: String,
+    pub name: Option<String>,
+    pub snapshot: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RefPage {
+    pub refs: Vec<Reference>,
+    pub snapshot: String,
+    pub commits: Vec<LogCommit>,
+    pub next: Option<usize>,
+    pub selection_available: bool,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct Reference {
+    pub name: String,
+    pub kind: String,
+    pub object: String,
+    pub tip: Option<String>,
+    pub subject: String,
+    pub timestamp: Option<i64>,
+    pub symbolic: Option<String>,
+}
+
+pub fn read(input: RefRequest) -> Result<RefPage> {
+    if !input.offset.is_multiple_of(PAGE_SIZE)
+        || input.offset > i32::MAX as usize
+        || (input.offset != 0 && input.scope.snapshot.is_none())
+    {
+        return Err(
+            invalid("A continuation requires its original snapshot and page boundary.").into(),
+        );
+    }
+    let (refs, boundary) = catalog(&input)?;
+    let (snapshot, tips) = resolve(&input, &refs, boundary)?;
+    if input
+        .scope
+        .snapshot
+        .as_ref()
+        .is_some_and(|old| old != &snapshot)
+    {
+        return Err(invalid("The selected history changed. Refresh the log.").into());
+    }
+    let mut commits = if tips.is_empty() {
+        Vec::new()
+    } else {
+        let ids = tips.join("\n") + "\n";
+        let data = walk(
+            &input.path,
+            &[
+                "log",
+                "--topo-order",
+                "--no-show-signature",
+                "--no-notes",
+                "--no-color",
+                "--no-decorate",
+                "--no-patch",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--encoding=UTF-8",
+                "-z",
+                "--format=%H%x00%P%x00%an%x00%cs%x00%ct%x00%s",
+                &format!("--skip={}", input.offset),
+                &format!("--max-count={}", PAGE_SIZE + 1),
+            ],
+            ids,
+        )?;
+        parse_log(std::str::from_utf8(&data).map_err(|_| invalid("Non-UTF-8 commit metadata."))?)?
+    };
+    let next = (commits.len() > PAGE_SIZE).then_some(input.offset + PAGE_SIZE);
+    commits.truncate(PAGE_SIZE);
+    if input.offset != 0 && commits.is_empty() {
+        return Err(invalid("This page is outside the selected history.").into());
+    }
+    let selection_available = match input.selection.as_deref() {
+        None => true,
+        Some(id) if !oid(id) || tips.first().is_some_and(|tip| tip.len() != id.len()) => {
+            return Err(invalid("A full commit ID is required.").into());
+        }
+        Some(id) => commits.iter().any(|row| row.sha == id) || reachable(&input.path, id, &tips)?,
+    };
+
+    // Keep even the displayed catalog consistent with this page. Continuations
+    // bind only the refs governing the walk, so unrelated updates are harmless.
+    let (after, current_boundary) = catalog(&input)?;
+    if current_boundary != boundary || after != refs {
+        return Err(invalid("References changed while reading. Refresh the log.").into());
+    }
+    Ok(RefPage {
+        refs,
+        snapshot,
+        commits,
+        next,
+        selection_available,
+    })
+}
+
+fn oid(value: &str) -> bool {
+    full_id(value) && !value.bytes().any(|b| b.is_ascii_uppercase())
+}
+
+fn kind(name: &str) -> Option<&'static str> {
+    if name.starts_with("refs/heads/") {
+        Some("local")
+    } else if name.starts_with("refs/remotes/") {
+        Some("remote")
+    } else if name.starts_with("refs/tags/") {
+        Some("tag")
+    } else {
+        None
+    }
+}
+
+// Legacy grafts still affect parent walks with replacement refs disabled.
+// A shallow checkout can deepen without any branch or tag moving.
+fn graph_boundary(git: &Git, path: &Path) -> Result<Option<[u8; 32]>> {
+    let common = git.run_path_in(
+        path,
+        [
+            "--no-lazy-fetch",
+            "--no-replace-objects",
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+    )?;
+    if !matches!(fs::symlink_metadata(common.join("info/grafts")),
+        Err(err) if err.kind() == io::ErrorKind::NotFound)
+    {
+        return Err(invalid("Cannot verify history with local parent overrides.").into());
+    }
+    let shallow = common.join("shallow");
+    match fs::symlink_metadata(&shallow) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Ok(meta) if meta.is_file() && meta.len() <= 1024 * 1024 => {
+            let mut bytes = Vec::new();
+            fs::File::open(shallow)?
+                .take(meta.len() + 1)
+                .read_to_end(&mut bytes)?;
+            if bytes.len() as u64 != meta.len() {
+                return Err(
+                    invalid("The local history boundary changed during inspection.").into(),
+                );
+            }
+            Ok(Some(Sha256::digest(bytes).into()))
+        }
+        _ => Err(invalid("Cannot verify the current shallow history boundary.").into()),
+    }
+}
+
+fn catalog(input: &RefRequest) -> Result<(Vec<Reference>, Option<[u8; 32]>)> {
+    let page = read_log(LogRequest {
+        path: input.path.clone(),
+        family: Some(input.family.clone()),
+        git_dir: Some(input.git_dir.clone()),
+        cursor: None,
+        selection: None,
+        metadata_only: true,
+        include_changes: false,
+    })?;
+    if input.instance.is_empty()
+        || input.instance != page.instance
+        || input.path.as_os_str() != page.path.as_os_str()
+        || input.git_dir.as_os_str() != page.git_dir.as_os_str()
+        || input.branch != page.branch
+        || input.head != page.head
+    {
+        return Err(invalid("Checkout, branch or HEAD changed. Reopen the worktree.").into());
+    }
+    let git = Git::default();
+    let boundary = graph_boundary(&git, &page.path)?;
+    let raw = bounded_read(&git, &page.path, &[
+        "for-each-ref", "--sort=refname",
+        "--format=%(refname)%00%(symref)%00%(objectname)%00%(objecttype)%00%(committerdate:unix)%00%(subject)%00%(*objectname)%00%(*objecttype)%00%(*committerdate:unix)%00%(*subject)",
+        "--", "refs/heads/", "refs/remotes/", "refs/tags/",
+    ])?;
+    let text = std::str::from_utf8(&raw).map_err(|_| invalid("Non-UTF-8 reference metadata."))?;
+    let mut refs = Vec::new();
+    for record in text.split_terminator('\n') {
+        let fields: Vec<_> = record.split('\0').collect();
+        let [name, symbolic, object, object_type, date, subject, peeled, peeled_type, peeled_date, peeled_subject] =
+            fields.as_slice()
+        else {
+            return Err(invalid("Incomplete reference metadata.").into());
+        };
+        let category = kind(name).ok_or_else(|| invalid("Unexpected reference namespace."))?;
+        if !symbolic.is_empty() && kind(symbolic).is_none() {
+            // A visible alias does not authorize reading a stash or private ref.
+            continue;
+        }
+        if !oid(object) {
+            return Err(invalid("Incomplete reference ID.").into());
+        }
+        let (tip, stamp, title) = match (*object_type, *peeled_type) {
+            ("commit", _) => (Some((*object).to_owned()), Some(*date), *subject),
+            ("tag", "commit") if oid(peeled) && peeled.len() == object.len() => (
+                Some((*peeled).to_owned()),
+                Some(*peeled_date),
+                *peeled_subject,
+            ),
+            ("blob" | "tree", _) | ("tag", "blob" | "tree") if category == "tag" => {
+                (None, None, "")
+            }
+            _ => return Err(invalid("Unsupported branch or tag target.").into()),
+        };
+        let timestamp = stamp
+            .map(str::parse)
+            .transpose()
+            .map_err(|_| invalid("Invalid commit timestamp."))?;
+        refs.push(Reference {
+            name: (*name).to_owned(),
+            kind: category.to_owned(),
+            object: (*object).to_owned(),
+            tip,
+            subject: title.to_owned(),
+            timestamp,
+            symbolic: (!symbolic.is_empty()).then(|| (*symbolic).to_owned()),
+        });
+    }
+    if let (Some(branch), Some(head)) = (&page.branch, &page.head) {
+        let checked_out = format!("refs/heads/{branch}");
+        if !refs
+            .iter()
+            .any(|entry| entry.name == checked_out && entry.tip.as_ref() == Some(head))
+        {
+            return Err(invalid("The checked-out branch is not available in the catalog.").into());
+        }
+    }
+    Ok((refs, boundary))
+}
+
+fn resolve<'a>(
+    input: &'a RefRequest,
+    refs: &'a [Reference],
+    boundary: Option<[u8; 32]>,
+) -> Result<(String, Vec<&'a str>)> {
+    let mut tips = Vec::new();
+    let dependencies: &[Reference] = match (input.scope.kind.as_str(), input.scope.name.as_deref())
+    {
+        ("ref", Some(name)) => {
+            // Compare full names byte-for-byte. Never ask Git to resolve a
+            // short name, a user revision expression or an arbitrary object.
+            let entry = refs
+                .iter()
+                .find(|entry| entry.name == name)
+                .ok_or_else(|| invalid("The selected reference is missing. Refresh the log."))?;
+            tips.push(
+                entry
+                    .tip
+                    .as_deref()
+                    .ok_or_else(|| invalid("The tag does not point to a commit."))?,
+            );
+            std::slice::from_ref(entry)
+        }
+        ("head" | "all", None) => {
+            if let Some(head) = &input.head {
+                tips.push(head.as_str());
+            }
+            if input.scope.kind == "all" {
+                tips.extend(refs.iter().filter_map(|entry| entry.tip.as_deref()));
+                refs
+            } else {
+                &[]
+            }
+        }
+        _ => {
+            return Err(invalid(
+                "Choose HEAD, all branch and tag histories, or one full reference.",
+            )
+            .into())
+        }
+    };
+    let mut unique = HashSet::new();
+    tips.retain(|tip| unique.insert(*tip));
+    let encoded = serde_json::to_vec(&(
+        "super-git.ref-scope.v1",
+        &input.path,
+        &input.git_dir,
+        &input.family,
+        &input.instance,
+        &input.head,
+        &input.branch,
+        &input.scope.kind,
+        boundary,
+        dependencies,
+    ))?;
+    Ok((format!("{:x}", Sha256::digest(encoded)), tips))
+}
+
+fn reachable(path: &Path, selection: &str, tips: &[&str]) -> Result<bool> {
+    if tips.is_empty() {
+        return Ok(false);
+    }
+    let kind = Git::default().try_run_in(
+        path,
+        [
+            "--no-lazy-fetch",
+            "--no-replace-objects",
+            "cat-file",
+            "-t",
+            selection,
+        ],
+    )?;
+    if !kind.success || kind.stdout.trim() != "commit" {
+        return Ok(false);
+    }
+    // Exclude the union of all roots in one walk. The selected commit
+    // disappears precisely when it is reachable from one of those roots.
+    let ids = format!("{selection}\n^{}\n", tips.join("\n^"));
+    Ok(walk(path, &["rev-list", "--max-count=1"], ids)?.is_empty())
+}
+
+// Send Git only validated full IDs over stdin. Large catalogs can exceed
+// the OS argument limit. Drain output and diagnostics without blocking.
+fn walk(path: &Path, args: &[&str], ids: String) -> Result<Vec<u8>> {
+    const LIMIT: u64 = 8 * 1024 * 1024;
+    let mut child = Git::default()
+        .read_command()
+        .arg("-C")
+        .arg(path)
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .args(["--no-pager", "--no-lazy-fetch", "--no-replace-objects"])
+        .args(args)
+        .args(["--stdin", "--"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child.stdin.take().expect("piped input");
+    let mut stderr = child.stderr.take().expect("piped diagnostics");
+    let writer = std::thread::spawn(move || stdin.write_all(ids.as_bytes()));
+    let warnings = std::thread::spawn(move || io::copy(&mut stderr, &mut io::sink()));
+    let mut data = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .expect("piped output")
+        .take(LIMIT + 1)
+        .read_to_end(&mut data);
+    if read.is_err() || data.len() as u64 > LIMIT {
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    read?;
+    if !status.success()
+        || !matches!(writer.join(), Ok(Ok(())))
+        || !matches!(warnings.join(), Ok(Ok(0)))
+    {
+        return Err(invalid("Could not read a complete local history.").into());
+    }
+    if data.len() as u64 > LIMIT {
+        return Err(invalid("History page exceeds 8 MiB.").into());
+    }
+    Ok(data)
+}

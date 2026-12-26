@@ -69,7 +69,7 @@ final class GraphCell: NSView {
 }
 
 // Keep scrolled graph lines and subjects out of the column labels.
-private final class HistoryHeader: NSTableHeaderView {
+final class HistoryHeader: NSTableHeaderView {
     override var isOpaque: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -135,8 +135,9 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         var width: CGFloat = graph ? 62 : 125
         if graph {
             for row in rows {
-                graphs.append(GraphRow(commit: row.commit, lanes: &lanes))
-                width = max(width, 18 + 16 * CGFloat(lanes.count))
+                let graph = GraphRow(commit: row.commit, lanes: &lanes)
+                graphs.append(graph)
+                width = max(width, 18 + 16 * CGFloat(max(lanes.count, graph.node + 1)))
             }
         }
         let subject = table.tableColumns[2]
@@ -199,13 +200,21 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         case "Subject":
             let subject = commit.subject.isEmpty ? "(No subject)" : commit.subject
             let member = linked.contains(entry.id)
-            value = member ? "↗  " + subject : subject
+            let decoration = entry.names.first.map { first -> String in
+                let extra = entry.names.count > 1 ? " +\(entry.names.count - 1)" : ""
+                return "[" + Reference.title(first) + extra + "]  "
+            } ?? ""
+            value = (member ? "↗  " : "") + decoration + subject
             cell.textField?.setAccessibilityLabel(member ? "Linked commit, " + subject : subject)
         case "Author": value = commit.author
         default: value = commit.date
         }
         cell.textField?.stringValue = value
         cell.toolTip = key.rawValue == "Source" ? entry.source.title : (key.rawValue == "Commit" ? commit.sha : value)
+        if key.rawValue == "Subject", !entry.names.isEmpty {
+            cell.toolTip = ([commit.subject] + entry.names).joined(separator: "\n")
+            cell.textField?.setAccessibilityLabel(cell.toolTip)
+        }
         return cell
     }
 }
