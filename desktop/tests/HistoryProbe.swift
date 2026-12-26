@@ -15,7 +15,7 @@ enum HistoryProbe {
             data["canLink"] = browser.linked.isEnabled
             data["recordedID"] = browser.target?.receipt?.commit ?? ""
         }
-        if let sheet = app.overview.detail ?? app.past.detail {
+        if let sheet = app.overview.fetch.detail ?? app.overview.detail ?? app.past.detail {
             data["commitID"] = sheet.sha.stringValue
             data["evidence"] = sheet.verification.stringValue
             data["fileCount"] = sheet.table.numberOfRows
@@ -44,7 +44,7 @@ enum HistoryProbe {
         }
         let parts = action.split(separator: " ", maxSplits: 1)
         let value = parts.count > 1 ? String(parts[1]) : ""
-        if let sheet = app.overview.detail ?? app.past.detail {
+        if let sheet = app.overview.fetch.detail ?? app.overview.detail ?? app.past.detail {
             switch parts.first {
             case "close-detail": click(sheet.close)
             case "diff-search": filter(sheet.search, value)

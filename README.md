@@ -10,6 +10,11 @@ stored upstream refs, see uncommitted changes and inspect incoming patches
 without a checkout or fetch. Save an author or subject filter for next time.
 The server's current state stays unknown.
 
+[Review a multi-repository fetch](docs/desktop.md#fetch-from-local-bare-repositories)
+with `desktop/fetch.command`. Choose groups explicitly, receive only the
+reviewed branch histories and inspect new commits by repository. This
+macOS trial supports local bare origins only. It never pulls or pushes.
+
 [Try the desktop demo](docs/desktop.md) to review changed files, write a
 local draft and search two histories while keeping the work target pinned.
 Choose files or whole folders in a flat list or directory tree. For a file
@@ -216,6 +221,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0006: Work Commit](docs/adr/0006-work-commit.md)
 - [ADR 0007: Work History](docs/adr/0007-work-history.md)
 - [ADR 0008: Local Repo Space overview](docs/adr/0008-space-overview.md)
+- [ADR 0009: Reviewed Space Fetch](docs/adr/0009-reviewed-space-fetch.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

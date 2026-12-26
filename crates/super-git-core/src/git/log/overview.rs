@@ -395,7 +395,12 @@ fn reflog_time(git: &Git, path: &Path, reference: &str, tip: &str) -> Option<i64
     stamp.split_whitespace().next()?.parse().ok()
 }
 
-fn commits(git: &Git, path: &Path, tip: &str, exclude: Option<&str>) -> Result<Vec<LogCommit>> {
+pub(crate) fn commits(
+    git: &Git,
+    path: &Path,
+    tip: &str,
+    exclude: Option<&str>,
+) -> Result<Vec<LogCommit>> {
     let mut args = vec![
         "log",
         "--topo-order",

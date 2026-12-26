@@ -25,7 +25,8 @@ For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
 [ADR 0005](docs/adr/0005-linked-work.md),
 [ADR 0006](docs/adr/0006-work-commit.md),
 [ADR 0007](docs/adr/0007-work-history.md),
-[ADR 0008](docs/adr/0008-space-overview.md) and the
+[ADR 0008](docs/adr/0008-space-overview.md),
+[ADR 0009](docs/adr/0009-reviewed-space-fetch.md) and the
 [demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions
@@ -39,6 +40,9 @@ never add raw arguments, environment values or output to command traces.
 
 Overview is offline. Never present local ref movement as a server check.
 Keep working status, upstream availability and historical proof independent.
+Exercise explicit fetch only with disposable local bare sources and clones.
+Verify protected refs, HEADs, indexes, working files, reflogs and source files.
+Never trust a configured refspec or remote command as publication authority.
 
 The CLI stays JSON-first.
 

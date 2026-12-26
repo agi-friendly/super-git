@@ -114,7 +114,7 @@ struct Session: Codable {
         }
         return try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                             appropriateFor: nil, create: false)
-            .appendingPathComponent("Super Git Overview/session.json")
+            .appendingPathComponent("Super Git Fetch/session.json")
     }
 
     static func load() throws -> Session {

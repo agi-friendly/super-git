@@ -13,6 +13,8 @@ pub mod preview_history_edit;
 pub mod preview_worktree;
 pub mod preview_worktree_remove;
 pub mod repository;
+#[cfg(unix)]
+pub mod space_fetch;
 pub mod state;
 pub mod status;
 pub mod undo;

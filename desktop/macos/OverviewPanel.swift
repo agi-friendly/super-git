@@ -6,6 +6,9 @@ final class OverviewPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate 
                           styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     let worktrees = SpaceRows()
     let table = NSTableView()
+    let fetch = NSButton(title: "Review Fetch…", target: nil, action: nil)
+    var reviewAfterRefresh = false
+    private var journal: FetchJournal?
     let refresh = NSButton(title: "Refresh Local", target: nil, action: nil)
     let open = NSButton(title: "Open Log", target: nil, action: nil)
     let close = NSButton(title: "Close", target: nil, action: nil)
@@ -58,7 +61,7 @@ final class OverviewPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate 
         summary.setContentHuggingPriority(.defaultLow, for: .horizontal)
         notice.setContentHuggingPriority(.defaultLow, for: .horizontal)
         count.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let header = line([label("Space Overview", size: 21, weight: .semibold), NSView(), clock, refresh, close])
+        let header = line([label("Space Overview", size: 21, weight: .semibold), NSView(), clock, refresh, fetch, close])
         let help = label("Local refs only   ·   Server state unknown   ·   Ref times show local movements, not fetches",
                          size: 12, color: .secondaryLabelColor)
         let bar = line([summary, help])
@@ -155,6 +158,7 @@ final class OverviewPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate 
         let behind = snapshots.filter { ($0.behind ?? 0) > 0 }.count
         let valid = snapshots.filter { $0.behind != nil }.count
         if complete {
+            journal = try? FetchJournal.load()
             clock.stringValue = "Local scan finished  " + Date().formatted(date: .abbreviated, time: .standard)
             var parts = ["\(rows.count) worktrees", "\(dirty) dirty"]
             if unknown > 0 { parts.append("\(unknown) status unknown") }
@@ -173,8 +177,10 @@ final class OverviewPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate 
         let row = rows[selected]
         open.toolTip = "Open " + row.path + " without changing the work target"
         let warning = row.error != nil || row.snapshot?.comparisonError != nil || row.snapshot?.statusError != nil
-        message("\(selected + 1)   " + row.folder + "    ·    " + row.note, warning: warning)
-        notice.toolTip = row.path + "\n" + row.note
+        let last = row.snapshot.flatMap(FetchTarget.init).flatMap { journal?.description(for: $0) }
+        let suffix = last.map { "    ·    Last fetch attempt   " + $0 } ?? ""
+        message("\(selected + 1)   " + row.folder + "    ·    " + row.note + suffix, warning: warning)
+        notice.toolTip = row.path + "\n" + row.note + suffix
     }
 
     func message(_ text: String, warning: Bool = false) {
@@ -263,6 +269,7 @@ final class OverviewPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate 
         }
         inspect.isEnabled = !scanning && !reading && change != nil
         open.isEnabled = !scanning && !reading && rows[selected].snapshot != nil
+        fetch.isEnabled = !scanning && !reading
         refresh.isEnabled = !scanning && !reading
         save.isEnabled = saved != watch && !reading && !scanning
         reset.isEnabled = watch != SpaceWatch() && !reading && !scanning
