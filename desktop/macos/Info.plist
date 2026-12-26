@@ -3,8 +3,8 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key><string>SuperGit</string>
-    <key>CFBundleName</key><string>Super Git History</string>
-    <key>CFBundleIdentifier</key><string>com.agi-friendly.super-git.history</string>
+    <key>CFBundleName</key><string>Super Git Overview</string>
+    <key>CFBundleIdentifier</key><string>com.agi-friendly.super-git.overview</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>CFBundleShortVersionString</key><string>0.1</string>

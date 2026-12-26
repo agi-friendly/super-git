@@ -15,7 +15,7 @@ from verify_receipt import COMMIT, check_publication, reflogs, same_commit_elsew
 HISTORY = "desktop-history"
 CHECKOUT = ("path", "git_dir", "family", "instance")
 READS = {
-    "git rev-parse", "git worktree list", "git status", "git symbolic-ref",
+    "git rev-parse", "git worktree list", "git ls-files", "git status", "git symbolic-ref",
     "git config", "git var", "git diff --cached", "git diff", "git diff-index",
     "git cat-file", "git check-ref-format", "git show-ref", "git hash-object --stdin",
     "git diff-tree",
@@ -105,7 +105,7 @@ def run(output):
     reviewed = read(COMMIT, dict(preview, trace=True))
     assert reviewed["ok"] and reviewed["data"] == quiet["data"]
     assert not reviewed["data"]["review"]["blockers"]
-    summaries["preview"] = trace(reviewed, {"git status", "git diff --cached", "git diff"})
+    summaries["preview"] = trace(reviewed, {"git ls-files", "git status", "git diff --cached", "git diff"})
     plan_id = reviewed["data"]["plan_id"]
     request = dict(execute(draft, plan_id), trace=True)
 

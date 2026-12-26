@@ -28,9 +28,20 @@ final class Application: NSObject, NSApplicationDelegate {
     private(set) lazy var past = HistoryController(ui: ui, links: links, work: work, offscreen: check)
     private var reloadAfterWork = false
     private var groupAfterReload: UUID?
+    private(set) lazy var overview = OverviewController(ui: ui, offscreen: check)
+    private var openOverviewOnLaunch = false
     private var openHistoryOnLaunch = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        overview.settled = { [weak self] in self?.finished() }
+        overview.update = { [weak self] in self?.controls() }
+        overview.openLog = { [weak self] location in
+            guard let self else { return }
+            let prior = self.session.visits.first { $0.location.sameWorktree(as: location) }
+            self.open(Request(path: location.path, visit: prior ?? Visit(location: location)))
+        }
+        ui.overview.target = self
+        ui.overview.action = #selector(showOverview)
         past.settled = { [weak self] in self?.finished() }
         past.update = { [weak self] in self?.controls() }
         past.resume = { [weak self] in self?.showWork() }
@@ -107,11 +118,14 @@ final class Application: NSObject, NSApplicationDelegate {
             return
         }
         var args = CommandLine.arguments.dropFirst(check ? 2 : 1)
-        if args.first == "--history" {
+        if args.first == "--overview" {
+            openOverviewOnLaunch = true
+            args = args.dropFirst()
+        } else if args.first == "--history" {
             openHistoryOnLaunch = true
             args = args.dropFirst()
         }
-        // Folder shortcuts stay unopened until chosen. They never change
+        // The overview reads all tabs only on request. Shortcuts never change
         // the startup selection or pin of an existing session.
         if let configured = session.space {
             tabPaths = Array(configured.prefix(4))
@@ -165,6 +179,7 @@ final class Application: NSObject, NSApplicationDelegate {
 
     private func rebuildSwitcher() {
         historyMenu.removeAllItems()
+        historyMenu.addItem(withTitle: "Space Overview…", action: #selector(showOverview), keyEquivalent: "O").target = self
         historyMenu.addItem(withTitle: "Work History…", action: #selector(HistoryController.browse), keyEquivalent: "y").target = past
         historyMenu.addItem(withTitle: "Mark or Link Commit", action: #selector(LinkController.mark), keyEquivalent: "k").target = links
         historyMenu.addItem(withTitle: "Linked Work…", action: #selector(LinkController.browse), keyEquivalent: "K").target = links
@@ -232,6 +247,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func chooseFolder() {
+        guard !overview.active else { return }
         let dialog = NSOpenPanel()
         dialog.canChooseDirectories = true
         dialog.canChooseFiles = false
@@ -308,13 +324,14 @@ final class Application: NSObject, NSApplicationDelegate {
         let joining = ui.combined.state == .on && secondary == nil
         ui.search.isEnabled = page != nil && !joining && (!loading || !ui.history.entries.isEmpty || !query.isEmpty)
         ui.more.isEnabled = hasMore && !loading
-        let available = savingEnabled && !loading && !reviewing && !executing && work.dashboard == nil && !past.active
+        let available = savingEnabled && !loading && !reviewing && !executing && work.dashboard == nil && !overview.active && !past.active
         ui.past.isEnabled = available && commitSheet == nil && spacePicker == nil
+        ui.overview.isEnabled = ui.past.isEnabled && !tabPaths.isEmpty
         ui.inspect.isEnabled = ui.past.isEnabled && ui.history.table.selectedRow >= 0
         ui.work.isEnabled = available && commitSheet == nil && spacePicker == nil
         ui.space.isEnabled = available
         let uncertain = verifiedTarget.map { work.unresolved($0.location) } ?? false
-        let ready = !past.active && !uncertain && work.dashboard == nil && !loading && !reviewing && !executing && savingEnabled && verifiedTarget?.changes != nil
+        let ready = available && !uncertain && verifiedTarget?.changes != nil
         let needsStage = ui.panel.draft?.workingPaths.isEmpty == false
         links.enable(available && commitSheet == nil && spacePicker == nil)
         ui.panel.stage.isEnabled = ready && needsStage
@@ -322,7 +339,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     private func open(_ source: Request, pinOnSuccess: Bool = false) {
-        guard !past.active, work.dashboard == nil, commitSheet == nil, spacePicker == nil, links.sheet == nil, !executing else { return }
+        guard !overview.active, !past.active, work.dashboard == nil, commitSheet == nil, spacePicker == nil, links.sheet == nil, !executing else { return }
         // A previous lookup must never replace a newer navigation choice.
         generation += 1
         let ticket = generation
@@ -366,7 +383,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     }
                     self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
-                    self.ui.window.title = "Super Git History  ·  \(page.location.title)"
+                    self.ui.window.title = "Super Git Overview  ·  \(page.location.title)"
                     self.session.show(Visit(location: page.location, selection: source.selection))
                     if pinOnSuccess { self.session.target = page.location }
                     self.displayTarget(verified)
@@ -374,7 +391,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     self.restore(source.selection, available: page.selectionAvailable)
                 case .failure(let error):
                     self.displayTarget(verified)
-                    self.ui.window.title = "Super Git History  ·  Log unavailable"
+                    self.ui.window.title = "Super Git Overview  ·  Log unavailable"
                     self.rebuildSwitcher()
                     if !FileManager.default.fileExists(atPath: source.path) {
                         self.failed(ReaderError(message: "Folder missing. Reconnect it or choose Open Folder."))
@@ -436,10 +453,15 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func editDraft() {
+        guard !overview.active else { return }
         if ui.panel.message.isEditable { ui.window.makeFirstResponder(ui.panel.message) }
     }
 
     @objc private func find() {
+        if let panel = overview.panel {
+            panel.window.makeFirstResponder(panel.search)
+            return
+        }
         if ui.search.isEnabled { ui.window.makeFirstResponder(ui.search) }
     }
 
@@ -463,7 +485,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func loadMore() {
-        guard !past.active, work.dashboard == nil, !loading, links.sheet == nil, hasMore else { return }
+        guard !overview.active, !past.active, work.dashboard == nil, !loading, links.sheet == nil, hasMore else { return }
         advance(searchBudget: 9)
     }
 
@@ -586,6 +608,13 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     private func finished() {
+        if openOverviewOnLaunch {
+            openOverviewOnLaunch = false
+            if ui.overview.isEnabled {
+                showOverview()
+                return
+            }
+        }
         if openHistoryOnLaunch {
             openHistoryOnLaunch = false
             if ui.past.isEnabled {
@@ -605,7 +634,11 @@ final class Application: NSObject, NSApplicationDelegate {
             #if UI_TESTS
             Probe.step(self)
             #else
-            if let browser = self.past.browser {
+            if let panel = self.overview.panel {
+                let loaded = panel.rows.compactMap(\.snapshot)
+                print("Space Overview", loaded.count, "of", panel.rows.count, "worktrees",
+                      loaded.reduce(0) { $0 + $1.incoming.count }, "incoming", panel.matches.count, "matches")
+            } else if let browser = self.past.browser {
                 print("Work History", browser.matches.count, "records")
             } else {
                 print(self.ui.viewing.stringValue, self.ui.status.stringValue, self.ui.sha.stringValue)
@@ -617,8 +650,20 @@ final class Application: NSObject, NSApplicationDelegate {
 }
 
 extension Application {
+    @objc private func showOverview() {
+        guard ui.overview.isEnabled, links.sheet == nil, !overview.active else { return }
+        overview.present(paths: tabPaths, viewed: page?.location, session: session) { [weak self] watch in
+            guard let self else { return }
+            // Keep an unsuccessful save out of the next automatic draft save.
+            var next = self.session
+            next.watch = watch == SpaceWatch() ? nil : watch
+            try next.save()
+            self.session = next
+        }
+    }
+
     @objc private func showWork() {
-        guard !past.active, ui.work.isEnabled, savingEnabled, !loading, !executing, !reviewing,
+        guard !overview.active, !past.active, ui.work.isEnabled, savingEnabled, !loading, !executing, !reviewing,
               work.dashboard == nil, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
         guard !ui.panel.message.hasMarkedText() else {
             ui.showStatus("Finish typing the message before preparing a review.", warning: true)
@@ -665,7 +710,7 @@ extension Application {
     }
 
     @objc private func editSpace() {
-        guard !past.active, work.dashboard == nil, !loading, !reviewing, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
+        guard !overview.active, !past.active, work.dashboard == nil, !loading, !reviewing, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
         let picker = SpacePicker(places: session.visits.map(\.location), current: page?.worktrees ?? [],
                                  currentFamily: page?.family, selected: tabPaths,
                                  onCancel: { [weak self] in self?.closeSpace() },
@@ -708,7 +753,7 @@ extension Application {
     @objc private func reviewStage() { reviewSelection(staging: true) }
 
     private func reviewSelection(staging: Bool) {
-        guard !past.active, let target = verifiedTarget, !work.unresolved(target.location), work.dashboard == nil,
+        guard !overview.active, !past.active, let target = verifiedTarget, !work.unresolved(target.location), work.dashboard == nil,
               !loading, !reviewing, savingEnabled,
               commitSheet == nil, spacePicker == nil, links.sheet == nil else { return }
         let input: CommitInput

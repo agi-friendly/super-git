@@ -181,6 +181,26 @@ repeat an event. Older records may have no command data. An untrusted local
 host can change its own files. These records do not provide a tamper-proof
 audit service.
 
+### Offline space overview
+
+Overview reads local worktrees and Git objects on demand. A remote-tracking
+ref can be stale, replaced or absent. Its reflog reports local activity only.
+Ahead and behind require a complete local comparison. Working status errors
+and unsupported configurations must never become clean or zero counts.
+
+The desktop log and overview readers disable optional locks, lazy fetching,
+Git transport protocols, replacement refs, external filesystem monitors and
+inherited trace destinations. They skip file status for configured conversion
+filters, submodule entries and possible shared indexes, and reject warning
+output from status. This can affect unrelated worktrees when a filter such
+as Git LFS is configured globally. Review changes in a trusted Git tool if
+status is unavailable. Use trusted local folders and Git executables.
+
+An incoming patch requires the same checkout, branch, upstream ref and full
+tips, and the selected ID must still belong to the bounded upstream-only
+list. Neither a watch match nor an upstream inspection can verify a work
+receipt, create a link, change the checkout or authorize a write.
+
 ### Preview Produces A Contract
 
 `preview` creates a plan with action kind, preconditions, state fingerprint,

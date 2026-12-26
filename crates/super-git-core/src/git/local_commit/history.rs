@@ -13,6 +13,7 @@ use crate::git::log::locate::{locate, LocateRequest, LocateState};
 use crate::git::log::{read_log, LogRequest};
 use crate::Result;
 
+pub mod incoming;
 #[cfg(all(test, unix))]
 mod tests;
 
@@ -90,14 +91,7 @@ pub fn inspect(request: HistoryRequest) -> Result<CommitDetails> {
         );
     }
 
-    let mut details = metadata(&request.path, &request.sha)?;
-    let (files, patch) = first_parent_diff(
-        &request.path,
-        &request.sha,
-        details.parents.first().map(String::as_str),
-    )?;
-    details.files = files;
-    details.patch = patch;
+    let mut details = commit_details(&request.path, &request.sha)?;
 
     let evidence = if let Some(proof) = request.proof {
         let check = ReconcileInput {
@@ -163,6 +157,15 @@ fn oid(value: &str, length: usize) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+// Both history views use the same object checks and first-parent patch.
+// Each caller separately establishes that its own history includes the SHA.
+fn commit_details(path: &Path, sha: &str) -> Result<CommitDetails> {
+    let mut details = metadata(path, sha)?;
+    (details.files, details.patch) =
+        first_parent_diff(path, sha, details.parents.first().map(String::as_str))?;
+    Ok(details)
 }
 
 fn metadata(path: &Path, sha: &str) -> Result<CommitDetails> {

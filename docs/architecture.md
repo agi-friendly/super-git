@@ -140,6 +140,20 @@ patch without invoking a writer. A historical receipt can refer to a
 reachable ancestor. Recovery still requires an exact tip match. See
 [ADR 0007](adr/0007-work-history.md) for the two evidence levels.
 
+### Space Overview
+
+The AppKit sheet reads the current tabs concurrently through one
+`desktop-overview` process per checkout. Each reply carries an independent
+working status, tracking kind and comparison. Only the watch filters can
+be saved in the existing session. Closing the sheet invalidates unfinished
+reads. No overview action moves the pin or edits a draft.
+
+The ordinary log and overview share defensive status reads. The
+`desktop-incoming` helper checks membership against the original two tips
+before and after reading the selected commit. It reuses the first-parent
+renderer while keeping upstream-only commits outside the ordinary HEAD
+and work-receipt proof routes. See [ADR 0008](adr/0008-space-overview.md).
+
 ## Git Strategy
 
 The project does not reimplement Git. It calls the installed system `git`
