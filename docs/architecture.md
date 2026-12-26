@@ -84,9 +84,9 @@ committer time within the pages loaded so far. Only identical family IDs and
 full hashes collapse shared ancestry. Equal timestamps preserve input order.
 The viewer uses no title or date heuristic for related work.
 
-The work target changes only on first open or an explicit pin. Repo Space
-stores up to four chosen paths locally. Adding a folder can discover linked
-worktrees through the metadata reader without opening those histories.
+The work target changes only on first open or an explicit pin. Switching
+the tab list can leave the target outside it. The draft remains bound to
+that checkout, and the editor and review identify the target separately.
 
 The flat list and folder tree use the same checkout-scoped draft. A mixed
 file defaults to its staged version. The private `desktop-stage` helper
@@ -123,13 +123,31 @@ the stage or commit helpers.
 See [ADR 0005](adr/0005-linked-work.md) for local identity, portability and
 recovery limits.
 
+### Repo Manager
+
+The private `desktop-catalog` helper in `git::log::catalog` resolves the
+selected folder through the metadata reader. Git supplies its family and
+worktree list. The helper verifies main and linked administrative paths,
+including reciprocal links, and rechecks the local instance. A bare root
+has no main checkout to display. Registration reads no sibling history.
+
+The AppKit manager merges these records by canonical path and groups
+verified entries by family and local instance. Branches are display and
+search fields. The catalog, active space ID, ordered spaces and their
+last viewed paths live in the optional `manager` field of `session.json`.
+The existing `space` array holds Open Tabs. A session lock and atomic file
+replacement protect both together. Named lists share checkout identities,
+while each list has its own order. See [ADR 0016](adr/0016-repo-manager.md)
+for switching, limits and compatibility with the prior profile.
+
 ### Work Commit
 
-The app collects staged choices from current Repo Space tabs, with at most
-one checkout per repository family. Each approved plan is bound to its own
-checkout, instance and work UUID. The coordinator tracks a single active run
-in the session directory. A successful target is persisted before the next
-operation begins. The run stops at the first failure or uncertain outcome.
+The app collects staged choices from Open Tabs. A run accepts two to
+four repositories with at most one checkout per repository family.
+Each approved plan is bound to its own checkout, instance and work UUID.
+The coordinator tracks a single active run in the session directory.
+Each successful result is saved before the next operation begins.
+The run stops at the first failure or uncertain outcome.
 
 The private commit helper accepts an optional work UUID and local repository
 instance. Its read-only reconciliation operation verifies a specific receipt
@@ -181,11 +199,12 @@ before replacing the specific record. See [ADR 0014](adr/0014-review-checkpoints
 
 ### Space Overview
 
-The AppKit sheet reads the current tabs concurrently through one
-`desktop-overview` process per checkout. Each reply carries an independent
-working status, tracking kind and comparison. Only the watch filters can
-be saved in the existing session. Closing the sheet invalidates unfinished
-reads. No overview action moves the pin or edits a draft.
+The AppKit sheet queues one `desktop-overview` process per open tab,
+with up to four concurrent reads. The sheet preserves tab order and rejects
+conflicting saved identities. Each reply carries an independent working
+status, tracking kind and comparison. Closing the sheet cancels pending
+work and discards late replies. No overview action moves the pin or
+edits a draft.
 
 The ordinary log and overview share defensive status reads. The
 `desktop-incoming` helper checks membership against the original two tips
@@ -208,9 +227,11 @@ to approve a write or start a fetch. See [ADR 0012](adr/0012-interest-cues.md).
 ### Reviewed Space Fetch
 
 `FetchController` groups eligible worktrees by family, checkout instance
-and remote. It requires a new unchecked review for every batch and waits
-for each helper result independently. The local fetch journal records the
-latest attempt per upstream, separately from command history and drafts.
+and remote. The review accepts up to four worktrees across checked
+groups. A group exceeding that limit stays blocked. The controller requires
+a new unchecked review for every batch and waits for each helper result
+independently. The local fetch journal records the latest attempt per
+upstream, separately from command history and drafts.
 
 `desktop-fetch` is a separate private process. Its Rust client validates
 local paths, settings, identities and exact refs. The transport constructs

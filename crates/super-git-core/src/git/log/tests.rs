@@ -282,3 +282,139 @@ fn status_paths_are_exact_or_rejected() {
     assert!(changes::parse(b" M path").is_err());
     assert!(changes::parse(b"?? \0").is_err());
 }
+
+fn catalog(path: &Path) -> Result<catalog::Catalog> {
+    catalog::read(catalog::CatalogRequest {
+        path: path.to_owned(),
+    })
+}
+
+#[test]
+fn catalog_selects_the_real_linked_root_and_uses_the_log_identity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let main = tmp.path().join("경로 하나/app");
+    let linked = tmp.path().join("경로 둘/app");
+    fs::create_dir_all(&main).unwrap();
+    git(&main, &["init", "-q", "-b", "develop"]);
+    git(&main, &["commit", "-qm", "first", "--allow-empty"]);
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature/map",
+            linked.to_str().unwrap(),
+        ],
+    );
+    fs::create_dir(linked.join("inside")).unwrap();
+    fs::write(linked.join("draft"), "staged").unwrap();
+    git(&linked, &["add", "draft"]);
+    fs::write(linked.join("draft"), "working").unwrap();
+    let identity = read_desktop_log(request(&linked)).unwrap();
+    let index = identity.git_dir.join("index");
+    let before = fs::read(&index).unwrap();
+    let result = catalog(&linked.join("inside")).unwrap();
+    assert_eq!(result.selected, identity.path);
+    assert_eq!(result.entries.len(), 2);
+    let parent = &result.entries[0];
+    let child = &result.entries[1];
+    assert!(parent.main && parent.available && child.available && !child.main);
+    assert_eq!(parent.branch, "develop");
+    assert_eq!(parent.path, fs::canonicalize(&main).unwrap());
+    assert_eq!(parent.name, child.name);
+    assert_eq!(child.branch, "feature/map");
+    assert_eq!(child.git_dir, identity.git_dir);
+    assert_eq!(child.path, identity.path);
+    assert_eq!(child.family, identity.family);
+    assert_eq!(child.instance, identity.instance);
+    assert_eq!(child.family, parent.family);
+    assert_eq!(child.instance, parent.instance);
+    assert_ne!(child.git_dir, parent.git_dir);
+    assert_eq!(fs::read(&index).unwrap(), before);
+    assert_eq!(fs::read(linked.join("draft")).unwrap(), b"working");
+
+    git(&linked, &["branch", "-m", "feature/new-name"]);
+    let renamed = catalog(&main).unwrap();
+    assert_eq!(renamed.entries[1].branch, "feature/new-name");
+    assert_eq!(renamed.entries[1].git_dir, identity.git_dir);
+}
+
+#[test]
+fn catalog_keeps_missing_or_replaced_siblings_unavailable() {
+    let tmp = tempfile::tempdir().unwrap();
+    let main = tmp.path().join("primary");
+    let linked = tmp.path().join("linked");
+    fs::create_dir_all(&main).unwrap();
+    git(&main, &["init", "-q", "-b", "main"]);
+    git(&main, &["commit", "-qm", "first", "--allow-empty"]);
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().unwrap(),
+        ],
+    );
+    let original = catalog(&main).unwrap();
+    let child = &original.entries[1];
+    assert!(child.branch.starts_with("Detached HEAD  ") && child.available);
+    let displaced = tmp.path().join("displaced");
+    fs::rename(&linked, &displaced).unwrap();
+    let check = || {
+        let result = catalog(&main).unwrap();
+        assert_eq!(result.entries.len(), 2);
+        let stale = &result.entries[1];
+        assert!(!stale.available);
+        assert!(stale.git_dir.as_os_str().is_empty());
+        assert_eq!(stale.path, child.path);
+        assert_eq!(stale.family, child.family);
+    };
+    check();
+    fs::create_dir(&linked).unwrap();
+    git(&linked, &["init", "-q", "-b", "main"]);
+    check();
+    assert_ne!(catalog(&linked).unwrap().entries[0].family, child.family);
+}
+
+#[test]
+fn catalog_has_no_default_checkout_for_a_bare_primary() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bare = tmp.path().join("example.git");
+    let linked = tmp.path().join("linked");
+    fs::create_dir(&bare).unwrap();
+    git(&bare, &["init", "-q", "-b", "main", "--bare"]);
+    assert!(catalog(&bare).is_err());
+    let tree = git(&bare, &["hash-object", "-t", "tree", "--stdin", "-w"]);
+    let tip = git(&bare, &["commit-tree", &tree, "-m", "initial"]);
+    git(&bare, &["update-ref", "refs/heads/main", &tip]);
+    git(
+        &bare,
+        &["worktree", "add", "-q", linked.to_str().unwrap(), "main"],
+    );
+    let result = catalog(&linked).unwrap();
+    assert_eq!(result.entries.len(), 1);
+    assert!(!result.entries[0].main);
+    assert_eq!(result.entries[0].branch, "main");
+}
+
+#[test]
+fn catalog_accepts_unborn_and_resolves_selected_aliases() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("new");
+    fs::create_dir(&root).unwrap();
+    git(&root, &["init", "-q", "-b", "start"]);
+    let result = catalog(&root).unwrap();
+    assert_eq!(result.entries.len(), 1);
+    assert_eq!(result.entries[0].branch, "start");
+    assert!(result.entries[0].main && result.entries[0].available);
+    #[cfg(unix)]
+    {
+        let alias = tmp.path().join("alias");
+        std::os::unix::fs::symlink(&root, &alias).unwrap();
+        assert_eq!(catalog(&alias).unwrap().selected, result.selected);
+    }
+}

@@ -83,7 +83,9 @@ struct Session: Codable {
     // Optional to accept existing history-only sessions. Drafts belong to
     // verified roots, never to an array position, a branch label or a tab.
     var drafts: [Draft]?
+    // Keep the original ordered paths as the open tabs for older profiles.
     var space: [String]?
+    var manager: RepoManagerState?
     var treeLayout: Bool?
     var watch: SpaceWatch?
     var cues: CueSettings?
@@ -118,7 +120,7 @@ struct Session: Codable {
             guard Trial.demoRoot == nil else { throw ReaderError(message: "Missing isolated demo state.") }
             location = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                    appropriateFor: nil, create: false)
-                .appendingPathComponent("Super Git Trial/Workspace")
+                .appendingPathComponent("Super Git Manager/Workspace")
         }
         let directory = location.resolvingSymlinksInPath()
         let parent = directory.deletingLastPathComponent()
@@ -133,7 +135,9 @@ struct Session: Codable {
     static func load() throws -> Session {
         let url = try file()
         guard FileManager.default.fileExists(atPath: url.path) else { return Session() }
-        return try JSONDecoder().decode(Session.self, from: Data(contentsOf: url))
+        let saved = try JSONDecoder().decode(Session.self, from: Data(contentsOf: url))
+        try saved.manager?.validate(tabs: saved.space ?? [])
+        return saved
     }
 
     func save() throws {

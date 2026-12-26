@@ -14,6 +14,8 @@ final class CommitSheet: NSObject {
                                   target: nil, action: nil)
     let diffText = NSTextView()
     let statusText = NSTextView()
+    let targetName = label("", size: 16, weight: .semibold)
+    let targetHeading = label("WORK TARGET", size: 12, weight: .bold, color: .systemTeal)
     private let diffHint = label("", size: 12, weight: .medium)
     private enum Review {
         case commit(CommitReview, message: String)
@@ -60,7 +62,8 @@ final class CommitSheet: NSObject {
         window.isRestorable = false
         window.contentMinSize = NSSize(width: 850, height: 590)
         let scope = label("", weight: .medium)
-        let target = label(location.title, size: 16, weight: .semibold)
+        let target = targetName
+        target.stringValue = location.title
         target.toolTip = location.path
         let identity = label(location.shortIdentity, size: 12, color: .secondaryLabelColor)
         let parent = label("")
@@ -171,7 +174,7 @@ final class CommitSheet: NSObject {
         let title = label(window.title, size: 21, weight: .semibold)
         var rows: [NSView] = [
             line([title, NSView(), scope]),
-            line([label("WORK TARGET", size: 12, weight: .bold, color: .systemTeal), target, NSView(), identity]),
+            line([targetHeading, target, NSView(), identity]),
             parent,
         ]
         rows.append(contentsOf: people)

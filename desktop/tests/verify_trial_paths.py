@@ -69,7 +69,7 @@ def locations(root):
     target = checkout / "target"
     target.mkdir()
     override = target / "dogfood-root.txt"
-    embedded = Path("target/Super Git Trial.app/Contents/Resources/Trial/dogfood.py")
+    embedded = Path("target/Super Git Manager.app/Contents/Resources/Trial/dogfood.py")
     assert dogfood.checkout_for(source) == checkout
     assert dogfood.checkout_for(checkout / embedded) == checkout
     assert dogfood.checkout_for(checkout / "target/ui-tests/Trial/dogfood.py") == checkout
@@ -81,10 +81,10 @@ def locations(root):
     local = root / "configured examples"
     with patch.object(dogfood, "CHECKOUT", checkout), patch.object(dogfood, "OVERRIDE", override):
         with patch.object(sys, "platform", "darwin"):
-            default = home / "Library/Application Support/Super Git Trial/Dogfood"
+            default = home / "Library/Application Support/Super Git Manager/Dogfood"
             assert dogfood.dogfood_root() == default and not default.exists()
         with patch.object(sys, "platform", "linux"):
-            assert dogfood.dogfood_root() == home / ".local/share/super-git-trial/dogfood"
+            assert dogfood.dogfood_root() == home / ".local/share/super-git-manager/dogfood"
 
         override.write_text(str(local) + "\n")
         assert dogfood.dogfood_root() == local

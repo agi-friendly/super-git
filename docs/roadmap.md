@@ -297,13 +297,13 @@ prediction, and graduated execution, not from generic Git summaries.
 - documentation-oriented output for weaker or older coding models
 - no fake execution magic: guides teach how to use the existing safety contract
 
-## Stage 11: Desktop Prototype (independent work commits available)
+## Stage 11: Desktop Prototype (named Repo Spaces available)
 
 - [Try the macOS log](desktop.md) with a folder, linked worktrees, a pinned
   work target, paged history and exact commit restoration.
 - Inspect both Git status columns, keep local drafts per worktree and
   search across the viewed and pinned histories without staging files.
-- Group related worktrees in Repo Space, select files by folder or list and
+- Select files by folder or list and
   [stage and commit selected versions](adr/0004-selective-staging.md) while
   preserving unrelated index entries.
 - [Linked Work](adr/0005-linked-work.md) groups commits explicitly. Jump
@@ -336,8 +336,13 @@ prediction, and graduated execution, not from generic Git summaries.
 - [Review checkpoints](adr/0014-review-checkpoints.md) compare explicit
   per-scope Git roots and navigate new commits alongside interest cues.
 - [Unified trial](adr/0015-unified-trial.md) separates resumable local
-  examples and personal sessions in one AppKit build. Standalone release
-  packaging and migration from older profiles remain open.
+  examples and personal sessions in one AppKit build.
+- [Repo Manager](adr/0016-repo-manager.md) registers existing main and
+  linked worktrees, opens a log without requiring a space and saves ordered
+  combinations. The current macOS trial supports up to 32 open tabs. Try
+  [two spaces and a shared checkout](desktop.md#organize-worktrees-with-repo-manager).
+  Automatic migration, folder scanning, creating new worktrees from the
+  manager, Windows validation and release packaging remain open.
 
 ## Stage 12+: Integrations And Advanced Git
 

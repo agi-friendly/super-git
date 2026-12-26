@@ -123,9 +123,7 @@ enum Probe {
             info["staging"] = sheet.tabs.isHidden
             info["acknowledge"] = sheet.acknowledge.isEnabled
         }
-        if let picker = app.spacePicker {
-            info["choices"] = picker.table.numberOfRows
-        }
+        ManagerProbe.record(app, into: &info)
         FetchProbe.record(app, into: &info)
         CheckpointProbe.record(app, into: &info)
         ReferenceProbe.record(app, into: &info)
@@ -147,6 +145,7 @@ enum Probe {
                 step(app)
             }
         }
+        if ManagerProbe.handle(action, in: app, root: root, next: next) { return }
         if FetchProbe.handle(action, in: app, next: next) { return }
         if CheckpointProbe.handle(action, in: app, output: output, next: next) { return }
         if ReferenceProbe.handle(action, in: app, next: next) { return }
@@ -191,22 +190,9 @@ enum Probe {
         } else if action == "review" {
             require(ui.panel.review.isEnabled, "Review unavailable")
             ui.panel.review.performClick(nil)
-        } else if action == "space-picker" {
-            ui.space.performClick(nil)
-        } else if let picker = app.spacePicker {
-            if action == "apply-tabs" {
-                picker.apply.performClick(nil)
-            } else if action == "add-folder" {
-                picker.onFoldersLoaded = next
-                picker.addFolders([root.appendingPathComponent("empty").path])
-            } else {
-                let index = Int(action)!
-                let cell = picker.table.view(atColumn: 0, row: index, makeIfNecessary: true) as? NSStackView
-                let button = cell?.arrangedSubviews.first as? NSButton
-                require(button?.isEnabled == true, "Space selection unavailable")
-                button?.performClick(nil)
-                next()
-            }
+        } else if action == "add-folder", let picker = app.spacePicker {
+            // The legacy synthetic profile can only add its own empty worktree.
+            picker.addFolders([root.appendingPathComponent("empty").path])
         } else if let sheet = app.commitSheet {
             switch action {
             case "unstaged", "staged-diff":

@@ -33,8 +33,8 @@ def run(output):
 
     # Keep a different draft for the main checkout, then remove an unused
     # tab, add a folder and pin a linked checkout. No Git action is implied.
-    probe("start|type Save this separate draft|first|space-picker|space|3|removed|"
-          "add-folder|discovered|4|chosen|apply-tabs|configured|tab 2|linked|pin|pinned|"
+    probe("start|type Save this separate draft|first|manager|space|m-row 3|unused|m-close|removed|"
+          "add-folder|discovered|m-check empty|chosen|m-apply|configured|tab 2|linked|pin|pinned|"
           "type " + typed + "|message|review|blocked|cancel|closed|"
           "staged|selected|tab 1|other|pair|combined|review|staged|unstaged|unstaged|"
           "staged-diff|review|ack|armed|cancel|cancelled")
