@@ -312,8 +312,10 @@ prediction, and graduated execution, not from generic Git summaries.
 - [Work Commit](adr/0006-work-commit.md) coordinates separate reviews,
   commits verified targets sequentially and links successes. Retry only
   remaining work after fresh approval. Check uncertain receipts separately.
-- Evaluate a read-only work history for archived results, investigations
-  and manual recovery. Automatic cross-repository rollback is out of scope.
+- [Work History](adr/0007-work-history.md) searches active and archived
+  work, shows command results and checks historical commits against Git.
+  Only the current run can reopen for review. No archived operation can
+  execute. Automatic cross-repository rollback is out of scope.
 
 ## Stage 12+: Integrations And Advanced Git
 

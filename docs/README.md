@@ -15,8 +15,9 @@ This directory contains the current product documentation for `super-git`.
 9. [ADR 0004: Selective staging and commit](adr/0004-selective-staging.md)
 10. [ADR 0005: Explicit local links](adr/0005-linked-work.md)
 11. [ADR 0006: Work Commit](adr/0006-work-commit.md)
-12. [Desktop history, links, staging, local commits and verification](desktop.md)
-13. [Commit messages](contributing/commit-messages.md)
+12. [ADR 0007: Work History](adr/0007-work-history.md)
+13. [Desktop history, links, staging, local commits and verification](desktop.md)
+14. [Commit messages](contributing/commit-messages.md)
 
 ## Current Source Of Truth
 
@@ -58,7 +59,7 @@ Original research and dual-brain notes moved to:
 
 - [archive/original-notes](archive/original-notes/README.md)
 
-ADRs 0002 through 0006 record the desktop trials and their boundaries. The
+ADRs 0002 through 0007 record the desktop trials and their boundaries. The
 archived notes remain historical. The CLI still guards supported writes through
 the following lifecycle.
 

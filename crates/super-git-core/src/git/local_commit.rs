@@ -10,6 +10,7 @@ use crate::git::command::Git;
 use crate::Result;
 
 mod execute;
+pub mod history;
 mod reconcile;
 mod review;
 pub mod stage;

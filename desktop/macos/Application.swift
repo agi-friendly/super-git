@@ -25,10 +25,19 @@ final class Application: NSObject, NSApplicationDelegate {
     private let check = CommandLine.arguments.dropFirst().first == "--check"
     private(set) lazy var links = LinkController(ui: ui, offscreen: check)
     private(set) lazy var work = WorkController(ui: ui, links: links, offscreen: check)
+    private(set) lazy var past = HistoryController(ui: ui, links: links, work: work, offscreen: check)
     private var reloadAfterWork = false
     private var groupAfterReload: UUID?
+    private var openHistoryOnLaunch = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        past.settled = { [weak self] in self?.finished() }
+        past.update = { [weak self] in self?.controls() }
+        past.resume = { [weak self] in self?.showWork() }
+        past.openLog = { [weak self] endpoint in
+            let visit = Visit(location: endpoint.location, selection: endpoint.sha)
+            self?.open(Request(path: endpoint.location.path, visit: visit))
+        }
         installMenus()
         ui.work.isEnabled = false
         ui.work.target = self
@@ -41,7 +50,10 @@ final class Application: NSObject, NSApplicationDelegate {
             self?.open(Request(path: endpoint.location.path, visit: destination))
         }
         links.settled = { [weak self] in self?.finished() }
-        ui.history.onClear = { [weak self] in self?.links.select(nil) }
+        ui.history.onClear = { [weak self] in
+            self?.links.select(nil)
+            self?.ui.inspect.isEnabled = false
+        }
         ui.space.target = self
         ui.space.action = #selector(editSpace)
         ui.panel.useStaged.target = self
@@ -85,6 +97,7 @@ final class Application: NSObject, NSApplicationDelegate {
             links.load()
             work.load()
             ui.work.isEnabled = true
+            ui.past.isEnabled = true
             ui.panel.layout.selectedSegment = session.treeLayout == true ? 1 : 0
         } catch {
             // A corrupt or unreadable file must never be silently replaced.
@@ -93,7 +106,11 @@ final class Application: NSObject, NSApplicationDelegate {
             finished()
             return
         }
-        let args = CommandLine.arguments.dropFirst(check ? 2 : 1)
+        var args = CommandLine.arguments.dropFirst(check ? 2 : 1)
+        if args.first == "--history" {
+            openHistoryOnLaunch = true
+            args = args.dropFirst()
+        }
         // Folder shortcuts stay unopened until chosen. They never change
         // the startup selection or pin of an existing session.
         if let configured = session.space {
@@ -148,6 +165,7 @@ final class Application: NSObject, NSApplicationDelegate {
 
     private func rebuildSwitcher() {
         historyMenu.removeAllItems()
+        historyMenu.addItem(withTitle: "Work History…", action: #selector(HistoryController.browse), keyEquivalent: "y").target = past
         historyMenu.addItem(withTitle: "Mark or Link Commit", action: #selector(LinkController.mark), keyEquivalent: "k").target = links
         historyMenu.addItem(withTitle: "Linked Work…", action: #selector(LinkController.browse), keyEquivalent: "K").target = links
         historyMenu.addItem(.separator())
@@ -290,11 +308,13 @@ final class Application: NSObject, NSApplicationDelegate {
         let joining = ui.combined.state == .on && secondary == nil
         ui.search.isEnabled = page != nil && !joining && (!loading || !ui.history.entries.isEmpty || !query.isEmpty)
         ui.more.isEnabled = hasMore && !loading
-        let available = savingEnabled && !loading && !reviewing && !executing && work.dashboard == nil
+        let available = savingEnabled && !loading && !reviewing && !executing && work.dashboard == nil && !past.active
+        ui.past.isEnabled = available && commitSheet == nil && spacePicker == nil
+        ui.inspect.isEnabled = ui.past.isEnabled && ui.history.table.selectedRow >= 0
         ui.work.isEnabled = available && commitSheet == nil && spacePicker == nil
         ui.space.isEnabled = available
         let uncertain = verifiedTarget.map { work.unresolved($0.location) } ?? false
-        let ready = !uncertain && work.dashboard == nil && !loading && !reviewing && !executing && savingEnabled && verifiedTarget?.changes != nil
+        let ready = !past.active && !uncertain && work.dashboard == nil && !loading && !reviewing && !executing && savingEnabled && verifiedTarget?.changes != nil
         let needsStage = ui.panel.draft?.workingPaths.isEmpty == false
         links.enable(available && commitSheet == nil && spacePicker == nil)
         ui.panel.stage.isEnabled = ready && needsStage
@@ -302,7 +322,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     private func open(_ source: Request, pinOnSuccess: Bool = false) {
-        guard work.dashboard == nil, commitSheet == nil, spacePicker == nil, links.sheet == nil, !executing else { return }
+        guard !past.active, work.dashboard == nil, commitSheet == nil, spacePicker == nil, links.sheet == nil, !executing else { return }
         // A previous lookup must never replace a newer navigation choice.
         generation += 1
         let ticket = generation
@@ -346,7 +366,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     }
                     self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
-                    self.ui.window.title = "Super Git Work  ·  \(page.location.title)"
+                    self.ui.window.title = "Super Git History  ·  \(page.location.title)"
                     self.session.show(Visit(location: page.location, selection: source.selection))
                     if pinOnSuccess { self.session.target = page.location }
                     self.displayTarget(verified)
@@ -354,7 +374,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     self.restore(source.selection, available: page.selectionAvailable)
                 case .failure(let error):
                     self.displayTarget(verified)
-                    self.ui.window.title = "Super Git Work  ·  Log unavailable"
+                    self.ui.window.title = "Super Git History  ·  Log unavailable"
                     self.rebuildSwitcher()
                     if !FileManager.default.fileExists(atPath: source.path) {
                         self.failed(ReaderError(message: "Folder missing. Reconnect it or choose Open Folder."))
@@ -443,7 +463,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func loadMore() {
-        guard work.dashboard == nil, !loading, links.sheet == nil, hasMore else { return }
+        guard !past.active, work.dashboard == nil, !loading, links.sheet == nil, hasMore else { return }
         advance(searchBudget: 9)
     }
 
@@ -522,6 +542,7 @@ final class Application: NSObject, NSApplicationDelegate {
 
     private func selected(_ entry: LogEntry) {
         guard page != nil else { return }
+        ui.inspect.isEnabled = ui.past.isEnabled
         links.select(entry)
         ui.showDetails(entry.commit)
         if exploring { ui.details.stringValue = entry.label + "  ·  " + ui.details.stringValue }
@@ -565,6 +586,13 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     private func finished() {
+        if openHistoryOnLaunch {
+            openHistoryOnLaunch = false
+            if ui.past.isEnabled {
+                past.browse()
+                return
+            }
+        }
         if let id = groupAfterReload {
             groupAfterReload = nil
             if links.openWork(id) { return }
@@ -577,7 +605,11 @@ final class Application: NSObject, NSApplicationDelegate {
             #if UI_TESTS
             Probe.step(self)
             #else
-            print(self.ui.viewing.stringValue, self.ui.status.stringValue, self.ui.sha.stringValue)
+            if let browser = self.past.browser {
+                print("Work History", browser.matches.count, "records")
+            } else {
+                print(self.ui.viewing.stringValue, self.ui.status.stringValue, self.ui.sha.stringValue)
+            }
             NSApp.terminate(nil)
             #endif
         }
@@ -586,7 +618,7 @@ final class Application: NSObject, NSApplicationDelegate {
 
 extension Application {
     @objc private func showWork() {
-        guard ui.work.isEnabled, savingEnabled, !loading, !executing, !reviewing,
+        guard !past.active, ui.work.isEnabled, savingEnabled, !loading, !executing, !reviewing,
               work.dashboard == nil, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
         guard !ui.panel.message.hasMarkedText() else {
             ui.showStatus("Finish typing the message before preparing a review.", warning: true)
@@ -633,7 +665,7 @@ extension Application {
     }
 
     @objc private func editSpace() {
-        guard work.dashboard == nil, !loading, !reviewing, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
+        guard !past.active, work.dashboard == nil, !loading, !reviewing, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
         let picker = SpacePicker(places: session.visits.map(\.location), current: page?.worktrees ?? [],
                                  currentFamily: page?.family, selected: tabPaths,
                                  onCancel: { [weak self] in self?.closeSpace() },
@@ -676,7 +708,7 @@ extension Application {
     @objc private func reviewStage() { reviewSelection(staging: true) }
 
     private func reviewSelection(staging: Bool) {
-        guard let target = verifiedTarget, !work.unresolved(target.location), work.dashboard == nil,
+        guard !past.active, let target = verifiedTarget, !work.unresolved(target.location), work.dashboard == nil,
               !loading, !reviewing, savingEnabled,
               commitSheet == nil, spacePicker == nil, links.sheet == nil else { return }
         let input: CommitInput

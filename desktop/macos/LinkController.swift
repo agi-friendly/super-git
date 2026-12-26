@@ -58,6 +58,8 @@ final class LinkController: NSObject {
         refresh()
     }
 
+    var groupIDs: Set<UUID> { Set(links.groups.map(\.id)) }
+
     func openWork(_ id: UUID) -> Bool {
         guard enabled, !busy, sheet == nil, links.groups.contains(where: { $0.id == id }) else { return false }
         openBrowser(focused: id)

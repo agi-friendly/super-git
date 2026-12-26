@@ -113,7 +113,7 @@ struct Session: Codable {
         }
         return try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                             appropriateFor: nil, create: false)
-            .appendingPathComponent("Super Git Work/session.json")
+            .appendingPathComponent("Super Git History/session.json")
     }
 
     static func load() throws -> Session {
@@ -201,9 +201,11 @@ enum Bridge {
         let ok: Bool
         let data: Output?
         let error: ReaderError?
+        let commands: [GitCommand]?
     }
 
-    static func send<Input: Encodable, Output: Decodable>(_ request: Input, to tool: String) throws -> Output {
+    static func send<Input: Encodable, Output: Decodable>(_ request: Input, to tool: String,
+                                                         trace: CommandTrace? = nil) throws -> Output {
         let process = Process()
         process.executableURL = Bundle.main.executableURL!.deletingLastPathComponent()
             .appendingPathComponent(tool)
@@ -233,6 +235,7 @@ enum Bridge {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         let response = try decoder.decode(Response<Output>.self, from: bytes)
+        trace?.commands.append(contentsOf: response.commands ?? [])
         guard response.ok, let result = response.data else {
             throw response.error ?? ReaderError(message: "No result. Verify HEAD before retrying.")
         }

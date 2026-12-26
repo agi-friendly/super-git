@@ -23,7 +23,9 @@ enum Probe {
         let ui = app.ui
         let table = ui.history.table
         let workWindow = app.work.sheet?.window ?? app.work.dashboard?.window
-        let window = workWindow ?? app.links.sheet ?? app.commitSheet?.window ?? app.spacePicker?.window ?? ui.window
+        let historyWindow = app.past.detail?.window ?? app.past.browser?.window
+        let mainWindow = app.links.sheet ?? app.commitSheet?.window ?? app.spacePicker?.window ?? ui.window
+        let window = historyWindow ?? workWindow ?? mainWindow
         let view = window.contentView!
         view.layoutSubtreeIfNeeded()
         let name = actions.removeFirst()
@@ -104,6 +106,7 @@ enum Probe {
         if let picker = app.spacePicker {
             info["choices"] = picker.table.numberOfRows
         }
+        HistoryProbe.record(app, into: &info)
         WorkProbe.record(app, into: &info)
         LinkProbe.record(app, into: &info)
         try! JSONSerialization.data(withJSONObject: info).write(to: file.appendingPathExtension("json"))
@@ -119,6 +122,7 @@ enum Probe {
                 step(app)
             }
         }
+        if HistoryProbe.handle(action, in: app, next: next) { return }
         if WorkProbe.handle(action, in: app, next: next) { return }
         if LinkProbe.handle(action, in: app, next: next) { return }
         if action == "tree" || action == "flat" {

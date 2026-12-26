@@ -21,6 +21,11 @@ review two to four repositories individually and commit them in order.
 Each result stands on its own. The app stops at the first failure, keeps
 successful commits and links verified results under the work name.
 
+[Work History](docs/desktop.md#find-past-work) finds a task by date, file,
+SHA, message or command. Review its failures and recovery, check the receipt
+against Git and inspect the original patch. Run `desktop/history.command`
+for a prepared example with an archived task and a partially completed one.
+
 The CLI follows this safety lifecycle for supported reversible writes.
 
 ```text
@@ -203,6 +208,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0004: Selective staging and commit](docs/adr/0004-selective-staging.md)
 - [ADR 0005: Explicit local links](docs/adr/0005-linked-work.md)
 - [ADR 0006: Work Commit](docs/adr/0006-work-commit.md)
+- [ADR 0007: Work History](docs/adr/0007-work-history.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

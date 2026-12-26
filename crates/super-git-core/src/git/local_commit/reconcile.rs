@@ -8,6 +8,7 @@ use std::process::Stdio;
 use serde::{Deserialize, Serialize};
 
 use super::{exists, hash, invalid, CommitInput, Receipt};
+use crate::git::command::trace::TraceCommand;
 use crate::git::command::Git;
 use crate::git::log::{read_log, LogPage, LogRequest};
 use crate::Result;
@@ -134,7 +135,7 @@ fn read_record(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn completed(input: &ReconcileInput) -> Result<Receipt> {
+fn bound_receipt(input: &ReconcileInput) -> Result<(LogPage, Receipt)> {
     let page = checkout(
         &input.path,
         &input.git_dir,
@@ -150,8 +151,6 @@ fn completed(input: &ReconcileInput) -> Result<Receipt> {
         || input.branch != receipt.branch
         || !identifier(&receipt.commit, length)
         || !identifier(&receipt.tree, length)
-        || page.head.as_ref() != Some(&receipt.commit)
-        || page.branch.as_ref() != Some(&receipt.branch)
     {
         return Err(invalid("Receipt, branch or current HEAD differs from this plan.").into());
     }
@@ -165,6 +164,23 @@ fn completed(input: &ReconcileInput) -> Result<Receipt> {
     )?;
     if read_record(&dir.join(format!("{}.binding", input.plan_id)))? != expected.as_bytes() {
         return Err(invalid("Receipt does not belong to this checkout.").into());
+    }
+    Ok((page, receipt))
+}
+
+// A historical receipt proves association only. Its caller must independently
+// check the object and current ancestry. It cannot resolve a pending write.
+pub(super) fn historical_receipt(input: &ReconcileInput) -> Result<Receipt> {
+    validate_input(input)?;
+    let (_, receipt) = bound_receipt(input)?;
+    Ok(receipt)
+}
+
+fn completed(input: &ReconcileInput) -> Result<Receipt> {
+    let (page, receipt) = bound_receipt(input)?;
+    if page.head.as_ref() != Some(&receipt.commit) || page.branch.as_ref() != Some(&receipt.branch)
+    {
+        return Err(invalid("Receipt, branch or current HEAD differs from this plan.").into());
     }
     let git = Git::default();
     let reference = format!("refs/heads/{}", receipt.branch);
@@ -236,9 +252,14 @@ fn verify_object(path: &Path, receipt: &Receipt) -> Result<()> {
     {
         return Err(invalid("The recorded tree and single parent could not be verified.").into());
     }
+    verify_contents(path, &receipt.commit, &raw)
+}
+
+pub(super) fn verify_contents(path: &Path, commit: &str, raw: &[u8]) -> Result<()> {
+    let git = Git::default();
     // Confirm the content address without -w. A loose object with the right
     // filename alone is insufficient evidence of its contents.
-    let mut child = git
+    let (mut child, timer) = git
         .read_command()
         .arg("-C")
         .arg(path)
@@ -253,17 +274,18 @@ fn verify_object(path: &Path, receipt: &Receipt) -> Result<()> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()?;
-    let write = child.stdin.take().expect("piped input").write_all(&raw);
+        .traced_spawn()?;
+    let write = child.stdin.take().expect("piped input").write_all(raw);
     let output = child.wait_with_output()?;
+    timer.finish(output.status);
     write?;
-    if !output.status.success() || output.stdout != format!("{}\n", receipt.commit).as_bytes() {
+    if !output.status.success() || output.stdout != format!("{commit}\n").as_bytes() {
         return Err(invalid("Commit contents differ from the receipt.").into());
     }
     Ok(())
 }
 
-pub fn reconcile(input: &ReconcileInput) -> Result<Receipt> {
+fn validate_input(input: &ReconcileInput) -> Result<()> {
     super::validate_work_id(input.work_id.as_deref(), Some(&input.instance))?;
     // Validate before deriving filenames or Git arguments from a saved ID.
     if !identifier(&input.plan_id, 64)
@@ -276,6 +298,11 @@ pub fn reconcile(input: &ReconcileInput) -> Result<Receipt> {
         )
         .into());
     }
+    Ok(())
+}
+
+pub fn reconcile(input: &ReconcileInput) -> Result<Receipt> {
+    validate_input(input)?;
     let receipt = completed(input)?;
     verify_object(&input.path, &receipt)?;
     if completed(input)? != receipt {

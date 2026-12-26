@@ -8,6 +8,7 @@ use std::process::Stdio;
 use super::execute::{command, object_id};
 use super::review::{diff_command, read_diff};
 use super::{hash, invalid, CommitInput, CommitScope, Review};
+use crate::git::command::trace::TraceCommand;
 use crate::git::command::Git;
 use crate::Result;
 
@@ -97,29 +98,30 @@ pub(super) fn selected_tree(input: &CommitInput, review: &Review) -> Result<Stri
     };
     if !temporary()
         .args(["read-tree", &input.head])
-        .output()?
+        .traced_output()?
         .status
         .success()
     {
         return Err(invalid("Cannot load the reviewed parent tree.").into());
     }
-    let mut updater = temporary()
+    let (mut updater, timer) = temporary()
         .args(["update-index", "-z", "--index-info"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .spawn()?;
+        .traced_spawn()?;
     let result = updater
         .stdin
         .take()
         .expect("piped input")
         .write_all(&updates);
     let status = updater.wait()?;
+    timer.finish(status);
     result?;
     if !status.success() {
         return Err(invalid("Cannot apply the selected staged entries to the parent.").into());
     }
-    let written = temporary().arg("write-tree").output()?;
+    let written = temporary().arg("write-tree").traced_output()?;
     if !written.status.success() {
         return Err(invalid("Cannot create the selected commit tree.").into());
     }

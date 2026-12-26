@@ -165,6 +165,22 @@ Verified successes link locally once two are available. Failure to save a
 link must never trigger another Git commit. A link-only retry rechecks the
 receipts. A changed group or branch may require manual linking.
 
+### Work History and historical evidence
+
+The local work list shows recorded outcomes. The read-only detail helper
+verifies checkout identity, the full commit ID, reachability, object,
+parent and tree. A work result additionally requires its completed receipt,
+work binding, matching message and selected paths. Never silently fall back
+to ordinary log inspection when a requested proof fails. A plain log detail
+has no work receipt claim. Neither route can approve, execute or repair a
+write.
+
+Commands in the timeline are fixed labels with observed exit codes and
+elapsed times. No raw commands are accepted from a journal. The UI cannot
+repeat an event. Older records may have no command data. An untrusted local
+host can change its own files. These records do not provide a tamper-proof
+audit service.
+
 ### Preview Produces A Contract
 
 `preview` creates a plan with action kind, preconditions, state fingerprint,

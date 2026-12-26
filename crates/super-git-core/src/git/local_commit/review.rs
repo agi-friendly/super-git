@@ -8,6 +8,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use super::{exists, hash, subset, CommitInput, CommitScope};
+use crate::git::command::trace::TraceCommand;
 use crate::git::command::Git;
 use crate::git::log::{read_log, FileChange, LogRequest};
 use crate::{Result, SuperGitError};
@@ -257,11 +258,11 @@ pub(super) fn diff_command(git: &Git, path: &Path) -> Command {
 }
 
 pub(super) fn read_diff(mut command: Command) -> Result<Vec<u8>> {
-    let mut child = command
+    let (mut child, timer) = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()?;
+        .traced_spawn()?;
     let mut data = Vec::new();
     let read = child
         .stdout
@@ -273,6 +274,7 @@ pub(super) fn read_diff(mut command: Command) -> Result<Vec<u8>> {
         let _ = child.kill();
     }
     let status = child.wait()?;
+    timer.finish(status);
     read?;
     if data.len() > MAX_DIFF_BYTES {
         return Err(invalid(

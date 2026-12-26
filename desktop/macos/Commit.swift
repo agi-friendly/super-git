@@ -79,21 +79,23 @@ struct CommitInput: Encodable, Equatable {
         let input: CommitInput
         let planId: String?
         let confirmed: Bool?
+        let trace: Bool?
     }
 
-    func preview() throws -> CommitPreview {
+    func preview(trace: CommandTrace? = nil) throws -> CommitPreview {
         guard workingPaths.isEmpty else {
             throw ReaderError(message: "Review and stage the working versions before committing.")
         }
-        return try Bridge.send(Payload(action: "preview", input: self, planId: nil, confirmed: nil),
-                        to: "desktop-commit")
+        return try Bridge.send(Payload(action: "preview", input: self, planId: nil, confirmed: nil, trace: trace == nil ? nil : true),
+                               to: "desktop-commit", trace: trace)
     }
 
-    func executeConfirmed(_ planId: String) throws -> LocalCommit {
-        let request = Payload(action: "execute", input: self, planId: planId, confirmed: true)
+    func executeConfirmed(_ planId: String, trace: CommandTrace? = nil) throws -> LocalCommit {
+        let request = Payload(action: "execute", input: self, planId: planId, confirmed: true,
+                              trace: trace == nil ? nil : true)
         let receipt: LocalCommit
         do {
-            receipt = try Bridge.send(request, to: "desktop-commit")
+            receipt = try Bridge.send(request, to: "desktop-commit", trace: trace)
         } catch let error as ReaderError {
             throw error
         } catch {
