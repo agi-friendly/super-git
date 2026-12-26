@@ -100,7 +100,7 @@ def expected_log(tree):
     return {"branch": branch, "commits": commits}
 
 
-def create(root):
+def create(root, folders=False):
     root.mkdir(parents=True, exist_ok=True)
     if any(root.iterdir()):
         raise SystemExit("Choose a new or empty fixture directory.")
@@ -136,6 +136,11 @@ def create(root):
                 file.write(b"Check the weekend schedule.\n")
             (tree / "route notes.md").write_bytes(b"# Evening route\n\nFollow the lights along the harbor.\n")
             git(tree, "add", "route notes.md")
+            if folders:
+                (tree / "routes/coast").mkdir(parents=True)
+                (tree / "routes/coast/harbor.md").write_text("Start at the harbor entrance.\n")
+                (tree / "routes/coast/pier.md").write_text("Follow the boardwalk to the pier.\n")
+                (tree / "routes/park.md").write_text("Stop at the park for lunch.\n")
     (root / "expected.json").write_text(json.dumps(expected, indent=2) + "\n")
 
 
@@ -163,10 +168,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["create", "snapshot"])
     parser.add_argument("root", type=Path)
+    parser.add_argument("--folders", action="store_true")
     args = parser.parse_args()
     root = args.root.resolve()
     if args.action == "create":
-        create(root)
+        create(root, args.folders)
     else:
         if not (root / "expected.json").is_file():
             parser.error("Expected a directory created by this fixture.")

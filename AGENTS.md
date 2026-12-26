@@ -20,8 +20,9 @@ current product contract.
 ## Current Product Contract
 
 For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
-[ADR 0003](docs/adr/0003-local-commit.md) and the
-[demo and verification guide](docs/desktop.md). Exercise commit flows only
+[ADR 0003](docs/adr/0003-local-commit.md),
+[ADR 0004](docs/adr/0004-selective-staging.md) and the
+[demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions
 and the CLI registry. Preserve the distinction between the viewed and pinned worktrees.

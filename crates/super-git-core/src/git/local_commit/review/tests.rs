@@ -3,6 +3,7 @@ use std::process::Command;
 
 use super::*;
 use crate::config::store::SavedRepository;
+use crate::git::local_commit::{execute, preview};
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -41,6 +42,7 @@ fn request(repo: &Path, files: &[&str]) -> CommitInput {
         head: git(repo, &["rev-parse", "HEAD"]),
         branch: git(repo, &["branch", "--show-current"]),
         message: "Update guide".into(),
+        scope: CommitScope::All,
         selected: files.iter().map(|s| s.to_string()).collect(),
     }
 }
@@ -228,4 +230,180 @@ fn shared_branch_is_blocked_in_both_checkouts() {
         assert_eq!(fs::read(input.git_dir.join("index")).unwrap(), before);
         assert_eq!(git(checkout, &["rev-parse", "HEAD"]), input.head);
     }
+}
+
+fn selected(repo: &Path, paths: &[&str]) -> CommitInput {
+    CommitInput {
+        scope: CommitScope::Selected,
+        ..request(repo, paths)
+    }
+}
+
+#[test]
+fn selected_linked_commit_uses_staged_versions_and_preserves_both_indexes() {
+    let temp = setup();
+    let repo = temp.path();
+    fs::write(repo.join("retained"), "original\n").unwrap();
+    fs::write(repo.join("obsolete"), "obsolete\n").unwrap();
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "initial files"]);
+    let owner = tempfile::tempdir().unwrap();
+    let linked = owner.path().join("review tree");
+    git(
+        repo,
+        &["worktree", "add", "-qb", "review", linked.to_str().unwrap()],
+    );
+    let parent_index = fs::read(repo.join(".git/index")).unwrap();
+    fs::write(linked.join("guide"), "chosen edit\n").unwrap();
+    fs::write(linked.join("retained"), "stay staged\n").unwrap();
+    fs::write(linked.join("new"), "chosen addition\n").unwrap();
+    git(&linked, &["rm", "obsolete"]);
+    git(&linked, &["add", "."]);
+    git(&linked, &["update-index", "--chmod=+x", "new"]);
+    fs::write(linked.join("new"), "later addition\n").unwrap();
+    fs::write(linked.join("guide"), "later edit\n").unwrap();
+    fs::write(linked.join("retained"), "unrelated edits\n").unwrap();
+
+    let input = selected(&linked, &["obsolete", "guide", "new"]);
+    let index = fs::read(input.git_dir.join("index")).unwrap();
+    let plan = preview(&input).unwrap();
+    let review = &plan.review;
+    assert!(review.blockers.is_empty(), "{:?}", review.blockers);
+    assert_eq!(review.staged_paths, ["guide", "new", "obsolete"]);
+    assert_eq!(review.remaining_staged, ["retained"]);
+    assert!(review.staged_diff.contains("chosen edit"));
+    assert!(review.staged_diff.contains("chosen addition"));
+    assert!(!review.staged_diff.contains("stay staged"));
+    assert!(!review.staged_diff.contains("later"));
+    assert!(review.unstaged_diff.contains("later edit"));
+    assert!(review.unstaged_diff.contains("later addition"));
+    assert!(review.unstaged_diff.contains("unrelated edits"));
+
+    let receipt = execute(&input, &plan.plan_id, true).unwrap();
+    assert_eq!(receipt.parent, input.head);
+    assert_eq!(git(&linked, &["show", "HEAD:guide"]), "chosen edit");
+    assert_eq!(git(&linked, &["show", "HEAD:new"]), "chosen addition");
+    assert!(git(&linked, &["ls-tree", "HEAD", "new"]).starts_with("100755 blob "));
+    assert_eq!(git(&linked, &["ls-tree", "HEAD", "obsolete"]), "");
+    assert_eq!(git(&linked, &["show", "HEAD:retained"]), "original");
+    assert_eq!(git(&linked, &["show", ":retained"]), "stay staged");
+    assert_eq!(
+        git(&linked, &["diff", "--cached", "--name-only"]),
+        "retained"
+    );
+    assert_eq!(fs::read(input.git_dir.join("index")).unwrap(), index);
+    assert_eq!(fs::read(linked.join("guide")).unwrap(), b"later edit\n");
+    assert_eq!(fs::read(linked.join("new")).unwrap(), b"later addition\n");
+    assert_eq!(
+        fs::read(linked.join("retained")).unwrap(),
+        b"unrelated edits\n"
+    );
+    assert_eq!(git(repo, &["rev-parse", "HEAD"]), input.head);
+    assert_eq!(fs::read(repo.join(".git/index")).unwrap(), parent_index);
+    assert_eq!(fs::read(repo.join("guide")).unwrap(), b"base\n");
+}
+
+#[test]
+fn selected_paths_are_literal_even_when_named_like_globs_or_options() {
+    let temp = setup();
+    let repo = temp.path();
+    let picks = ["*.txt", ":(exclude)kept.txt", "-flag", "part\t1\n경로"];
+    for name in picks.into_iter().chain(["kept.txt"]) {
+        fs::write(repo.join(name), name).unwrap();
+    }
+    git(repo, &["add", "."]);
+    let input = selected(repo, &picks);
+    let plan = preview(&input).unwrap();
+    assert!(plan.review.blockers.is_empty());
+    assert_eq!(plan.review.remaining_staged, ["kept.txt"]);
+    execute(&input, &plan.plan_id, true).unwrap();
+    let paths = git(repo, &["ls-tree", "-rz", "--name-only", "HEAD"]);
+    let actual: BTreeSet<_> = paths.split_terminator('\0').collect();
+    assert_eq!(actual, picks.into_iter().chain(["guide"]).collect());
+    assert_eq!(git(repo, &["diff", "--cached", "--name-only"]), "kept.txt");
+}
+
+#[test]
+fn old_requests_require_every_path_and_selective_plans_bind_the_scope() {
+    let temp = setup();
+    let repo = temp.path();
+    fs::write(repo.join("a"), "A").unwrap();
+    fs::write(repo.join("b"), "B").unwrap();
+    git(repo, &["add", "."]);
+    let input = selected(repo, &["a"]);
+    let mut json = serde_json::to_value(&input).unwrap();
+    assert_eq!(json["scope"], "selected");
+    json.as_object_mut().unwrap().remove("scope");
+    let legacy: CommitInput = serde_json::from_value(json).unwrap();
+    assert_eq!(legacy.scope, CommitScope::All);
+    assert!(!preview(&legacy).unwrap().review.blockers.is_empty());
+    for invalid in [&[][..], &["a", "a"], &["a", "missing"], &["*"]] {
+        assert!(!preview(&selected(repo, invalid))
+            .unwrap()
+            .review
+            .blockers
+            .is_empty());
+    }
+    let plan = preview(&input).unwrap();
+    assert!(execute(&legacy, &plan.plan_id, true).is_err());
+    assert!(execute(&selected(repo, &["b"]), &plan.plan_id, true).is_err());
+    assert!(execute(&input, &plan.plan_id, false).is_err());
+    fs::write(repo.join("b"), "changed staged B").unwrap();
+    git(repo, &["add", "b"]);
+    assert!(execute(&input, &plan.plan_id, true).is_err());
+    assert_eq!(git(repo, &["rev-parse", "HEAD"]), input.head);
+    let full = selected(repo, &["a", "b"]);
+    let full_plan = preview(&full).unwrap();
+    assert!(full_plan.review.remaining_staged.is_empty());
+    execute(&full, &full_plan.plan_id, true).unwrap();
+    assert_eq!(git(repo, &["show", "HEAD:b"]), "changed staged B");
+}
+
+#[test]
+fn partial_commit_rejects_renames_and_file_directory_exchanges() {
+    let temp = setup();
+    let repo = temp.path();
+    git(repo, &["mv", "guide", "moved"]);
+    fs::write(repo.join("other"), "other").unwrap();
+    git(repo, &["add", "."]);
+    for pick in ["other", "moved"] {
+        assert!(preview(&selected(repo, &[pick])).is_err());
+    }
+    assert!(preview(&selected(repo, &["other", "moved"]))
+        .unwrap()
+        .review
+        .blockers
+        .is_empty());
+    let temp = setup();
+    let repo = temp.path();
+    git(repo, &["rm", "guide"]);
+    fs::create_dir(repo.join("guide")).unwrap();
+    fs::write(repo.join("guide/entry"), "unrelated").unwrap();
+    git(repo, &["add", "."]);
+    assert!(preview(&selected(repo, &["guide/entry"])).is_err());
+}
+
+#[test]
+fn pending_staging_receipt_blocks_both_scopes() {
+    let temp = setup();
+    let repo = temp.path();
+    fs::write(repo.join("a"), "A").unwrap();
+    fs::write(repo.join("b"), "B").unwrap();
+    git(repo, &["add", "."]);
+    let part = selected(repo, &["a"]);
+    let full = request(repo, &["a", "b"]);
+    let plan = preview(&part).unwrap();
+    let dir = part.git_dir.join("super-git-stage");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("pending.json"), "{}").unwrap();
+    for input in [&part, &full] {
+        let blocked = preview(input).unwrap();
+        assert!(blocked
+            .review
+            .blockers
+            .iter()
+            .any(|s| s.contains("Unfinished staging")));
+    }
+    assert!(execute(&part, &plan.plan_id, true).is_err());
+    assert_eq!(git(repo, &["rev-parse", "HEAD"]), part.head);
 }

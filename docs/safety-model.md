@@ -53,18 +53,48 @@ history, must remain visible as unresolved until the user acts. A missing
 target makes the draft read-only. A failed status read disables path changes
 while keeping a verified worktree's message editable.
 
+### Desktop Selective Staging
+
+Selecting draft paths, changing their version or opening a folder never
+updates the index. **Review Stage** previews only paths set to Working.
+[ADR 0004](adr/0004-selective-staging.md) describes the operation.
+
+- Inspect the exact pinned checkout, HEAD, branch, Git directory, working
+  bytes and modes, current index and operation markers. Require distinct
+  literal paths from Git status and a supported checkout.
+- Compare two index trees in a private object directory. Reject any extra
+  or missing path. Require a separate acknowledgement to replace a staged
+  version. Refuse implicit unstaging.
+- Rebuild the plan under the index lock. Hold a verification-only ref
+  transaction while installing the reviewed index. Check the chosen files
+  again immediately before replacement. No branch moves. Later edits stay
+  in the working tree.
+- Under the worktree Git directory, `super-git-stage/` retains the previous
+  index and a receipt with the old and new index fingerprints. These local
+  files can reveal private filenames. They are not automatically pruned.
+  An interrupted install can leave `pending.json` and Git locks. Both
+  desktop write actions refuse to proceed with a pending receipt.
+
+If the result is uncertain, stop. Inspect the live index, named backup,
+recorded checksums, HEAD and later Git activity. A matching checksum can
+help identify which version is present. Never copy a backup over a newer
+index or remove a lock without checking for active writers. There is no
+automatic rollback. Aborted execution may leave unreferenced objects.
+
 ### Desktop Local Commit
 
-Only the dedicated desktop commit helper can perform the new operation.
-[ADR 0003](adr/0003-local-commit.md) records the decision. The reader, draft
+The desktop commit helper has its own confirmation and plan.
+[ADR 0003](adr/0003-local-commit.md) records the original decision. The reader, draft
 editor, folder picker and log selection cannot commit anything on their own.
 
 1. **Inspect.** Resolve the canonical checkout, common-directory family,
    per-worktree Git directory, local branch and full HEAD. Require a unique
    checkout of the branch, an ordinary self-contained index, no active
    operation or conflict and a configured identity.
-2. **Preview.** Compare the entire staged path set with the user's choices.
-   A plan binds both identities, the exact draft, branch, parent, raw index
+2. **Preview.** Require all selected paths to be staged. Show exactly which
+   versions will be committed, which stay staged and which working changes
+   are excluded. Callers without an explicit selected scope must still match
+   the entire index. A plan binds both identities, the exact draft, branch, parent, raw index
    hash, staged modes and object IDs, tracked changes, excluded path names
    and both rendered diffs. Untracked file contents are outside the plan.
    No file is staged. Reject partial or unreadable reviews.
@@ -72,7 +102,9 @@ editor, folder picker and log selection cannot commit anything on their own.
    acknowledges them and presses **Commit Locally**. The button cannot run
    twice from one review.
 4. **Execute.** Reinspect before and under the index lock. Prepare the tree
-   from a private copy, then verify the object created by `commit-tree`.
+   from a private index. For subsets, verify the full parent-to-candidate
+   delta against the selected staged entries. Verify the object created by
+   `commit-tree` before updating any ref.
    Only the named local ref can move. Recheck the target, reviewed state
    and parent while the ref transaction is prepared. After a positive
    response check HEAD and the raw index before recording success.

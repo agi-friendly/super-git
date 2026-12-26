@@ -1,8 +1,8 @@
 # super-git Architecture
 
 The Rust core serves a JSON-first CLI and a native macOS prototype. The
-desktop has separate entrypoints for read-only history and a reviewed local
-commit. The public CLI commands keep their existing contracts.
+desktop has separate entrypoints for read-only history, selective staging
+and a reviewed local commit. The public CLI commands keep their existing contracts.
 
 ## Layers
 
@@ -78,14 +78,26 @@ The work target changes only on first open or an explicit pin. Repo Space
 stores up to four chosen paths locally. Adding a folder can discover linked
 worktrees through the metadata reader without opening those histories.
 
+The flat list and folder tree use the same checkout-scoped draft. A mixed
+file defaults to its staged version. The private `desktop-stage` helper
+prepares only requested working versions in a temporary Git index and
+object store. It publishes approved changes under the checkout's index
+lock, leaving its branch and working files alone. An approved stage does
+not grant permission to commit.
+
 The private `desktop-commit` helper delegates to `git::local_commit`. Only
 the pinned editor supplies the input. Preview inspects fresh status, builds
 the included and excluded patches and fingerprints both the draft and Git
 state. Execute requires an explicit confirmation, reconstructs the plan,
 creates and verifies one candidate and performs a guarded ref transaction.
+When the selection excludes other staged work, the candidate starts at the
+parent and receives the selected index entries only. The real index remains
+byte-identical through the commit. The original whole-index contract remains
+the default for callers that omit the scope.
+
 The editor clears only the committed draft after a verified receipt. Other
 drafts and the viewed history remain independent. See
-[ADR 0003](adr/0003-local-commit.md) and the [safety model](safety-model.md).
+[ADR 0004](adr/0004-selective-staging.md) and the [safety model](safety-model.md).
 
 ## Git Strategy
 

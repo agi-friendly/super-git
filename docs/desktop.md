@@ -1,6 +1,6 @@
-# Desktop review and local commit
+# Desktop staging, review and local commit
 
-The macOS app can create a real local Git commit. Try it first with the
+The macOS app can update the Git index and create a real local commit. Try it first with the
 disposable repositories. Use a single message editor while reading other
 histories, then check the exact staged patch before confirming. No system-wide
 keyboard input or screen recording is needed for the automated tests.
@@ -16,8 +16,8 @@ desktop/demo.command
 ```
 
 This builds the app if missing, creates synthetic histories once under
-`target/commit-demo/repos` and runs the app with its own session in
-`target/commit-demo/state`. The generator creates commits and staged and
+`target/select-demo/repos` and runs the app with its own session in
+`target/select-demo/state`. The generator creates commits and staged and
 unstaged changes **only in the new fixture**. The demo launcher restricts the
 commit sheet to its examples. The standalone bundle can change trusted
 repositories after explicit confirmation.
@@ -43,29 +43,48 @@ Rebuild after source changes with `desktop/build.sh`.
    recently viewed trees. Use ⌘O for another folder, including `empty`.
    Use ⌘R to refresh status and history after external changes.
 
-## Review and commit
+## Select versions and complete a local commit
 
-1. In **Repo Space**, choose up to four shortcuts. **Add Folders** accepts
-   multiple selected folders and discovers their linked worktrees. Apply the
-   tab list without changing the pinned checkout, draft or log. The choices
-   persist in this local session.
-2. Pin **Atlas Review**. Enter a message and click **Select Staged**. This
-   replaces only the draft choices with the staged paths. Opening **comet**
-   and checking **Include target log** keeps the editor on **Atlas Review**.
-3. Open **Review Changes**. Verify the worktree, branch, full parent,
-   author, committer, message and all staged paths. **Staged** shows the
-   proposed content. **Unstaged** shows subsequent edits excluded from the
-   commit. For `draft.txt`, only the first line is staged. Untracked files
-   are listed by name.
-4. Cancelling preserves the draft. To commit, acknowledge the reviewed
-   versions and click **Commit Locally**. The app checks the plan again,
-   advances the one pinned branch, clears that draft and shows the new ID.
-   Use **Show Log** to inspect the new tip. No push or automatic undo occurs.
+1. In **Repo Space**, select up to four shortcuts. **Add Folders** also
+   discovers their linked worktrees. Applying the tabs keeps the pinned
+   checkout, message and viewed log in place.
+2. Pin **Atlas Review**. In **Flat**, check `draft.txt` and `guide.md`.
+   Leave `draft.txt` on **Staged** so the later bus note stays on disk.
+   Leave `route notes.md` unchecked. It is staged for a different task.
+3. Switch to **Tree** and check the `routes/coast` folder. This includes its
+   two files. Enter a message, browse **comet** and turn on **Include target
+   log**. The work target stays on **Atlas Review**.
+4. Click **Review Stage**. Check the current-index to proposed-index patch
+   for the three working files. Confirm **Stage Selected Files**. Only this
+   approval updates the real index. The draft stays open.
+5. Click **Review Commit**. Verify the checkout, parent, identities, message
+   and the four paths to commit. **Keep staged** should contain just
+   `route notes.md`. Inspect the **Unstaged** tab for later edits. Confirm
+   **Commit Locally**. The app verifies the candidate, advances one branch,
+   clears its draft and reports the new commit ID. Click **Show Log** to
+   find it. The bus note and unrelated staged work remain.
 
-The first version requires the full existing index and a matching selection.
-Stage files independently before review. For an expired review, close the
-sheet, reload (⌘R), inspect the changes and review again. If the outcome
-is uncertain, stop and follow the [recovery guidance](safety-model.md#desktop-local-commit).
+**Select All** covers eligible files, including children inside collapsed
+folders. During filtering it becomes **Select Matches** and leaves other
+choices alone. Folder controls follow the same rule. File checkboxes and
+**Select Staged** change only the local draft. The latter replaces the draft
+choices with all staged paths. The layout and version choices survive restart.
+
+For an already staged file with more edits, choose **Working** only when
+the whole working file should replace the existing staged version. The
+review lists replacements separately and requires another acknowledgement.
+The app does not select individual hunks. If every choice already uses a
+staged version, skip staging. Cancelling a commit keeps any completed stage.
+
+Review the two operations separately. If either review expires, close the
+sheet, reload (⌘R), inspect the changes and review again. If the result is
+uncertain, stop and use the [recovery guidance](safety-model.md#desktop-selective-staging).
+
+Selective staging supports up to 128 ordinary paths per request and 8 MiB
+of working text. New files, edits and deletions are supported. Custom clean
+filters, symlinks, renames, duplicate states and implicit unstaging are
+excluded. Committing a subset requires ordinary staged files. Renames and
+file/directory exchanges require separate handling.
 
 Commit is unavailable for unborn or detached checkouts, conflicts, active
 Git operations, branches checked out in multiple trees, unsupported hooks or
@@ -76,8 +95,8 @@ staged metadata). The message limit is 64 KiB.
 The checkboxes never update the Git index. Conflicts and multiple status
 records for one path are visible but unavailable for new selections.
 Removed or changed choices remain marked for review until unchecked.
-The app warns about a changed branch or HEAD. It cannot detect every content
-change that leaves the same path and status codes.
+Draft checkboxes alone cannot detect every content change. The review
+checks the selected versions again before installing them.
 
 The combined view covers the current and target checkouts. It orders loaded
 rows by committer time and collapses shared commits only within the same
@@ -94,7 +113,7 @@ the bundle and use ⌘O. Run without a path to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git Commit.app/Contents/MacOS/SuperGit"
+app="target/Super Git Select.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
 "$app" --tabs "/path/to/first" "/path/to/second"
 "$app"
@@ -102,7 +121,7 @@ app="target/Super Git Commit.app/Contents/MacOS/SuperGit"
 
 The optional `--tabs` list supplies up to four folder shortcuts. With a fresh
 session the first folder opens. Subsequent launches keep the saved selection.
-The normal session lives in `~/Library/Application Support/Super Git Commit/session.json`.
+The normal session lives in `~/Library/Application Support/Super Git Select/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
 to isolate it. The file contains local paths, worktree identities, branch labels
 and plain-text drafts. Keep it private. Desktop history does not use the CLI
@@ -126,6 +145,8 @@ python3 -B desktop/tests/verify.py target/desktop-check
 python3 -B desktop/tests/verify_drafts.py target/draft-check
 python3 -B desktop/tests/verify_commit.py target/commit-check
 python3 -B desktop/tests/verify_commit_ui.py target/commit-ui-check
+python3 -B desktop/tests/verify_selective.py target/selection-check
+python3 -B desktop/tests/verify_selective_ui.py target/selection-ui-check
 cmp target/desktop-check/before.json target/desktop-check/after.json
 cmp target/draft-check/before.json target/draft-check/after.json
 desktop/demo.command --check
@@ -167,6 +188,13 @@ other checkout. A branch ref is visible across its family. Only that one
 ref is expected to change during the successful commit. See `screens/` and
 `receipt.json` in the UI verification directory.
 
+The selection checks cover mixed file versions, collapsed folders, filtered
+bulk selection, real staging, cancellation and drift. They compare Git blob
+IDs and modes against the entire expected tree, check the old index backup,
+verify the unselected staged files after commit and exercise concurrent
+approvals. See `results.json` in each selection directory and `screens/` in
+the UI run. All tests use new disposable repositories.
+
 ## Interpreting timings
 
 First open and restore start immediately before spawning a fresh process.
@@ -177,16 +205,16 @@ encoding are excluded. The empty session and restored session both use the
 machine's existing OS cache. This measures a usable offscreen table. It does
 not measure Finder startup, display latency or a cold disk.
 
-### Sample from the local commit prototype
+### Sample with the selective staging panel
 
 One arm64 run on macOS 27.3 with Git 2.98.0, Rust 1.100.1 and Swift 6.4.4
 used the release reader and an optimized Swift probe.
 
 | Action | Samples | Median | Range |
 | --- | ---: | ---: | ---: |
-| New session to first usable log | 3 | 326.2 ms | 319.6–331.6 ms |
-| Switch between logs | 12 | 173.6 ms | 158.0–212.5 ms |
-| Relaunch into row 101 of the review checkout | 3 | 407.6 ms | 400.4–452.6 ms |
+| New session to first usable log | 3 | 354.9 ms | 349.8–391.5 ms |
+| Switch between logs | 12 | 193.0 ms | 173.0–259.8 ms |
+| Relaunch into row 101 of the review checkout | 3 | 428.9 ms | 421.4–473.5 ms |
 
 All three runs returned to the same full commit ID on the review worktree.
 The five history-only before/after snapshots matched. Empty, missing folder, mismatched

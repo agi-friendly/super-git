@@ -8,12 +8,20 @@ private final class MessageEditor: NSTextView {
 
 private final class ChangeList: NSTableView {
     override func keyDown(with event: NSEvent) {
-        guard event.charactersIgnoringModifiers == " ", selectedRow >= 0 else {
+        guard selectedRow >= 0,
+              let cell = view(atColumn: 0, row: selectedRow, makeIfNecessary: true) as? NSStackView else {
             super.keyDown(with: event)
             return
         }
-        let cell = view(atColumn: 0, row: selectedRow, makeIfNecessary: true) as? NSStackView
-        (cell?.arrangedSubviews.first as? NSButton)?.performClick(nil)
+        if event.charactersIgnoringModifiers == " " {
+            (cell.arrangedSubviews.first as? NSButton)?.performClick(nil)
+        } else if let disclosure = cell.arrangedSubviews.dropFirst().first as? NSButton,
+                  (event.specialKey == .leftArrow && disclosure.state == .on) ||
+                  (event.specialKey == .rightArrow && disclosure.state == .off) {
+            disclosure.performClick(nil)
+        } else {
+            super.keyDown(with: event)
+        }
     }
 }
 
@@ -24,18 +32,25 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
     let showLog = NSButton(title: "Show Log", target: nil, action: nil)
     let summary = label("Open a working tree", size: 12, color: .secondaryLabelColor)
     let filter = NSSearchField()
+    let layout = NSSegmentedControl(labels: ["Flat", "Tree"], trackingMode: .selectOne, target: nil, action: nil)
+    let selectAll = NSButton(checkboxWithTitle: "Select All", target: nil, action: nil)
     let useStaged = NSButton(title: "Select Staged", target: nil, action: nil)
-    let review = NSButton(title: "Review Changes…", target: nil, action: nil)
+    let stage = NSButton(title: "Review Stage…", target: nil, action: nil)
+    let review = NSButton(title: "Review Commit…", target: nil, action: nil)
     let table: NSTableView = ChangeList()
     let message: NSTextView = MessageEditor()
     let saved = label("", size: 12, color: .secondaryLabelColor)
     let selection = label("0 selected", size: 12, weight: .medium)
     let notice = label("", size: 12, weight: .medium, color: .systemOrange)
+    var onLayoutChange: (Bool) -> Void = { _ in }
     var onUpdate: (Draft) -> Void = { _ in }
 
     private(set) var draft: Draft?
     private(set) var changes: [Change]?
-    private var rows = [Change]()
+    private var rows = [DraftRow]()
+    private var eligible = [Change]()
+    private var checkedPaths = Set<Data>()
+    private var collapsed = Set<Data>()
     private var ambiguous = Set<Data>()
     private var stale = Set<Data>()
 
@@ -50,10 +65,12 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
 
         let title = label("WORK TARGET", size: 12, weight: .bold, color: .systemTeal)
         let draftTitle = label("Commit draft", size: 15, weight: .semibold)
-        let reminder = label("Checkboxes never stage files.", size: 12)
+        let reminder = label("Draft choices alone never stage or commit files.", size: 12)
+        stage.isEnabled = false
+        stage.toolTip = "Review staging the full working versions of selected files."
         review.bezelColor = .systemBlue
         review.isEnabled = false
-        review.toolTip = "Review the pinned worktree's staged and unstaged changes"
+        review.toolTip = "Review the staged versions for a local commit."
         useStaged.isEnabled = false
         useStaged.toolTip = "Replace draft choices with the currently staged paths. The index stays unchanged."
         target.isSelectable = true
@@ -63,6 +80,16 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         filter.target = self
         filter.action = #selector(filterChanged)
         filter.sendsSearchStringImmediately = true
+
+        layout.selectedSegment = 0
+        layout.target = self
+        layout.action = #selector(layoutChanged)
+        layout.setAccessibilityLabel("Changed files layout")
+        selectAll.allowsMixedState = true
+        selectAll.target = self
+        selectAll.action = #selector(toggleAll)
+        selectAll.isEnabled = false
+        selectAll.toolTip = "Toggle all matching draft choices, including those in collapsed folders."
 
         let list = NSScrollView()
         list.hasVerticalScroller = true
@@ -74,7 +101,7 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         column.resizingMask = .autoresizingMask
         table.addTableColumn(column)
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-        table.rowHeight = 48
+        table.rowHeight = 44
         table.usesAlternatingRowBackgroundColors = true
         table.setAccessibilityLabel("Select paths for this draft only")
         table.delegate = self
@@ -101,7 +128,11 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         message.isEditable = false
         message.delegate = self
         editor.documentView = message
-        editor.heightAnchor.constraint(equalToConstant: 142).isActive = true
+        // Retain four visible rows when the window is at its minimum height.
+        list.heightAnchor.constraint(greaterThanOrEqualToConstant: 204).isActive = true
+        let preferredHeight = editor.heightAnchor.constraint(equalToConstant: 142)
+        preferredHeight.priority = .defaultHigh
+        preferredHeight.isActive = true
 
         let heading = NSStackView(views: [title, showLog])
         let subheading = NSStackView(views: [draftTitle, saved])
@@ -112,7 +143,12 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         let picks = NSStackView(views: [selection, useStaged])
         picks.distribution = .fill
         selection.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        for item in [heading, target, summary, filter, list, picks, notice, subheading, editor, reminder, review] {
+        let options = NSStackView(views: [selectAll, NSView(), layout])
+        options.distribution = .fill
+        layout.widthAnchor.constraint(equalToConstant: 116).isActive = true
+        let actions = NSStackView(views: [stage, review])
+        actions.distribution = .fillEqually
+        for item in [heading, target, summary, filter, options, list, picks, notice, subheading, editor, reminder, actions] {
             view.addArrangedSubview(item)
             item.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -32).isActive = true
         }
@@ -127,7 +163,10 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
             message.undoManager?.removeAllActions()
             message.setSelectedRange(NSRange(location: next.message.utf16.count, length: 0))
         }
-        if switched { filter.stringValue = "" }
+        if switched {
+            filter.stringValue = ""
+            collapsed.removeAll()
+        }
         draft = next
         changes = page?.changes
         showLog.isEnabled = page != nil
@@ -154,7 +193,7 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
 
     func chooseStaged(_ page: Page) {
         guard let changes, let draft else { return }
-        let chosen = changes.filter { $0.staged && !ambiguous.contains(Data($0.path.utf8)) }
+        let chosen = changes.filter { $0.staged && !ambiguous.contains($0.pathKey) }
         let updated = Draft(location: page.location, head: page.head, message: draft.message, files: chosen)
         filter.stringValue = ""
         present(page, pinned: page.location, existing: updated, draftEnabled: true)
@@ -168,56 +207,160 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         onUpdate(current)
     }
 
-    @objc private func filterChanged() { refresh() }
+    @objc private func filterChanged() {
+        // Reveal hits even when their parent folder was collapsed.
+        collapsed.removeAll()
+        refresh()
+    }
+
+    private func state(for group: [Change]) -> NSControl.StateValue {
+        let count = group.lazy.filter { self.checkedPaths.contains($0.pathKey) }.count
+        if count == 0 { return .off }
+        return count == group.count ? .on : .mixed
+    }
+
+    @objc private func layoutChanged() {
+        refresh()
+        onLayoutChange(layout.selectedSegment == 1)
+    }
 
     private func refresh() {
         guard let draft else { return }
         // A staged deletion and a new untracked file can share a name.
-        let byPath = Dictionary(grouping: changes ?? []) { Data($0.path.utf8) }
+        let byPath = Dictionary(grouping: changes ?? [], by: \.pathKey)
         ambiguous = Set(byPath.filter { $0.value.count > 1 }.keys)
         stale = Set(draft.files.compactMap { file in
-            let key = Data(file.path.utf8)
+            let key = file.pathKey
             return byPath[key] == [file] ? nil : key
         })
-        let missing = draft.files.filter { byPath[Data($0.path.utf8)] == nil }
+        let missing = draft.files.filter { byPath[$0.pathKey] == nil }
         let query = filter.stringValue
-        rows = (missing + (changes ?? [])).filter {
+        let matches = (missing + (changes ?? [])).filter {
             query.isEmpty || $0.path.localizedCaseInsensitiveContains(query) ||
                 $0.original?.localizedCaseInsensitiveContains(query) == true
         }
-        selection.stringValue = stale.isEmpty ? "\(draft.files.count) selected for draft" : "Review required (\(stale.count))"
+        // A stale or ambiguous pick may only be removed explicitly on its row.
+        eligible = matches.filter { !$0.conflict && !ambiguous.contains($0.pathKey) && !stale.contains($0.pathKey) }
+        checkedPaths = Set(draft.files.map(\.pathKey))
+        selectAll.title = query.isEmpty ? "Select All" : "Select Matches"
+        selectAll.state = state(for: eligible)
+        selectAll.isEnabled = message.isEditable && !eligible.isEmpty
+        if layout.selectedSegment == 1 {
+            rows = DraftRow.tree(matches, eligible: Set(eligible.map(\.pathKey)), collapsed: collapsed)
+        } else {
+            rows = matches.map { .file($0, depth: 0) }
+        }
+
+        let working = draft.workingPaths.count
+        let counts = "\(draft.files.count - working) staged  ·  \(working) working"
+        selection.stringValue = stale.isEmpty ? "Draft  ·  " + counts : "Review required (\(stale.count))"
         selection.textColor = stale.isEmpty ? .labelColor : .systemOrange
         table.reloadData()
     }
 
-    @objc private func toggle(_ button: NSButton) {
-        guard rows.indices.contains(button.tag), changes != nil, var current = draft else { return }
-        current.toggle(rows[button.tag])
+    private func update(_ current: Draft) {
         draft = current
         refresh()
         onUpdate(current)
     }
 
+    @objc private func toggleAll() {
+        guard selectAll.isEnabled, var current = draft else { return }
+        current.toggleGroup(eligible)
+        update(current)
+    }
+
+    @objc private func toggle(_ button: NSButton) {
+        guard button.isEnabled, rows.indices.contains(button.tag), changes != nil, var current = draft else { return }
+        switch rows[button.tag] {
+        case .file(let file, _): current.toggle(file)
+        case .folder(_, _, let group): current.toggleGroup(group)
+        }
+        update(current)
+    }
+
+    @objc private func toggleFolder(_ sender: NSButton) {
+        guard rows.indices.contains(sender.tag), case .folder(let path, _, _) = rows[sender.tag] else { return }
+        let key = Data(path.utf8)
+        if !collapsed.insert(key).inserted { collapsed.remove(key) }
+        refresh()
+        table.selectRowIndexes(IndexSet(integer: sender.tag), byExtendingSelection: false)
+    }
+
+    @objc private func chooseVersion(_ menu: NSPopUpButton) {
+        guard message.isEditable, changes != nil, rows.indices.contains(menu.tag), var current = draft else { return }
+        guard case .file(let file, _) = rows[menu.tag], menu.isEnabled, !stale.contains(file.pathKey) else { return }
+        current.chooseWorking(menu.indexOfSelectedItem == 1, for: file)
+        update(current)
+    }
+
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        if case .folder = rows[row] { return 30 }
+        return tableView.rowHeight
+    }
+
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
-        let file = rows[row]
-        let checked = draft?.has(file.path) == true
         let box = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggle(_:)))
-        box.state = checked ? .on : .off
         box.tag = row
-        let duplicate = ambiguous.contains(Data(file.path.utf8))
+        let cell = NSStackView(views: [box])
+        cell.distribution = .fill
+        cell.spacing = 6
+        switch rows[row] {
+        case .folder(let path, let depth, let group):
+            box.allowsMixedState = true
+            box.state = state(for: group)
+            box.isEnabled = message.isEditable && !group.isEmpty
+            box.setAccessibilityLabel("Draft files in \(path)")
+            let disclosure = NSButton(title: "", target: self, action: #selector(toggleFolder(_:)))
+            disclosure.bezelStyle = .disclosure
+            disclosure.setButtonType(.pushOnPushOff)
+            disclosure.state = collapsed.contains(Data(path.utf8)) ? .off : .on
+            disclosure.widthAnchor.constraint(equalToConstant: 16).isActive = true
+            disclosure.tag = row
+            disclosure.setAccessibilityLabel("Expand or collapse \(path)")
+            let title = label((path as NSString).lastPathComponent, weight: .semibold)
+            title.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            cell.addArrangedSubview(disclosure)
+            cell.addArrangedSubview(title)
+            cell.addArrangedSubview(NSView())
+            let selected = group.filter { checkedPaths.contains($0.pathKey) }.count
+            let count = label("\(selected) / \(group.count)", size: 12, color: .secondaryLabelColor)
+            count.setContentCompressionResistancePriority(.required, for: .horizontal)
+            cell.addArrangedSubview(count)
+            cell.edgeInsets = insets(for: depth)
+            cell.toolTip = path
+        case .file(let file, let depth):
+            cell.edgeInsets = insets(for: depth)
+            configureFile(cell, box: box, file: file, row: row)
+        }
+        return cell
+    }
+
+    private func insets(for depth: Int) -> NSEdgeInsets {
+        // Reserve space for the version picker in deeply nested trees.
+        NSEdgeInsets(top: 0, left: CGFloat(6 + min(depth, 8) * 12), bottom: 0, right: 4)
+    }
+
+    private func configureFile(_ cell: NSStackView, box: NSButton, file: Change, row: Int) {
+        let checked = checkedPaths.contains(file.pathKey)
+        box.state = checked ? .on : .off
+        let duplicate = ambiguous.contains(file.pathKey)
         box.isEnabled = changes != nil && message.isEditable && (checked || (!file.conflict && !duplicate))
         let name = file.original.map { "\($0) → \(file.path)" } ?? file.path
-        let filename = label(name, weight: .medium)
-        let needsReview = stale.contains(Data(file.path.utf8))
+        let shortName = layout.selectedSegment == 1 && file.original == nil ? (file.path as NSString).lastPathComponent : name
+        let filename = label(shortName, weight: .medium)
+        let needsReview = stale.contains(file.pathKey)
         let text: String
         if duplicate {
             text = "Multiple states  ·  " + file.description
         } else if needsReview && !(changes ?? []).contains(file) {
             text = changes == nil ? "Status unavailable" : "No longer in changed files"
+        } else if needsReview {
+            text = "Review selection  ·  " + file.description
         } else {
-            text = (needsReview ? "Review selection  ·  " : "") + file.description
+            text = file.mixed ? "Staged + further edits" : file.description
         }
         box.setAccessibilityLabel("Draft only, \(name), \(text)")
         let state = label(text, size: 12, color: needsReview || file.conflict ? .systemOrange : .secondaryLabelColor)
@@ -225,9 +368,31 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         labels.orientation = .vertical
         labels.alignment = .leading
         labels.spacing = 3
-        let cell = NSStackView(views: [box, labels])
-        cell.edgeInsets = NSEdgeInsets(top: 0, left: 6, bottom: 0, right: 4)
-        cell.toolTip = name + "\n" + text
-        return cell
+        labels.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        cell.addArrangedSubview(labels)
+        cell.toolTip = name + "\n" + text + (file.mixed ? "\n" + file.description : "")
+        if !needsReview && !duplicate && !file.conflict {
+            let working = draft?.usesWorking(file) == true
+            if file.mixed {
+                let menu = NSPopUpButton(frame: .zero, pullsDown: false)
+                menu.controlSize = .small
+                menu.addItems(withTitles: ["Staged", "Working"])
+                menu.selectItem(at: working ? 1 : 0)
+                menu.tag = row
+                menu.target = self
+                menu.action = #selector(chooseVersion(_:))
+                menu.isEnabled = checked && box.isEnabled
+                menu.setAccessibilityLabel("Draft version of \(name)")
+                menu.toolTip = checked ? "Working includes all edits, including those made after staging." :
+                    "Check the file to choose a version for this draft."
+                menu.widthAnchor.constraint(equalToConstant: 86).isActive = true
+                cell.addArrangedSubview(menu)
+            } else {
+                let version = label(working ? "Working" : "Staged", size: 12, weight: .medium)
+                version.textColor = checked ? .labelColor : .secondaryLabelColor
+                version.setContentCompressionResistancePriority(.required, for: .horizontal)
+                cell.addArrangedSubview(version)
+            }
+        }
     }
 }

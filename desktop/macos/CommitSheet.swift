@@ -6,6 +6,8 @@ final class CommitSheet: NSObject {
                           styleMask: [.titled, .resizable], backing: .buffered, defer: false)
     let acknowledge = NSButton(checkboxWithTitle: "I reviewed the target, message and staged versions.",
                                target: nil, action: nil)
+    let acknowledgeOverwrite = NSButton(checkboxWithTitle: "I agree to replace the staged versions listed above.",
+                                        target: nil, action: nil)
     let confirm = NSButton(title: "Commit Locally", target: nil, action: nil)
     let cancel = NSButton(title: "Cancel", target: nil, action: nil)
     let tabs = NSSegmentedControl(labels: ["Staged", "Unstaged"], trackingMode: .selectOne,
@@ -13,57 +15,125 @@ final class CommitSheet: NSObject {
     let diffText = NSTextView()
     let statusText = NSTextView()
     private let diffHint = label("", size: 12, weight: .medium)
-    private let preview: CommitPreview
+    private enum Review {
+        case commit(CommitReview, message: String)
+        case stage(StageReview)
+    }
+    private let review: Review
+    private var requiresOverwrite: Bool {
+        if case .stage(let stage) = review { return !stage.overwrites.isEmpty }
+        return false
+    }
     private let onCancel: () -> Void
     private let onConfirm: () -> Void
     private var busy = false
     private var submitted = false
     private var blocked = false
 
-    init(preview: CommitPreview, location: Location, message: String,
-         onCancel: @escaping () -> Void, onConfirm: @escaping () -> Void) {
-        self.preview = preview
+    convenience init(preview: CommitPreview, location: Location, message: String,
+                     onCancel: @escaping () -> Void, onConfirm: @escaping () -> Void) {
+        self.init(review: .commit(preview.review, message: message), location: location,
+                  onCancel: onCancel, onConfirm: onConfirm)
+    }
+
+    convenience init(preview: StagePreview, location: Location,
+                     onCancel: @escaping () -> Void, onConfirm: @escaping () -> Void) {
+        self.init(review: .stage(preview.review), location: location, onCancel: onCancel, onConfirm: onConfirm)
+    }
+
+    private init(review: Review, location: Location,
+                 onCancel: @escaping () -> Void, onConfirm: @escaping () -> Void) {
+        self.review = review
         self.onCancel = onCancel
         self.onConfirm = onConfirm
         super.init()
 
-        window.title = "Review local commit"
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.contentMinSize = NSSize(width: 850, height: 590)
-        let review = preview.review
-        let title = label("Review local commit", size: 21, weight: .semibold)
-        let scope = label("One worktree   ·   No push   ·   No automatic undo", weight: .medium)
+        let scope = label("", weight: .medium)
         let target = label(location.title, size: 16, weight: .semibold)
         target.toolTip = location.path
         let identity = label(location.shortIdentity, size: 12, color: .secondaryLabelColor)
-        let parent = label("Parent    " + review.head)
+        let parent = label("")
         parent.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        let author = label("Author    " + review.author)
-        let committer = label("Committer    " + review.committer)
-        for field in [target, identity, parent, author, committer] {
-            field.isSelectable = true
-            if field.toolTip == nil { field.toolTip = field.stringValue }
-        }
+        for field in [target, identity, parent] { field.isSelectable = true }
 
-        let messageView = textBox(NSTextView(), "Commit message", message)
-        let included = textBox(NSTextView(), "Staged files", paths(review.stagedPaths))
-        let excluded = textBox(NSTextView(), "Excluded changes", paths(review.excluded))
-        let summary = column([
-            label("Commit message", size: 14, weight: .semibold), messageView,
-            label("Staged paths  ·  \(review.stagedPaths.count)", weight: .semibold), included,
-            label("Left out  ·  \(review.excluded.count)", weight: .semibold), excluded,
-        ])
+        let summary: NSStackView
+        var people = [NSView]()
+        let issues: [String]
+        switch review {
+        case .commit(let commit, let message):
+            window.title = "Review local commit"
+            scope.stringValue = "One worktree   ·   No push   ·   No automatic undo"
+            parent.stringValue = "Parent    " + commit.head
+            let author = label("Author    " + commit.author)
+            let committer = label("Committer    " + commit.committer)
+            for field in [author, committer] {
+                field.isSelectable = true
+                field.toolTip = field.stringValue
+            }
+            people.append(line([author, committer, NSView()]))
+            let messageView = textBox(NSTextView(), "Commit message", message)
+            let included = textBox(NSTextView(), "Paths to commit", paths(commit.stagedPaths))
+            let kept = textBox(NSTextView(), "Paths left staged", paths(commit.remainingStaged))
+            let excluded = textBox(NSTextView(), "Excluded working changes", paths(commit.excluded))
+            summary = column([
+                label("Commit message", size: 14, weight: .semibold), messageView,
+                label("Commit these paths  ·  \(commit.stagedPaths.count)", weight: .semibold), included,
+                label("Keep staged  ·  \(commit.remainingStaged.count)", weight: .semibold), kept,
+                label("Excluded working changes  ·  \(commit.excluded.count)", weight: .semibold), excluded,
+            ])
+            included.heightAnchor.constraint(equalTo: kept.heightAnchor).isActive = true
+            included.heightAnchor.constraint(equalTo: excluded.heightAnchor).isActive = true
+            messageView.heightAnchor.constraint(equalTo: included.heightAnchor, multiplier: 1.25).isActive = true
+            if !commit.blockers.isEmpty {
+                issues = ["Commit blocked. Resolve these issues and review again."] + commit.blockers
+            } else if commit.branch != location.branch || commit.stagedPaths.isEmpty ||
+                        commit.stagedDiff.isEmpty || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                issues = ["Cannot confirm this preview. Check the pinned branch, staged files and message, then review again."]
+            } else {
+                issues = []
+            }
+        case .stage(let stage):
+            window.title = "Review staging"
+            scope.stringValue = "Index only   ·   No commit   ·   Working files unchanged"
+            parent.stringValue = "HEAD    " + stage.head
+            acknowledge.title = "I reviewed the target and proposed index changes."
+            confirm.title = requiresOverwrite ? "Replace Staged Versions" : "Stage Selected Files"
+            tabs.isHidden = true
+            let selected = textBox(NSTextView(), "Paths to stage", paths(stage.paths))
+            let kept = textBox(NSTextView(), "Staged paths kept intact", paths(stage.remainingStaged))
+            var sections: [NSView] = [
+                label("Stage these paths  ·  \(stage.paths.count)", weight: .semibold), selected,
+                label("Keep staged  ·  \(stage.remainingStaged.count)", weight: .semibold), kept,
+            ]
+            if requiresOverwrite {
+                let warning = label("Replace staged versions  ·  \(stage.overwrites.count)",
+                                    weight: .bold, color: .systemOrange)
+                let replaced = textBox(NSTextView(), "Staged versions to replace", paths(stage.overwrites))
+                sections.append(contentsOf: [warning, replaced])
+            }
+            summary = column(sections)
+            for case let box as NSScrollView in sections where box !== selected {
+                box.heightAnchor.constraint(equalTo: selected.heightAnchor).isActive = true
+            }
+            if !stage.blockers.isEmpty {
+                issues = ["Staging blocked. Resolve these issues and review again."] + stage.blockers
+            } else if stage.branch != location.branch || stage.paths.isEmpty || stage.patch.isEmpty {
+                issues = ["Cannot stage these files. Check the pinned branch and selected changes, then review again."]
+            } else {
+                issues = []
+            }
+        }
         summary.widthAnchor.constraint(equalToConstant: 286).isActive = true
-        included.heightAnchor.constraint(equalTo: excluded.heightAnchor).isActive = true
-        messageView.heightAnchor.constraint(equalTo: included.heightAnchor, multiplier: 1.25).isActive = true
 
         tabs.selectedSegment = 0
         tabs.target = self
         tabs.action = #selector(switchDiff)
         tabs.setAccessibilityLabel("Choose which changes to review")
         let diff = textBox(diffText, "Staged diff", "")
-        let comparison = column([line([tabs, diffHint]), diff])
+        let comparison = column([tabs.isHidden ? diffHint : line([tabs, diffHint]), diff])
         switchDiff()
         let body = line([summary, comparison])
         summary.heightAnchor.constraint(equalTo: body.heightAnchor).isActive = true
@@ -71,10 +141,12 @@ final class CommitSheet: NSObject {
 
         let notice = textBox(statusText, "Review status", "")
         notice.heightAnchor.constraint(equalToConstant: 60).isActive = true
-        acknowledge.target = self
-        acknowledge.action = #selector(updateControls)
+        for box in [acknowledge, acknowledgeOverwrite] {
+            box.target = self
+            box.action = #selector(updateControls)
+        }
         confirm.target = self
-        confirm.action = #selector(commit)
+        confirm.action = #selector(submit)
         cancel.target = self
         cancel.action = #selector(close)
         cancel.keyEquivalent = "\u{1b}"
@@ -83,24 +155,24 @@ final class CommitSheet: NSObject {
         window.defaultButtonCell = nil
         let separator = NSBox()
         separator.boxType = .separator
-        let content = column([
+        let title = label(window.title, size: 21, weight: .semibold)
+        var rows: [NSView] = [
             line([title, NSView(), scope]),
             line([label("WORK TARGET", size: 12, weight: .bold, color: .systemTeal), target, NSView(), identity]),
-            parent, line([author, committer, NSView()]), separator,
-            body, notice, line([acknowledge, NSView(), cancel, confirm]),
-        ], inset: 18)
-        window.contentView = content
+            parent,
+        ]
+        rows.append(contentsOf: people)
+        rows.append(contentsOf: [separator, body, notice])
+        if requiresOverwrite { rows.append(acknowledgeOverwrite) }
+        rows.append(line([acknowledge, NSView(), cancel, confirm]))
+        window.contentView = column(rows, inset: 18)
         window.setContentSize(NSSize(width: 970, height: 710))
         window.initialFirstResponder = cancel
 
-        if !review.blockers.isEmpty {
-            showFailure("Commit blocked. Resolve these issues and review again.\n" +
-                        review.blockers.joined(separator: "\n"))
-        } else if review.branch != location.branch || review.stagedPaths.isEmpty ||
-                    review.stagedDiff.isEmpty || message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            showFailure("Cannot confirm this preview. Check the pinned branch, staged files and message, then review again.")
-        } else {
+        if issues.isEmpty {
             setBusy(false)
+        } else {
+            showFailure(issues.joined(separator: "\n"))
         }
     }
 
@@ -155,11 +227,21 @@ final class CommitSheet: NSObject {
     }
 
     @objc private func switchDiff() {
-        let staged = tabs.selectedSegment == 0
-        let raw = staged ? preview.review.stagedDiff : preview.review.unstagedDiff
-        diffHint.stringValue = staged ? "Included   ·   HEAD → Index" : "Excluded   ·   Index → Working tree"
-        diffText.setAccessibilityLabel(staged ? "Staged diff" : "Unstaged diff")
-        let empty = staged ? "No staged patch to display." : "No unstaged patch. Untracked files are excluded."
+        let raw: String
+        let empty: String
+        switch review {
+        case .commit(let commit, _):
+            let staged = tabs.selectedSegment == 0
+            raw = staged ? commit.stagedDiff : commit.unstagedDiff
+            diffHint.stringValue = staged ? "Included   ·   HEAD → Selected versions" : "Excluded   ·   Index → Working tree"
+            diffText.setAccessibilityLabel(staged ? "Staged diff" : "Unstaged diff")
+            empty = staged ? "No staged patch to display." : "No unstaged patch. Untracked files are excluded."
+        case .stage(let stage):
+            raw = stage.patch
+            diffHint.stringValue = "Current index (−)  →  Proposed index (+)"
+            diffText.setAccessibilityLabel("Changes to staged versions")
+            empty = "No index changes to display."
+        }
         let patch = NSMutableAttributedString(string: raw.isEmpty ? empty : raw, attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
             .foregroundColor: NSColor.labelColor,
@@ -182,17 +264,35 @@ final class CommitSheet: NSObject {
         diffText.scrollToBeginningOfDocument(nil)
     }
 
+    private var canSubmit: Bool {
+        !blocked && !busy && !submitted && acknowledge.state == .on &&
+            (!requiresOverwrite || acknowledgeOverwrite.state == .on)
+    }
+
     @objc private func updateControls() {
         acknowledge.isEnabled = !blocked && !busy && !submitted
-        confirm.isEnabled = acknowledge.isEnabled && acknowledge.state == .on
+        acknowledgeOverwrite.isEnabled = acknowledge.isEnabled && requiresOverwrite
+        confirm.isEnabled = canSubmit
         cancel.isEnabled = !busy
     }
 
     func setBusy(_ busy: Bool) {
         guard !blocked else { return }
         self.busy = busy
-        statusText.string = busy ? "Rechecking the target and committing locally…" :
-            "Only staged versions will be committed. A file can appear in both lists when it has additional edits. Unstaged edits and untracked files stay in the working tree."
+        switch review {
+        case .commit:
+            statusText.string = busy ? "Rechecking the target and committing locally…" :
+                "Only the selected staged versions enter this commit. Other staged changes remain in the index. Later edits and untracked files stay in the working tree."
+        case .stage:
+            if busy {
+                statusText.string = "Rechecking the target and updating its index…"
+            } else if requiresOverwrite {
+                statusText.textColor = .systemOrange
+                statusText.string = "Staging replaces the listed staged versions with the selected working copies. To keep those versions, cancel and choose Staged in the file list. HEAD and working files stay unchanged."
+            } else {
+                statusText.string = "Staging updates this worktree’s index. HEAD and working files stay unchanged. Review and commit separately when ready."
+            }
+        }
         updateControls()
     }
 
@@ -200,6 +300,7 @@ final class CommitSheet: NSObject {
         blocked = true
         busy = false
         acknowledge.state = .off
+        acknowledgeOverwrite.state = .off
         statusText.string = message
         statusText.textColor = .systemOrange
         statusText.scrollToBeginningOfDocument(nil)
@@ -207,8 +308,8 @@ final class CommitSheet: NSObject {
         updateControls()
     }
 
-    @objc private func commit() {
-        guard !blocked, !busy, !submitted, acknowledge.state == .on else { return }
+    @objc private func submit() {
+        guard canSubmit else { return }
         submitted = true
         setBusy(true)
         onConfirm()

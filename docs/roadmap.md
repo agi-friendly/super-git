@@ -2,7 +2,8 @@
 
 Stage numbers preserve the original plan. [ADR 0002](adr/0002-desktop-history.md)
 brought history browsing forward. [ADR 0003](adr/0003-local-commit.md) adds
-a single reviewed local commit to Stage 11.
+a single reviewed local commit to Stage 11. [ADR 0004](adr/0004-selective-staging.md)
+extends it to individual file versions.
 
 ## Current Position
 
@@ -302,8 +303,12 @@ prediction, and graduated execution, not from generic Git summaries.
   work target, paged history and exact commit restoration.
 - Inspect both Git status columns, keep local drafts per worktree and
   search across the viewed and pinned histories without staging files.
-- Group related worktrees in Repo Space and [review and commit the complete
-  existing index](adr/0003-local-commit.md) of one pinned checkout.
+- Group related worktrees in Repo Space, select files by folder or list and
+  [stage and commit selected versions](adr/0004-selective-staging.md) while
+  preserving unrelated index entries.
+- Evaluate local links between explicitly grouped commits before coordinating
+  writes across repositories. Resolve both directions with recorded IDs and
+  mark uncertain endpoints after a rewrite.
 - Future multi-repository operations need independent plan validation,
   per-repository results and retries for unfinished work.
   Related commits require recorded repository IDs and full commit IDs.

@@ -1,4 +1,4 @@
-//! Local commit of a reviewed, complete index. Never stage a path implicitly.
+//! Commit reviewed index versions. Never stage a working file implicitly.
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,8 +11,19 @@ use crate::Result;
 
 mod execute;
 mod review;
+pub mod stage;
+mod subset;
 pub use execute::{execute, Receipt};
 pub use review::{inspect, Review};
+
+// Older callers must continue to reconcile their choices with the whole index.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CommitScope {
+    #[default]
+    All,
+    Selected,
+}
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -24,6 +35,8 @@ pub struct CommitInput {
     pub head: String,
     pub message: String,
     pub selected: Vec<String>,
+    #[serde(default)]
+    pub scope: CommitScope,
 }
 
 #[derive(Debug, Serialize)]
@@ -130,6 +143,12 @@ pub fn preview(input: &CommitInput) -> Result<CommitPreview> {
 fn build_plan(input: &CommitInput) -> Result<CommitPreview> {
     let mut review = inspect(input)?;
     check_policy(input, &mut review.blockers)?;
+    if exists(&input.git_dir.join("super-git-stage/pending.json"))? {
+        review.blockers.push(
+            "Unfinished staging operation. Check the index and staging receipt before continuing."
+                .into(),
+        );
+    }
     if input.message.contains('\0')
         || input.message.len() > 65_536
         || input.message.trim().is_empty()

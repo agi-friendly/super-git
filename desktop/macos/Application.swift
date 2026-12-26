@@ -30,6 +30,8 @@ final class Application: NSObject, NSApplicationDelegate {
         ui.space.action = #selector(editSpace)
         ui.panel.useStaged.target = self
         ui.panel.useStaged.action = #selector(chooseStaged)
+        ui.panel.stage.target = self
+        ui.panel.stage.action = #selector(reviewStage)
         ui.panel.review.target = self
         ui.panel.review.action = #selector(reviewCommit)
         ui.tabs.target = self
@@ -46,8 +48,13 @@ final class Application: NSObject, NSApplicationDelegate {
         ui.search.action = #selector(searchChanged)
         ui.panel.showLog.target = self
         ui.panel.showLog.action = #selector(returnToTarget)
+        ui.panel.onLayoutChange = { [weak self] tree in
+            self?.session.treeLayout = tree
+            self?.save()
+        }
         ui.panel.onUpdate = { [weak self] draft in
             self?.session.update(draft)
+            self?.controls()
             self?.save()
         }
         ui.history.onSelect = { [weak self] commit in self?.selected(commit) }
@@ -59,6 +66,7 @@ final class Application: NSObject, NSApplicationDelegate {
         do {
             lock = try SessionLock()
             session = try Session.load()
+            ui.panel.layout.selectedSegment = session.treeLayout == true ? 1 : 0
         } catch {
             // A corrupt or unreadable file must never be silently replaced.
             savingEnabled = false
@@ -259,7 +267,10 @@ final class Application: NSObject, NSApplicationDelegate {
         ui.search.isEnabled = page != nil && !joining && (!loading || !ui.history.entries.isEmpty || !query.isEmpty)
         ui.more.isEnabled = hasMore && !loading
         ui.space.isEnabled = savingEnabled && !loading && !reviewing
-        ui.panel.review.isEnabled = !loading && !reviewing && savingEnabled && verifiedTarget?.changes != nil
+        let ready = !loading && !reviewing && !executing && savingEnabled && verifiedTarget?.changes != nil
+        let needsStage = ui.panel.draft?.workingPaths.isEmpty == false
+        ui.panel.stage.isEnabled = ready && needsStage
+        ui.panel.review.isEnabled = ready && !needsStage
     }
 
     private func open(_ source: Request, pinOnSuccess: Bool = false) {
@@ -306,7 +317,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     }
                     self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
-                    self.ui.window.title = "Super Git Commit  ·  \(page.location.title)"
+                    self.ui.window.title = "Super Git Select  ·  \(page.location.title)"
                     self.session.show(Visit(location: page.location, selection: source.selection))
                     if pinOnSuccess { self.session.target = page.location }
                     self.displayTarget(verified)
@@ -314,7 +325,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     self.restore(source.selection, available: page.selectionAvailable)
                 case .failure(let error):
                     self.displayTarget(verified)
-                    self.ui.window.title = "Super Git Commit  ·  Log unavailable"
+                    self.ui.window.title = "Super Git Select  ·  Log unavailable"
                     self.rebuildSwitcher()
                     if !FileManager.default.fileExists(atPath: source.path) {
                         self.failed(ReaderError(message: "Folder missing. Reconnect it or choose Open Folder."))
@@ -576,7 +587,10 @@ extension Application {
         return try CommitInput(page: page, draft: draft)
     }
 
-    @objc private func reviewCommit() {
+    @objc private func reviewCommit() { reviewSelection(staging: false) }
+    @objc private func reviewStage() { reviewSelection(staging: true) }
+
+    private func reviewSelection(staging: Bool) {
         guard let target = verifiedTarget, !loading, !reviewing, savingEnabled,
               commitSheet == nil, spacePicker == nil else { return }
         let input: CommitInput
@@ -590,10 +604,10 @@ extension Application {
         }
         reviewing = true
         controls()
-        ui.showStatus("Reviewing staged changes on " + target.location.title)
+        ui.showStatus("Reviewing changes on " + target.location.title)
         let ticket = generation
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try input.preview() }
+            let result = Result { try ReviewPlan(input: input, staging: staging) }
             DispatchQueue.main.async {
                 self.reviewing = false
                 self.controls()
@@ -603,9 +617,9 @@ extension Application {
                     guard try self.liveInput() == input else {
                         throw ReaderError(message: "Draft changed. Review again.")
                     }
-                    let sheet = CommitSheet(preview: preview, location: target.location, message: input.message,
-                                            onCancel: { [weak owner = self] in owner?.cancelReview() },
-                                            onConfirm: { [weak owner = self] in owner?.commit(input, preview: preview) })
+                    let sheet = preview.sheet(location: target.location, message: input.message,
+                        onCancel: { [weak owner = self] in owner?.cancelReview() },
+                        onConfirm: { [weak owner = self] in owner?.execute(input, plan: preview) })
                     self.commitSheet = sheet
                     self.count()
                     if !self.check { self.ui.window.beginSheet(sheet.window) }
@@ -624,9 +638,9 @@ extension Application {
         finished()
     }
 
-    private func commit(_ input: CommitInput, preview: CommitPreview) {
-        guard !executing, let sheet = commitSheet, sheet.acknowledge.state == .on,
-              preview.review.blockers.isEmpty else { return }
+    private func execute(_ input: CommitInput, plan: ReviewPlan) {
+        guard !executing, let sheet = commitSheet, sheet.acknowledge.state == .on else { return }
+        let replace = sheet.acknowledgeOverwrite.state == .on
         guard let target = verifiedTarget?.location, (try? liveInput()) == input, !loading else {
             sheet.showFailure("Your draft or work target changed. Close and review again.")
             finished()
@@ -635,7 +649,7 @@ extension Application {
         executing = true
         let includeLog = secondary != nil
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try input.executeConfirmed(preview.planId) }
+            let result = Result { try plan.execute(input, replace: replace) }
             var refresh: Page?
             if case .success = result {
                 var request = Request(path: target.path, visit: Visit(location: target))
@@ -652,10 +666,49 @@ extension Application {
                 case .success(let receipt):
                     if !self.check { self.ui.window.endSheet(sheet.window) }
                     self.commitSheet = nil
-                    self.didCommit(receipt, target: target, refresh: refresh)
+                    switch receipt {
+                    case .stage(let stage):
+                        self.didStage(stage, input: input, target: target, refresh: refresh)
+                    case .commit(let commit):
+                        self.didCommit(commit, target: target, refresh: refresh)
+                    }
                 }
             }
         }
+    }
+
+    private func didStage(_ receipt: StageReceipt, input: CommitInput, target: Location, refresh: Page?) {
+        // A successful stage changes the index only. Preserve the message,
+        // selection, log scopes and the commit the user was reading.
+        guard let refresh, refresh.location.sameWorktree(as: target),
+              refresh.branch == input.branch, refresh.head == input.head,
+              let changes = refresh.changes else {
+            displayTarget(nil)
+            controls()
+            ui.showStatus("Index updated. Reload to verify the work target before continuing.", warning: true)
+            finished()
+            return
+        }
+        let files = changes.filter { change in
+            input.selected.contains { $0.utf8.elementsEqual(change.path.utf8) }
+        }
+        let complete = files.count == input.selected.count && files.allSatisfy { $0.staged }
+        if complete {
+            session.update(Draft(location: refresh.location, head: refresh.head, message: input.message, files: files))
+        }
+        displayTarget(refresh)
+        if secondary != nil { showCombinedTitle(refresh.location) }
+        controls()
+        if complete {
+            ui.panel.notice.textColor = .systemTeal
+            ui.panel.notice.stringValue = "Staged \(receipt.paths.count)  ·  Review the commit next"
+            ui.panel.notice.toolTip = receipt.paths.joined(separator: "\n")
+            ui.showStatus("Index updated. Other staged paths were preserved.")
+        } else {
+            ui.showStatus("Index updated. Some paths changed again. Review the selection.", warning: true)
+        }
+        save()
+        finished()
     }
 
     private func didCommit(_ receipt: LocalCommit, target: Location, refresh: Page?) {
