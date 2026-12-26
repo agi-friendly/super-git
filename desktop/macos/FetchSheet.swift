@@ -151,8 +151,9 @@ final class FetchSheet: NSObject, NSTableViewDelegate, NSTableViewDataSource {
         self.note.toolTip = self.note.stringValue
         let transports = rows.contains(where: \.isHTTPS) ? "HTTPS or local bare remotes" : "Local bare remotes only"
         safety.stringValue = transports + "    ·    Fast-forward tracking refs only    ·    No tags, prune, pull or push"
-        title.stringValue = reviewing ? "Review Fetch" : (running ? "Fetching" : "Fetch Results")
+        title.stringValue = reviewing ? "Review Fetch  ·  Open Tabs" : (running ? "Fetching" : "Fetch Results")
         close.isEnabled = !running
+        close.toolTip = reviewing ? "Return to Overview without fetching. One-time credentials are discarded." : nil
         stop.isHidden = !running
         retry.isHidden = !results
         retry.isEnabled = results

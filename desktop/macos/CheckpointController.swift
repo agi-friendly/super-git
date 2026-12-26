@@ -17,7 +17,7 @@ final class CheckpointController: NSObject {
     private(set) var saving = false
     private struct PageJump {
         let start: Int
-        let origin: LogEntry.ID?
+        let origin: Set<LogEntry.RowKey>
         let cued: Bool
     }
     private var pageJump: PageJump?
@@ -221,7 +221,7 @@ final class CheckpointController: NSObject {
             else if canLoadNew {
                 // Continue one page at a time. Reuse the existing anchor
                 // checks rather than issuing an unbounded automatic walk.
-                let origin = ui.history.entries.indices.contains(row) ? ui.history.entries[row].id : nil
+                let origin = Set(ui.history.selection.map(\.rowKey))
                 pageJump = PageJump(start: ui.history.entries.count, origin: origin, cued: bar.cued.state == .on)
                 more()
             } else if let first = matches.first { select(first) }
@@ -234,8 +234,7 @@ final class CheckpointController: NSObject {
         guard interactive, let jump = pageJump else { return }
         if jump.cued && ui.history.cues.pending > 0 { return }
         pageJump = nil
-        let index = ui.history.table.selectedRow
-        let current = ui.history.entries.indices.contains(index) ? ui.history.entries[index].id : nil
+        let current = Set(ui.history.selection.map(\.rowKey))
         // A background path lookup must not steal a later manual selection.
         guard current == jump.origin, !filtered, jump.cued == (bar.cued.state == .on) else { return }
         if let row = matches.first(where: { $0 >= jump.start }) { select(row) }

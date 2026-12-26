@@ -58,6 +58,7 @@ final class OverviewPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate 
         refresh.keyEquivalent = "r"
         refresh.keyEquivalentModifierMask = [.command]
         refresh.toolTip = "Read local refs, worktrees and commits again. No fetch."
+        fetch.toolTip = "Review upstreams for Open Tabs offline. Log selection and filters have no effect."
         open.toolTip = "Open this worktree’s HEAD log and keep the work target"
         notice.isSelectable = true
         summary.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -173,7 +174,9 @@ final class OverviewPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate 
         } else {
             let checked = rows.filter { $0.snapshot != nil || $0.error != nil }.count
             clock.stringValue = "Reading locally…  \(checked) of \(rows.count)"
-            summary.stringValue = "\(rows.count) worktrees   ·   Checking local refs and files…"
+            summary.stringValue = reviewAfterRefresh
+                ? "Preparing Fetch review for Open Tabs offline…"
+                : "\(rows.count) worktrees   ·   Checking local refs and files…"
         }
         worktrees.display(rows, selecting: selected)
         showRow()

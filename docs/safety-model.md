@@ -53,6 +53,21 @@ history, must remain visible as unresolved until the user acts. A missing
 target makes the draft read-only. A failed status read disables path changes
 while keeping a verified worktree's message editable.
 
+### Work log selection and clipboard
+
+[Selecting commits](adr/0019-log-selection.md) grants no Git approval.
+Preserve the pinned checkout and draft. Never derive a link endpoint,
+commit action or fetch target from a batch of selected rows. Before
+publishing a full message, check the single selected source and history
+scope. Reject stale or incomplete results.
+
+Copy only on explicit request. Ordinary row copy follows visible text
+columns and omits the graph drawing. Treat subjects, author labels, ref
+names and messages as potentially sensitive. Include absolute checkout
+paths only in the dedicated path action. Clipboard contents leave the
+private app session. Keep normal text editing shortcuts in the focused
+editor and use an isolated test destination for synthetic copy checks.
+
 ### Browsing references
 
 Changing the displayed history cannot select a write target. Resolve full
@@ -105,7 +120,7 @@ over a related checkout. Treat each folder request independently. Report
 invalid choices without adopting an enclosing repository for an existing
 missing checkout. Use a short failure reason in place of raw Git diagnostics.
 
-Super Git Discovery has separate workspace and example defaults. Test older
+Super Git Log has separate workspace and example defaults. Test older
 state only on a private copy of a closed profile. Retain the original for
 rollback. Older encoders can discard search roots, favorites or named
 spaces. A profile copy still points to the same repositories and cannot
@@ -311,6 +326,12 @@ reader. Opening the patch can focus a matched file without excluding
 other changes. See [the decision](adr/0012-interest-cues.md).
 
 ### Reviewed local fetch
+
+**Review Fetch** refreshes local information for Open Tabs and starts
+with no checked groups. A log selection, search, saved space, reference
+or work target cannot narrow or expand the approval. Opening the review
+neither contacts a remote server nor starts authentication. Only explicit
+execution can start a transfer.
 
 A single approval covers at most four worktrees across all selected groups.
 Keep each family and remote together. Block an oversized group without

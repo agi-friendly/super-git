@@ -58,12 +58,14 @@ enum Probe {
             try! bitmap.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent("failure.png"))
             exit(1)
         }
-        if app.spacePicker == nil && original >= 0 {
-            let cell = table.view(atColumn: 1, row: original, makeIfNecessary: false) as? NSTableCellView
+        if app.spacePicker == nil && original >= 0 && table.numberOfSelectedRows == 1 {
+            let column = table.column(withIdentifier: NSUserInterfaceItemIdentifier("Commit"))
+            let cell = table.view(atColumn: column, row: original, makeIfNecessary: true) as? NSTableCellView
             require(cell?.textField?.stringValue == String(ui.history.commits[original].sha.prefix(10)),
                     "selected row invisible or stale in \(table.visibleRect): \(cell?.textField?.stringValue ?? "none")")
         }
-        if app.spacePicker == nil && window === ui.window && original >= 0 && original + 1 < table.numberOfRows {
+        if app.spacePicker == nil && window === ui.window && table.numberOfSelectedRows == 1 &&
+            original >= 0 && original + 1 < table.numberOfRows && !SelectionProbe.testing {
             arrow(table, down: true)
             require(table.selectedRow == original + 1, "Down did not advance")
             arrow(table, down: false)
@@ -123,6 +125,7 @@ enum Probe {
             info["staging"] = sheet.tabs.isHidden
             info["acknowledge"] = sheet.acknowledge.isEnabled
         }
+        SelectionProbe.record(app, into: &info)
         ManagerProbe.record(app, into: &info)
         FetchProbe.record(app, into: &info)
         CheckpointProbe.record(app, into: &info)
@@ -134,6 +137,7 @@ enum Probe {
         LinkProbe.record(app, into: &info)
         try! JSONSerialization.data(withJSONObject: info).write(to: file.appendingPathExtension("json"))
         guard !actions.isEmpty else {
+            if SelectionProbe.testing { LogCopy.testBoard.releaseGlobally() }
             NSApp.terminate(nil)
             return
         }
@@ -145,6 +149,7 @@ enum Probe {
                 step(app)
             }
         }
+        if SelectionProbe.handle(action, in: app, next: next) { return }
         if ManagerProbe.handle(action, in: app, root: root, next: next) { return }
         if FetchProbe.handle(action, in: app, next: next) { return }
         if CheckpointProbe.handle(action, in: app, output: output, next: next) { return }

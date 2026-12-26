@@ -25,7 +25,7 @@ final class OverviewController: NSObject {
     }
 
     func present(paths: [String], viewed: Location?, session: Session,
-                 saveWatch: @escaping (SpaceWatch) throws -> Void) {
+                 reviewFetch: Bool = false, saveWatch: @escaping (SpaceWatch) throws -> Void) {
         guard !paths.isEmpty, !active else { return }
         let rows = paths.map { path in
             SpaceRow(path: path, viewed: viewed?.path.utf8.elementsEqual(path.utf8) == true,
@@ -47,6 +47,9 @@ final class OverviewController: NSObject {
         }
         let panel = OverviewPanel(rows: rows, watch: session.watch ?? SpaceWatch())
         self.panel = panel
+        // The shortcut only requests a fresh offline review. Reuse the same
+        // one-shot path as Review Fetch Again, without carrying approvals.
+        panel.reviewAfterRefresh = reviewFetch
         panel.cueSettings = session.cues ?? CueSettings()
         panel.table.openDetails = { [weak self] in self?.inspect() }
         panel.cues.configure.target = self
@@ -54,7 +57,7 @@ final class OverviewController: NSObject {
         fetch.settled = { [weak self] in self?.settled() }
         fetch.refresh = { [weak self] in self?.refresh() }
         panel.fetch.target = self
-        panel.fetch.action = #selector(reviewFetch)
+        panel.fetch.action = #selector(showFetchReview)
         panel.saveWatch = saveWatch
         panel.worktrees.onOpen = { [weak self] in self?.navigate() }
         for (button, action) in [(panel.close, #selector(dismiss)), (panel.refresh, #selector(refresh)),
@@ -74,7 +77,7 @@ final class OverviewController: NSObject {
         editCues()
     }
 
-    @objc private func reviewFetch() {
+    @objc private func showFetchReview() {
         guard let panel, detail == nil else { return }
         fetch.review(panel)
     }
@@ -103,7 +106,7 @@ final class OverviewController: NSObject {
                     if complete {
                         if panel.reviewAfterRefresh {
                             panel.reviewAfterRefresh = false
-                            self.reviewFetch()
+                            self.showFetchReview()
                         } else {
                             self.settled()
                         }

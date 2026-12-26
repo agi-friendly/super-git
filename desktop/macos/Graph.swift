@@ -81,7 +81,12 @@ final class HistoryHeader: NSTableHeaderView {
 
 @MainActor
 final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-    let table = CommitList()
+    let table = LogTableView()
+    private(set) var revision = 0
+    var selection: [LogEntry] {
+        table.selectedRowIndexes.compactMap { entries.indices.contains($0) ? entries[$0] : nil }
+    }
+    var onMultiple: ([LogEntry]) -> Void = { _ in }
     let cues = CueBoard()
     let checks = CheckpointBar()
     private let graphColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Graph"))
@@ -93,9 +98,10 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         didSet {
             guard oldValue != linked else { return }
             let visible = table.rows(in: table.visibleRect)
-            guard visible.length > 0 else { return }
+            let index = table.column(withIdentifier: NSUserInterfaceItemIdentifier("Subject"))
+            guard visible.length > 0, index >= 0 else { return }
             table.reloadData(forRowIndexes: IndexSet(integersIn: visible.location..<(visible.location + visible.length)),
-                             columnIndexes: IndexSet(integer: 2))
+                             columnIndexes: IndexSet(integer: index))
         }
     }
     var onClear: () -> Void = {}
@@ -107,7 +113,9 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         table.rowHeight = 30
         table.intercellSpacing = NSSize(width: 8, height: 0)
         table.usesAlternatingRowBackgroundColors = true
-        table.allowsColumnReordering = false
+        table.allowsColumnReordering = true
+        table.allowsMultipleSelection = true
+        table.setAccessibilityHelp("Command-click to toggle rows. Shift selects a range. Command-C copies the visible text columns.")
         table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.setAccessibilityLabel("Commit history")
         for (title, width) in [("Graph", 62), ("Commit", 98), ("Subject", 410),
@@ -128,6 +136,7 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     }
 
     func display(_ rows: [LogEntry], graph: Bool) {
+        revision += 1
         table.deselectAll(nil)
         entries = rows
         drawsGraph = graph
@@ -142,8 +151,9 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
                 width = max(width, 18 + 16 * CGFloat(max(lanes.count, graph.node + 1)))
             }
         }
-        let subject = table.tableColumns[2]
-        subject.width += graphColumn.width - width
+        if let subject = table.tableColumns.first(where: { $0.identifier.rawValue == "Subject" }) {
+            subject.width += graphColumn.width - width
+        }
         graphColumn.width = width
         table.reloadData()
     }
@@ -151,8 +161,11 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        revision += 1
         cues.selectionChanged()
-        if entries.indices.contains(table.selectedRow) {
+        if table.numberOfSelectedRows > 1 {
+            onMultiple(selection)
+        } else if entries.indices.contains(table.selectedRow) {
             onSelect(entries[table.selectedRow])
         } else {
             onClear()
@@ -193,31 +206,54 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
                 label.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             ])
         }
-        let value: String
-        switch key.rawValue {
-        case "Source":
-            value = entry.label
+        let value = text(for: key.rawValue, row: row)
+        cell.textField?.stringValue = value
+        cell.toolTip = value
+        if key.rawValue == "Source" {
             cell.textField?.font = .systemFont(ofSize: 13, weight: .semibold)
             cell.textField?.lineBreakMode = .byTruncatingMiddle
-        case "Commit": value = String(commit.sha.prefix(10))
-        case "Subject":
-            let subject = commit.subject.isEmpty ? "(No subject)" : commit.subject
-            let member = linked.contains(entry.id)
-            let decoration = entry.names.first.map { first -> String in
-                let extra = entry.names.count > 1 ? " +\(entry.names.count - 1)" : ""
-                return "[" + Reference.title(first) + extra + "]  "
-            } ?? ""
-            value = (member ? "↗  " : "") + decoration + subject
-            cell.textField?.setAccessibilityLabel(member ? "Linked commit, " + subject : subject)
-        case "Author": value = commit.author
-        default: value = commit.date
+            cell.toolTip = entry.source.path + "\n" + commit.sha
         }
-        cell.textField?.stringValue = value
-        cell.toolTip = key.rawValue == "Source" ? entry.source.title : (key.rawValue == "Commit" ? commit.sha : value)
+        if key.rawValue == "Commit" { cell.toolTip = commit.sha }
+        if key.rawValue == "Subject" {
+            let prefix = linked.contains(entry.id) ? "Linked commit, " : ""
+            cell.textField?.setAccessibilityLabel(prefix + value)
+        }
         if key.rawValue == "Subject", !entry.names.isEmpty {
             cell.toolTip = ([commit.subject] + entry.names).joined(separator: "\n")
             cell.textField?.setAccessibilityLabel(cell.toolTip)
         }
         return cell
+    }
+
+    // A drawing has no textual column. When it turns into Source in a
+    // combined or filtered view, that column is part of the copied rows.
+    var textColumns: [String] {
+        table.tableColumns.compactMap { column in
+            if column.isHidden { return nil }
+            if column == graphColumn { return drawsGraph ? nil : "Source" }
+            return column.identifier.rawValue
+        }
+    }
+
+    func text(for key: String, row: Int) -> String {
+        let entry = entries[row]
+        let commit = entry.commit
+        switch key {
+        case "Source": return entry.label
+        case "Commit": return String(commit.sha.prefix(10))
+        case "Subject":
+            let subject = commit.subject.isEmpty ? "(No subject)" : commit.subject
+            let decoration = entry.names.first.map { first -> String in
+                let extra = entry.names.count > 1 ? " +\(entry.names.count - 1)" : ""
+                return "[" + Reference.title(first) + extra + "]  "
+            } ?? ""
+            return (linked.contains(entry.id) ? "↗  " : "") + decoration + subject
+        case "Since": return checks.text(at: row)
+        case "Cues": return cues.evidence.indices.contains(row) ? cues.evidence[row].summary : ""
+        case "Author": return commit.author
+        case "Date": return commit.date
+        default: return ""
+        }
     }
 }

@@ -96,7 +96,7 @@ final class HistoryController: NSObject {
 
     @objc private func inspectLog() {
         let row = ui.history.table.selectedRow
-        guard !active, links.sheet == nil, ui.inspect.isEnabled, ui.history.entries.indices.contains(row) else { return }
+        guard !active, links.sheet == nil, ui.inspect.isEnabled, ui.history.table.numberOfSelectedRows == 1, ui.history.entries.indices.contains(row) else { return }
         let selected = ui.history.entries[row]
         read(LinkEndpoint(location: selected.source, sha: selected.commit.sha), proof: nil, navigate: false,
              reference: selected.reference)
@@ -137,7 +137,7 @@ final class HistoryController: NSObject {
                 if id == nil {
                     let log = self.ui.history
                     let row = log.table.selectedRow
-                    guard log.entries.indices.contains(row),
+                    guard log.table.numberOfSelectedRows == 1, log.entries.indices.contains(row),
                           log.entries[row].source.sameWorktree(as: endpoint.location),
                           log.entries[row].commit.sha == endpoint.sha,
                           log.entries[row].reference?.scope == reference?.scope else {

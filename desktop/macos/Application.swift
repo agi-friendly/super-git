@@ -1,8 +1,10 @@
 import AppKit
 
 @MainActor
-final class Application: NSObject, NSApplicationDelegate {
+final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     let ui = HistoryWindow()
+    private lazy var logCopy = LogCopy(ui: ui)
+    private var resetSelection = false
     private var session = Session()
     private var lock: SessionLock?
     private(set) var cueSheet: CueSheet?
@@ -164,6 +166,8 @@ final class Application: NSObject, NSApplicationDelegate {
             let prior = self.session.visits.first { $0.location.sameWorktree(as: location) }
             self.open(Request(path: location.path, visit: prior ?? Visit(location: location)), forceHead: true)
         }
+        ui.fetch.target = self
+        ui.fetch.action = #selector(reviewFetch)
         ui.overview.target = self
         ui.overview.action = #selector(showOverview)
         past.settled = { [weak self] in self?.finished() }
@@ -189,10 +193,16 @@ final class Application: NSObject, NSApplicationDelegate {
                       destination: endpoint)
         }
         links.settled = { [weak self] in self?.finished() }
+        logCopy.settled = { [weak self] in self?.finished() }
         ui.history.onClear = { [weak self] in
-            self?.links.select(nil)
-            self?.ui.inspect.isEnabled = false
+            guard let self else { return }
+            self.links.select(nil)
+            self.ui.inspect.isEnabled = false
+            self.logCopy.update(enabled: false)
+            self.ui.showDetails(nil)
+            if !self.loading && self.page != nil { self.count() }
         }
+        ui.history.onMultiple = { [weak self] in self?.selectedGroup($0) }
         ui.modes.target = self
         ui.modes.action = #selector(changeMode)
         ui.panel.useStaged.target = self
@@ -347,6 +357,8 @@ final class Application: NSObject, NSApplicationDelegate {
         historyMenu.removeAllItems()
         historyMenu.addItem(withTitle: "Branches & Tags…", action: #selector(ReferenceNavigation.browse),
                             keyEquivalent: "B").target = references
+        historyMenu.addItem(withTitle: "Review Fetch for Open Tabs…", action: #selector(reviewFetch),
+                            keyEquivalent: "").target = self
         historyMenu.addItem(withTitle: "Space Overview…", action: #selector(showOverview), keyEquivalent: "O").target = self
         historyMenu.addItem(withTitle: "Work History…", action: #selector(HistoryController.browse), keyEquivalent: "y").target = past
         historyMenu.addItem(withTitle: "Mark or Link Commit", action: #selector(LinkController.mark), keyEquivalent: "k").target = links
@@ -492,6 +504,7 @@ final class Application: NSObject, NSApplicationDelegate {
         checkpoints.reset()
         references.reset(nil)
         links.select(nil)
+        resetSelection = resetSelection || ui.history.table.numberOfSelectedRows > 1
         ui.history.display([], graph: true)
         ui.showDetails(nil)
         ui.viewing.stringValue = "Open a Git folder"
@@ -599,23 +612,29 @@ final class Application: NSObject, NSApplicationDelegate {
         open(Request(path: page.path, visit: session.visits.first), pinOnSuccess: true)
     }
 
+    private func checkoutTitle(_ place: Location) -> String {
+        // A folder opened from the command line can share its name with
+        // another tab before either checkout is registered in Manager.
+        let siblings = tabPaths.filter { URL(fileURLWithPath: $0).lastPathComponent == place.folder }
+        guard siblings.count > 1 else { return session.manager?.title(for: place) ?? place.title }
+        let parent = URL(fileURLWithPath: place.path).deletingLastPathComponent().lastPathComponent
+        let matches = siblings.filter { URL(fileURLWithPath: $0).deletingLastPathComponent().lastPathComponent == parent }
+        let name = matches.count > 1 ? place.shortIdentity : parent + "/" + place.folder
+        return name + "    ·    " + place.branch
+    }
+
     private func displayTarget(_ verified: Page?) {
         verifiedTarget = verified
         links.lastCommit(nil)
         guard let pin = session.target else { return }
-        ui.target.stringValue = verified?.location.title ?? "Unavailable  ·  \(pin.title)"
+        ui.target.stringValue = verified.map { checkoutTitle($0.location) } ?? "Unavailable  ·  " + checkoutTitle(pin)
         if let viewed = page?.location {
-            ui.viewing.stringValue = viewed.title
-            if let place = verified?.location, viewed.title == place.title, !viewed.sameWorktree(as: place) {
+            ui.viewing.stringValue = checkoutTitle(viewed)
+            if let place = verified?.location, !viewed.sameWorktree(as: place),
+               ui.viewing.stringValue == ui.target.stringValue {
                 ui.viewing.stringValue += "    " + viewed.shortIdentity
                 ui.target.stringValue += "    " + place.shortIdentity
             }
-        }
-        if let manager = session.manager {
-            // Retain the distinguishing folder even when the other checkout
-            // with the same name is no longer the one being viewed.
-            if let place = verified?.location { ui.target.stringValue = manager.title(for: place) }
-            if let viewed = page?.location { ui.viewing.stringValue = manager.title(for: viewed) }
         }
         if references.active { references.display() }
         ui.target.toolTip = pin.path + "\n" + pin.family
@@ -649,7 +668,11 @@ final class Application: NSObject, NSApplicationDelegate {
         ui.history.cues.configure.isEnabled = available && commitSheet == nil && spacePicker == nil
         ui.history.cues.interactive = ui.history.cues.configure.isEnabled && links.sheet == nil
         ui.overview.isEnabled = ui.past.isEnabled && !tabPaths.isEmpty
-        ui.inspect.isEnabled = ui.past.isEnabled && ui.history.table.selectedRow >= 0
+        ui.fetch.isEnabled = ui.overview.isEnabled && links.sheet == nil
+        ui.fetch.toolTip = tabPaths.isEmpty ? "Open a worktree tab before reviewing a fetch." :
+            "Review upstreams for \(tabPaths.count) Open Tabs. No remote contact until you approve."
+        ui.inspect.isEnabled = ui.past.isEnabled && ui.history.table.numberOfSelectedRows == 1
+        logCopy.update(enabled: ui.past.isEnabled && links.sheet == nil)
         ui.work.isEnabled = available && commitSheet == nil && spacePicker == nil
         let canChange = available && spacePicker == nil && commitSheet == nil && links.sheet == nil
         ui.modes.isEnabled = canChange
@@ -691,6 +714,7 @@ final class Application: NSObject, NSApplicationDelegate {
         controls()
         links.select(nil)
         ui.history.cues.invalidate()
+        resetSelection = resetSelection || ui.history.table.numberOfSelectedRows > 1
         ui.history.display([], graph: true)
         ui.showDetails(nil)
         // Publish the destination after clearing the old page, before the
@@ -763,7 +787,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     }
                     self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
-                    let heading = self.session.manager?.title(for: page.location) ?? page.location.title
+                    let heading = self.checkoutTitle(page.location)
                     self.ui.window.title = self.ui.title + "  ·  " + heading
                     self.session.show(Visit(location: page.location, selection: source.selection))
                     if pinOnSuccess { self.session.target = page.location }
@@ -827,10 +851,8 @@ final class Application: NSObject, NSApplicationDelegate {
         if ui.combined.state == .off {
             secondary = nil
             if let location = page?.location {
-                ui.viewing.stringValue = location.title
-                if location.title == target.location.title {
-                    ui.viewing.stringValue += "    " + location.shortIdentity
-                }
+                ui.viewing.stringValue = checkoutTitle(location)
+                ui.window.title = ui.title + "  ·  " + ui.viewing.stringValue
             }
             searchChanged()
             return
@@ -846,10 +868,10 @@ final class Application: NSObject, NSApplicationDelegate {
 
     private func showCombinedTitle(_ target: Location) {
         guard let viewed = page?.location else { return }
-        let sameName = viewed.folder == target.folder
-        let name = sameName ? viewed.shortIdentity : viewed.folder
-        let other = sameName ? target.shortIdentity : target.folder
+        let name = viewed.logLabel(comparedTo: target)
+        let other = target.logLabel(comparedTo: viewed)
         ui.viewing.stringValue = "\(name)  +  \(other)"
+        ui.window.title = ui.title + "  ·  " + ui.viewing.stringValue
     }
 
     @objc private func editDraft() {
@@ -905,13 +927,11 @@ final class Application: NSObject, NSApplicationDelegate {
         let second = secondary?.nextRequest()
         ui.showStatus(query.isEmpty ? "Loading older commits…" : "Searching older commits…")
         read([first, second].compactMap { $0 }) { pages in
-            let row = self.ui.history.table.selectedRow
-            let id = row >= 0 ? self.ui.history.entries[row].id : nil
             if first != nil { self.primary?.append(pages[0]) }
             if second != nil, let last = pages.last { self.secondary?.append(last) }
             self.loading = false
             self.controls()
-            self.render(keeping: id)
+            self.render(extending: true)
             self.searchOlder(remaining: searchBudget)
         }
     }
@@ -932,8 +952,12 @@ final class Application: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func render(keeping id: LogEntry.ID? = nil) {
+    private func render(extending: Bool = false) {
         guard let primary else { return }
+        let previous = ui.history.selection
+        let keep = extending ? Set(previous.map(\.rowKey)) : []
+        let keepEmpty = extending && !ui.history.entries.isEmpty && previous.isEmpty
+        if !extending && previous.count > 1 { resetSelection = true }
         let rows = references.log?.rows(matching: query) ?? primary.rows(including: secondary, matching: query)
         links.select(nil)
         ui.history.display(rows, graph: !exploring)
@@ -941,6 +965,23 @@ final class Application: NSObject, NSApplicationDelegate {
         checkpoints.display(page: primary.page, scope: references.log?.scope ?? .head,
                             combined: secondary != nil, filtered: !query.isEmpty, hasMore: hasMore)
         ui.showDetails(nil)
+        // A combined page may insert rows between earlier results. Never
+        // restore a multi-selection by index or by SHA alone.
+        if keepEmpty { count(); return }
+        if !keep.isEmpty {
+            let indexes = IndexSet(rows.indices.filter { keep.contains(rows[$0].rowKey) })
+            guard indexes.count == keep.count else {
+                ui.showStatus("Selection cleared. A worktree or commit left this view.", warning: true)
+                return
+            }
+            if indexes.count > 1 {
+                ui.history.table.selectRowIndexes(indexes, byExtendingSelection: false)
+                if let first = indexes.first { ui.history.table.scrollRowToVisible(first) }
+            } else if let index = indexes.first {
+                select(index)
+            }
+            return
+        }
         let saved = references.active ? references.log?.selected : session.visits.first?.selection
         if !exploring, let saved {
             guard let index = rows.firstIndex(where: { $0.commit.sha == saved }) else {
@@ -950,7 +991,7 @@ final class Application: NSObject, NSApplicationDelegate {
             }
             select(index)
         } else if !rows.isEmpty {
-            select(rows.firstIndex(where: { $0.id == id }) ?? 0)
+            select(0)
         } else if !query.isEmpty {
             ui.showStatus(hasMore ? "No matches in loaded history. Load more to continue." : "No matching commits.")
         } else {
@@ -977,15 +1018,39 @@ final class Application: NSObject, NSApplicationDelegate {
         table.scrollRowToVisible(index)
     }
 
+    private func selectedGroup(_ rows: [LogEntry]) {
+        // The stored cursor is the last deliberate single commit. A group
+        // cannot become the source of a patch, a work target or a link.
+        ui.inspect.isEnabled = false
+        logCopy.update(enabled: ui.past.isEnabled && links.sheet == nil)
+        links.select(nil)
+        ui.showDetails(nil)
+        let groups = Dictionary(grouping: rows) { Data($0.source.path.utf8) }
+        let locations = groups.values.compactMap { group -> String? in
+            guard let first = group.first else { return nil }
+            return "\(first.label) (\(group.count))"
+        }.sorted()
+        ui.subject.stringValue = "\(rows.count) commits selected"
+        ui.details.stringValue = locations.joined(separator: "    ·    ")
+        ui.details.toolTip = groups.keys.compactMap { String(data: $0, encoding: .utf8) }.sorted().joined(separator: "\n")
+        ui.sha.stringValue = "⌘C copies the visible text columns. Use Copy for full IDs or worktree paths."
+        ui.parents.stringValue = "Select one commit for its message, parents, details and links."
+        count()
+    }
+
     private func selected(_ entry: LogEntry) {
         guard page != nil else { return }
         ui.inspect.isEnabled = ui.past.isEnabled
+        logCopy.update(enabled: ui.past.isEnabled && links.sheet == nil)
         links.select(entry)
         ui.showDetails(entry.commit)
         if !entry.names.isEmpty {
             ui.details.toolTip = entry.names.joined(separator: "\n")
         }
-        if exploring { ui.details.stringValue = entry.label + "  ·  " + ui.details.stringValue }
+        if exploring {
+            ui.details.stringValue = entry.label + "  ·  " + ui.details.stringValue
+            ui.details.toolTip = entry.source.path + "\n" + entry.commit.sha
+        }
         count()
         // Searching and comparing are temporary. Neither moves a saved cursor.
         if !exploring {
@@ -1003,9 +1068,12 @@ final class Application: NSObject, NSApplicationDelegate {
         let total = ui.history.entries.count
         let suffix = hasMore ? "More available" : "End of history"
         let index = ui.history.table.selectedRow
-        let position = index < 0 ? "" : "Selected \(index + 1) of "
+        let selected = ui.history.table.numberOfSelectedRows
+        let position = selected > 1 ? "\(selected) selected of " : (index < 0 ? "" : "Selected \(index + 1) of ")
         let unit = total == 1 ? "commit" : "commits"
-        ui.showStatus("\(position)\(total) \(unit)    ·    \(suffix)")
+        let reset = resetSelection && selected > 0 ? "Selection reset   ·   " : ""
+        if selected > 0 { resetSelection = false }
+        ui.showStatus("\(reset)\(position)\(total) \(unit)    ·    \(suffix)")
     }
 
     private func save() {
@@ -1023,11 +1091,15 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     private func failed(_ error: Error) {
+        // Never leave a copyable batch spanning an unverified page boundary.
+        let cleared = ui.history.table.numberOfSelectedRows > 1
+        if cleared { ui.history.table.deselectAll(nil) }
         checkpoints.unavailable(combined: secondary != nil)
         loading = false
         ui.combined.state = secondary == nil ? .off : .on
         controls()
-        ui.showStatus("Cannot read log. " + error.localizedDescription, warning: true)
+        let prefix = cleared ? "Selection cleared. Cannot read log. " : "Cannot read log. "
+        ui.showStatus(prefix + error.localizedDescription, warning: true)
         finished()
     }
 
@@ -1117,6 +1189,7 @@ extension Application {
         ui.combined.state = .off
         ui.search.stringValue = ""
         ui.history.cues.invalidate()
+        resetSelection = resetSelection || ui.history.table.numberOfSelectedRows > 1
         ui.history.display([], graph: true)
         ui.showDetails(nil)
         links.select(nil)
@@ -1128,8 +1201,6 @@ extension Application {
     private func readReference(first: Bool, expected: Reference? = nil, searchBudget: Int? = nil) {
         guard let log = references.log else { return }
         let ticket = generation
-        let row = ui.history.table.selectedRow
-        let previous = ui.history.entries.indices.contains(row) ? ui.history.entries[row].id : nil
         loading = true
         controls()
         ui.showStatus("Reading \(log.scope.title) from local objects…")
@@ -1156,7 +1227,7 @@ extension Application {
                 }
                 self.loading = false
                 self.controls()
-                self.render(keeping: previous)
+                self.render(extending: !first && searchBudget != nil)
                 if let searchBudget {
                     self.searchOlder(remaining: searchBudget)
                 } else {
@@ -1222,9 +1293,21 @@ extension Application {
         finished()
     }
 
-    @objc private func showOverview() {
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action != #selector(reviewFetch) || ui.fetch.isEnabled
+    }
+
+    @objc private func reviewFetch() {
+        guard ui.fetch.isEnabled else { return }
+        presentOverview(reviewFetch: true)
+    }
+
+    @objc private func showOverview() { presentOverview(reviewFetch: false) }
+
+    private func presentOverview(reviewFetch: Bool) {
         guard ui.overview.isEnabled, links.sheet == nil, !overview.active else { return }
-        overview.present(paths: tabPaths, viewed: page?.location, session: session) { [weak self] watch in
+        overview.present(paths: tabPaths, viewed: page?.location, session: session,
+                         reviewFetch: reviewFetch) { [weak self] watch in
             guard let self else { return }
             // Keep an unsuccessful save out of the next automatic draft save.
             var next = self.session
@@ -1369,9 +1452,7 @@ extension Application {
                     let sheet = preview.sheet(location: target.location, message: input.message,
                         onCancel: { [weak owner = self] in owner?.cancelReview() },
                         onConfirm: { [weak owner = self] in owner?.execute(input, plan: preview) })
-                    if let manager = self.session.manager {
-                        sheet.targetName.stringValue = manager.title(for: target.location)
-                    }
+                    sheet.targetName.stringValue = self.checkoutTitle(target.location)
                     if self.outside {
                         sheet.targetHeading.stringValue = self.targetHeading
                         sheet.targetHeading.textColor = .systemOrange
@@ -1494,11 +1575,9 @@ extension Application {
             return
         }
         if secondary != nil, let refresh {
-            let row = ui.history.table.selectedRow
-            let id = row >= 0 ? ui.history.entries[row].id : nil
             secondary = Timeline(refresh)
             showCombinedTitle(refresh.location)
-            render(keeping: id)
+            render(extending: true)
         }
         ui.showStatus("Committed locally  ·  " + receipt.commit)
         finished()
