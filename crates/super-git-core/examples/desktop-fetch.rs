@@ -1,6 +1,6 @@
 //! The only desktop entry point that can publish reviewed tracking refs.
 #[cfg(unix)]
-use super_git_core::git::space_fetch::{self, Failure, Report, Target};
+use super_git_core::git::space_fetch::{self, Credential, Failure, Report, Target};
 
 #[cfg(unix)]
 #[derive(serde::Deserialize)]
@@ -13,6 +13,7 @@ enum Request {
         targets: Vec<Target>,
         approval: String,
         confirmed: bool,
+        credential: Option<Credential>,
     },
 }
 
@@ -28,13 +29,16 @@ fn run() -> Result<Report, Failure> {
     if bytes.len() as u64 > LIMIT {
         return Err("Fetch request exceeds 64 KiB.".into());
     }
-    match serde_json::from_slice(&bytes).map_err(|_| "Invalid fetch request.")? {
+    let request = serde_json::from_slice(&bytes);
+    bytes.fill(0);
+    match request.map_err(|_| "Invalid fetch request.")? {
         Request::Preview { targets } => space_fetch::preview(&targets),
         Request::Execute {
             targets,
             approval,
             confirmed,
-        } => space_fetch::execute(&targets, &approval, confirmed),
+            credential,
+        } => space_fetch::execute(&targets, &approval, confirmed, credential),
     }
 }
 
@@ -43,7 +47,10 @@ fn main() {
     // This single-request process never inherits a credential helper,
     // a Git override, trace destination or executable search path.
     for (key, _) in std::env::vars_os() {
-        if key != "SUPER_GIT_DEMO_ROOT" {
+        if key != "SUPER_GIT_DEMO_ROOT"
+            && key != "SUPER_GIT_TEST_CA"
+            && key != "SUPER_GIT_TEST_ORIGIN"
+        {
             std::env::remove_var(key);
         }
     }

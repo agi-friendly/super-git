@@ -13,7 +13,23 @@ use super::command::Git;
 use super::log::{overview, LogCommit};
 
 mod client;
+mod https;
 mod transport;
+
+pub use https::Credential;
+
+#[derive(Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub(super) enum Source {
+    Local(PathBuf),
+    Https(String),
+}
+
+#[derive(PartialEq, Eq, Serialize)]
+enum Binding {
+    Local(u64, u64),
+    Https(String),
+}
 
 // Prefer the toolchain binary over a launcher that can resolve Xcode
 // plugins or create caches inside an otherwise isolated temporary HOME.
@@ -45,7 +61,10 @@ pub struct Target {
 #[derive(Serialize)]
 pub struct Report {
     plan_id: String,
-    source: PathBuf,
+    origin_id: String,
+    source: Source,
+    transport: &'static str,
+    demo: bool,
     remote: String,
     state: &'static str,
     updates: Vec<Update>,
@@ -87,7 +106,7 @@ struct Plan {
     common: PathBuf,
     // Captures configuration and the source instance independently of tips,
     // which necessarily differ after a successful publication.
-    settings: (String, u64, u64),
+    settings: (String, Binding),
     // Multiple local branches can track the same upstream.
     branches: Vec<String>,
     unique: Vec<usize>,
@@ -141,38 +160,57 @@ fn plan(targets: &[Target]) -> Result<Plan, &'static str> {
     if let Some(root) = std::env::var_os("SUPER_GIT_DEMO_ROOT") {
         let root = fs::canonicalize(root).map_err(|_| "Demo folder unavailable.")?;
         if !first.common.starts_with(&root)
-            || !first.source.starts_with(root.join("remotes"))
+            || matches!(&first.source, Source::Local(path) if !path.starts_with(root.join("remotes")))
             || targets.iter().any(|it| !it.path.starts_with(&root))
         {
             return Err("Fetch in this demo is restricted to its disposable repositories.");
         }
     }
-    // Bind approval to the local bare directory, not its current branch tips.
-    // Discover the advertised commits only during the approved operation.
-    let source =
-        fs::metadata(&first.source).map_err(|_| "The local bare remote is unavailable.")?;
+    // Preview is offline. The exact URL and trust material are part of
+    // approval. Login data never enters the approval hash or result.
+    let (binding, transport, demo) = match &first.source {
+        Source::Local(path) => {
+            let metadata =
+                fs::metadata(path).map_err(|_| "The local bare remote is unavailable.")?;
+            (
+                Binding::Local(metadata.dev(), metadata.ino()),
+                "local",
+                false,
+            )
+        }
+        Source::Https(url) => {
+            let trust = https::Trust::read(url)?;
+            (Binding::Https(trust.id()), "https", trust.is_demo())
+        }
+    };
+    // A cached attempt must not be attributed to a different origin
+    // reusing the same remote name or branch after a configuration edit.
+    let origin = serde_json::to_vec(&("super-git.origin.v1", &first.source, &binding))
+        .map_err(|_| "Cannot identify the fetch destination.")?;
     let input = serde_json::to_vec(&(
-        "super-git.space-fetch.v1",
+        "super-git.space-fetch.v2",
         targets,
         &first.config_id,
         &first.common,
         &first.remote,
         &first.source,
-        source.dev(),
-        source.ino(),
+        &binding,
         &branches,
     ))
     .map_err(|_| "Cannot prepare a fetch review.")?;
     Ok(Plan {
         report: Report {
+            origin_id: format!("{:x}", Sha256::digest(origin)),
             plan_id: format!("{:x}", Sha256::digest(input)),
             source: first.source.clone(),
+            transport,
+            demo,
             remote: first.remote.clone(),
             state: "ready",
             updates: Vec::new(),
         },
         common: first.common.clone(),
-        settings: (first.config_id.clone(), source.dev(), source.ino()),
+        settings: (first.config_id.clone(), binding),
         branches,
         unique,
     })
@@ -243,12 +281,34 @@ fn changes(repo: &Path, target: &Target, after: &str) -> Result<Update, &'static
     })
 }
 
-pub fn execute(targets: &[Target], approval: &str, confirmed: bool) -> Result<Report, Failure> {
+pub fn execute(
+    targets: &[Target],
+    approval: &str,
+    confirmed: bool,
+    credential: Option<Credential>,
+) -> Result<Report, Failure> {
     if !confirmed || approval.is_empty() {
         return Err("Review and confirm the tracking refs first.".into());
     }
     let mut current = review_again(targets, approval)?;
-    let fetched = transport::download(&current.report.source, &current.branches)?;
+    let fetched = match &current.report.source {
+        Source::Local(path) => {
+            if credential.is_some() {
+                return Err("Local remotes cannot use a credential.".into());
+            }
+            transport::download(path, &current.branches)?
+        }
+        Source::Https(url) => {
+            let trust = https::Trust::read(url)?;
+            if current.settings.1 != Binding::Https(trust.id()) {
+                return Err(STALE.into());
+            }
+            let connection = https::Connection::new(url, trust, credential)?;
+            transport::download_https(&connection, &current.branches, || {
+                review_again(targets, approval).map(|_| ())
+            })?
+        }
+    };
     if fetched.tips.len() != current.unique.len() {
         return Err("The remote did not provide every reviewed branch.".into());
     }

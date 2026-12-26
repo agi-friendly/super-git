@@ -81,6 +81,61 @@ checkout changes during inspection, refresh and select the change again.
 Refresh keeps the selected checkout and commit if available. A selection
 that disappeared leaves the change list unselected.
 
+## Try HTTPS fetch
+
+From the checkout, run the following command. This example also needs
+OpenSSL, Python with TLS, a macOS curl with explicit CA bundle support
+and permission to listen on the loopback interface.
+
+```sh
+desktop/https.command
+```
+
+A server runs only on `127.0.0.1` for the lifetime of this example. Every
+launch generates a private test CA, a server certificate and a new demo
+account. The launcher uses its own clones under `target/https-demo`.
+It updates their disposable origin ports on relaunch. Use `--fresh` for
+a separate example. The system trust store stays unchanged.
+
+1. Choose **Review Fetch**. The initial list uses local Git only. Select
+   the `atlas` group and check its HTTPS URL. Its two worktrees share
+   one approval. Without a credential this example returns HTTP 401.
+2. Choose **Use Credential Once**, then **Use Demo Account Once**.
+   The example has no editable login fields. A credential is attached to
+   this group only. **Remove Credential**, unchecking a selected group or
+   closing the review discards the attachment.
+3. Check all three groups. Confirm the destination of each, then choose
+   **Fetch Selected**. The first origin requires login, `comet` remains
+   anonymous on the same host and `beacon` returns a redirect to another
+   port. The app refuses that redirect. No credentials follow it.
+4. Choose **Inspect Change** on a successful row. Compare its new commits
+   to the previous tracking tip. Return to Overview to compare against HEAD.
+   A new review starts with no credentials and no selections.
+
+### Ordinary HTTPS checkout
+
+Use **Open Folder** or **Repo Space** for a trusted clone. Only a standard
+`origin` URL with a lowercase public DNS host, implicit port 443, plain
+ASCII path segments and a `.git` suffix is eligible. Use no embedded
+credentials, escapes, query or fragment. Normal mode requires a public
+IPv4 address, an explicit system CA bundle and a server that accepts
+Smart HTTP v0 with a complete SHA-1 pack. The existing clone restrictions
+also apply. Compatibility with individual hosting services is unverified.
+
+The ordinary credential sheet takes an HTTPS username and a read-only
+token for one fetch. Use only a trusted destination. Usernames allow ASCII
+letters, digits and `-_.@` up to 128 characters. Tokens allow ASCII letters,
+digits and `-_./=+~` up to 1,024 characters. Use an account with minimal
+read permissions. No login is saved. Authentication failure, redirect or
+an unknown result requires inspection before a new explicit review.
+
+The initial transfer requests full selected histories without disclosing
+local tips. Limits include a 4 MiB advertisement, a 64 MiB response and
+one million pack objects. Large histories may exceed those limits even
+when only one commit is new. There is no SSH, private-host access, custom
+production CA, proxy, OAuth, background refresh or push. See
+[ADR 0010](adr/0010-reviewed-https-fetch.md) for the exact boundaries.
+
 ## Fetch from local bare repositories
 
 Run the prepared walkthrough from this checkout. It uses three disposable
@@ -121,7 +176,7 @@ cannot establish upstream freshness. An interrupted intent can retain its
 start time with **Unconfirmed**. Check the actual refs before another
 review. The app never starts a retry automatically.
 
-This version accepts a standard `origin` with an absolute, canonical local
+The local transport accepts a standard `origin` with an absolute, canonical local
 path to a full SHA-1 bare store. It restricts branch names and settings.
 It refuses URLs including file URLs, SSH, HTTPS, credentials, rewinds,
 alternate storage, custom refspecs, links, hooks and unsupported layouts.
@@ -351,7 +406,7 @@ the bundle and use ⌘O. Run without a path to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git Fetch.app/Contents/MacOS/SuperGit"
+app="target/Super Git HTTPS.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
 "$app" --tabs "/path/to/first" "/path/to/second"
 "$app" --overview
@@ -360,10 +415,10 @@ app="target/Super Git Fetch.app/Contents/MacOS/SuperGit"
 
 The optional `--tabs` list supplies up to four folder shortcuts. With a fresh
 session the first folder opens. Subsequent launches keep the saved selection.
-The normal session lives in `~/Library/Application Support/Super Git Fetch/session.json`.
+The normal session lives in `~/Library/Application Support/Super Git HTTPS/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
 to isolate it. The file contains local paths, worktree identities, branch
-labels, plain-text drafts and watch filters. Keep it private. The Fetch
+labels, plain-text drafts and watch filters. Keep it private. The HTTPS
 bundle uses its own default directory and never migrates a previous demo
 automatically. Desktop history does not use the CLI
 registry. The sibling `linked-work.json` file holds local marks and groups.
@@ -406,6 +461,9 @@ desktop/overview.command --check
 python3 -B desktop/tests/verify_fetch.py target/fetch-read
 python3 -B desktop/tests/verify_fetch_ui.py target/fetch-ui
 desktop/fetch.command --check
+python3 -B desktop/tests/verify_https.py target/https-read
+python3 -B desktop/tests/verify_https_ui.py target/https-ui
+desktop/https.command --check
 cmp target/desktop-check/before.json target/desktop-check/after.json
 cmp target/draft-check/before.json target/draft-check/after.json
 desktop/demo.command --check

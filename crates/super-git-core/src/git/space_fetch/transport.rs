@@ -1,17 +1,19 @@
-//! Local file transport between two private bare repositories. No Git
-//! process runs in the supplied source, or uses its configuration or hooks.
+//! Both transports validate a private bare receiver before importing objects.
+//! No Git process sees a source URL, credentials or a remote configuration.
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use tempfile::{NamedTempFile, TempDir};
 
 use super::client::valid_branch;
 
+mod smart;
 #[cfg(test)]
 mod tests;
 
@@ -59,6 +61,29 @@ impl Download {
     }
 }
 
+pub(super) fn download_https(
+    connection: &super::https::Connection,
+    branches: &[String],
+    revalidate: impl FnOnce() -> Check<()>,
+) -> Check<Download> {
+    smart::download(
+        branches,
+        || connection.advertise(),
+        |request, destination| {
+            // The first request can be slow. Check the checkout again before
+            // sending a second authenticated request for the selected tips.
+            revalidate()?;
+            connection.receive(request, destination)
+        },
+    )
+}
+
+fn private_directory(base: &Path) -> Check<TempDir> {
+    let private = tempfile::tempdir_in(base).map_err(|_| TEMP)?;
+    fs::set_permissions(private.path(), fs::Permissions::from_mode(0o700)).map_err(|_| TEMP)?;
+    Ok(private)
+}
+
 pub(super) fn download(remote: &Path, branches: &[String]) -> Check<Download> {
     if !canonical_dir(remote)
         || !(1..=4).contains(&branches.len())
@@ -70,8 +95,7 @@ pub(super) fn download(remote: &Path, branches: &[String]) -> Check<Download> {
     if base.starts_with(remote) {
         return Err(TEMP);
     }
-    let private = tempfile::tempdir_in(base).map_err(|_| TEMP)?;
-    fs::set_permissions(private.path(), fs::Permissions::from_mode(0o700)).map_err(|_| TEMP)?;
+    let private = private_directory(&base)?;
     let sender = private.path().join("sender.git");
     let receiver = private.path().join("receiver.git");
     bare(&sender, &branches[0])?;
@@ -108,6 +132,18 @@ pub(super) fn download(remote: &Path, branches: &[String]) -> Check<Download> {
     if !fetch.status().map_err(|_| INVALID)?.success() {
         return Err("Git could not fetch the reviewed branches into private storage.");
     }
+    verified_download(private, receiver, branches, tips)
+}
+
+fn verified_download(
+    private: TempDir,
+    receiver: PathBuf,
+    branches: &[String],
+    tips: Vec<String>,
+) -> Check<Download> {
+    if tips.len() != branches.len() {
+        return Err(INVALID);
+    }
     for (name, id) in branches.iter().zip(&tips) {
         let tip = output(git(&receiver).args([
             "show-ref",
@@ -122,8 +158,8 @@ pub(super) fn download(remote: &Path, branches: &[String]) -> Check<Download> {
         }
     }
 
-    // An empty receiver and unpackLimit=1 produce one self-contained pack,
-    // even for a single commit. Never import loose, partial or extra packs.
+    // Both routes must produce one self-contained pack, even for a single
+    // commit. Never import loose, partial or extra packs.
     let files = pack_files(&receiver.join("objects/pack"))?;
     let [data, idx] = files.as_slice() else {
         return Err(INVALID);
@@ -465,6 +501,28 @@ fn check_objects(source: &Path, copy_to: Option<&Path>) -> Check<()> {
     })
 }
 
+// Bound local validation as well as transport. Always reap an unsuccessful
+// child before allowing its private directory to disappear.
+fn wait_for(mut child: Child, deadline: Instant) -> Check<()> {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(INVALID)
+                }
+            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(INVALID);
+            }
+        }
+    }
+}
+
 fn check_integrity(repo: &Path, only_reachable: bool) -> Check<()> {
     let mode = if only_reachable {
         "--unreachable"
@@ -487,14 +545,17 @@ fn check_integrity(repo: &Path, only_reachable: bool) -> Check<()> {
         .stderr(writer)
         .spawn()
         .map_err(|_| INVALID)?;
-    let silent = matches!(reader.read(&mut [0]), Ok(0));
-    if !silent {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let (sender, result) = std::sync::mpsc::sync_channel(1);
+    std::thread::spawn(move || {
+        let _ = sender.send(matches!(reader.read(&mut [0]), Ok(0)));
+    });
+    if result.recv_timeout(deadline.saturating_duration_since(Instant::now())) != Ok(true) {
         let _ = check.kill();
-    }
-    if !check.wait().map_err(|_| INVALID)?.success() || !silent {
+        let _ = check.wait();
         return Err(INVALID);
     }
-    Ok(())
+    wait_for(check, deadline)
 }
 
 struct Artifact {

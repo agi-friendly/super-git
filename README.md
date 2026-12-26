@@ -13,7 +13,13 @@ The server's current state stays unknown.
 [Review a multi-repository fetch](docs/desktop.md#fetch-from-local-bare-repositories)
 with `desktop/fetch.command`. Choose groups explicitly, receive only the
 reviewed branch histories and inspect new commits by repository. This
-macOS trial supports local bare origins only. It never pulls or pushes.
+macOS trial also supports a restricted subset of HTTPS origins. It never
+pulls or pushes.
+
+[Try HTTPS fetch](docs/desktop.md#try-https-fetch) with
+`desktop/https.command`. Use a temporary demo account for one repository
+while another stays anonymous. The local server also demonstrates a blocked
+redirect. No external account or system trust change is needed.
 
 [Try the desktop demo](docs/desktop.md) to review changed files, write a
 local draft and search two histories while keeping the work target pinned.
@@ -222,6 +228,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0007: Work History](docs/adr/0007-work-history.md)
 - [ADR 0008: Local Repo Space overview](docs/adr/0008-space-overview.md)
 - [ADR 0009: Reviewed Space Fetch](docs/adr/0009-reviewed-space-fetch.md)
+- [ADR 0010: Reviewed HTTPS fetch](docs/adr/0010-reviewed-https-fetch.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

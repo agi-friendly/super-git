@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use super::Target;
+use super::{Source, Target};
 use crate::git::command::Git;
 use crate::git::log::{read_log, LogRequest};
 use crate::git::state::detect_operation;
@@ -20,14 +20,15 @@ mod tests;
 type Check<T> = Result<T, &'static str>;
 const LAYOUT: &str = "Fetch needs a standard local clone with private, unlinked Git files.";
 const CONFIG: &str = "This checkout has unsupported Git settings. Use a standard local clone.";
-const SOURCE: &str = "Fetch supports an absolute local bare repository path only.";
+const SOURCE: &str =
+    "Use a canonical local bare repository or a supported HTTPS URL ending in .git.";
 const REFS: &str = "A branch or tracking reference is indirect, ambiguous or has changed.";
 const STALE: &str = "The checkout or upstream changed. Reload the overview and review again.";
 
 pub(super) struct Client {
     pub common: PathBuf,
     pub remote: String,
-    pub source: PathBuf,
+    pub source: Source,
     pub branch: String,
     pub config_id: String,
 }
@@ -104,15 +105,19 @@ pub(super) fn inspect(target: &Target) -> Check<Client> {
         || current.branch.as_ref() != Some(&target.branch)
         || current.head.as_ref() != Some(&target.head)
         || read_file(&config)? != raw
-        || read_file(&source.join("config"))? != source_config
     {
         return Err(STALE);
     }
-    // A source can keep the same directory, name and branch while its
-    // configuration changes between the review and the receive.
+    // The client config binds the exact URL. Never probe an HTTPS source
+    // during review. Local senders also have a config whose bytes can drift.
     let mut digest = Sha256::new();
     digest.update(Sha256::digest(&raw));
-    digest.update(Sha256::digest(&source_config));
+    if let Source::Local(path) = &source {
+        if read_file(&path.join("config"))? != source_config {
+            return Err(STALE);
+        }
+        digest.update(Sha256::digest(&source_config));
+    }
     Ok(Client {
         common,
         remote: "origin".into(),
@@ -409,7 +414,7 @@ fn settings(raw: &[u8]) -> Check<String> {
     String::from_utf8(output.stdout).map_err(|_| CONFIG)
 }
 
-fn source_from_config(raw: &[u8], local: &str, branch: &str) -> Check<(PathBuf, Vec<u8>)> {
+fn source_from_config(raw: &[u8], local: &str, branch: &str) -> Check<(Source, Vec<u8>)> {
     let text = settings(raw)?;
     let mut entries = BTreeMap::new();
     for record in text.split_terminator('\0') {
@@ -451,6 +456,11 @@ fn source_from_config(raw: &[u8], local: &str, branch: &str) -> Check<(PathBuf, 
         return Err(CONFIG);
     }
     let url = *entries.get("remote.origin.url").ok_or(SOURCE)?;
+    if url.starts_with("https://") {
+        let demo = demo_origin()?;
+        validate_https(url, demo.as_deref())?;
+        return Ok((Source::Https(url.to_owned()), Vec::new()));
+    }
     let source = PathBuf::from(url);
     if url.contains(':') || !source.is_absolute() || source.parent().is_none() {
         return Err(SOURCE);
@@ -476,7 +486,7 @@ fn source_from_config(raw: &[u8], local: &str, branch: &str) -> Check<(PathBuf, 
     if bare.next() != Some("true") || bare.next().is_some() {
         return Err(SOURCE);
     }
-    Ok((source, config))
+    Ok((Source::Local(source), config))
 }
 
 // Check the lexical boundary and every directory before opening any sender
@@ -499,4 +509,92 @@ fn check_demo_source(source: &Path, root: &Path) -> Check<()> {
         }
     }
     Ok(())
+}
+
+// A partial test setup must never fall back to public HTTPS. The caller
+// validates the CA file separately when binding the review to its trust root.
+fn demo_origin() -> Check<Option<String>> {
+    let root = std::env::var_os("SUPER_GIT_DEMO_ROOT");
+    let origin = std::env::var_os("SUPER_GIT_TEST_ORIGIN");
+    let ca = std::env::var_os("SUPER_GIT_TEST_CA");
+    match (root, origin, ca) {
+        (None, None, None) => Ok(None),
+        (Some(root), Some(origin), Some(ca)) if !root.is_empty() && !ca.is_empty() => {
+            origin.into_string().map(Some).map_err(|_| SOURCE)
+        }
+        _ => Err("HTTPS in the demo requires the dedicated local test server."),
+    }
+}
+
+// Validate only the spelling shown at review time. Network resolution and
+// address checks belong to the explicitly confirmed connection.
+pub(super) fn validate_https(url: &str, demo_origin: Option<&str>) -> Check<()> {
+    let (host, path) = url
+        .strip_prefix("https://")
+        .and_then(|value| value.split_once('/'))
+        .ok_or(SOURCE)?;
+    if let Some(origin) = demo_origin {
+        let port = host.strip_prefix("127.0.0.1:").ok_or(SOURCE)?;
+        if origin.strip_prefix("https://") != Some(host)
+            || port.starts_with('0')
+            || !port.bytes().all(|b| b.is_ascii_digit())
+            || port.parse::<u16>().is_err()
+        {
+            return Err(SOURCE);
+        }
+    } else if !public_dns_name(host) {
+        return Err(SOURCE);
+    }
+
+    // Do not decode, normalize, or re-encode the approved request path.
+    let project = path.strip_suffix(".git").ok_or(SOURCE)?;
+    if url.len() > 2048
+        || !project.split('/').all(|part| {
+            part.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                && !part.contains("..")
+                && !part.ends_with('.')
+        })
+    {
+        return Err(SOURCE);
+    }
+    Ok(())
+}
+
+fn public_dns_name(host: &str) -> bool {
+    let Some((_, suffix)) = host.rsplit_once('.') else {
+        return false;
+    };
+    host.len() <= 253
+        && suffix.len() >= 2
+        && suffix.bytes().all(|b| b.is_ascii_lowercase())
+        && !matches!(
+            suffix,
+            "localhost"
+                | "local"
+                | "localdomain"
+                | "internal"
+                | "lan"
+                | "home"
+                | "corp"
+                | "private"
+                | "intranet"
+                | "onion"
+                | "arpa"
+                | "alt"
+                | "invalid"
+                | "example"
+                | "test"
+        )
+        && host.split('.').all(|part| {
+            (1..=63).contains(&part.len())
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && !part.starts_with("xn--")
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
 }

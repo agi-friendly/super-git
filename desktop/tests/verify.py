@@ -11,7 +11,7 @@ import time
 import fixture
 
 
-APP = Path("target/Super Git Fetch.app/Contents/MacOS/SuperGit")
+APP = Path("target/Super Git HTTPS.app/Contents/MacOS/SuperGit")
 PROBE = Path("target/ui-tests/Probe")
 
 

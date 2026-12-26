@@ -6,7 +6,7 @@ if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--check" ]; }; then
     exit 2
 fi
 demo="$PWD/target/history-walkthrough"
-app="$PWD/target/Super Git Fetch.app/Contents/MacOS/SuperGit"
+app="$PWD/target/Super Git HTTPS.app/Contents/MacOS/SuperGit"
 if [ ! -x "$app" ] || { [ ! -f "$demo/prepared" ] && [ ! -x target/ui-tests/Probe ]; }; then
     desktop/build.sh --tests
 fi
