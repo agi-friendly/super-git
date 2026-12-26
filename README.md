@@ -4,17 +4,18 @@ Browse worktrees, compare staged and unstaged edits and create a reviewed
 local commit on macOS. The JSON-first CLI provides inspection and guarded
 operations for automation.
 
-On macOS, run **`desktop/trial.command`** or open **Super Git Manager.app** after
+On macOS, run **`desktop/trial.command`** or open **Super Git Spaces.app** after
 building. Choose **Open Example Space** for real Git histories in a private
 external directory, or **Open My Workspace** for your own folders. Reopening
 a profile restores its tabs, draft and reading position. Neither choice
 performs an automatic fetch. [Start the trial](docs/desktop.md#start-the-trial).
 
 [Organize worktrees with Repo Manager](docs/desktop.md#organize-worktrees-with-repo-manager).
-Open a single log right away, or save an ordered set of tabs as a named
-**Repo Space**. Reuse a checkout in several spaces. Switching spaces keeps
-your editor pinned to its worktree, even when that tab is outside the new
-space. [Try an older profile on a copy](docs/desktop.md#try-a-copy-of-a-previous-workspace).
+Choose **Manager** to find a favorite repository, a recent checkout or
+an open tab. **Open** takes you to the log in **Work**. Save an ordered
+list of worktrees as a **Repo Space** and reuse a folder in several spaces.
+Switching spaces keeps the draft pinned to its original checkout.
+[Try a copy of a previous workspace](docs/desktop.md#try-a-copy-of-a-previous-workspace).
 
 [Review changes since a checkpoint](docs/desktop.md#review-changes-since-a-checkpoint)
 without losing the surrounding history. Run `desktop/checkpoints.command`
@@ -267,6 +268,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0014: Review checkpoints](docs/adr/0014-review-checkpoints.md)
 - [ADR 0015: Unified trial and external examples](docs/adr/0015-unified-trial.md)
 - [ADR 0016: Repo Manager and named spaces](docs/adr/0016-repo-manager.md)
+- [ADR 0017: Work and Manager navigation](docs/adr/0017-manager-navigation.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

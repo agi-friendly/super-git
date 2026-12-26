@@ -140,6 +140,20 @@ replacement protect both together. Named lists share checkout identities,
 while each list has its own order. See [ADR 0016](adr/0016-repo-manager.md)
 for switching, limits and compatibility with the prior profile.
 
+[Work and Manager](adr/0017-manager-navigation.md) share a single AppKit
+window and session. All Repositories and Favorites group folders by Git
+family. The optional `manager.favorites` array holds main worktree paths.
+Recent uses verified visits. Open Tabs follows the current tab order.
+The Spaces column lists the saved spaces containing each checkout. A
+collapsed parent can show how many linked worktrees belong to spaces.
+
+An Add Folders request keeps one transient result per chosen path, in
+input order. A successful result identifies the canonical checkout.
+Another selection from an already verified family can reuse its catalog
+entry. Registration never recursively searches the chosen directory.
+Refreshing existing roots updates availability separately. The history
+loader checks its request generation before publishing a new selection.
+
 ### Work Commit
 
 The app collects staged choices from Open Tabs. A run accepts two to

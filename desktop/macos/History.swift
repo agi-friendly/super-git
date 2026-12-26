@@ -120,7 +120,7 @@ struct Session: Codable {
             guard Trial.demoRoot == nil else { throw ReaderError(message: "Missing isolated demo state.") }
             location = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                    appropriateFor: nil, create: false)
-                .appendingPathComponent("Super Git Manager/Workspace")
+                .appendingPathComponent("Super Git Spaces/Workspace")
         }
         let directory = location.resolvingSymlinksInPath()
         let parent = directory.deletingLastPathComponent()

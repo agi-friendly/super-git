@@ -193,8 +193,8 @@ final class Application: NSObject, NSApplicationDelegate {
             self?.links.select(nil)
             self?.ui.inspect.isEnabled = false
         }
-        ui.space.target = self
-        ui.space.action = #selector(editSpace)
+        ui.modes.target = self
+        ui.modes.action = #selector(changeMode)
         ui.panel.useStaged.target = self
         ui.panel.useStaged.action = #selector(chooseStaged)
         ui.panel.stage.target = self
@@ -473,7 +473,6 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     private func showLayout() {
-        rebuildTabs()
         if let path = session.manager?.viewing {
             openFolder(path)
         } else {
@@ -550,6 +549,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func chooseFolder() {
+        guard spacePicker == nil else { return }
         guard !checkpoints.active, references.picker == nil, cueSheet == nil, !overview.active else { return }
         guard Trial.demoRoot == nil else { return }
         let dialog = NSOpenPanel()
@@ -652,8 +652,14 @@ final class Application: NSObject, NSApplicationDelegate {
         ui.inspect.isEnabled = ui.past.isEnabled && ui.history.table.selectedRow >= 0
         ui.work.isEnabled = available && commitSheet == nil && spacePicker == nil
         let canChange = available && spacePicker == nil && commitSheet == nil && links.sheet == nil
-        ui.space.isEnabled = canChange
-        ui.spaces.isEnabled = canChange && !(session.manager?.spaces.isEmpty ?? true)
+        ui.modes.isEnabled = canChange
+        // A user can change their mind during a local lookup. The generation
+        // check in open() rejects late pages without granting any write.
+        let switching = loading && primary == nil && savingEnabled && !reviewing && !executing &&
+            !checkpoints.active && !overview.active && !past.active && work.dashboard == nil &&
+            links.sheet == nil && spacePicker == nil && commitSheet == nil && cueSheet == nil &&
+            references.picker == nil
+        ui.spaces.isEnabled = (canChange || switching) && !(session.manager?.spaces.isEmpty ?? true)
         ui.closeTab.isEnabled = canChange && tabPaths.indices.contains(ui.tabs.selectedSegment)
         let uncertain = verifiedTarget.map { work.unresolved($0.location) } ?? false
         let ready = available && !uncertain && verifiedTarget?.changes != nil
@@ -687,9 +693,18 @@ final class Application: NSObject, NSApplicationDelegate {
         ui.history.cues.invalidate()
         ui.history.display([], graph: true)
         ui.showDetails(nil)
-        ui.viewing.stringValue = URL(fileURLWithPath: source.path).lastPathComponent
+        // Publish the destination after clearing the old page, before the
+        // first async hop. A shared checkout may occupy a different index.
+        let folder = URL(fileURLWithPath: source.path).lastPathComponent
+        if let state = session.manager, let item = state.entry(source.path) {
+            ui.viewing.stringValue = state.title(for: item.location)
+        } else {
+            ui.viewing.stringValue = folder
+        }
+        ui.window.title = ui.title + "  ·  " + ui.viewing.stringValue + "  ·  Loading"
         ui.viewing.toolTip = source.path
         ui.showStatus("Reading history…")
+        rebuildTabs()
         let target = session.target
         let registered = session.manager?.locations ?? []
         DispatchQueue.global(qos: .userInitiated).async {
@@ -748,7 +763,8 @@ final class Application: NSObject, NSApplicationDelegate {
                     }
                     self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
-                    self.ui.window.title = self.ui.title + "  ·  \(page.location.title)"
+                    let heading = self.session.manager?.title(for: page.location) ?? page.location.title
+                    self.ui.window.title = self.ui.title + "  ·  " + heading
                     self.session.show(Visit(location: page.location, selection: source.selection))
                     if pinOnSuccess { self.session.target = page.location }
                     self.displayTarget(verified)
@@ -837,11 +853,16 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func editDraft() {
+        guard spacePicker == nil else { return }
         guard !checkpoints.active, references.picker == nil, cueSheet == nil, !overview.active else { return }
         if ui.panel.message.isEditable { ui.window.makeFirstResponder(ui.panel.message) }
     }
 
     @objc private func find() {
+        if let picker = spacePicker {
+            ui.window.makeFirstResponder(picker.repositories.search)
+            return
+        }
         if checkpoints.active || overview.fetch.active || cueSheet != nil || references.picker != nil { return }
         if let panel = overview.panel {
             panel.window.makeFirstResponder(panel.search)
@@ -1259,28 +1280,38 @@ extension Application {
         }
     }
 
+    @objc private func changeMode() {
+        guard ui.modes.selectedSegment == 1 else { return }
+        ui.modes.selectedSegment = 0
+        editSpace()
+    }
+
     @objc private func editSpace() {
         guard !checkpoints.active, references.picker == nil, cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, !loading, !reviewing, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
-        guard ui.space.isEnabled, !ui.panel.message.hasMarkedText() else {
+        guard ui.modes.isEnabled, !ui.panel.message.hasMarkedText() else {
             ui.showStatus("Finish editing before opening Repo Manager.", warning: true)
             return
         }
         var known = session.visits.map(\.location) + (session.drafts?.map(\.location) ?? [])
         if let target = session.target { known.append(target) }
-        let picker = SpacePicker(state: layoutState, tabs: tabPaths, known: known,
+        let picker = SpacePicker(window: ui.window, state: layoutState, tabs: tabPaths, known: known,
+                                 recentPaths: session.visits.map { $0.location.path },
                                  store: { [weak self] state, paths in
             try self?.persistLayout(state, tabs: paths)
         }, finish: { [weak self] apply in self?.closeSpace(apply: apply) })
         spacePicker = picker
         picker.settled = { [weak self] in self?.finished() }
         controls()
-        if !check { ui.window.beginSheet(picker.window) }
+        // Do not route history shortcuts to an editor hidden by Manager.
+        historyMenu.supermenu?.items.first { $0.submenu === historyMenu }?.isHidden = true
         picker.load()
     }
 
     private func closeSpace(apply: Bool) {
-        if let picker = spacePicker, !check { ui.window.endSheet(picker.window) }
+        spacePicker?.restoreWork()
         spacePicker = nil
+        historyMenu.supermenu?.items.first { $0.submenu === historyMenu }?.isHidden = false
+        ui.window.makeFirstResponder(ui.history.table)
         if apply {
             showLayout()
         } else {

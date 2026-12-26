@@ -25,8 +25,9 @@ This directory contains the current product documentation for `super-git`.
 19. [ADR 0014: Review checkpoints](adr/0014-review-checkpoints.md)
 20. [ADR 0015: Unified trial and external examples](adr/0015-unified-trial.md)
 21. [ADR 0016: Repo Manager and named spaces](adr/0016-repo-manager.md)
-22. [Desktop setup, Repo Manager, Git workflows and verification](desktop.md)
-23. [Commit messages](contributing/commit-messages.md)
+22. [ADR 0017: Work and Manager navigation](adr/0017-manager-navigation.md)
+23. [Desktop setup, Repo Manager, Git workflows and verification](desktop.md)
+24. [Commit messages](contributing/commit-messages.md)
 
 ## Current Source Of Truth
 
@@ -68,7 +69,7 @@ Original research and dual-brain notes moved to:
 
 - [archive/original-notes](archive/original-notes/README.md)
 
-ADRs 0002 through 0016 record the desktop trials and their boundaries. The
+ADRs 0002 through 0017 record the desktop trials and their boundaries. The
 archived notes remain historical. The CLI still guards supported writes through
 the following lifecycle.
 

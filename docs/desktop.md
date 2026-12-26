@@ -16,8 +16,8 @@ root run
 desktop/trial.command
 ```
 
-It builds **Super Git Manager** if missing. After source changes rebuild with
-`desktop/build.sh`. You can also open **Super Git Manager.app** in `target`
+It builds **Super Git Spaces** if missing. After source changes rebuild with
+`desktop/build.sh`. You can also open **Super Git Spaces.app** in `target`
 directly from Finder. The build signs this local bundle ad hoc and verifies
 its nested helpers. No developer account or installation is required. This
 trial is not a notarized release.
@@ -30,7 +30,7 @@ trial is not a notarized release.
   branch. **Overview** offers two local bare origins for an explicit Fetch.
   The empty checkout has no upstream. No fetch runs when you open the app.
 - **Open My Workspace** (⌘2) starts empty on first use. Choose a trusted
-  checkout with **Open Folder** (⌘O), or use **Repo Manager** to register
+  checkout with **Open Folder** (⌘O), or use **Manager** to register
   existing worktrees. No space name is required. Loading a history
   never checks out a branch, stages changes or starts a fetch.
 
@@ -45,71 +45,104 @@ success and failure records.
 
 ## Organize worktrees with Repo Manager
 
+Use the controls at the top of the same window. **Work** shows the log
+and pinned editor. **Manager** lets you find a checkout or arrange a group.
 **Open Tabs** is the current list of folders. A **Repo Space** is a named,
-ordered list you can reopen. Both survive a restart. A workspace can have
-many spaces, and a worktree can appear in several. The example and personal
-profiles keep separate lists.
+ordered list you can reopen. Both survive a restart. Each profile has
+its own catalog and spaces.
 
 ### Start with one log
 
-1. Choose **Open My Workspace** and click **Repo Manager**. From **All
-   Repositories**, use **Add Folders** to select one or more existing Git
-   working folders. Select a main or linked checkout directly. The app reads
-   its Git family without scanning the surrounding directory.
-2. Expand a **Main Worktree** to see its **Linked Worktree** rows. Adding a
-   linked folder reveals it. Search by folder, repository, branch or path
-   to find even a collapsed child. Check the full path when names match.
-3. With **Open Tabs** selected, double-click a row, press Return or choose
-   **Open Log**. The first checkout becomes both **Viewing** and **Work
-   Target**. Open another tab to change the log. Use **Set as Work Target**
-   only when you want to move the editor to that checkout.
+1. Choose **Open My Workspace**, then **Manager**. Use **Add Folders…**
+   to select one or more existing main or linked worktrees. Choose each
+   checkout directly. Selecting a parent does not scan its children.
+2. Review the counts of selected, added, already registered and failed
+   folders. Selecting a main and linked checkout from one family can
+   register both on the first lookup. The second may already be registered.
+   **Details** shows a reason and path per selection. Failures appear first
+   and expand the report automatically. Use **Choose Again…**
+   to select a corrected folder. **Hide Details** collapses the report.
+   **Dismiss** clears it from view. Successful registrations stay available
+   even if another folder failed.
+3. In **All Repositories**, expand a main row to see its linked worktrees.
+   Search by folder, repository, branch or path to find a collapsed child.
+   Check the path when names match. Hover to read a clipped name, branch
+   or path in full.
+4. Click **Open** on the intended row, double-click the row or press Return
+   while browsing. **Work** opens that log. The first checkout becomes
+   both **Viewing** and **Work Target**. Later choices change the log.
+   Use **Set as Work Target** to move the editor explicitly.
+
+### Browse registered folders
+
+| Browse view | What it shows |
+|---|---|
+| **All Repositories** | Main worktrees and their verified linked checkouts. |
+| **Favorites** | Star a main worktree to include its family. Expand it to see children. |
+| **Recent** | Verified visits, newest first. Registering a family alone adds no visits. |
+| **Open Tabs** | Only open checkouts, in tab order. |
+
+The orange **Spaces** column names the saved lists containing that exact
+worktree. On a collapsed main row with no membership of its own,
+**↳ 2 linked** means two children belong to saved spaces. Expand the row
+to see which ones. The **+** count near the disclosure arrow counts all
+linked worktrees. A star changes only the current profile's favorites.
+
+The ordered list on the right appears when you choose **Open Tabs**, check
+or uncheck a worktree, or select, create or update a space. Apply, save or
+cancel pending edits before returning to **Work**. Checking a row edits the
+list. It never stages a file or changes the work target.
 
 ### Save two combinations
 
 For a disposable practice set, quit the app and run these commands from
 the checkout. Replace the example state path with a new, private, absolute
 directory outside any repository. The first command prints the location
-of three generated Git families. The second starts an isolated **My
+of five generated Git families. The second starts an isolated **My
 Workspace** where **Add Folders** is available. **Example Space** hides
 that button and only opens its bundled repositories.
 
 ```sh
-python3 -B desktop/tests/manager_fixture.py
+python3 -B desktop/tests/polish_fixture.py
 SUPER_GIT_DESKTOP_HOME="/path/to/empty/practice-state" desktop/trial.command --workspace
 ```
 
-1. In **Repo Manager**, add and open `north/atlas` from the generated
-   folder. Add `south/atlas` and the main checkout on `main` with a Korean
-   folder name. Check additional worktrees to reach five open tabs. Press
-   Space to toggle a selected row. Use the arrows below the right column
-   to set the order, then choose **Apply Tabs**. You can scroll the tab
-   strip horizontally.
-2. Open **Repo Manager** again. Choose **Save Tabs as Repo Space**,
+1. In **Manager**, add and open `north/atlas` from the generated folder.
+   Return to **Manager**. Add `south/atlas` and one of the main checkouts
+   with a Korean folder name. Check additional worktrees to reach five
+   open tabs. Press Space to toggle a selected row. Use the arrows below
+   the right column to set the order, then choose **Apply Tabs**. You can
+   scroll the tab strip horizontally.
+2. Open **Manager** again. Choose **Save Tabs as Repo Space**,
    enter `Coast` and click **Create Space**. A space needs at least one
    folder and a unique name of up to 64 characters.
-3. Reopen **Repo Manager**. Click **+** beside **Repo Spaces** to start
+3. Reopen **Manager**. Click **+** beside **Repo Spaces** to start
    with an empty selection. Name it `Tide`. Search for `hotfix/tide`,
    check that linked checkout, then search for and check a folder shared
    with `Coast`. Leave `north/atlas` out of `Tide`. The right column keeps
    your choices across searches. **Cancel** discards pending edits without
    creating a space. Registered folders remain available. **Create Space**
    saves and opens the new list.
-4. Use the pop-up beside the tabs to return to `Coast`. With `north/atlas`
-   pinned, write a draft and read a different tab. Switch to `Tide`.
-   **WORK TARGET · OUTSIDE SPACE** or **WORK TARGET · OUTSIDE TABS** identifies the pinned editor when its
-   folder is absent. Check the checkout and branch before any write. The
-   stage and commit review also flags an outside target. Switch back to
-   restore the saved layout and last viewed member. Quit and rerun only
-   the second command with the same state directory. Check the draft,
-   selected commit and both space orders.
+4. In **Work**, use the space pop-up to return to `Coast`. Write a draft
+   on the pinned `north/atlas` and read a different tab. Switch to `Tide`.
+   **Viewing** shows the requested checkout while the log loads. If you
+   change your mind, choose another space. A late reply cannot replace
+   the newer selection. Check the target and branch before any write.
+   **OUTSIDE SPACE** means the target is absent from the saved space.
+   **OUTSIDE TABS** warns when the pinned tab is absent from the open
+   list. Stage and commit reviews also flag an outside target.
+5. Return to `Coast` to restore its saved layout and last viewed member.
+   Quit and rerun only the second command with the same state directory.
+   Check the draft, selected commit and both space orders.
 
 ### Change only the intended list
 
-- **Open Tabs** in Repo Manager edits the live layout. **Apply Tabs** keeps
+- **Open Tabs** in **Manager** edits the live layout. **Apply Tabs** keeps
   the current log if it is still included. **Close Tab** on the main window
-  closes the viewed tab. A dot beside the active space marks temporary
-  changes. Choosing the saved space again restores its saved list. Switching
-  away replaces the temporary list, so save a combination you want to keep.
+  closes the viewed tab. A **•** beside the active space and the Manager
+  label **Temporary changes** indicate a different layout. Choosing the saved
+  space again restores its saved list. Switching away replaces the
+  temporary list, so save a combination you want to keep.
 - Choosing **Open Tabs** in the main pop-up keeps the current tabs and
   clears the connection to the active space. To replace a saved combination,
   keep that space active while making the temporary changes.
@@ -141,9 +174,9 @@ The first configured choice wins.
 2. For Finder launches from this checkout, put one absolute path in the
    ignored UTF-8 file `target/dogfood-root.txt`. Recreate it after cleaning
    build output. A standalone copy of the app does not use this preference.
-3. The default is `~/Library/Application Support/Super Git Manager/Dogfood`
+3. The default is `~/Library/Application Support/Super Git Spaces/Dogfood`
    on macOS. Portable Python scripts otherwise use
-   `~/.local/share/super-git-manager/dogfood`.
+   `~/.local/share/super-git-spaces/dogfood`.
 
 Use a private directory on a trusted local volume. Avoid symbolic links,
 Git checkouts, bare repositories and IDE project directories. An invalid
@@ -151,7 +184,7 @@ setting fails without falling back to another root. For example, choose an
 external directory in the shell before launching
 
 ```sh
-export SUPER_GIT_DOGFOOD_ROOT="$HOME/Super Git Manager Examples"
+export SUPER_GIT_DOGFOOD_ROOT="$HOME/Super Git Spaces Examples"
 desktop/trial.command --example
 ```
 
@@ -277,7 +310,7 @@ desktop/overview.command
 The first run builds the app if missing and creates the example in
 `demos/overview-demo`. Repeat to reopen that session or pass `--fresh` to
 create a new one. In any normal window, choose **Overview** or press ⇧⌘O.
-Use **Repo Manager** to change **Open Tabs**. Overview includes all
+Use **Manager** to change **Open Tabs**. Overview includes all
 open tabs, even when they differ from the saved space.
 
 1. Compare the worktrees. In the example, `atlas` has one commit only on
@@ -448,7 +481,7 @@ a separate example. The system trust store stays unchanged.
 
 ### Ordinary HTTPS checkout
 
-Use **Open Folder** or **Repo Manager** for a trusted clone. Only a standard
+Use **Open Folder** or **Manager** for a trusted clone. Only a standard
 `origin` URL with a lowercase public DNS host, implicit port 443, plain
 ASCII path segments and a `.git` suffix is eligible. Use no embedded
 credentials, escapes, query or fragment. Normal mode requires a public
@@ -674,7 +707,7 @@ association. No cross-device sync or automatic matching is provided.
 
 ## Select versions and complete a local commit
 
-1. Run `desktop/demo.command --fresh`. In **Repo Manager**, use **Open
+1. Run `desktop/demo.command --fresh`. In **Manager**, use **Open
    Tabs** to check that **Atlas Review** and **comet** are included.
    **Apply Tabs** keeps your pinned checkout and its draft.
 2. Pin **Atlas Review**. In **Flat**, check `draft.txt` and `guide.md`.
@@ -742,7 +775,7 @@ the bundle, choose My Workspace and use ⌘O. Use `--workspace` to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git Manager.app/Contents/MacOS/SuperGit"
+app="target/Super Git Spaces.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
 "$app" --all "/path/to/worktree"
 "$app" --tabs "/path/to/first" "/path/to/second"
@@ -753,7 +786,7 @@ app="target/Super Git Manager.app/Contents/MacOS/SuperGit"
 The optional `--tabs` list supplies up to 32 initial folder shortcuts.
 The first folder opens in a fresh session. Existing saved tabs take precedence.
 The normal session lives in
-`~/Library/Application Support/Super Git Manager/Workspace/session.json`.
+`~/Library/Application Support/Super Git Spaces/Workspace/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
 to isolate it. The file contains local paths, worktree identities, branch
 labels, named spaces, plain-text drafts, watch filters and interest settings.
@@ -774,17 +807,20 @@ UTF-8 paths. Bare repositories need a working checkout.
 
 ## Try a copy of a previous workspace
 
-**Super Git Manager** (trial 16) leaves the default **Super Git Trial**
-(trial 15) profile in place. You can open a copy of the earlier tabs
-without creating a named space. Use the synthetic upgrade test below to
-verify compatibility without accessing any personal data.
+**Super Git Spaces** (trial 16.1) uses a fresh default profile. It leaves
+**Super Git Manager** (trial 16.0) and **Super Git Trial** (trial 15) in
+place. A copy of a Manager profile retains named spaces and starts with
+no favorites. A trial 15 copy can open its tabs without creating a space.
+Use the synthetic upgrade tests below to check compatibility without
+accessing any personal data.
 
 For an intentional trial with an existing trusted workspace, follow these
 steps on the same Mac.
 
-1. Quit both apps. Locate the old workspace directory, normally
-   `~/Library/Application Support/Super Git Trial/Workspace`, or the
-   directory previously selected with `SUPER_GIT_DESKTOP_HOME`.
+1. Quit both builds. Locate the old workspace. The trial 16.0 default is
+   `~/Library/Application Support/Super Git Manager/Workspace`. For trial
+   15, use `~/Library/Application Support/Super Git Trial/Workspace`. If
+   you set `SUPER_GIT_DESKTOP_HOME`, use that directory instead.
 2. Create a new, empty, private directory outside any repository and
    outside both builds' example roots. Copy only the closed workspace's
    state files there, including `session.json` and any sibling records.
@@ -796,18 +832,20 @@ steps on the same Mac.
    SUPER_GIT_DESKTOP_HOME="/path/to/private/state-copy" desktop/trial.command --workspace
    ```
 
-4. Check the tabs, pinned checkout, drafts and reading position. Supply
-   the same override to reopen that copy. The copy still references the
-   original repositories. Any explicitly approved Git operation affects
-   those repositories. Use disposable repositories for write tests.
-5. To roll back, quit Manager and reopen the old app with its original
-   profile. Keep the new copy separate. Never write trial 16 state back
-   into the trial 15 directory or open the copy in the older app. It can
-   discard new fields. Rolling back a profile cannot undo Git operations.
+4. Check any saved spaces and their order, tabs, pinned checkout, drafts
+   and reading position. Star a main worktree and reopen the copy with
+   the same override. The copy still references the original repositories. Any
+   explicitly approved Git operation affects those repositories. Use
+   disposable repositories for write tests.
+5. To roll back, quit **Super Git Spaces** and reopen the earlier app with
+   its original profile and settings. Keep the copy separate. Never replace
+   the original with 16.1 state or open newer state in an older build.
+   That build can drop fields it does not recognize. Rolling back a profile
+   cannot undo Git operations.
 
 Choose a fresh `SUPER_GIT_DOGFOOD_ROOT` if you override the bundled example
 location. Do not reuse a previous build's example or QA directory. See
-[ADR 0016](adr/0016-repo-manager.md) for identity and compatibility details.
+[ADR 0017](adr/0017-manager-navigation.md) for navigation and compatibility.
 
 ## Verify
 
@@ -826,6 +864,9 @@ python3 -B desktop/tests/verify_trial_ui.py
 python3 -B desktop/tests/verify_manager_catalog.py
 python3 -B desktop/tests/verify_manager_upgrade.py
 python3 -B desktop/tests/verify_manager_ui.py
+python3 -B desktop/tests/verify_polish_ui.py
+python3 -B desktop/tests/verify_polish_switch.py
+python3 -B desktop/tests/verify_polish_upgrade.py
 python3 -B desktop/tests/verify.py
 python3 -B desktop/tests/verify_drafts.py
 python3 -B desktop/tests/verify_commit.py
@@ -873,7 +914,21 @@ synthetic families, duplicate names, spaces and Korean characters in paths,
 more than four tabs, a disconnected folder and two saved layouts. Inspect
 the generated evidence in each runner's output directory.
 
-The upgrade test normally builds synthetic trial 15 state with two drafts.
+The navigation tests use disposable local families with long English and
+Korean folder and branch names. The switch test checks the displayed log
+and work target during navigation. The 16.1 upgrade test opens a copy of a
+synthetic 16.0 workspace. It checks two spaces, a shared checkout, selected
+commits, a pinned working version and a favorite across restarts. The old
+state and the Git files must remain unchanged.
+
+For a cross-build test, optionally set `SUPER_GIT_MANAGER_PROBE` to the
+absolute path of a trusted trial 16.0 `target/ui-tests/Probe`. Run
+`python3 -B desktop/tests/verify_polish_upgrade.py` again. The verifier
+uses that executable to prepare the previous state and reopen an untouched
+copy for rollback. Without the variable it generates the prior schema
+directly. Check `previous_probe` and `rollback_reopened` in `upgrade.json`.
+
+The earlier upgrade test builds synthetic trial 15 state with two drafts.
 Optionally set `SUPER_GIT_OLD_PROBE` to the absolute path of a trusted,
 separately built trial 15 `target/ui-tests/Probe` and run
 `python3 -B desktop/tests/verify_manager_upgrade.py` again. This also

@@ -99,9 +99,17 @@ that checkout and flag a target outside Open Tabs before any write.
 Closing a tab or removing a member must leave other spaces, checkout files
 and Git metadata alone.
 
-The Manager build has its own workspace and example defaults. Test an older
+[Manager navigation](adr/0017-manager-navigation.md) uses private local
+favorites and verified visits. A star or space label grants no authority
+over a related checkout. Treat each folder request independently. Report
+invalid choices without adopting an enclosing repository for an existing
+missing checkout. Never turn a parent selection into a recursive scan.
+Use a short failure reason in place of raw Git diagnostics.
+
+Super Git Spaces has separate workspace and example defaults. Test older
 state only on a separate copy of a closed profile. Retain the original for
-rollback. An older encoder can discard named spaces if given a newer file.
+rollback. Older encoders can discard favorites or named spaces. A profile
+copy still points to the same repositories and cannot isolate Git writes.
 
 ### Local review checkpoints
 

@@ -339,8 +339,11 @@ prediction, and graduated execution, not from generic Git summaries.
   examples and personal sessions in one AppKit build.
 - [Repo Manager](adr/0016-repo-manager.md) registers existing main and
   linked worktrees, opens a log without requiring a space and saves ordered
-  combinations. The current macOS trial supports up to 32 open tabs. Try
-  [two spaces and a shared checkout](desktop.md#organize-worktrees-with-repo-manager).
+  combinations. The current macOS trial supports up to 32 open tabs.
+- [Work and Manager navigation](adr/0017-manager-navigation.md) adds
+  favorite families, recent checkouts, space membership labels and
+  per-folder registration results. Try [two spaces and a shared
+  checkout](desktop.md#organize-worktrees-with-repo-manager).
   Automatic migration, folder scanning, creating new worktrees from the
   manager, Windows validation and release packaging remain open.
 
