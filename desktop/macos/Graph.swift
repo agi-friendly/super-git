@@ -83,6 +83,7 @@ final class HistoryHeader: NSTableHeaderView {
 final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     let table = CommitList()
     let cues = CueBoard()
+    let checks = CheckpointBar()
     private let graphColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Graph"))
     private(set) var entries = [LogEntry]()
     private var drawsGraph = true
@@ -121,6 +122,7 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
             table.addTableColumn(column)
         }
         cues.install(in: table, after: 2)
+        checks.install(in: table)
         table.delegate = self
         table.dataSource = self
     }
@@ -159,6 +161,7 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
         guard var key = column?.identifier else { return nil }
+        if key.rawValue == "Since" { return checks.cell(at: row) }
         if key.rawValue == "Cues" { return cues.cell(at: row) }
         let entry = entries[row]
         let commit = entry.commit

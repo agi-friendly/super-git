@@ -155,6 +155,20 @@ current scope. Neither path accepts a work receipt. A saved HEAD selection
 survives scope changes, and each reference keeps its own bookmark. See
 [ADR 0013](adr/0013-reference-history.md).
 
+### Review checkpoints
+
+A private `desktop-checkpoint` helper uses the reference catalog, graph
+boundary and identity validation from the log reader. It computes the
+complete difference between the current and earlier commit sets and
+checks the result against independent positive walks. The comparison
+uses full object IDs and verifies each earlier root separately.
+
+AppKit displays the answer alongside the original log. Paging and
+search reuse the comparison for the same displayed snapshot. Scope
+changes invalidate pending answers. The app alone owns the local record
+file. After explicit confirmation it requests a fresh verification
+before replacing the specific record. See [ADR 0014](adr/0014-review-checkpoints.md).
+
 ### Space Overview
 
 The AppKit sheet reads the current tabs concurrently through one

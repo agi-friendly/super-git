@@ -4,6 +4,10 @@ use std::process::Command;
 use super::*;
 
 fn git(path: &Path, args: &[&str]) -> String {
+    dated_git(path, args, "1735693200 +0000")
+}
+
+fn dated_git(path: &Path, args: &[&str], date: &str) -> String {
     let output = Command::new("git")
         .current_dir(path)
         .args([
@@ -18,7 +22,7 @@ fn git(path: &Path, args: &[&str]) -> String {
         .env("GIT_TEMPLATE_DIR", "")
         .env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_AUTHOR_DATE", "1735689600 +0000")
-        .env("GIT_COMMITTER_DATE", "1735693200 +0000")
+        .env("GIT_COMMITTER_DATE", date)
         .output()
         .unwrap();
     assert!(
@@ -311,4 +315,37 @@ fn graph_overrides_cannot_silently_change_the_walk_or_resume_a_stale_page() {
     )
     .unwrap();
     assert!(read(query).is_err());
+}
+
+#[test]
+fn restore_an_ancestor_beyond_backdated_updates_and_an_independent_tip() {
+    let dir = setup();
+    let repo = dir.path();
+    let commit = |parent: &str, day: &str, msg: &str| {
+        dated_git(
+            repo,
+            &["commit-tree", "HEAD^{tree}", "-p", parent, "-m", msg],
+            day,
+        )
+    };
+    let original = commit("HEAD", "1798243200 +0000", "Saved");
+    let independent = commit("HEAD", "1798156800 +0000", "Other branch");
+    git(repo, &["branch", "independent", &independent]);
+    let mut tip = original.clone();
+    for i in 0..105 {
+        tip = commit(&tip, "1798102800 +0000", &format!("Arrival {i}"));
+    }
+    git(repo, &["update-ref", "refs/remotes/origin/main", &tip]);
+    let mut query = request(repo, "all", None);
+    query.selection = Some(original.clone());
+    let page = read(query.clone()).unwrap();
+    assert!(!page.commits.iter().any(|row| row.sha == original));
+    assert!(page.selection_available);
+    query.scope.snapshot = Some(page.snapshot);
+    query.offset = page.next.unwrap();
+    assert!(read(query)
+        .unwrap()
+        .commits
+        .iter()
+        .any(|row| row.sha == original));
 }

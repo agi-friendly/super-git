@@ -12,6 +12,7 @@ final class Application: NSObject, NSApplicationDelegate {
     private var executing = false
     private var primary: Timeline?
     private var secondary: Timeline?
+    private(set) lazy var checkpoints = CheckpointController(ui: ui, offscreen: check)
     private(set) lazy var references = ReferenceNavigation(ui: ui, offscreen: check)
     private var openAllOnLaunch = false
     var checkout: Page? { page }
@@ -28,6 +29,9 @@ final class Application: NSObject, NSApplicationDelegate {
     private var generation = 0
     private var savingEnabled = true
     private var loading = false
+    #if UI_TESTS
+    var readingMore: Bool { loading }
+    #endif
     private let historyMenu = NSMenu(title: "History")
     private let check = CommandLine.arguments.dropFirst().first == "--check"
     private(set) lazy var links = LinkController(ui: ui, offscreen: check)
@@ -40,6 +44,9 @@ final class Application: NSObject, NSApplicationDelegate {
     private var openHistoryOnLaunch = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        checkpoints.settled = { [weak self] in self?.finished() }
+        checkpoints.update = { [weak self] in self?.controls() }
+        checkpoints.more = { [weak self] in self?.advance(searchBudget: 0) }
         references.settled = { [weak self] in self?.finished() }
         references.restoreStatus = { [weak self] in
             guard let self else { return }
@@ -132,6 +139,7 @@ final class Application: NSObject, NSApplicationDelegate {
         do {
             lock = try SessionLock()
             session = try Session.load()
+            checkpoints.load()
             links.load()
             work.load()
             ui.work.isEnabled = true
@@ -193,7 +201,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        executing || work.busy || overview.fetch.running ? .terminateCancel : .terminateNow
+        executing || work.busy || overview.fetch.running || checkpoints.saving ? .terminateCancel : .terminateNow
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -295,7 +303,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func chooseFolder() {
-        guard references.picker == nil, cueSheet == nil, !overview.active else { return }
+        guard !checkpoints.active, references.picker == nil, cueSheet == nil, !overview.active else { return }
         let dialog = NSOpenPanel()
         dialog.canChooseDirectories = true
         dialog.canChooseFiles = false
@@ -336,7 +344,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func pinViewed() {
-        guard let page, !references.active, !loading, secondary == nil else { return }
+        guard !checkpoints.active, let page, !references.active, !loading, secondary == nil else { return }
         // Recheck the worktree before assigning the editor to a new location.
         open(Request(path: page.path, visit: session.visits.first), pinOnSuccess: true)
     }
@@ -368,14 +376,18 @@ final class Application: NSObject, NSApplicationDelegate {
 
     private func controls() {
         let different = session.target.map { page?.location.sameWorktree(as: $0) == false } ?? false
-        ui.pin.isEnabled = different && secondary == nil && !loading && !references.active
-        ui.combined.isEnabled = different && verifiedTarget != nil && !loading && !references.active
+        ui.tabs.isEnabled = !checkpoints.active
+        ui.open.isEnabled = !checkpoints.active
+        ui.panel.showLog.isEnabled = !checkpoints.active && verifiedTarget != nil
+        ui.pin.isEnabled = !checkpoints.active && different && secondary == nil && !loading && !references.active
+        ui.combined.isEnabled = !checkpoints.active && different && verifiedTarget != nil && !loading && !references.active
         let joining = ui.combined.state == .on && secondary == nil
-        ui.search.isEnabled = page != nil && !joining && references.picker == nil &&
+        ui.search.isEnabled = !checkpoints.active && page != nil && !joining && references.picker == nil &&
             (!references.active || (!loading && references.log?.error.isEmpty == true)) && (!loading || !ui.history.entries.isEmpty || !query.isEmpty)
-        ui.more.isEnabled = hasMore && !loading
-        let available = savingEnabled && cueSheet == nil && references.picker == nil && !loading &&
+        ui.more.isEnabled = !checkpoints.active && hasMore && !loading
+        let available = savingEnabled && !checkpoints.active && cueSheet == nil && references.picker == nil && !loading &&
             !reviewing && !executing && work.dashboard == nil && !overview.active && !past.active
+        checkpoints.interactive = available && commitSheet == nil && spacePicker == nil && links.sheet == nil
         ui.refs.enable(available && commitSheet == nil && spacePicker == nil && links.sheet == nil && page != nil)
         ui.past.isEnabled = available && commitSheet == nil && spacePicker == nil
         ui.history.cues.configure.isEnabled = available && commitSheet == nil && spacePicker == nil
@@ -394,12 +406,13 @@ final class Application: NSObject, NSApplicationDelegate {
 
     private func open(_ source: Request, pinOnSuccess: Bool = false, forceHead: Bool = false,
                       destination: LinkEndpoint? = nil) {
-        guard references.picker == nil, cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, commitSheet == nil, spacePicker == nil, links.sheet == nil, !executing else { return }
+        guard !checkpoints.active, references.picker == nil, cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, commitSheet == nil, spacePicker == nil, links.sheet == nil, !executing else { return }
         // A previous lookup must never replace a newer navigation choice.
         generation += 1
         let ticket = generation
         loading = true
         primary = nil
+        checkpoints.reset()
         references.reset(nil)
         secondary = nil
         ui.combined.state = .off
@@ -440,7 +453,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     }
                     self.primary = Timeline(page)
                     self.ui.viewing.toolTip = page.path + "\n" + page.family
-                    self.ui.window.title = "Super Git Refs  ·  \(page.location.title)"
+                    self.ui.window.title = "Super Git Review  ·  \(page.location.title)"
                     self.session.show(Visit(location: page.location, selection: source.selection))
                     if pinOnSuccess { self.session.target = page.location }
                     self.displayTarget(verified)
@@ -458,7 +471,7 @@ final class Application: NSObject, NSApplicationDelegate {
                     }
                 case .failure(let error):
                     self.displayTarget(verified)
-                    self.ui.window.title = "Super Git Refs  ·  Log unavailable"
+                    self.ui.window.title = "Super Git Review  ·  Log unavailable"
                     self.rebuildSwitcher()
                     if !FileManager.default.fileExists(atPath: source.path) {
                         self.failed(ReaderError(message: "Folder missing. Reconnect it or choose Open Folder."))
@@ -490,7 +503,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func toggleCombined() {
-        guard !references.active, !loading, let target = verifiedTarget else { return }
+        guard !checkpoints.active, !references.active, !loading, let target = verifiedTarget else { return }
         if ui.combined.state == .off {
             secondary = nil
             if let location = page?.location {
@@ -520,12 +533,12 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func editDraft() {
-        guard references.picker == nil, cueSheet == nil, !overview.active else { return }
+        guard !checkpoints.active, references.picker == nil, cueSheet == nil, !overview.active else { return }
         if ui.panel.message.isEditable { ui.window.makeFirstResponder(ui.panel.message) }
     }
 
     @objc private func find() {
-        if overview.fetch.active || cueSheet != nil || references.picker != nil { return }
+        if checkpoints.active || overview.fetch.active || cueSheet != nil || references.picker != nil { return }
         if let panel = overview.panel {
             panel.window.makeFirstResponder(panel.search)
             return
@@ -534,7 +547,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func searchChanged() {
-        guard primary != nil, !(loading && !ui.search.isEnabled) else { return }
+        guard !checkpoints.active, primary != nil, !(loading && !ui.search.isEnabled) else { return }
         generation += 1
         loading = false
         controls()
@@ -553,7 +566,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     @objc private func loadMore() {
-        guard references.picker == nil, cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, !loading, links.sheet == nil, hasMore else { return }
+        guard !checkpoints.active, references.picker == nil, cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, !loading, links.sheet == nil, hasMore else { return }
         advance(searchBudget: 9)
     }
 
@@ -599,6 +612,8 @@ final class Application: NSObject, NSApplicationDelegate {
         links.select(nil)
         ui.history.display(rows, graph: !exploring)
         showLogCues()
+        checkpoints.display(page: primary.page, scope: references.log?.scope ?? .head,
+                            combined: secondary != nil, filtered: !query.isEmpty, hasMore: hasMore)
         ui.showDetails(nil)
         let saved = references.active ? references.log?.selected : session.visits.first?.selection
         if !exploring, let saved {
@@ -682,6 +697,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     private func failed(_ error: Error) {
+        checkpoints.unavailable(combined: secondary != nil)
         loading = false
         ui.combined.state = secondary == nil ? .off : .on
         controls()
@@ -690,6 +706,7 @@ final class Application: NSObject, NSApplicationDelegate {
     }
 
     private func finished() {
+        checkpoints.finishPageJump()
         if openOverviewOnLaunch {
             openOverviewOnLaunch = false
             if ui.overview.isEnabled {
@@ -712,7 +729,7 @@ final class Application: NSObject, NSApplicationDelegate {
         guard check else { return }
         // Offscreen fixtures wait for the same async evidence shown on
         // screen. Normal users can read and navigate while it loads.
-        if references.catalogPending || ui.history.cues.pending > 0 || (overview.panel?.cues.pending ?? 0) > 0 {
+        if checkpoints.pending || references.catalogPending || ui.history.cues.pending > 0 || (overview.panel?.cues.pending ?? 0) > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { self.finished() }
             return
         }
@@ -722,6 +739,13 @@ final class Application: NSObject, NSApplicationDelegate {
             #if UI_TESTS
             Probe.step(self)
             #else
+            if self.checkpoints.saved != nil {
+                if ["current", "new"].contains(self.checkpoints.state) {
+                    print("Checkpoint", self.checkpoints.state, self.checkpoints.count, "new")
+                } else {
+                    print("Checkpoint", self.checkpoints.state, "count unavailable")
+                }
+            }
             if let log = self.references.log {
                 print("Viewing", log.scope.key, "Checked out", log.checkout.branch ?? "Detached",
                       log.commits.count, "loaded", log.error)
@@ -770,6 +794,7 @@ extension Application {
         ui.history.display([], graph: true)
         ui.showDetails(nil)
         links.select(nil)
+        checkpoints.reset()
         references.begin(prior?.scope ?? scope, selection: selected ?? prior?.selection)
         readReference(first: true, expected: expected)
     }
@@ -823,7 +848,7 @@ extension Application {
 
     @objc private func configureCues() {
         let panel = overview.panel
-        guard cueSheet == nil, !loading, !executing, !reviewing, !overview.fetch.active,
+        guard !checkpoints.active, cueSheet == nil, !loading, !executing, !reviewing, !overview.fetch.active,
               overview.detail == nil, links.sheet == nil, !past.active,
               panel?.cues.configure.isEnabled ?? ui.history.cues.configure.isEnabled else { return }
         let current = panel?.rows.compactMap { $0.snapshot?.location } ?? []
@@ -884,7 +909,7 @@ extension Application {
     }
 
     @objc private func showWork() {
-        guard references.picker == nil, cueSheet == nil, !overview.active, !past.active, ui.work.isEnabled, savingEnabled, !loading, !executing, !reviewing,
+        guard !checkpoints.active, references.picker == nil, cueSheet == nil, !overview.active, !past.active, ui.work.isEnabled, savingEnabled, !loading, !executing, !reviewing,
               work.dashboard == nil, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
         guard !ui.panel.message.hasMarkedText() else {
             ui.showStatus("Finish typing the message before preparing a review.", warning: true)
@@ -931,7 +956,7 @@ extension Application {
     }
 
     @objc private func editSpace() {
-        guard references.picker == nil, cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, !loading, !reviewing, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
+        guard !checkpoints.active, references.picker == nil, cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, !loading, !reviewing, spacePicker == nil, commitSheet == nil, links.sheet == nil else { return }
         let picker = SpacePicker(places: session.visits.map(\.location), current: page?.worktrees ?? [],
                                  currentFamily: page?.family, selected: tabPaths,
                                  onCancel: { [weak self] in self?.closeSpace() },
@@ -974,7 +999,7 @@ extension Application {
     @objc private func reviewStage() { reviewSelection(staging: true) }
 
     private func reviewSelection(staging: Bool) {
-        guard references.picker == nil, cueSheet == nil, !overview.active, !past.active, let target = verifiedTarget, !work.unresolved(target.location), work.dashboard == nil,
+        guard !checkpoints.active, references.picker == nil, cueSheet == nil, !overview.active, !past.active, let target = verifiedTarget, !work.unresolved(target.location), work.dashboard == nil,
               !loading, !reviewing, savingEnabled,
               commitSheet == nil, spacePicker == nil, links.sheet == nil else { return }
         let input: CommitInput

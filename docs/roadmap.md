@@ -333,6 +333,10 @@ prediction, and graduated execution, not from generic Git summaries.
 - [Reference history](adr/0013-reference-history.md) covers named local
   and remote-tracking branches, commit tags and all visible local tips.
   Checkout and branch mutation are independent future decisions.
+- [Review checkpoints](adr/0014-review-checkpoints.md) compare explicit
+  per-scope Git roots and navigate new commits alongside interest cues.
+  A unified trial launcher and isolated example storage are candidates
+  for the next desktop iteration.
 
 ## Stage 12+: Integrations And Advanced Git
 

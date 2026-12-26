@@ -74,7 +74,7 @@ struct RefPage: Decodable {
 struct RefQuery: Encodable {
     let path, gitDir, family, instance: String
     let head, branch: String?
-    let scope: RefScope
+    var scope: RefScope
     var offset: Int
     var selection: String?
 

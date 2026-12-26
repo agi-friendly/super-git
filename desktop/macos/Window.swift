@@ -34,7 +34,7 @@ private func bar(_ views: [NSView], height: CGFloat) -> NSStackView {
 
 @MainActor
 final class HistoryWindow {
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 760),
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1380, height: 780),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
     let history = HistoryTable()
@@ -68,7 +68,7 @@ final class HistoryWindow {
     let details = label("", color: .secondaryLabelColor)
 
     init() {
-        window.title = "Super Git Refs"
+        window.title = "Super Git Review"
         overview.isEnabled = false
         overview.toolTip = "Check local worktrees and cached upstream changes (⇧⌘O)"
         past.isEnabled = false
@@ -127,12 +127,16 @@ final class HistoryWindow {
         separator.boxType = .separator
         let refLine = bar([refs.head, refs.all, refs.browse, refs.caption, refs.quick], height: 36)
         refLine.detachesHiddenViews = true
+        let checks = history.checks
+        let checkLine = bar([checks.review, checks.status, checks.cued, checks.previous, checks.next], height: 34)
+        checkLine.detachesHiddenViews = true
         let cueLine = history.cues.strip
         cueLine.edgeInsets = NSEdgeInsets(top: 2, left: 18, bottom: 8, right: 18)
         let rows: [NSView] = [
             bar([logLabel, viewing, work, space, switcher, open], height: 50),
             bar([tabs, NSView(), overview, pin], height: 32),
             refLine,
+            checkLine,
             bar([search, combined, history.cues.configure], height: 42),
             cueLine,
             scroll,
@@ -167,7 +171,7 @@ final class HistoryWindow {
             region.heightAnchor.constraint(equalTo: content.heightAnchor).isActive = true
         }
         window.contentView = content
-        window.setContentSize(NSSize(width: 1280, height: 760))
+        window.setContentSize(NSSize(width: 1380, height: 780))
     }
 
     func showStatus(_ message: String, warning: Bool = false) {
