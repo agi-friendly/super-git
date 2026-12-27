@@ -1,10 +1,9 @@
 use std::fs;
 use std::io;
-use std::path::Path;
 
 use serde::Serialize;
 
-use super::{bounded_read, invalid};
+use super::{bounded_output, filters::WorktreeGit, invalid, offline, LogPage};
 use crate::git::command::Git;
 use crate::git::status::is_conflict;
 use crate::Result;
@@ -18,16 +17,13 @@ pub struct FileChange {
     pub conflict: bool,
 }
 
-pub(super) fn read(
-    git: &Git,
-    path: &Path,
-    read_only_dir: Option<&Path>,
-) -> Result<Vec<FileChange>> {
-    Ok(parse(&status(git, path, read_only_dir)?)?)
+pub(super) fn read(git: &Git, page: &LogPage, read_only: bool) -> Result<Vec<FileChange>> {
+    Ok(parse(&status(git, page, read_only)?)?)
 }
 
-pub(super) fn status(git: &Git, path: &Path, read_only_dir: Option<&Path>) -> Result<Vec<u8>> {
-    if let Some(dir) = read_only_dir {
+pub(super) fn status(git: &Git, page: &LogPage, read_only: bool) -> Result<Vec<u8>> {
+    if read_only {
+        let dir = &page.git_dir;
         // Even rev-parse --shared-index-path updates the shared file's
         // timestamp, so do not open an index with a possible shared base.
         for entry in fs::read_dir(dir)? {
@@ -40,47 +36,24 @@ pub(super) fn status(git: &Git, path: &Path, read_only_dir: Option<&Path>) -> Re
             }
         }
     }
-    // A status command can run arbitrary clean/process filters. Ignoring a
-    // filter would also produce untrustworthy comparisons to staged blobs.
-    let filters = git.try_run_in(
-        path,
-        [
-            "--no-lazy-fetch",
-            "--no-replace-objects",
-            "config",
-            "--name-only",
-            "--get-regexp",
-            r"^filter\..*\.(clean|process|smudge)$",
-        ],
-    )?;
-    if filters.success {
-        return Err(invalid("Status skipped because external Git filters are configured.").into());
-    }
-    if filters.status != Some(1) || !filters.stderr.is_empty() {
-        return Err(invalid("Cannot verify Git filters.").into());
-    }
-    // A submodule has independent filters. Do not descend into it or
-    // advertise a clean parent after ignoring its unverified dirty state.
-    let modes = bounded_read(git, path, &["ls-files", "-z", "--format=%(objectmode)"])?;
-    if modes.split(|b| *b == 0).any(|mode| mode == b"160000") {
-        return Err(invalid("Submodule status requires separate inspection.").into());
-    }
-    bounded_read(
-        git,
-        path,
-        &[
-            "-c",
-            "status.submoduleSummary=false",
-            "-c",
-            "core.untrackedCache=false",
-            "status",
-            "--porcelain=v1",
-            "-z",
-            "--untracked-files=all",
-            "--renames",
-            "--ignore-submodules=dirty",
-        ],
-    )
+    let view = WorktreeGit::new(&page.path, &page.git_dir, page.head.as_deref())?;
+    let mut command = offline(git, &page.path);
+    view.isolate(&mut command);
+    command.args([
+        "-c",
+        "status.submoduleSummary=false",
+        "-c",
+        "core.untrackedCache=false",
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=all",
+        "--renames",
+        "--ignore-submodules=dirty",
+    ]);
+    let bytes = bounded_output(command, None, 8 * 1024 * 1024)?;
+    view.recheck()?;
+    Ok(bytes)
 }
 
 pub(super) fn parse(bytes: &[u8]) -> io::Result<Vec<FileChange>> {
@@ -97,7 +70,17 @@ pub(super) fn parse(bytes: &[u8]) -> io::Result<Vec<FileChange>> {
         let [x, y, b' ', ..] = *record.as_bytes() else {
             return Err(invalid("Malformed status record."));
         };
-        if record.len() < 4 || !b" MTADRCU?".contains(&x) || !b" MTADRCU?".contains(&y) {
+        let valid = matches!(
+            (x, y),
+            (b'?', b'?')
+                | (b'U', b'U' | b'A' | b'D')
+                | (b'A' | b'D', b'U')
+                | (b'D', b'D' | b' ')
+                | (b'A', b'A')
+                | (b' ', b'M' | b'T' | b'A' | b'D' | b'R' | b'C')
+                | (b'M' | b'T' | b'A' | b'R' | b'C', b' ' | b'M' | b'T' | b'D')
+        );
+        if !valid || record.len() < 4 {
             return Err(invalid("Invalid status code or path."));
         }
 

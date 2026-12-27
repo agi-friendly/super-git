@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use super::{exists, hash, subset, CommitInput, CommitScope};
 use crate::git::command::trace::TraceCommand;
 use crate::git::command::Git;
-use crate::git::log::{read_log, FileChange, LogRequest};
+use crate::git::log::{bounded_output, filters::WorktreeGit, read_log, FileChange, LogRequest};
 use crate::{Result, SuperGitError};
 
 #[cfg(test)]
@@ -178,9 +178,13 @@ pub fn inspect(input: &CommitInput) -> Result<Review> {
             (String::new(), String::new(), String::new())
         } else {
             let (entries, patch) = staged_patch(&git, input, &included, &staged, &mut blockers)?;
+            let view = WorktreeGit::new(&page.path, &page.git_dir, page.head.as_deref())?;
             let mut working = diff_command(&git, &page.path);
+            view.isolate(&mut working);
             working.arg("--");
-            (entries, patch, patch_text(&read_diff(working)?)?)
+            let bytes = bounded_output(working, None, MAX_DIFF_BYTES as u64)?;
+            view.recheck()?;
+            (entries, patch, patch_text(&bytes)?)
         };
     let worktree_hash = working_files(&page.path, &changes)?;
     if file_hash(&index)? != index_hash {

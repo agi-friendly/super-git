@@ -290,6 +290,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0018: Repository discovery](docs/adr/0018-repository-discovery.md)
 - [ADR 0019: Work log selection and copying](docs/adr/0019-log-selection.md)
 - [ADR 0020: Manager usability](docs/adr/0020-manager-usability.md)
+- [ADR 0021: Desktop filter safety](docs/adr/0021-desktop-filter-safety.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 
@@ -308,8 +309,18 @@ Verification:
 ```bash
 cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
-cargo test
+bash scripts/ci/test.sh
+git diff --check
 ```
+
+The test script runs all of `cargo test` in a temporary home outside the
+checkout. Set `TMPDIR` to an external directory for local runs. CI reports
+the presence of LFS settings before isolation without printing their values.
+
+The desktop can inspect an ordinary checkout with Git LFS installed globally
+when [file conversion checks](docs/desktop.md#working-status-and-git-lfs)
+succeed. An active filter keeps status unknown and prevents stage and
+commit review. No LFS executable is required for the checks.
 
 ## Non-goals For Early Versions
 

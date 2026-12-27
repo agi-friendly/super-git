@@ -29,8 +29,9 @@ This directory contains the current product documentation for `super-git`.
 23. [ADR 0018: Repository discovery](adr/0018-repository-discovery.md)
 24. [ADR 0019: Work log selection and copying](adr/0019-log-selection.md)
 25. [ADR 0020: Manager usability](adr/0020-manager-usability.md)
-26. [Desktop setup, tabs, log selection, discovery, Repo Manager and verification](desktop.md)
-27. [Commit messages](contributing/commit-messages.md)
+26. [ADR 0021: Desktop filter safety](adr/0021-desktop-filter-safety.md)
+27. [Desktop setup, tabs, log selection, discovery, Repo Manager and verification](desktop.md)
+28. [Commit messages](contributing/commit-messages.md)
 
 ## Current Source Of Truth
 

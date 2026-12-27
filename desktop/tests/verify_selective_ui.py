@@ -18,10 +18,12 @@ INCLUDED = WORKING | {"draft.txt"}
 MESSAGE = "Plan the harbor walk\n\n항구 산책 경로를 추가합니다."
 
 
-def run(output):
+def run(output, configure_home=None):
     output.mkdir(parents=True, exist_ok=False)
     root = output / "repos"
     fixture.create(root, folders=True)
+    if configure_home:
+        configure_home(root / ".home")
     evidence = output / "screens"
     evidence.mkdir()
     home = output / "state"

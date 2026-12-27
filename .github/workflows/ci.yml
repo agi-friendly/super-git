@@ -36,8 +36,12 @@ jobs:
       - name: Clippy (deny warnings)
         run: cargo clippy --all-targets -- -D warnings
 
+      - name: Report runner Git settings
+        working-directory: ${{ runner.temp }}
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/runner-git.sh"
+
       - name: Tests
-        run: cargo test
+        run: bash scripts/ci/test.sh
 
       - name: Whitespace errors
         run: git diff --check
