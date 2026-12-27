@@ -69,13 +69,21 @@ Switching spaces without updating discards the temporary order.
 | Action in Work | macOS control |
 |---|---|
 | Switch logs | Control-Tab goes forward and Control-Shift-Tab goes back in tab order, wrapping at the ends. ⇧⌘[ and ⇧⌘] also work. |
+| Jump to an open tab | ⌘1 through ⌘9 choose positions 1 through 9 from the left. |
 | Close a particular tab | Use its ×, middle-click it or right-click and choose **Close Tab**. |
 | Close the viewed tab | ⌘W or **Close Tab** |
 | Reopen the most recently closed tab | ⇧⌘T or **Reopen Closed Tab** in the tab menu |
 | Visit the pinned worktree's HEAD | **Show Log** or ⌥⌘T |
 
-The Control-Tab shortcuts apply inside Work. Text editors, active
-input composition and sheets keep their normal focus behavior.
+In Work, numbered shortcuts follow the current tab order after a drag,
+close or reopen. ⌘9 always means the ninth tab. If a position is empty,
+the shortcut does nothing. It never opens a new tab. Pressing the number
+of the selected tab keeps the current search and selection. A later
+valid tab choice supersedes an earlier log request.
+
+Control-Tab and the number shortcuts leave text editors, active input
+composition and sheets alone. On the welcome screen ⌘1 and ⌘2 still
+choose the example space and personal workspace.
 
 Closing an inactive tab leaves the current search and selected commits
 alone. Closing the viewed tab selects the next tab, falling back to the
@@ -1166,8 +1174,9 @@ association. No cross-device sync or automatic matching is provided.
    choices. Quit with ⌘Q and run the same command again.
 5. Choose **Atlas Review**, then **Set as Work Target** to start a separate
    draft in a linked checkout. Pin **atlas** again to recover its draft.
-   **Switch Log** and the **History** menu (⌘1 through ⌘9) also reach
-   recently viewed trees. In **My Workspace**, use ⌘O for another folder.
+   **Switch Log** and the **History** menu can still open recently
+   visited folders and linked checkouts. Their order does not assign
+   tab numbers. In **My Workspace**, use ⌘O for another folder.
    Use ⌘R to refresh status and history after external changes.
 
 ## Select versions and complete a local commit
@@ -1349,6 +1358,7 @@ python3 -B desktop/tests/verify_discovery_upgrade.py
 python3 -B desktop/tests/selection_fixture.py
 python3 -B desktop/tests/verify_selection_ui.py
 python3 -B desktop/tests/verify_work_tabs.py
+python3 -B desktop/tests/verify_numbered_tabs.py
 python3 -B desktop/tests/verify_work_log.py
 python3 -B desktop/tests/measure_work_navigation.py
 python3 -B desktop/tests/verify_manager_editing.py

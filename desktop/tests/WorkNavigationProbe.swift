@@ -11,9 +11,17 @@ enum WorkNavigationProbe {
         override var locationInWindow: NSPoint { position }
     }
 
+    private static var accepted = false
+
     static func record(_ app: Application, into info: inout [String: Any]) {
         guard SelectionProbe.testing else { return }
         let ui = app.ui
+        info["numberAccepted"] = accepted
+        let destinations = ui.switcher.itemArray.dropFirst()
+        info["numbersDestinations"] = destinations.map { $0.toolTip ?? "" }
+        info["numbersMenu"] = destinations.map(\.keyEquivalent)
+        let history = NSApp.mainMenu!.items.compactMap(\.submenu).first { $0.title == "History" }!
+        precondition(!history.items.contains { $0.keyEquivalent.count == 1 && Int($0.keyEquivalent) != nil })
         let manager = app.spacePicker?.state ?? app.managerState
         let editor = app.aliasEditor ?? app.spacePicker?.aliasEditor
         info["navAliasOpen"] = editor != nil
@@ -75,7 +83,38 @@ enum WorkNavigationProbe {
             context: nil, characters: text, charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)!
     }
 
+    private static func numberKey(_ key: String, in window: NSWindow,
+                                  flags: NSEvent.ModifierFlags = .command) -> NSEvent {
+        let codes: [UInt16] = [29, 18, 19, 20, 21, 23, 22, 26, 28, 25]
+        return NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: codes[Int(key)!])!
+    }
+
+    // Dispatch the actual chooser equivalents without leaving the welcome
+    // screen or preparing example repositories for this routing check.
+    private final class Choice: NSObject {
+        var button: NSButton?
+        @objc func receive(_ sender: NSButton) { button = sender }
+    }
+
+    static func checkWelcome(_ welcome: TrialChooser) {
+        for button in [welcome.example, welcome.workspace] {
+            let sink = Choice()
+            let target = button.target
+            let action = button.action
+            button.target = sink
+            button.action = #selector(Choice.receive(_:))
+            precondition(welcome.window.performKeyEquivalent(with: numberKey(button.keyEquivalent, in: welcome.window)))
+            precondition(sink.button === button)
+            button.target = target
+            button.action = action
+        }
+    }
+
     private static func checkTabFocus(_ ui: HistoryWindow) {
+        precondition(!ui.tabs.performKeyEquivalent(with: numberKey("1", in: ui.window)))
+        precondition(!ui.tabs.performKeyEquivalent(with: numberKey("2", in: ui.window)))
         precondition(!ui.tabs.performKeyEquivalent(with: tabKey(.control, in: ui.window)))
         precondition(!ui.tabs.performKeyEquivalent(with: tabKey([.control, .shift], in: ui.window)))
     }
@@ -83,11 +122,23 @@ enum WorkNavigationProbe {
     static func handle(_ action: String, _ app: Application, root: URL, next: () -> Void) -> Bool {
         let words = action.split(separator: " ", maxSplits: 1)
         let code = String(words[0])
-        guard code.hasPrefix("nav-") || code == "m-alias" || code.hasPrefix("m-context-") else { return false }
+        guard code == "number" || code == "numbers" || code.hasPrefix("nav-") || code == "m-alias" || code.hasPrefix("m-context-") else { return false }
         let value = words.count == 2 ? String(words[1]) : ""
         let ui = app.ui
         let editor = app.aliasEditor ?? app.spacePicker?.aliasEditor
         switch code {
+        case "number", "numbers":
+            precondition(ui.window.makeFirstResponder(ui.history.table))
+            let paths = app.openPaths
+            for flags: NSEvent.ModifierFlags in [[], .control, [.command, .shift], [.command, .option]] {
+                precondition(!ui.tabs.performKeyEquivalent(with: numberKey("1", in: ui.window, flags: flags)))
+            }
+            for item in value.split(separator: ",") {
+                let key = numberKey(String(item), in: ui.window)
+                accepted = ui.window.performKeyEquivalent(with: key)
+                precondition(app.openPaths.samePaths(paths))
+            }
+            if app.readingMore { return true }
         case "nav-ctrl-tab", "nav-ctrl-backtab":
             precondition(ui.window.makeFirstResponder(ui.history.table))
             for flags: NSEvent.ModifierFlags in [[], .shift, [.control, .option], [.command, .control]] {

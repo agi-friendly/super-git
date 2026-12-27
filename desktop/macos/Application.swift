@@ -226,6 +226,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         ui.spaces.action = #selector(switchSpace)
         ui.addTab.target = self
         ui.addTab.action = #selector(chooseTab)
+        ui.tabs.onNumber = { [weak self] index in self?.selectNumberedTab(index) == true }
         ui.tabs.onCycle = { [weak self] step in self?.cycleTab(step) == true }
         ui.tabs.onClose = { [weak self] in self?.closeTab(at: $0) }
         ui.tabs.onReopen = { [weak self] in self?.reopenTab() }
@@ -414,8 +415,9 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         destinations.removeAll()
         func add(_ title: String, _ request: Request) {
             let index = destinations.count
-            let item = NSMenuItem(title: title, action: #selector(switchLog(_:)),
-                                  keyEquivalent: index < 9 ? String(index + 1) : "")
+            // History can include unopened siblings. Number keys belong
+            // exclusively to the current visual tab order.
+            let item = NSMenuItem(title: title, action: #selector(switchLog(_:)), keyEquivalent: "")
             item.tag = index
             item.target = self
             item.toolTip = request.path
@@ -849,6 +851,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             references.picker == nil
         ui.spaces.isEnabled = (canChange || switching) && !(session.manager?.spaces.isEmpty ?? true)
         ui.addTab.isEnabled = canChange
+        ui.tabs.canSelectByNumber = canChange || switching
         ui.tabs.canReorder = canChange && tabPaths.count > 1
         ui.tabs.canClose = canChange && !tabPaths.isEmpty
         ui.tabs.canReopen = canChange && !closedTabs.isEmpty && tabPaths.count < RepoManagerState.limit
@@ -930,7 +933,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             let result = Result { () throws -> Page in
                 let picked = origin == .folderPicker ? try FolderIssue.inspect(request) : nil
                 try checkScope(picked?.path ?? request.path)
-                request.expectedCheckout = picked?.path
+                if let picked { request.expectedCheckout = picked.path }
                 let viewed = try request.read()
                 // A broken checkout inside another repository must not
                 // silently open the parent that Git happened to locate.
@@ -1948,6 +1951,18 @@ extension Application {
 
     @objc private func previousTab() { cycleTab(-1) }
     @objc private func nextTab() { cycleTab(1) }
+
+    private func selectNumberedTab(_ index: Int) -> Bool {
+        guard navigationReady, ui.tabs.canSelectByNumber, tabPaths.indices.contains(index) else { return false }
+        if ui.tabs.selectedSegment == index { return true }
+        // A number can select only this existing slot. An unresolved
+        // shortcut must never select an ancestor or append a different tab.
+        let path = tabPaths[index]
+        var request = folderRequest(path)
+        request.expectedCheckout = path
+        open(request)
+        return true
+    }
 
     @discardableResult
     private func cycleTab(_ step: Int) -> Bool {

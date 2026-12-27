@@ -33,6 +33,9 @@ enum Probe {
         view.layoutSubtreeIfNeeded()
         precondition(welcome.example.isEnabled && welcome.workspace.isEnabled)
         precondition(welcome.example.keyEquivalent == "1" && welcome.workspace.keyEquivalent == "2")
+        precondition(welcome.example.keyEquivalentModifierMask == .command &&
+                     welcome.workspace.keyEquivalentModifierMask == .command)
+        WorkNavigationProbe.checkWelcome(welcome)
         let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
         view.cacheDisplay(in: view.bounds, to: bitmap)
         try! bitmap.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent("welcome.png"))

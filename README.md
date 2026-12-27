@@ -13,7 +13,8 @@ performs an automatic fetch. [Start the trial](docs/desktop.md#start-the-trial).
 [Open or switch tabs](docs/desktop.md#open-and-reorder-tabs-in-work) with
 **+** or ⌘T. Search by folder, repository alias, branch or path. Close
 with × or ⌘W and use ⇧⌘T to reopen a closed tab. Control-Tab cycles
-through the visible layout. The draft stays pinned.
+through the visible layout. ⌘1 through ⌘9 select existing tabs by
+position. The draft stays pinned.
 
 [Read branch and tag labels](docs/desktop.md#read-the-labels-on-a-commit)
 beside the subject. Check the actual HEAD while viewing a cached remote
