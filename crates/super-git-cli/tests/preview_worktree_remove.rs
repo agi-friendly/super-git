@@ -241,6 +241,10 @@ fn preview_worktree_remove_clean_linked_worktree_emits_preview_only_plan_without
     assert_eq!(data["action"]["options"]["worktree"], path_string(&target));
     assert_eq!(data["repository"]["main_worktree"], canonical_string(&repo));
     assert_eq!(data["target"]["kind"], "linked");
+    assert!(data["target"]["generation"]
+        .as_str()
+        .expect("verified checkout generation")
+        .starts_with("sha256:"));
     assert_eq!(data["target"]["branch"], "feature/remove-me");
     assert_eq!(data["target"]["is_current_worktree"], false);
     assert_eq!(data["target"]["has_submodules"], false);
@@ -445,6 +449,34 @@ fn execute_worktree_remove_rejects_raw_plan_without_writing() {
 }
 
 #[test]
+fn execute_worktree_remove_requires_the_generation_bound_by_preview() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    init_repo_with_commit(&repo);
+    let target = add_linked_worktree(&repo, "topic", &tmp.path().join("linked"));
+    let mut plan = json_output(preview_worktree_remove(&repo, &target));
+    let before = worktree_list(&repo);
+
+    // No confirmation is submitted. Legacy or altered plans must fail even
+    // before a confirmation can be considered.
+    plan["data"]["target"]
+        .as_object_mut()
+        .unwrap()
+        .remove("generation");
+    let missing = error_json(execute_plan_from_stdin(&repo, &plan));
+    assert_eq!(missing["error"]["code"], "worktree_generation_required");
+    plan["data"]["target"]["generation"] = serde_json::json!("");
+    let empty = error_json(execute_plan_from_stdin(&repo, &plan));
+    assert_eq!(empty["error"]["code"], "worktree_generation_required");
+    plan["data"]["target"]["generation"] = serde_json::json!("sha256:other");
+    let changed = error_json(execute_plan_from_stdin(&repo, &plan));
+    assert!(changed["error"]["causes"].to_string().contains("plan_id"));
+    assert_eq!(worktree_list(&repo), before);
+    assert!(target.exists());
+    assert!(!super_git_metadata_dir(&repo).exists());
+}
+
+#[test]
 fn execute_worktree_remove_checks_plan_id_before_confirmation_rejection() {
     let tmp = tempfile::tempdir().expect("temp dir");
     let repo = tmp.path().join("repo");
@@ -604,6 +636,10 @@ fn execute_worktree_remove_with_valid_confirmation_removes_target_without_undo_t
             .expect("record json");
     assert_eq!(record["status"], "completed");
     assert_eq!(record["action"], "worktree_remove");
+    assert_eq!(
+        record["target"]["generation"],
+        plan["data"]["target"]["generation"]
+    );
     assert_eq!(record["automatic_undo_available"], false);
 
     let result_file = tmp.path().join("remove-result.json");

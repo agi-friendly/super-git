@@ -1434,6 +1434,7 @@ python3 -B desktop/tests/verify_stage_identity.py
 python3 -B desktop/tests/verify_generation_ui.py
 python3 -B desktop/tests/verify_history_boundary.py
 python3 -B desktop/tests/verify_history_boundary_ui.py
+python3 -B desktop/tests/verify_continuation_scope.py
 python3 -B desktop/tests/verify_session_failure.py
 python3 -B desktop/tests/verify_draft_reset.py
 python3 -B desktop/tests/verify_work_resume.py

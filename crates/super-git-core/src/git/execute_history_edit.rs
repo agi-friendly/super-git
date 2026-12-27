@@ -156,6 +156,8 @@ pub fn execute_history_edit_plan(
     // new_tip이 정해진 지금, ref가 움직이기 전에 막는다.
     if has_drop {
         ensure_no_ignored_path_collisions(&git, &worktree_root, &new_tip)?;
+        // Replaying commits can outlast an editor save or a new staging action.
+        ensure_sync_source_clean(&git, &worktree_root, &previous_tip)?;
     }
 
     if !target.verified(&git, &previous_tip)? {
@@ -221,7 +223,7 @@ pub fn execute_history_edit_plan(
     // 올바른 새 tip이므로 여기서부터의 실패는 rollback이 아니라 partial
     // failure다 — record가 intent로 남아 undo와 재실행 모두 fail-closed가 된다.
     if has_drop {
-        if let Err(err) = sync_working_tree(&git, &target, &new_tip) {
+        if let Err(err) = sync_working_tree(&git, &target, &previous_tip, &new_tip) {
             return Err(sync_partial_failure(
                 &git,
                 &worktree_root,
@@ -1137,6 +1139,67 @@ fn ensure_clean_working_tree(git: &Git, worktree_root: &Path) -> Result<()> {
     )
 }
 
+/// Before and after the ref move, the index must still match the *source*
+/// commit. Once HEAD moves, ordinary status can show legitimate staged
+/// differences against the destination. Only the worktree column must be
+/// empty, and no untracked, conflicted or unrecognized entry is safe.
+pub(super) fn ensure_sync_source_clean(git: &Git, root: &Path, source_tip: &str) -> Result<()> {
+    let status = git.try_run_in(
+        root,
+        [
+            "--no-lazy-fetch",
+            "--no-replace-objects",
+            "-c",
+            "status.submoduleSummary=false",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--ignore-submodules=none",
+            "--untracked-files=all",
+        ],
+    )?;
+    let only_staged = status.stdout.is_empty()
+        || (status.stdout.ends_with('\0')
+            && status.stdout.split_terminator('\0').all(|record| {
+                matches!(
+                    record.as_bytes(),
+                    [b'A' | b'D' | b'M' | b'T', b' ', b' ', _, ..]
+                )
+            }));
+    if !status.success || !status.stderr.is_empty() || !only_staged {
+        return mismatch(
+            "working_tree_clean",
+            "clean working files without untracked paths",
+            "working files changed or could not be verified before synchronization",
+        );
+    }
+
+    let index = git.try_run_in(
+        root,
+        [
+            "--no-lazy-fetch",
+            "--no-replace-objects",
+            "diff-index",
+            "--cached",
+            "--quiet",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=none",
+            source_tip,
+            "--",
+        ],
+    )?;
+    if !index.success || !index.stdout.is_empty() || !index.stderr.is_empty() {
+        return mismatch(
+            "working_tree_clean",
+            "index matching the tip before the branch move",
+            "staged entries changed or could not be verified before synchronization",
+        );
+    }
+    Ok(())
+}
+
 /// drop sync의 ignored-경로 빈틈을 막는다: `read-tree -u --reset`은 새 tip이
 /// tracked로 부활시키는 경로 위의 ignored untracked 파일을 조용히 덮어쓴다
 /// (예: 한 커밋이 force-add했던 ignored 파일을 지운 커밋을 drop하는 경우 —
@@ -1191,11 +1254,17 @@ pub(crate) fn describe_collisions(collisions: &[String]) -> String {
 /// C8-drop 계약의 sync primitive: `read-tree -u --reset`은 ref를 건드리지
 /// 않고(hook도 없음) index와 워킹트리만 새 tip으로 맞춘다. 끝난 뒤 status가
 /// 비어 있는지까지가 sync다 — 부분 동기화를 성공으로 보고하지 않는다.
-pub(crate) fn sync_working_tree(git: &Git, target: &BranchTarget<'_>, new_tip: &str) -> Result<()> {
+pub(crate) fn sync_working_tree(
+    git: &Git,
+    target: &BranchTarget<'_>,
+    source_tip: &str,
+    new_tip: &str,
+) -> Result<()> {
     let worktree_root = &target.repository.worktree_root;
     // A file can appear after the pre-CAS check. Both directions use the
     // same last check and report an interrupted sync if the ref already moved.
     ensure_no_ignored_path_collisions(git, worktree_root, new_tip)?;
+    ensure_sync_source_clean(git, worktree_root, source_tip)?;
     if !target.verified(git, new_tip)? {
         return Err(MoveFailure::Refused.error(false));
     }
@@ -1231,7 +1300,7 @@ fn sync_partial_failure(
     let safe_next = if sync_completed {
         "the branch ref and working tree are already at the new tip; only the execution record is incomplete, so automatic undo is unavailable — inspect the execution record before any manual repair"
     } else {
-        "the branch ref is correctly at the new tip; the index and working tree may be partially synchronized — verify the working-tree state and finish synchronizing to the recorded new_tip (see the execution record); do not re-run execute"
+        "the ref moved but synchronization did not complete. Preserve local edits and staged changes, then compare the observed ref, index and working files with the recorded previous_tip and new_tip before manual recovery. Keep the intent record and do not re-run execute"
     };
     SuperGitError::ExecuteSyncPartialFailure(Box::new(crate::error::SyncPartialFailureError {
         action: ACTION_HISTORY_EDIT.to_string(),
@@ -1394,6 +1463,80 @@ mod tests {
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
         std::fs::write(&path, "{}").expect("write record");
         path
+    }
+
+    fn check_sync_source(repo: &Path, source: &str, file: &str, clean: bool) {
+        let head = rev(repo, "HEAD");
+        let index = std::fs::read(repo.join(".git/index")).unwrap();
+        let bytes = std::fs::read(repo.join(file)).unwrap();
+        let result = super::ensure_sync_source_clean(&Git::default(), repo, source);
+        if clean {
+            result.expect("checkout still matches the source tip");
+        } else {
+            assert!(
+                matches!(&result, Err(SuperGitError::ExecutePreconditionMismatch { field, .. })
+                    if field == "working_tree_clean"),
+                "unsafe sync source: {result:?}"
+            );
+        }
+        assert_eq!(rev(repo, "HEAD"), head);
+        assert_eq!(std::fs::read(repo.join(".git/index")).unwrap(), index);
+        assert_eq!(std::fs::read(repo.join(file)).unwrap(), bytes);
+    }
+
+    #[test]
+    fn drop_rechecks_edits_and_staging_after_the_initial_clean_check() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _, _, source) = repo_with_three(tmp.path());
+        super::ensure_clean_working_tree(&Git::default(), &repo).unwrap();
+        check_sync_source(&repo, &source, "c.txt", true);
+        std::fs::write(repo.join("c.txt"), "editor save").unwrap();
+        check_sync_source(&repo, &source, "c.txt", false);
+        git(&repo, &["add", "c.txt"]);
+        check_sync_source(&repo, &source, "c.txt", false);
+    }
+
+    #[test]
+    fn drop_checks_against_the_source_even_when_head_has_a_different_tree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _, _, destination) = repo_with_three(tmp.path());
+        // Model the post-CAS window without moving a ref or running read-tree.
+        // The extra staged path belongs to the original checkout, not HEAD.
+        std::fs::write(repo.join("extra.txt"), "original").unwrap();
+        git(&repo, &["add", "extra.txt"]);
+        let tree = run_git(&repo, &["write-tree"]);
+        assert!(tree.status.success());
+        let tree = String::from_utf8(tree.stdout).unwrap();
+        let source = run_git(
+            &repo,
+            &[
+                "commit-tree",
+                tree.trim(),
+                "-p",
+                &destination,
+                "-m",
+                "source",
+            ],
+        );
+        assert!(source.status.success());
+        let source = String::from_utf8(source.stdout).unwrap();
+        check_sync_source(&repo, source.trim(), "extra.txt", true);
+        check_sync_source(&repo, &destination, "extra.txt", false);
+
+        std::fs::write(repo.join("extra.txt"), "edited after the ref moved").unwrap();
+        check_sync_source(&repo, source.trim(), "extra.txt", false);
+        git(&repo, &["add", "extra.txt"]);
+        check_sync_source(&repo, source.trim(), "extra.txt", false);
+    }
+
+    #[test]
+    fn drop_rejects_late_untracked_paths_and_unverifiable_sources() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _, _, source) = repo_with_three(tmp.path());
+        check_sync_source(&repo, &"0".repeat(source.len()), "a.txt", false);
+        git(&repo, &["config", "status.showUntrackedFiles", "no"]);
+        std::fs::write(repo.join("scratch.txt"), "local notes").unwrap();
+        check_sync_source(&repo, &source, "scratch.txt", false);
     }
 
     #[test]
@@ -1685,6 +1828,7 @@ mod tests {
                 );
                 assert!(!details.sync_completed);
                 assert_eq!(details.execution_record_path, record);
+                assert!(details.safe_next.contains("Preserve local edits"));
                 assert!(details.safe_next.contains("do not re-run execute"));
             }
             other => panic!("expected ExecuteSyncPartialFailure, got {other:?}"),

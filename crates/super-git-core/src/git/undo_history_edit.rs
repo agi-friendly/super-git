@@ -68,6 +68,19 @@ pub fn undo_history_edit_token(
     if restores_worktree {
         ensure_clean_working_tree(&git, &worktree_root)?;
         ensure_no_ignored_path_collisions(&git, &worktree_root, &token.previous_tip)?;
+        execute_history_edit::ensure_sync_source_clean(&git, &worktree_root, &token.new_tip)
+            .map_err(|error| match error {
+                SuperGitError::ExecutePreconditionMismatch {
+                    field,
+                    expected,
+                    actual,
+                } => SuperGitError::UndoPreconditionMismatch {
+                    field,
+                    expected,
+                    actual,
+                },
+                other => other,
+            })?;
     }
 
     target
@@ -81,9 +94,12 @@ pub fn undo_history_edit_token(
     // 올바르게 복원됐으므로 여기서부터의 실패는 rollback이 아니라 partial
     // failure다(execute와 같은 철학) — record는 provenance로 남는다.
     if restores_worktree {
-        if let Err(err) =
-            execute_history_edit::sync_working_tree(&git, &target, &token.previous_tip)
-        {
+        if let Err(err) = execute_history_edit::sync_working_tree(
+            &git,
+            &target,
+            &token.new_tip,
+            &token.previous_tip,
+        ) {
             return Err(sync_partial_failure(&git, &worktree_root, &token, err));
         }
     }
@@ -217,7 +233,7 @@ fn sync_partial_failure(
         observed_tip,
         sync_completed: false,
         execution_record_path: token.execution_record_path.clone(),
-        safe_next: "the branch ref is correctly restored to the pre-execute tip; the index and working tree may be partially synchronized — verify the working-tree state and finish synchronizing to the recorded previous_tip; re-running undo will refuse because the branch no longer points at the post-execute tip".to_string(),
+        safe_next: "the ref moved back but synchronization did not complete. Preserve local edits and staged changes, then compare the observed ref, index and working files with the recorded new_tip and previous_tip before manual recovery. Keep the execution record and do not re-run undo".to_string(),
     }))
 }
 
@@ -561,6 +577,8 @@ mod tests {
                 );
                 assert!(!details.sync_completed);
                 assert_eq!(details.execution_record_path, PathBuf::from(&record_path));
+                assert!(details.safe_next.contains("Preserve local edits"));
+                assert!(details.safe_next.contains("do not re-run undo"));
                 assert!(details.safe_next.contains("previous_tip"));
             }
             other => panic!("expected UndoSyncPartialFailure, got {other:?}"),

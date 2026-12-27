@@ -261,7 +261,10 @@ reappear at an old path after a linked worktree has been recreated.
   folders. A catalog entry is never a write approval.
 - Bind direct visits, individual registrations and scoped checkouts to
   the same generation used by family tracking. Revalidate later reads
-  including Overview, history details and reference navigation. If an
+  including Overview, history details and reference navigation. For HEAD
+  paging, search and restoration, verify each registered source before
+  reading and again after the batch. A matching Git cursor alone cannot
+  reauthorize a discovery root or reviewed configuration. If an
   older draft lacks the generation, retain its message but require a new
   review of the files and target. Existing receipt verification does not
   authorize a new write.
@@ -561,6 +564,11 @@ For the current `stage_changes` action, undo is index-only:
 
 `undo` does not edit working-tree files.
 
+The CLI create preview identifies the source by repository paths and
+resolved ref. It does not bind the source directory's filesystem instance.
+Creation execution is intentionally disabled on non-Unix platforms until
+the new checkout generation can be verified there.
+
 For new worktree creation, record the actual checkout generation in
 both the result token and the local execution record. Reject old proofs
 without this binding. Claim a completed record exclusively, persist
@@ -676,9 +684,16 @@ file even when the Git path bytes differ. Refuse ambiguous paths and
 unsupported filesystem checks. Non-colliding ignored files such as
 build output stay allowed. On non-Unix platforms, refuse drop and
 its worktree-restoring undo until equivalent checks are available.
-Repeat the collision check before file synchronization. A late change
-can still cause a partial failure after the ref moves. A failed replay
-may leave unreferenced objects. It verifies the rebuilt tip's tree against the prediction's
+For both drop and its undo, recheck collisions, ordinary edits and
+untracked paths after replay or preparation and again before file
+synchronization. Compare the index with the **source** commit even after
+the branch moves. The destination can legitimately differ from the
+original index. A late change can still race the last check. If the ref
+has moved, preserve any local work and compare both recorded tips with
+the actual ref, index and files before attempting manual recovery.
+A failed replay may leave unreferenced objects.
+
+Execution verifies the rebuilt tip's tree against the prediction's
 `final_tree` oracle before the ref moves, and after the CAS ref move
 synchronizes the index and working tree to the new tip with
 `git read-tree -u --reset` (no hooks, no ref writes, sparse cones
@@ -768,6 +783,12 @@ The first `worktree_remove` slice established the preview boundary:
 - `reference_commands` stay documentation-only
 - `undo_strategy.kind` is `not_available`
 - `recovery_hints` are advisory, not a reversibility guarantee
+
+The removal plan includes `target.generation` in the plan ID. Verify the
+reciprocal Git pointers and the working and private Git directories before
+and after inspecting state. Check that generation on both sides of the
+intent record. Require a fresh preview and confirmation for older plans
+without this evidence. A process can still race the final Git command.
 
 Worktree removal execute requires a separate `super-git.confirmation.v0.1`
 artifact. That artifact is explicit authorization, not execution permission by

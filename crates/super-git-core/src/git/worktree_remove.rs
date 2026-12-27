@@ -34,6 +34,7 @@ pub struct WorktreeRemoveTarget {
     pub worktree_list_path: PathBuf,
     pub list_index: usize,
     pub kind: String,
+    pub generation: Option<String>,
     pub head: Option<String>,
     pub branch: Option<String>,
     pub detached: bool,
@@ -82,6 +83,15 @@ pub fn scan_worktree_remove_target(
         })?;
     let target_info = &worktrees[target_index];
     let repository_git_common_dir = git_common_dir(&git, &list_source)?;
+    let kind = target_kind(target_index, target_info);
+    let generation = if kind == "linked" && !target_info.prunable {
+        Some(worktree::linked_generation(
+            target_info,
+            &repository_git_common_dir,
+        )?)
+    } else {
+        None
+    };
     let current_worktree_root = worktree_root(&git, current_path).ok();
     let is_current_worktree = current_worktree_root
         .as_ref()
@@ -110,7 +120,8 @@ pub fn scan_worktree_remove_target(
         canonical_path,
         worktree_list_path: target_info.path.clone(),
         list_index: target_index,
-        kind: target_kind(target_index, target_info).to_string(),
+        kind: kind.to_string(),
+        generation,
         head: target_info.head.clone(),
         branch: target_info.branch.clone(),
         detached: target_info.detached,
@@ -131,6 +142,22 @@ pub fn scan_worktree_remove_target(
     {
         target.working_tree.clean = false;
         push_block(&mut blocks, UNVERIFIED_INDEX);
+    }
+    // Never bind a clean scan to a different checkout that appeared during
+    // status or index inspection, including the last scan after recording intent.
+    if let Some(expected) = &target.generation {
+        if target.worktree_git_dir.is_none()
+            || target.git_common_dir.is_none()
+            || *expected != worktree::linked_generation(target_info, &repository_git_common_dir)?
+        {
+            return Err(SuperGitError::PreviewPreconditionFailed {
+                action: ACTION_WORKTREE_REMOVE.to_string(),
+                code: "target_generation_unverified".to_string(),
+                message:
+                    "Cannot verify the same linked checkout throughout the scan. Preview again."
+                        .to_string(),
+            });
+        }
     }
     let execution_status = if blocks.is_empty() {
         "preview_only"
@@ -875,6 +902,7 @@ mod tests {
             worktree_list_path: Path::new("/repo.worktrees/feature").to_path_buf(),
             list_index: 1,
             kind: "linked".to_string(),
+            generation: None,
             head: Some("abc123".to_string()),
             branch: Some("feature".to_string()),
             detached: false,

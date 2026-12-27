@@ -140,6 +140,12 @@ fn validate_worktree_remove_static_contract(plan: &WorktreeRemovePlan) -> Result
         );
     }
 
+    if plan.target.generation.as_deref().is_none_or(str::is_empty) {
+        return invalid_plan(
+            "worktree_generation_required",
+            "This removal plan has no verified checkout identity. Preview and confirm again.",
+        );
+    }
     let expected_plan_id = preview_worktree_remove::compute_worktree_remove_plan_id(plan)?;
     ensure_match("plan_id", &plan.plan_id, &expected_plan_id)?;
 

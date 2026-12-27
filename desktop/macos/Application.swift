@@ -1250,10 +1250,20 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let catalog = session.manager
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
-                try requests.map {
-                    if catalog?.entry($0.path)?.member != nil { try catalog?.verifyStored($0.path) }
-                    return try $0.read()
+                // A Git cursor cannot vouch for the parent directory or
+                // settings approved during discovery. Recheck every source
+                // after the slowest read, before publishing a combined page.
+                let pages = try requests.map { request in
+                    try catalog?.verifyStored(request.path)
+                    return try request.read()
                 }
+                for (request, page) in zip(requests, pages) {
+                    try catalog?.verifyStored(request.path)
+                    guard catalog?.entry(request.path)?.location.sameWorktree(as: page.location) != false else {
+                        throw ReaderError(message: "Checkout identity changed. Reopen the log.")
+                    }
+                }
+                return pages
             }
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }

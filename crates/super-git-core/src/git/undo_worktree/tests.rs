@@ -3,7 +3,9 @@ use std::process::Command;
 use super::*;
 use crate::config::store::{AppHome, AppHomeSource, ConfigStore};
 use crate::git::execute_worktree::execute_worktree_create_plan;
+use crate::git::execute_worktree_remove::validate_fresh_scan;
 use crate::git::preview_worktree::preview_worktree_create;
+use crate::git::preview_worktree_remove::preview_worktree_remove;
 use crate::model::ExecuteUndoToken;
 
 fn created(temp: &tempfile::TempDir) -> WorktreeUndoToken {
@@ -51,6 +53,17 @@ fn unchanged_head_and_paths_do_not_authorize_replaced_checkout_or_admin() {
             .run_path_in(&token.target_path, ["rev-parse", "--absolute-git-dir"])
             .unwrap();
         validate_removal_target(&git, &token).unwrap();
+        let preview = || preview_worktree_remove(&token.repository, &token.target_path).unwrap();
+        let scan = || {
+            worktree_remove::scan_worktree_remove_target(&token.repository, &token.target_path)
+                .unwrap()
+        };
+        let approved = preview();
+        assert_eq!(
+            approved.target.generation.as_ref(),
+            Some(&token.target_generation)
+        );
+        validate_fresh_scan(&approved, &scan()).unwrap();
         let snapshot = || {
             (
                 fs::read(token.target_path.join("content")).unwrap(),
@@ -83,6 +96,14 @@ fn unchanged_head_and_paths_do_not_authorize_replaced_checkout_or_admin() {
             validate_removal_target(&git, &token),
             Err(SuperGitError::UndoPreconditionMismatch { field, .. }) if field == "target_generation"
         ));
+        let replaced = scan();
+        assert!(matches!(
+            validate_fresh_scan(&approved, &replaced),
+            Err(SuperGitError::ExecutePreconditionMismatch { field, .. }) if field == "target.generation"
+        ));
+        let reviewed = preview();
+        assert_ne!(approved.plan_id, reviewed.plan_id);
+        validate_fresh_scan(&reviewed, &replaced).unwrap();
         assert_eq!(before, snapshot());
     }
 }

@@ -343,7 +343,10 @@ survives scope changes, and each reference keeps its own bookmark. See
 The HEAD reader checks the same history boundary as a named ref. A
 cursor binds the checkout generation, branch snapshot, tip and offset
 to the expected next SHA and parents. Each page rechecks the snapshot
-after reading. AppKit validates both timelines before appending either.
+after reading. AppKit checks registered discovery proofs and family grants
+before reading and again before accepting the batch. Direct unregistered
+tabs keep their reader identity checks. AppKit validates both timelines
+before appending either.
 A limited or failed page is never interpreted as a complete history.
 Location and detail requests also reject unsupported parent overrides.
 
@@ -519,7 +522,10 @@ Two independent guards protect local files that a clean Git status can
 miss. Removing a checkout checks the index flags against the physical
 paths. A tree-changing history edit checks for filesystem aliases of the
 destination paths, including during undo. Keep each guard close to the
-operation that can remove or replace a file.
+operation that can remove or replace a file. Before moving a branch
+and before synchronizing files, a tree-changing edit and its undo compare
+the index with the original tip and require clean working files. Keep
+the partial result for inspection if the second check fails.
 
 Not every Git write can honestly offer automatic undo. Destructive actions such
 as removing an existing linked worktree must say so in their preview contract,
@@ -660,7 +666,8 @@ human confirmation. The detailed checkpoint is recorded in
 The execute-side confirmation model is recorded separately in
 `docs/internal/plans/2026-06-07-c7-c-worktree-remove-confirmation-contract.md`:
 `execute` parses typed `super-git.confirmation.v0.1` artifacts for
-`worktree_remove`, revalidates the full target state, writes a local execution
+`worktree_remove`, binds the checkout generation to the confirmed plan,
+revalidates the full target state, writes a local execution
 record, and then removes only the linked worktree without deleting refs or
 history.
 

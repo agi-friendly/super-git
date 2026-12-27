@@ -5,7 +5,7 @@ use std::path::{Component, Path};
 
 use crate::config::store::SavedRepository;
 use crate::git::command::Git;
-use crate::git::execute_worktree::{linked_generation, write_record_replace};
+use crate::git::execute_worktree::write_record_replace;
 use crate::git::{state, undo_registry, worktree, worktree_remove};
 use crate::model::{
     Operation, UndoResult, WorktreeExecutionRecord, WorktreeInfo, WorktreeUndoToken,
@@ -123,7 +123,7 @@ fn validate_removal_target(git: &Git, token: &WorktreeUndoToken) -> Result<()> {
 }
 
 fn validate_generation(target: &WorktreeInfo, token: &WorktreeUndoToken) -> Result<()> {
-    let current = linked_generation(target, &token.git_common_dir)?;
+    let current = worktree::linked_generation(target, &token.git_common_dir)?;
     ensure_match("target_generation", &token.target_generation, &current)
 }
 

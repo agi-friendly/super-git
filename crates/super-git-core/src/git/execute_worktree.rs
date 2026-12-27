@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 use crate::config::store::SavedRepository;
 use crate::git::command::Git;
-use crate::git::{execute, log, preview_worktree, worktree, worktree_plan};
+use crate::git::{execute, preview_worktree, worktree, worktree_plan};
 use crate::model::{
     ExecuteResult, ExecuteUndoToken, WorktreeCreatePlan, WorktreeExecutionRecord, WorktreeInfo,
     WorktreeUndoToken, EXECUTE_SCHEMA_VERSION, UNDO_TOKEN_SCHEMA_VERSION,
@@ -548,7 +548,7 @@ fn post_verify(
     else {
         return mismatch("worktree_list.target", "present", "absent");
     };
-    let generation = linked_generation(target, &plan.repository.git_common_dir)?;
+    let generation = worktree::linked_generation(target, &plan.repository.git_common_dir)?;
     let current_head = git
         .run_in(
             &plan.target.path,
@@ -572,21 +572,9 @@ fn post_verify(
     ensure_match(
         "target_generation",
         &generation,
-        &linked_generation(target, &plan.repository.git_common_dir)?,
+        &worktree::linked_generation(target, &plan.repository.git_common_dir)?,
     )?;
     Ok(generation)
-}
-
-pub(super) fn linked_generation(target: &WorktreeInfo, common: &Path) -> Result<String> {
-    // A path and HEAD can both be reused. Check reciprocal Git pointers before
-    // binding the local receipt to the actual checkout and its private admin.
-    let admin = log::catalog::verify_root(target, false, common).ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "Cannot verify linked worktree metadata.",
-        )
-    })?;
-    Ok(log::worktree_generation(&target.path, &admin)?)
 }
 
 fn expected_branch(plan: &WorktreeCreatePlan) -> Option<String> {

@@ -572,6 +572,8 @@ pub struct WorktreeRemoveTarget {
     pub canonical_path: PathBuf,
     pub worktree_list_path: PathBuf,
     pub kind: String,
+    // Blocked previews may lack an identity. Legacy plans parse for refusal only.
+    pub generation: Option<String>,
     pub worktree_git_dir: Option<PathBuf>,
     pub git_common_dir: Option<PathBuf>,
     pub head: Option<String>,
