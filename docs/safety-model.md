@@ -163,6 +163,9 @@ Reject includes, executable configuration, unsupported per-worktree
 fields, unsafe metadata and broken links. Never show raw settings or
 command diagnostics. A valid preference for whitespace, push, notes,
 submodule selection or pruning grants no permission to use it.
+Only a literal full branch merge ref containing a comment delimiter
+can use the [quoted form](adr/0022-checkout-verification.md#classify-all-settings-before-running-git).
+Do not decode escapes or expand the permission to other settings.
 
 For narrowly supported custom metadata, stop before Git and offer
 **Needs Review**. Require a separate user decision for exactly that

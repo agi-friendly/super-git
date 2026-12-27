@@ -218,6 +218,10 @@ Git to enumerate sibling worktrees. A first direct registration uses
 the normal family reader and may include checkouts elsewhere. Adding
 an already discovered path again retains its original scope.
 
+The shared settings classifier recognizes Git's quoting of branch merge
+refs containing comment delimiters. The original bytes still bind the
+review and never become command arguments.
+
 A scoped assessment returns either one verified row or an empty list
 and a pending review. The latter starts no Git subprocess. The helper
 provides an opaque digest of paths, identities, local settings, HEAD and

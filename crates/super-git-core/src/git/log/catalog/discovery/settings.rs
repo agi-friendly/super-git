@@ -95,6 +95,30 @@ fn whitespace(value: &str) -> bool {
     !(spaces && tabs)
 }
 
+// Git quotes a merge target containing a config comment delimiter. Accept
+// only one literal branch ref in that form. Never unescape or reuse it as
+// a command, a path to inspect, or approval for a network operation.
+fn quoted_merge_ref(value: &str) -> bool {
+    let Some(name) = value
+        .strip_prefix("\"refs/heads/")
+        .and_then(|value| value.strip_suffix('"'))
+    else {
+        return false;
+    };
+    name.contains(['#', ';'])
+        && !name.starts_with('-')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && name.split('/').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('.')
+                && !part.ends_with(".lock")
+                && part
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || "._-+#;@".contains(c))
+        })
+}
+
 fn notes_ref(value: &str) -> bool {
     let Some(name) = value.strip_prefix("refs/notes/") else {
         return false;
@@ -191,6 +215,9 @@ pub(super) fn classify(raw: &str, local: bool) -> Check<Settings> {
         let key = key.trim_matches([' ', '\t']).to_ascii_lowercase();
         if local && !matches!((current, key.as_str()), ("user", "name" | "email")) {
             return Err(PRIVATE_CONFIG);
+        }
+        if current == "branch" && key == "merge" && quoted_merge_ref(value) {
+            continue;
         }
         if value.is_empty() || value.contains(['"', '\\']) || value.chars().any(char::is_control) {
             return Err(CONFIG);
@@ -315,6 +342,91 @@ mod tests {
                 "[core]\n whitespace = trailing-space,tabwidth={width}"
             ))
             .is_ok());
+        }
+    }
+
+    #[test]
+    fn git_quoted_merge_refs_are_inert_only_in_a_branch() {
+        let config = "[branch \"current\"]\n remote = 바다\n merge = \"refs/heads/feature/지도-#7\"\n merge = \"refs/heads/route;next\"";
+        assert!(!common(config).unwrap().review);
+        assert_eq!(classify(config, true), Err(PRIVATE_CONFIG));
+        assert!(
+            common(&format!("{config}\n[project]\n label = coast"))
+                .unwrap()
+                .review
+        );
+        for (extra, reason) in [
+            ("[include]\n path = next", INCLUDE),
+            ("[credential]\n helper = command", EXEC),
+            ("[core]\n hooksPath = other", EXEC),
+            ("[unknown]\n setting = x", CONFIG),
+            (
+                "[branch \"next\"]\n merge = \"refs/heads/#bad.lock\"",
+                CONFIG,
+            ),
+        ] {
+            assert_eq!(common(&format!("{config}\n{extra}")), Err(reason));
+        }
+    }
+
+    #[test]
+    fn quoted_merge_syntax_cannot_expand_other_values_or_escape_a_ref() {
+        for field in [
+            "[user]\n name",
+            "[remote \"origin\"]\n url",
+            "[branch \"main\"]\n remote",
+            "[branch \"main\"]\n description",
+            "[custom]\n label",
+            "[notes]\n rewriteRef",
+        ] {
+            assert_eq!(
+                common(&format!("{field} = \"refs/heads/route#7\"")),
+                Err(CONFIG)
+            );
+        }
+        for value in [
+            "\"refs/heads/plain\"",
+            "\"refs/tags/v#1\"",
+            "\"refs/heads/#bad",
+            "\"refs/heads/#one\" \"two\"",
+            "\"refs/heads/#one\";more",
+            "\"refs/heads/#two\\\"\"",
+            "\"refs/heads/#two\\nend\"",
+            "\"refs/heads/#bad\\\\path\"",
+            "\"refs/heads/#bad\\\nnext\"",
+            "\"refs/heads/#a;$(command)\"",
+            "\"refs/heads/#x\x60run\x60\"",
+        ] {
+            assert_eq!(
+                common(&format!("[branch \"main\"]\n merge = {value}")),
+                Err(CONFIG)
+            );
+        }
+        for name in [
+            "-x#1",
+            "x#1.",
+            ".bad#1",
+            "#1/..",
+            "#1//main",
+            "foo#1/",
+            "#1/.bad",
+            "#1.lock/path",
+            "x..y#1",
+            "x@{y#1",
+            "#1 bug",
+            "#1\tbug",
+            "#1\u{7f}",
+            "#1:x",
+            "x#1~",
+            "x#1^",
+            "#1*",
+            "#1?",
+            "#1[",
+        ] {
+            assert!(
+                !quoted_merge_ref(&format!("\"refs/heads/{name}\"")),
+                "{name}"
+            );
         }
     }
 
