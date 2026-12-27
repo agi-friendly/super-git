@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
 use super::{invalid, Git, Result, StageInput, StageReview};
+use crate::git::log::{bounded_output, filters::WorktreeGit};
 
 // Let Git apply its normal file mode and line-ending rules, but give it a
 // disposable index and object database. Even write-tree stays private.
@@ -199,28 +200,39 @@ impl Shadow {
 
     pub(super) fn stage(&mut self, old: &[u8], review: &mut StageReview) -> Result<Vec<u8>> {
         let paths = &review.paths;
-        let attrs = self.run(&["check-attr", "-z", "filter", "--"], paths)?;
-        let fields: Vec<_> = attrs
-            .strip_suffix(&[0])
-            .unwrap_or(&attrs)
-            .split(|b| *b == 0)
-            .collect();
-        if fields.len() != paths.len() * 3
-            || fields
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .any(|r| !matches!(r[2], b"unspecified" | b"unset"))
-        {
-            return Err(
-                invalid("Paths using Git filters require a different staging workflow.").into(),
-            );
-        }
+        let view = WorktreeGit::new(&self.root, &self.admin, Some(&review.head))?;
         self.entries(paths)?;
         review.before_tree = self.tree()?;
         // Never install a cache-tree that points to the temporary object store.
         write_index(&self.index, old, self.original_time)?;
-        self.run(&["add", "--all", "--"], paths)?;
+        // Never reopen the original config after checking attributes. Keep
+        // the add confined to the private index and disposable blob store.
+        let mut add = Git::default().write_command();
+        view.isolate(&mut add);
+        add.arg("-C")
+            .arg(&self.root)
+            .args([
+                "--no-lazy-fetch",
+                "--no-replace-objects",
+                "--literal-pathspecs",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "core.splitIndex=false",
+                "-c",
+                "core.untrackedCache=false",
+                "-c",
+                "gc.auto=0",
+                "add",
+                "--all",
+                "--",
+            ])
+            .args(paths)
+            .env("GIT_INDEX_FILE", &self.index)
+            .env("GIT_OBJECT_DIRECTORY", &self.objects)
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &self.alternate);
+        bounded_output(add, None, 0)?;
+        view.recheck()?;
         self.index_time = fs::metadata(&self.index)?.modified()?;
         let candidate = fs::read(&self.index)?;
         self.blobs = self.entries(paths)?;

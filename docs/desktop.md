@@ -604,11 +604,31 @@ There is no automatic polling, network refresh, pull or push.
 A dash means no reliable value. A missing ref, detached HEAD, unborn branch,
 unconfigured upstream, shallow comparison and unavailable checkout have
 distinct explanations. Status can be unavailable independently of the
-history, including with configured Git filters, submodules, shared index
+history, including with active Git filters, submodules, shared index
 files, warnings or oversized output. Select the row to see why. If a tip or
 checkout changes during inspection, refresh and select the change again.
 Refresh keeps the selected checkout and commit if available. A selection
 that disappeared leaves the change list unselected.
+
+### Working status and Git LFS
+
+Installing Git LFS globally need not block every repository. For each
+checkout the app asks Git about the paths in HEAD, the index and the
+working tree, including untracked files. For example, a rule for
+`*.bin` can coexist with a text-only repository if no inspected path
+matches it. When a rule applies, the app cannot safely compare an asset
+to its pointer without running a driver. It leaves status unknown and
+keeps stage and commit review disabled. The log, draft and independently
+verified tabs remain available. Select the affected row in **Overview**
+for the reason.
+
+Repository-defined filters, a custom attribute source, a system or user
+attributes file, sparse or unchecked entries and unverified metadata can
+also block status. The checks require Git support for scoped config,
+`git var GIT_ATTR_GLOBAL`, `GIT_ATTR_SYSTEM`, and `git check-attr --source`.
+Oversized outputs, warnings or a change during verification require a
+fresh read. Use a trusted Git tool for filtered content. Leave the filter
+settings in place. See [ADR 0021](adr/0021-desktop-filter-safety.md).
 
 ## Spot interesting changes
 
@@ -1120,8 +1140,11 @@ absolute output must also be new and external. Set `TMPDIR` to a writable
 external directory when running Rust tests to choose the temporary volume.
 
 ```sh
+bash scripts/ci/test.sh
 desktop/build.sh --tests
 desktop/trial.command --check
+python3 -B desktop/tests/verify_filter_safety.py
+python3 -B desktop/tests/verify_filter_ui.py
 python3 -B desktop/tests/verify_trial_paths.py
 python3 -B desktop/tests/verify_trial_ui.py
 python3 -B desktop/tests/verify_manager_catalog.py
@@ -1185,6 +1208,15 @@ python3 -B desktop/tests/verify_checkpoints_ui.py
 desktop/checkpoints.command --check
 desktop/demo.command --check
 ```
+
+The CI wrapper runs the entire Rust suite with isolated Git configuration.
+The desktop filter checks exercise the packaged helpers with synthetic
+system, global and included settings, an indexed LFS pointer, staged and
+working rules, a linked checkout, warnings and changes during inspection.
+They verify that the sentinel driver never runs. The native check stages
+and commits selected files on a disposable checkout with an unused driver.
+It then activates a rule in one tab and checks the restored draft, unknown
+counts and disabled review controls. No test needs a Git LFS installation.
 
 The Organizer checks exercise a first batch with 40 existing registrations
 and 60 rejected markers, followed by eight new candidates. They cover

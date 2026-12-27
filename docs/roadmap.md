@@ -303,6 +303,10 @@ prediction, and graduated execution, not from generic Git summaries.
   work target, paged history and exact commit restoration.
 - Inspect both Git status columns, keep local drafts per worktree and
   search across the viewed and pinned histories without staging files.
+- [Verify desktop file conversion](adr/0021-desktop-filter-safety.md)
+  with an unused global driver. Keep active filters and unverifiable
+  worktrees outside stage and commit approval. Running an LFS driver
+  remains out of scope.
 - Select files by folder or list and
   [stage and commit selected versions](adr/0004-selective-staging.md) while
   preserving unrelated index entries.

@@ -107,8 +107,13 @@ fn snapshot(input: OverviewRequest, include_status: bool) -> Result<Overview> {
     let before = tracking(&git, &page);
     let current_operation = operation(&git, &page.path)?;
     let counts = if include_status {
-        changes::status(&git, &page.path, Some(&page.git_dir))
-            .map(|bytes| status::classify_porcelain_z(&bytes))
+        changes::status(&git, &page, true)
+            .and_then(|bytes| {
+                // The shared byte counter tolerates partial records. A desktop
+                // overview must never turn malformed status into zero counts.
+                changes::parse(&bytes)?;
+                Ok(status::classify_porcelain_z(&bytes))
+            })
             .map_err(|error| error.to_string())
     } else {
         Err("Working status was not requested.".into())

@@ -323,11 +323,22 @@ and unsupported configurations must never become clean or zero counts.
 
 The desktop log and overview readers disable optional locks, lazy fetching,
 Git transport protocols, replacement refs, external filesystem monitors and
-inherited trace destinations. They skip file status for configured conversion
-filters, submodule entries and possible shared indexes, and reject warning
-output from status. This can affect unrelated worktrees when a filter such
-as Git LFS is configured globally. Review changes in a trusted Git tool if
-status is unavailable. Use trusted local folders and Git executables.
+inherited trace destinations. Submodule entries, possible shared indexes,
+incomplete responses and Git warnings keep status unavailable.
+
+[Desktop conversion checks](adr/0021-desktop-filter-safety.md) apply to
+working status, unstaged review and the disposable add. A system or global
+driver may be installed. Verify the complete path set against the working
+tree, index and HEAD before and after each comparison. Reject local drivers,
+active filter rules even without a driver, ambiguous or unsupported sources
+and incomplete evidence. Run each conversion-capable command with private
+Git metadata and without external drivers. A changed proof invalidates the
+result. A failed status must disable stage and commit review. Never suggest
+deleting a filter to get around this check.
+
+Use a trusted Git tool for filtered assets. These checks require trusted
+local folders, executables and temporary storage. They do not change the
+separate public CLI contracts.
 
 An incoming patch requires the same checkout, branch, upstream ref and full
 tips, and the selected ID must still belong to the bounded upstream-only

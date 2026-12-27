@@ -1,8 +1,8 @@
 //! A local, single-HEAD log. History-edit limits belong to write planning.
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,7 @@ pub mod catalog;
 mod changes;
 pub mod checkpoint;
 pub mod cues;
+pub(crate) mod filters;
 pub mod locate;
 pub mod overview;
 pub mod refs;
@@ -200,11 +201,7 @@ fn read_page(request: LogRequest, read_only: bool) -> Result<LogPage> {
     // The pinned target can be unborn or different from the displayed log.
     // A failed status read must never be presented as an empty change list.
     if request.include_changes {
-        match changes::read(
-            &git,
-            &page.path,
-            read_only.then_some(page.git_dir.as_path()),
-        ) {
+        match changes::read(&git, &page, read_only) {
             Ok(files) => page.changes = Some(files),
             Err(error) => page.changes_error = Some(error.to_string()),
         }
@@ -309,20 +306,44 @@ fn parse_log(output: &str) -> io::Result<Vec<LogCommit>> {
 // A warning can mean a partially unreadable directory despite exit 0.
 // Drain stderr concurrently, discarding private text and avoiding pipe deadlock.
 fn bounded_read(git: &Git, path: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    const LIMIT: u64 = 8 * 1024 * 1024;
-    let (mut child, timer) = git
-        .read_command()
+    let mut command = offline(git, path);
+    command.args(args);
+    bounded_output(command, None, 8 * 1024 * 1024)
+}
+
+fn offline(git: &Git, path: &Path) -> Command {
+    let mut command = git.read_command();
+    command
         .arg("-C")
         .arg(path)
         .env("GIT_ALLOW_PROTOCOL", "")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_PAGER", "cat")
-        .args(["--no-lazy-fetch", "--no-replace-objects"])
-        .args(args)
-        .stdin(Stdio::null())
+        .env_remove("GIT_CONFIG")
+        .env_remove("GIT_ATTR_SOURCE")
+        .args(["--no-lazy-fetch", "--no-replace-objects"]);
+    command
+}
+
+pub(crate) fn bounded_output(
+    mut command: Command,
+    input: Option<Vec<u8>>,
+    limit: u64,
+) -> Result<Vec<u8>> {
+    let (mut child, timer) = command
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .traced_spawn()?;
+    // check-attr can fill its output pipe before it has consumed the input.
+    let writer = input.map(|data| {
+        let mut pipe = child.stdin.take().expect("piped stdin");
+        std::thread::spawn(move || pipe.write_all(&data))
+    });
     let mut stderr = child.stderr.take().expect("piped stderr");
     let warnings = std::thread::spawn(move || io::copy(&mut stderr, &mut io::sink()));
     let mut data = Vec::new();
@@ -330,18 +351,23 @@ fn bounded_read(git: &Git, path: &Path, args: &[&str]) -> Result<Vec<u8>> {
         .stdout
         .take()
         .expect("piped stdout")
-        .take(LIMIT + 1)
+        .take(limit + 1)
         .read_to_end(&mut data);
-    if result.is_err() || data.len() as u64 > LIMIT {
+    if result.is_err() || data.len() as u64 > limit {
         let _ = child.kill();
     }
     let status = child.wait()?;
     timer.finish(status);
+    if let Some(handle) = writer {
+        handle
+            .join()
+            .map_err(|_| invalid("Cannot send paths to Git."))??
+    }
     result?;
     let warning_bytes = warnings
         .join()
         .map_err(|_| invalid("Cannot check Git warnings."))??;
-    if !status.success() || warning_bytes != 0 || data.len() as u64 > LIMIT {
+    if !status.success() || warning_bytes != 0 || data.len() as u64 > limit {
         return Err(
             invalid("Git returned a warning, error or incomplete output. Status unknown.").into(),
         );

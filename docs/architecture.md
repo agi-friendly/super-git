@@ -77,6 +77,15 @@ an empty list. The editor saves its own path choices and message per family,
 canonical root and worktree Git directory. A sibling lock protects atomic
 session saves against a second app instance.
 
+The desktop's [working-file guard](adr/0021-desktop-filter-safety.md)
+collects scoped configuration keys, the relevant file settings, private
+ignore and attribute files, and the complete set of candidate paths. Git
+checks attribute resolution separately in each source. A temporary Git
+directory isolates status, the unstaged diff and selective add from
+later driver configuration changes. The caller discards a result if
+revalidation fails. Helper input and output use separate pipes so large
+NUL-delimited path lists cannot deadlock on a full output buffer.
+
 The saved cursor tracks a single full commit ID. Searches, combined
 views and multi-row selections are temporary. The combined log displays
 source labels in place of graph edges and orders loaded commits by time,

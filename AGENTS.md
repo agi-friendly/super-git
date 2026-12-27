@@ -37,7 +37,8 @@ For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
 [ADR 0017](docs/adr/0017-manager-navigation.md),
 [ADR 0018](docs/adr/0018-repository-discovery.md),
 [ADR 0019](docs/adr/0019-log-selection.md),
-[ADR 0020](docs/adr/0020-manager-usability.md) and the
+[ADR 0020](docs/adr/0020-manager-usability.md),
+[ADR 0021](docs/adr/0021-desktop-filter-safety.md) and the
 [demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions
@@ -139,6 +140,13 @@ git diff --check
 
 For docs-only changes, still run the Rust checks when practical. The project is
 small enough that keeping every commit green is valuable.
+
+Use `bash scripts/ci/test.sh` to run the full `cargo test` gate in the
+same isolated Git environment as CI. Keep its temporary root outside any
+Git checkout. For desktop conversion changes, also run the two filter
+checks in [the desktop guide](docs/desktop.md#verify). Always test both
+an unused installation and active rules. Never invoke an external driver
+or substitute an empty list when status cannot be verified.
 
 ## Commit Guidance
 

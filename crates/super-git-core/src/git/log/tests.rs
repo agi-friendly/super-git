@@ -281,6 +281,144 @@ fn status_paths_are_exact_or_rejected() {
     assert!(changes::parse(b"R  to\0").is_err());
     assert!(changes::parse(b" M path").is_err());
     assert!(changes::parse(b"?? \0").is_err());
+    assert!(changes::parse(b"   work\0").is_err());
+    assert!(changes::parse(b"?  work\0").is_err());
+}
+
+fn status_fixture() -> tempfile::TempDir {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    git(root, &["init", "-q", "-b", "main", "--object-format=sha1"]);
+    fs::write(root.join("route.txt"), "before\n").unwrap();
+    git(root, &["add", "route.txt"]);
+    git(root, &["commit", "-qm", "base"]);
+    fs::write(root.join("route.txt"), "after an edit\n").unwrap();
+    temp
+}
+
+fn file_status(root: &Path) -> LogPage {
+    let mut input = request(root);
+    input.include_changes = true;
+    read_desktop_log(input).unwrap()
+}
+
+fn assert_uncertain(root: &Path) {
+    let before = fs::read(root.join(".git/index")).unwrap();
+    let page = file_status(root);
+    assert!(page.changes.is_none() && page.changes_error.is_some());
+    assert_eq!(page.commits.len(), 1);
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), before);
+    assert!(!root.join("filter-ran").exists());
+}
+
+#[test]
+fn installed_global_filter_is_different_from_an_active_rule() {
+    // The filter must come from a real global scope without changing the
+    // environment of unrelated tests running on other threads.
+    const CHILD: &str = "SUPER_GIT_TEST_FILTER_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let home = tempfile::tempdir().unwrap();
+        fs::write(
+            home.path().join(".gitconfig"),
+            "[filter \"lfs\"]\n clean = touch filter-ran\n required = true\n",
+        )
+        .unwrap();
+        let run = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(CHILD, "1")
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_ATTR_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{}",
+            String::from_utf8_lossy(&run.stdout)
+        );
+        assert!(String::from_utf8_lossy(&run.stdout).contains("1 passed"));
+        return;
+    }
+    let temp = status_fixture();
+    let root = temp.path();
+    let attrs = root.join(".gitattributes");
+    fs::write(&attrs, "*.bin filter=lfs\n*.txt text\n").unwrap();
+    let idle = file_status(root);
+    assert!(idle
+        .changes
+        .unwrap()
+        .iter()
+        .any(|file| file.path == "route.txt" && file.worktree == 'M'));
+    fs::write(&attrs, "*.txt filter=lfs\n").unwrap();
+    assert_uncertain(root);
+    git(root, &["add", ".gitattributes"]);
+    fs::write(&attrs, "*.txt text\n").unwrap();
+    assert_uncertain(root);
+}
+
+#[test]
+fn absent_driver_and_ambiguous_attribute_values_stay_unavailable() {
+    let temp = status_fixture();
+    let root = temp.path();
+    for name in ["lfs", "unset", "unspecified", "set"] {
+        fs::write(
+            root.join(".gitattributes"),
+            format!("*.txt filter={name}\n"),
+        )
+        .unwrap();
+        assert_uncertain(root);
+    }
+}
+
+#[test]
+fn local_includes_and_forced_attribute_sources_are_not_authority() {
+    let temp = status_fixture();
+    let root = temp.path();
+    git(root, &["config", "attr.tree", "HEAD"]);
+    assert_uncertain(root);
+    git(root, &["config", "--unset", "attr.tree"]);
+    fs::write(
+        root.join(".git/local-rules"),
+        "[filter \"local\"]\n clean = touch filter-ran\n",
+    )
+    .unwrap();
+    git(root, &["config", "include.path", "local-rules"]);
+    assert_uncertain(root);
+}
+
+#[test]
+fn changing_a_driver_after_preflight_cannot_execute_it_or_publish_the_result() {
+    let temp = status_fixture();
+    let root = temp.path().canonicalize().unwrap();
+    let page = file_status(&root);
+    let view = filters::WorktreeGit::new(&root, &page.git_dir, page.head.as_deref()).unwrap();
+    git(&root, &["config", "filter.late.clean", "touch filter-ran"]);
+    fs::write(root.join(".gitattributes"), "*.txt filter=late\n").unwrap();
+    let mut command = offline(&Git::default(), &root);
+    view.isolate(&mut command);
+    command.args(["status", "--porcelain=v1", "-z"]);
+    let _untrusted = bounded_output(command, None, 4096).unwrap();
+    assert!(view.recheck().is_err());
+    assert!(!root.join("filter-ran").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn redirected_attribute_files_and_unchecked_index_paths_fail_closed() {
+    let temp = status_fixture();
+    let root = temp.path();
+    git(root, &["update-index", "--assume-unchanged", "route.txt"]);
+    assert_uncertain(root);
+    git(
+        root,
+        &["update-index", "--no-assume-unchanged", "route.txt"],
+    );
+    let info = root.join(".git/info");
+    fs::create_dir_all(&info).unwrap();
+    fs::rename(&info, root.join(".git/other")).unwrap();
+    std::os::unix::fs::symlink("other", &info).unwrap();
+    assert_uncertain(root);
 }
 
 fn catalog(path: &Path) -> Result<catalog::Catalog> {
