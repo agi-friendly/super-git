@@ -128,15 +128,18 @@ fn execute_plan_and_confirmation_from_same_stdin(dir: &Path, plan: &serde_json::
         .stderr(std::process::Stdio::piped());
     let mut child = command.spawn().expect("spawn execute");
     {
-        use std::io::Write;
+        use std::io::{ErrorKind, Write};
         let stdin = child.stdin.as_mut().expect("stdin");
-        stdin
-            .write_all(
-                serde_json::to_string(plan)
-                    .expect("serialize plan")
-                    .as_bytes(),
-            )
-            .expect("write plan to stdin");
+        let bytes = serde_json::to_vec(plan).expect("serialize plan");
+        // The CLI rejects two stdin arguments before reading the plan.
+        // It may close the pipe first. Still collect and check its JSON error.
+        if let Err(error) = stdin.write_all(&bytes) {
+            assert_eq!(
+                error.kind(),
+                ErrorKind::BrokenPipe,
+                "write plan to stdin: {error}"
+            );
+        }
     }
     child.wait_with_output().expect("wait execute")
 }
