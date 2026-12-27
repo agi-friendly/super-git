@@ -581,7 +581,7 @@ fn catalog_accepts_unborn_and_resolves_selected_aliases() {
 #[cfg(unix)]
 mod discovery {
     use super::*;
-    use crate::git::log::catalog::discover;
+    use crate::git::log::catalog::{discover, inspect_family};
     use std::os::unix::fs::symlink;
 
     fn init(path: &Path) {
@@ -614,6 +614,167 @@ mod discovery {
             error.contains(reason),
             "{error:?} should mention {reason:?}"
         );
+    }
+
+    fn family_anchor(main: &Path) -> serde_json::Value {
+        let entry = &discover(main, main).unwrap().entries[0];
+        serde_json::json!({
+            "path": main, "git_dir": entry.git_dir,
+            "family": entry.family, "instance": entry.instance,
+        })
+    }
+
+    fn check_family(
+        input: &serde_json::Value,
+    ) -> std::result::Result<serde_json::Value, &'static str> {
+        let query = serde_json::from_value(input.clone()).unwrap();
+        inspect_family(query).map(|page| serde_json::to_value(page).unwrap())
+    }
+
+    #[test]
+    fn family_grant_covers_only_exact_parent_directories() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let (main, linked) = family(&root);
+        let mut query = family_anchor(&main);
+        query["roots"] = serde_json::json!([&root]);
+        // The main worktree is a grandchild, not a direct child.
+        assert!(check_family(&query).is_err());
+        query["roots"] = serde_json::json!([main.parent(), &root]);
+        let initial = check_family(&query).unwrap();
+        let mut refresh = family_anchor(&main);
+        refresh["parents"] = initial["parents"].clone();
+        assert_eq!(initial, check_family(&refresh).unwrap());
+        let scheduled = &initial["entries"][1];
+        assert_eq!(scheduled["path"], serde_json::json!(linked));
+        assert_eq!(scheduled["status"], "ready");
+        git(&linked, &["branch", "-m", "another-name"]);
+        let renamed = check_family(&refresh).unwrap();
+        assert_eq!(renamed["entries"][1]["member_id"], scheduled["member_id"]);
+        assert_eq!(renamed["entries"][1]["branch"], "another-name");
+        refresh["proof"] = initial["proof"].clone();
+        assert!(check_family(&refresh).is_err());
+        refresh["proof"] = renamed["proof"].clone();
+        assert_eq!(check_family(&refresh).unwrap(), renamed);
+    }
+
+    #[test]
+    fn a_missing_or_replaced_linked_checkout_cannot_inherit_family_access() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let (main, linked) = family(&root);
+        let mut query = family_anchor(&main);
+        query["roots"] = serde_json::json!([main.parent(), &root]);
+        let fresh = check_family(&query).unwrap();
+        assert_eq!(fresh["entries"][1]["available"], true);
+        git(&main, &["worktree", "lock", linked.to_str().unwrap()]);
+        fs::rename(&linked, root.join("away")).unwrap();
+        let absent = check_family(&query).unwrap();
+        assert_eq!(absent["entries"][1]["status"], "missing");
+        assert_eq!(absent["entries"][1]["locked"], true);
+        init(&linked);
+        let replaced = check_family(&query).unwrap();
+        assert_eq!(replaced["entries"][1]["status"], "blocked");
+        assert_eq!(replaced["entries"][1]["available"], false);
+        assert_eq!(replaced["entries"][1]["member_id"], "");
+    }
+
+    #[test]
+    fn grant_rejects_settings_that_need_review_and_indirect_pointer_detours() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let (main, linked) = family(&root);
+        let mut query = family_anchor(&main);
+        query["roots"] = serde_json::json!([main.parent(), &root]);
+        let admin = catalog(&linked).unwrap().entries[1].git_dir.clone();
+        let file = admin.join("gitdir");
+        let saved = fs::read(&file).unwrap();
+        fs::create_dir(root.join("unrelated")).unwrap();
+        fs::write(
+            &file,
+            format!("{}/unrelated/../coast review/.git\n", root.display()),
+        )
+        .unwrap();
+        assert!(check_family(&query).is_err());
+        fs::write(file, saved).unwrap();
+        assert!(check_family(&query).is_ok());
+        git(&main, &["config", "review.label", "preview"]);
+        assert!(check_family(&query).is_err());
+    }
+
+    #[test]
+    fn included_only_excludes_endpoints_before_any_symlink_or_existence_check() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let (main, linked) = family(&root);
+        let admin = catalog(&linked).unwrap().entries[1].git_dir.clone();
+        let inside = main.parent().unwrap().join("included");
+        git(
+            &main,
+            &["worktree", "add", "--detach", inside.to_str().unwrap()],
+        );
+        git(&main, &["worktree", "lock", inside.to_str().unwrap()]);
+        let mut query = family_anchor(&main);
+        query["roots"] = serde_json::json!([main.parent()]);
+        assert!(check_family(&query).is_err());
+        query["included_only"] = true.into();
+        let initial = check_family(&query).unwrap();
+        assert_eq!(initial["excluded"], 1);
+        assert!(!initial.to_string().contains("coast review"));
+        assert_eq!(initial["entries"].as_array().unwrap().len(), 2);
+        assert_eq!(initial["entries"][0]["main"], true);
+        assert_eq!(initial["entries"][1]["locked"], true);
+        assert_eq!(initial["entries"][1]["detached"], true);
+
+        let mut confirmation = family_anchor(&main);
+        confirmation["parents"] = initial["parents"].clone();
+        confirmation["proof"] = initial["proof"].clone();
+        confirmation["included_only"] = true.into();
+        fs::rename(&linked, root.join("saved")).unwrap();
+        symlink(&linked, &linked).unwrap();
+        assert_eq!(initial, check_family(&confirmation).unwrap());
+
+        // A different excluded pointer cannot reuse the same approval,
+        // even when its count and all approved worktrees stayed the same.
+        fs::write(
+            admin.join("gitdir"),
+            format!(
+                "{}/outside/.git
+",
+                root.display()
+            ),
+        )
+        .unwrap();
+        assert!(check_family(&confirmation).is_err());
+        fs::rename(&inside, root.join("disconnected")).unwrap();
+        let missing = check_family(&query).unwrap();
+        assert_eq!(missing["entries"][1]["status"], "missing");
+        assert_eq!(missing["entries"][1]["prunable"], false);
+    }
+
+    #[test]
+    fn partial_scope_requires_explicit_choice_and_an_included_anchor() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let (main, linked) = family(&root);
+        let mut query = family_anchor(&main);
+        query["roots"] = serde_json::json!([main.parent(), &root]);
+        let full = check_family(&query).unwrap();
+        query["included_only"] = false.into();
+        assert_eq!(full, check_family(&query).unwrap());
+        query["included_only"] = true.into();
+        let scoped = check_family(&query).unwrap();
+        assert_eq!(scoped["excluded"], 0);
+        assert_eq!(scoped["entries"], full["entries"]);
+        assert_ne!(scoped["proof"], full["proof"]);
+        query["roots"] = serde_json::json!([&root]);
+        assert!(check_family(&query).is_err());
+        query["roots"] = serde_json::json!([main.parent()]);
+        query["path"] = serde_json::json!(linked);
+        query["git_dir"] = full["entries"][1]["git_dir"].clone();
+        assert!(check_family(&query).is_err());
+        query["included_only"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<catalog::FamilyQuery>(query).is_err());
     }
 
     #[test]

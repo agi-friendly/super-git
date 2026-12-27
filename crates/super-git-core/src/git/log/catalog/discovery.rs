@@ -9,10 +9,12 @@ use std::process::{Command, Stdio};
 use super::{full_id, repository_instance, Catalog, Entry};
 use sha2::{Digest, Sha256};
 
+mod family;
 mod registration;
 mod settings;
 use crate::config::store::repository_id;
 use crate::git::space_fetch::git_program;
+pub use family::{inspect_family, FamilyQuery, FamilyResult};
 pub use registration::register;
 
 type Check<T> = Result<T, &'static str>;
@@ -223,22 +225,7 @@ impl Layout {
     fn verify_git(&self, path: &Path) -> Check<()> {
         // Only the three path queries used by the direct reader are relevant.
         // Never invoke worktree list here: it may probe unrelated checkout paths.
-        let reply = Command::new(git_program())
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("HOME", "/dev/null")
-            .env("XDG_CONFIG_HOME", "/dev/null")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env("GIT_ALLOW_PROTOCOL", "")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_NO_LAZY_FETCH", "1")
-            .env("GIT_NO_REPLACE_OBJECTS", "1")
-            .env("GIT_CEILING_DIRECTORIES", path.parent().ok_or(PATH)?)
-            .args(crate::git::command::INDEX_OVERRIDES)
-            .arg("-C")
-            .arg(path)
+        let reply = isolated_git(path)?
             .args([
                 "--no-lazy-fetch",
                 "rev-parse",
@@ -264,6 +251,27 @@ impl Layout {
         }
         Ok(())
     }
+}
+
+fn isolated_git(path: &Path) -> Check<Command> {
+    let mut command = Command::new(git_program());
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", "/dev/null")
+        .env("XDG_CONFIG_HOME", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_CEILING_DIRECTORIES", path.parent().ok_or(PATH)?)
+        .args(crate::git::command::INDEX_OVERRIDES)
+        .arg("-C")
+        .arg(path);
+    Ok(command)
 }
 
 fn non_link_metadata(path: &Path) -> Check<Option<fs::Metadata>> {

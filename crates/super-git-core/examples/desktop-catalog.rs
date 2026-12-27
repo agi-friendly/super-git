@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::json;
 #[cfg(unix)]
-use super_git_core::git::log::catalog::{assess, register};
+use super_git_core::git::log::catalog::{assess, inspect_family, register, FamilyQuery};
 use super_git_core::git::log::catalog::{discover, CatalogRequest};
 use super_git_core::Result;
 
@@ -16,6 +16,8 @@ mod offline;
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Request {
+    #[cfg(unix)]
+    Family(FamilyRequest),
     Direct(CatalogRequest),
     Discover(DiscoveryRequest),
     Assess(AssessmentRequest),
@@ -47,6 +49,13 @@ struct ReviewRequest {
     review_proof: String,
 }
 
+#[cfg(unix)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FamilyRequest {
+    family_query: FamilyQuery,
+}
+
 fn failure(reason: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
@@ -66,6 +75,9 @@ fn run() -> Result<serde_json::Value> {
         serde_json::from_slice(&bytes).map_err(|_| failure("Invalid catalog request."))?;
     #[cfg(unix)]
     match request {
+        Request::Family(request) => Ok(serde_json::to_value(
+            inspect_family(request.family_query).map_err(failure)?,
+        )?),
         Request::Direct(request) => Ok(serde_json::to_value(register(request).map_err(failure)?)?),
         Request::Discover(request) => Ok(serde_json::to_value(
             discover(&request.discovery_root, &request.path).map_err(failure)?,

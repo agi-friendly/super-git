@@ -23,6 +23,7 @@ struct RepoEntry: Codable, Equatable {
     // Only an explicitly reviewed checkout carries this local snapshot.
     // Neither the settings themselves nor a family-wide grant are stored.
     var reviewProof: String?
+    var member: FamilyMember?
 }
 
 // A replacement clone may occupy the same path and share the same commits.
@@ -96,6 +97,7 @@ struct RepoManagerState: Codable {
     var entries = [RepoEntry]()
     var favorites: [String]?
     var aliases: [RepositoryAlias]?
+    var trackedFamilies: [TrackedFamily]?
     var pathOrder: Bool?
     // A family read can rediscover an intentionally hidden sibling. Keep
     // its identity out of the catalog until an explicit registration.
@@ -186,6 +188,7 @@ struct RepoManagerState: Codable {
     }
 
     func validate(tabs: [String]) throws {
+        try validateFamilies()
         func valid(_ paths: [String]) -> Bool {
             paths.allSatisfy { $0.hasPrefix("/") && !$0.utf8.contains(0) } &&
             Set(paths.map { Data($0.utf8) }).count == paths.count
@@ -240,16 +243,17 @@ struct RepoCatalog {
     var entries: [RepoEntry]
     var reveal: String?
     var refused = 0
+    var familyWarnings = [String]()
     var results = [FolderResult]()
     private let refresh: ScanControl?
-    private let savedRoots: [ScanRoot]
+    private let tracked: [TrackedFamily]
     private let excluded: Set<Data>
 
     init(state: RepoManagerState, known: [Location], requested: [String], adding: Bool,
          refresh: ScanControl? = nil) {
         self.refresh = refresh
+        tracked = state.trackedFamilies ?? []
         entries = state.entries
-        savedRoots = state.scanRoots ?? []
         excluded = Set((state.forgotten ?? []).map { Data($0.path.utf8) })
         let trusted = state.locations + known
         var checked = Set<Data>()
@@ -269,6 +273,38 @@ struct RepoCatalog {
         // Skip siblings already verified by the same Git family read.
         let paths = requested + trusted.map(\.path) + entries.map { $0.location.path }
         for i in entries.indices { entries[i].available = false }
+        // One opt-in lookup covers all transient siblings. A failed check
+        // must not fall back to the broader direct registration route.
+        var current = state
+        current.entries = entries
+        for grant in tracked {
+            if refresh?.stopped == true { return }
+            let job = ScanControl(seconds: 15, parent: refresh)
+            do {
+                if grant.paused {
+                    for i in current.entries.indices where grant.matches(current.entries[i].location) && current.entries[i].member != nil {
+                        current.entries[i] = state.entry(current.entries[i].location.path) ?? current.entries[i]
+                    }
+                } else {
+                    let live = try grant.read(control: job)
+                    var verified = current
+                    try verified.reconcile(grant, snapshot: live, known: known, enrolling: false, control: job)
+                    current = verified
+                }
+            } catch {
+                refused += 1
+                let detail = (error as? ReaderError)?.message ?? "Family unavailable. Review the original folders."
+                familyWarnings.append(grant.main.folder + "  ·  " + detail)
+                for i in current.entries.indices where grant.matches(current.entries[i].location) && current.entries[i].member != nil {
+                    current.entries[i].available = false
+                    current.entries[i].member?.status = "unverified"
+                }
+            }
+            for row in current.entries where grant.matches(row.location) && row.member != nil {
+                checked.insert(Data(row.location.path.utf8))
+            }
+        }
+        entries = current.entries
         for path in paths where !excluded.contains(Data(path.utf8)) && checked.insert(Data(path.utf8)).inserted {
             if refresh?.stopped == true { return }
             // A saved root is not permission to walk it at startup. Only
@@ -305,6 +341,21 @@ struct RepoCatalog {
             let (folder, kind) = try DiscoveryWalker.inspect(path)
             switch kind {
             case .checkout:
+                if let index = entries.firstIndex(where: { $0.location.path.utf8.elementsEqual(folder.path.utf8) }),
+                   entries[index].member != nil {
+                    let row = entries[index]
+                    do {
+                        try FamilySnapshot.verify(row, in: tracked)
+                        if let scope = row.discoveredIn {
+                            let prior = try DiscoveryScan.verifyKnown(folder.path, root: scope, approved: row.reviewProof)
+                            guard prior.location.sameWorktree(as: row.location) else { throw FamilySnapshot.changed }
+                        }
+                        return FolderResult(path: path, selected: folder.path, reason: "Already tracked.", existing: true)
+                    } catch {
+                        entries[index].available = false
+                        return FolderResult(path: path, selected: nil, reason: "Cannot verify this family. Review its original folders.", existing: false)
+                    }
+                }
                 if let index = entries.firstIndex(where: { $0.location.path.utf8.elementsEqual(folder.path.utf8) }),
                    let scope = entries[index].discoveredIn {
                     // Re-selecting one discovered checkout cannot silently add
@@ -390,13 +441,21 @@ struct RepoCatalog {
                 continue
             }
             if excluded.contains(Data(key.utf8)) && (exact || !key.utf8.elementsEqual(requested.utf8)) { continue }
+            // A direct selection is a snapshot, never ongoing approval.
+            // Reopening a folder must not strip the generation check of a
+            // tracked sibling, even when it was the selected path.
+            if tracked.contains(where: { $0.matches(row.location) }) {
+                if key.utf8.elementsEqual(selected.utf8), entries.contains(where: {
+                    $0.member != nil && $0.location.sameWorktree(as: row.location)
+                }) { return rejected("Already tracked. Use Refresh to verify the family.") }
+                if !key.utf8.elementsEqual(selected.utf8) { continue }
+            }
             if exact {
+                if !trusted.contains(where: { $0.path.utf8.elementsEqual(key.utf8) }) &&
+                    !key.utf8.elementsEqual(requested.utf8) { continue }
                 // Reading a registered family must not silently accept new
                 // siblings inside a search root or widen a prior selection.
                 if entries.contains(where: { $0.discoveredIn != nil && $0.location.path.utf8.elementsEqual(key.utf8) }) { continue }
-                if !key.utf8.elementsEqual(requested.utf8),
-                   savedRoots.contains(where: { key.hasPrefix($0.path + "/") }),
-                   !trusted.contains(where: { $0.path.utf8.elementsEqual(key.utf8) }) { continue }
             }
             if let root = Trial.demoRoot, !key.hasPrefix(root.path + "/") { continue }
             if merge(row, trusted: trusted) { checked.insert(Data(key.utf8)) }

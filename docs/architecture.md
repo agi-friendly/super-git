@@ -226,6 +226,21 @@ a folder. A tab drag saves the reordered `space` array and selects the
 viewed path without reloading its log. See
 [ADR 0020](adr/0020-manager-usability.md) for persistence boundaries.
 
+### Tracked families
+
+[Family catalog](adr/0025-family-catalog.md) adds optional
+\`manager.trackedFamilies\` and per-entry \`member\` observations. Each rule
+binds the verified main checkout and local instance to approved parent
+directory identities. Each tracked row remembers the working folder
+and admin directory generation. This also protects a pinned draft when
+no tab is open. An old path cannot silently confer trust on a replacement.
+
+The private catalog bridge validates reciprocal pointers before a full
+family listing. An explicit limited query with exclusions uses individual
+path checks and never asks Git to list the whole family. Manager shares
+a fresh family lookup during each refresh. Individually approved roots
+remain independent. New members join only the catalog.
+
 ### Repository discovery
 
 On macOS, **Find Repositories…**, **Rescan** and **Restart Search**
@@ -240,7 +255,7 @@ candidates. Each step has its own 15-second budget. The panel restores
 checked candidates by exact path when it sorts the combined results.
 Restarting replaces the queue and clears the choices.
 
-Each candidate goes to the private `desktop-catalog` helper with its
+Each ordinary candidate goes to the private `desktop-catalog` helper with its
 search root. This Rust path checks the exact checkout, Git directories,
 supported settings and linked pointers within that root. It does not ask
 Git to enumerate sibling worktrees. A first direct registration uses
@@ -266,7 +281,11 @@ session. A later availability check of that entry can verify the exact
 path without walking the root. Search results, progress and pending
 choices stay transient. See [ADR 0018](adr/0018-repository-discovery.md)
 for root boundaries and [ADR 0020](adr/0020-manager-usability.md)
-for continuation and registration limits.
+for continuation. [ADR 0025](adr/0025-family-catalog.md) allows
+multiple explicit registration batches in one review. Publish each
+freshly verified batch before advancing the selection. A recorded
+family member inside an approved directory can reuse that separate
+authority for recognition during a linked-only search.
 
 ### Work Commit
 

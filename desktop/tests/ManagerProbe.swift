@@ -310,7 +310,8 @@ enum ManagerProbe {
             }
             click(picker.discovery!.register)
             return true
-        case "m-add":
+        case "m-add", "m-preview-add":
+            FamilyProbe.confirmSnapshot = words.first == "m-add"
             precondition(picker.add.isEnabled && !picker.add.isHidden, "Add Folders is unavailable")
             // Inject only the file dialog result. Discovery and identity checks
             // still run asynchronously in the same handler as the visible app.

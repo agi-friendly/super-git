@@ -92,6 +92,15 @@ struct DiscoveryScan {
     }
 
     private(set) var rows: [DiscoveryRow] = []
+    private var families = [String: FamilySnapshot]()
+
+    mutating func registered(_ picks: IndexSet) {
+        for index in picks {
+            let old = rows[index]
+            rows[index] = DiscoveryRow(path: old.path, status: "Registered", detail: old.detail, entry: old.entry)
+        }
+        rows.sort(by: DiscoveryRow.ordered)
+    }
     private(set) var directories = 0
     private(set) var roots: [ScanRoot] = []
     private(set) var issues = 0
@@ -223,20 +232,44 @@ struct DiscoveryScan {
         }
     }
 
+    private mutating func markVerified(_ path: String, key: Data) {
+        seen.insert(key)
+        if let i = rows.firstIndex(where: { $0.status == "Skipped" && $0.path.utf8.elementsEqual(path.utf8) }) {
+            rows.remove(at: i)
+            issues -= 1
+        }
+    }
+
     private mutating func consider(_ node: ScanRoot, in root: ScanRoot, state: RepoManagerState,
                                    known: [Location], control: ScanControl) {
         let key = Data(node.path.utf8)
         markers += 1
         lastBatch += 1
         do {
+            // Only an already tracked member can use the approved common
+            // directory outside this particular scan root. Unrelated
+            // pointers still go through the ordinary root-bound check.
+            if let saved = state.entry(node.path), saved.member != nil,
+               let grant = state.tracking(saved.location), !grant.paused,
+               grant.parents.map(\.path).containsPath(root.path) {
+                let id = grant.main.family
+                if families[id] == nil { families[id] = try grant.read(control: control) }
+                guard let row = families[id]?.entries.first(where: { $0.available && $0.describes(saved) }) else {
+                    throw FamilySnapshot.changed
+                }
+                var current = saved
+                current.location = row.location
+                current.member = row.member
+                current.available = true
+                markVerified(node.path, key: key)
+                rows.append(DiscoveryRow(path: node.path, status: "Registered",
+                                         detail: "Tracked family  ·  " + row.branch, entry: current))
+                return
+            }
             let inspection = try Self.inspect(node, in: root, control: control)
             // A narrower overlapping root may not contain this worktree's
             // admin directory. Deduplicate only after a full verification.
-            seen.insert(key)
-            if let rejected = rows.firstIndex(where: { $0.status == "Skipped" && $0.path.utf8.elementsEqual(node.path.utf8) }) {
-                rows.remove(at: rejected)
-                issues -= 1
-            }
+            markVerified(node.path, key: key)
             switch inspection {
             case .pending(let proof):
                 if let owner = state.entry(node.path)?.discoveredIn, owner != root {
@@ -256,8 +289,10 @@ struct DiscoveryScan {
         } catch {
             if control.stopped { return }
             if !rows.contains(where: { $0.path.utf8.elementsEqual(node.path.utf8) }) {
-                issue(node.path, error.localizedDescription,
-                      status: seen.contains(key) ? "Changed" : "Skipped")
+                let reason = error.localizedDescription
+                let hint = reason.contains("outside the discovery root") ?
+                    " Or select the main checkout in Manager and use Track Family to include this folder." : ""
+                issue(node.path, reason + hint, status: seen.contains(key) ? "Changed" : "Skipped")
             }
         }
     }
@@ -330,6 +365,7 @@ struct DiscoveryScan {
 
     private mutating func checkBatch(state: RepoManagerState, known: [Location], control: ScanControl,
                                      progress: (String, String) -> Void) {
+        families.removeAll()
         lastBatch = 0
         partial = coverage
         var advanced = 0
@@ -410,17 +446,27 @@ struct DiscoveryScan {
             let admin = entry.location.gitDir
             let stamp = try DiscoveryWalker.approvalStamp(node, root: root, admin: admin)
             witnesses.append((node, root, admin, stamp))
-            var fresh = try Self.verified(node, in: root, proof: proof, control: control)
+            var fresh: RepoEntry
+            do {
+                fresh = try Self.verified(node, in: root, proof: proof, control: control)
+            } catch {
+                throw ReaderError(message: error.localizedDescription + "  ·  " + node.path)
+            }
             fresh.reviewProof = entry.reviewProof
             guard fresh.location.sameWorktree(as: entry.location), fresh.main == entry.main,
                   fresh.location.branch.utf8.elementsEqual(entry.location.branch.utf8) else {
-                throw ReaderError(message: "Checkout or branch changed after review. Search again.")
+                throw ReaderError(message: "Checkout or branch changed after review. Search again.  ·  " + node.path)
             }
             if let slot = next.entries.firstIndex(where: { $0.location.path.utf8.elementsEqual(node.path.utf8) }) {
                 // A renewal cannot move a saved path to a new identity or root.
                 guard rows[i].status == "Reconfirm", next.entries[slot].discoveredIn == root,
                       next.entries[slot].location.sameWorktree(as: fresh.location) else {
                     throw ReaderError(message: "The registered checkout changed. Search again.")
+                }
+                let prior = next.entries[slot]
+                if prior.member != nil {
+                    try FamilySnapshot.verify(prior, in: state.trackedFamilies ?? [])
+                    fresh.member = prior.member
                 }
                 next.entries[slot] = fresh
             } else {

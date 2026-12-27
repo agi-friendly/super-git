@@ -27,10 +27,16 @@ tab-separated text. Use **Copy** for full IDs or a single commit message.
 
 [Find repositories under a folder](docs/desktop.md#find-repositories-under-a-folder).
 In **Manager**, choose **Add Folders…**. Select an existing worktree to
-register it directly, or select a project folder and click **Find Repositories…**.
+review its family once, or select a project folder and click **Find Repositories…**.
 When a search has more than 100 Git markers, use **Continue** to check
-the next batch. Review individual paths before registering them. Remember
+the next batch. Queue verified checkouts with **Select All** and review
+up to 100 at a time without starting a new search. Remember
 the folder to **Rescan** later. Searches run only on request.
+[Track a worktree family](docs/desktop.md#track-a-worktree-family)
+to pick up new linked worktrees when you open Manager or choose Refresh.
+Review the parent folders and exact members first. New entries stay out
+of your open tabs, saved spaces and drafts.
+
 [Review a single checkout](docs/desktop.md#review-a-single-checkout)
 when a row needs a closer look. Verification leaves the row unchecked.
 A broken link or unsafe setting stays blocked.
@@ -304,6 +310,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0022: Checkout verification](docs/adr/0022-checkout-verification.md)
 - [ADR 0023: Work navigation](docs/adr/0023-work-navigation.md)
 - [ADR 0024: Responsive Manager](docs/adr/0024-responsive-manager.md)
+- [ADR 0025: Family catalog](docs/adr/0025-family-catalog.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

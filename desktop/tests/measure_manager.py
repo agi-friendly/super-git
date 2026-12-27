@@ -35,6 +35,7 @@ if [ -e "$EVIDENCE/audit" ]; then
     phase=$(cat "$EVIDENCE/audit")
     case "$reply" in
         *'"needs_review":false'*) echo "$phase" >> "$EVIDENCE/count" ;;
+        *'"member_id":'*'"parents":'*) echo "family $phase" >> "$EVIDENCE/count" ;;
         *) echo unexpected >> "$EVIDENCE/count" ;;
     esac
 fi
@@ -92,7 +93,11 @@ class Run:
                             "m-scan-continue|remaining|m-scan-all|rest|m-register|complete|m-work|back")
         assert self.screen("first")["scanMarkers"] == 100
         assert len(self.screen("all")["scanNew"]) == count
-        assert len(self.screen("hundred")["mgrRegistered"]) == 100
+        # A family straddling the approval boundary is now deferred intact.
+        # Five families of 26 fit as 78 then 52. Independent rows and
+        # the existing 100-member family still fill the 100-slot batch.
+        first_count = 3 * 26 if count == 130 else 100
+        assert len(self.screen("hundred")["mgrRegistered"]) == first_count
         entries = saved["manager"]["entries"]
         assert len(entries) == count and all(item["discoveredIn"] for item in entries)
         return saved
