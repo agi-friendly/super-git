@@ -72,6 +72,8 @@ enum ManagerProbe {
                 info["scanStale"] = panel.result?.stale ?? false
                 info["scanCanContinue"] = panel.continueScan.isEnabled
                 info["scanCanRestart"] = panel.restart.isEnabled
+                info["scanReviewable"] = rows.filter(\.needsReview).map(\.path)
+                info["scanReviewPrompt"] = panel.confirmation?.prompt ?? ""
                 info["scanNew"] = rows.filter(\.selectable).map(\.path)
                 info["scanChecked"] = panel.selected.map { rows[$0].path }
                 info["scanRows"] = rows.map { ["path": $0.path, "status": $0.status, "detail": $0.detail] }
@@ -265,6 +267,17 @@ enum ManagerProbe {
         case "m-save-root": click(picker.discovery!.remember); return true
         case "m-scan-back": click(picker.discovery!.back); return true
         case "m-scan-all": click(picker.discovery!.selectAll)
+        case "m-scan-review":
+            let panel = picker.discovery!
+            let path = root.path + "/" + value
+            let row = panel.result!.rows.firstIndex { $0.path.utf8.elementsEqual(path.utf8) }!
+            select(row, in: panel.table)
+            click(panel.review)
+        case "m-scan-verify":
+            click(picker.discovery!.confirmation!.confirm)
+            return true
+        case "m-scan-cancel-review":
+            click(picker.discovery!.confirmation!.keep)
         case "m-scan-pick":
             let panel = picker.discovery!
             let path = root.path + "/" + value

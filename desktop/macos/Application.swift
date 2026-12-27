@@ -825,16 +825,29 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             beginViewing(source)
         }
         let target = session.target
-        let registered = session.manager?.locations ?? []
+        let registered = session.manager?.entries ?? []
         DispatchQueue.global(qos: .userInitiated).async {
+            func checkScope(_ path: String) throws {
+                guard let entry = registered.first(where: { $0.location.path.utf8.elementsEqual(path.utf8) }),
+                      let scope = entry.discoveredIn else { return }
+                // A restored tab must not mark a failed scoped registration
+                // available again just because its Git log still opens.
+                let verified = try DiscoveryScan.verifyKnown(path, root: scope, approved: entry.reviewProof)
+                guard verified.location.sameWorktree(as: entry.location) else {
+                    throw ReaderError(message: "Checkout identity changed. Review the original search root in Manager.")
+                }
+            }
             var request = source
             request.includeChanges = target == nil || pinOnSuccess || target?.path == source.path
             let result = Result { () throws -> Page in
+                try checkScope(request.path)
                 let viewed = try request.read()
+                if !request.path.utf8.elementsEqual(viewed.path.utf8) { try checkScope(viewed.path) }
                 // A menu, subfolder or symlink can resolve to a registered
                 // path even if the original request did not name it directly.
-                for place in registered where place.path.utf8.elementsEqual(viewed.path.utf8) {
-                    guard viewed.location.sameWorktree(as: place) else {
+                for entry in registered where !entry.location.gitDir.isEmpty &&
+                    entry.location.path.utf8.elementsEqual(viewed.path.utf8) {
+                    guard viewed.location.sameWorktree(as: entry.location) else {
                         throw ReaderError(message: "Repository identity changed. Saved tabs were kept.")
                     }
                 }
@@ -848,7 +861,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                 var lookup = Request(path: target.path, visit: Visit(location: target))
                 lookup.metadataOnly = true
                 lookup.includeChanges = true
-                verified = try? lookup.read()
+                if (try? checkScope(target.path)) != nil { verified = try? lookup.read() }
             }
             DispatchQueue.main.async { [verified] in
                 guard ticket == self.generation else { return }

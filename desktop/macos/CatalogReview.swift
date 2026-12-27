@@ -12,7 +12,7 @@ final class CatalogReview: NSObject {
     private let finish: (Bool) -> Void
 
     init(window: NSWindow, title: String, action: String, description: String,
-         lines: [String], blocked: Bool = false, finish: @escaping (Bool) -> Void) {
+         lines: [String], blocked: Bool = false, destructive: Bool = true, finish: @escaping (Bool) -> Void) {
         self.window = window
         self.previous = window.contentView!
         self.finish = finish
@@ -22,7 +22,7 @@ final class CatalogReview: NSObject {
         confirm.isEnabled = !blocked
         confirm.target = self
         confirm.action = #selector(accept)
-        confirm.bezelColor = .systemRed
+        confirm.bezelColor = destructive ? .systemRed : .controlAccentColor
         keep.target = self
         keep.action = #selector(cancel)
         keep.keyEquivalent = "\u{1b}"

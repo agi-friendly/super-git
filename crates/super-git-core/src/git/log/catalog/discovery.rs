@@ -7,8 +7,13 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::{full_id, repository_instance, Catalog, Entry};
+use sha2::{Digest, Sha256};
+
+mod registration;
+mod settings;
 use crate::config::store::repository_id;
 use crate::git::space_fetch::git_program;
+pub use registration::register;
 
 type Check<T> = Result<T, &'static str>;
 
@@ -18,21 +23,24 @@ const LINK: &str = "Symbolic links are not followed during discovery.";
 const NESTED: &str = "Nested checkouts are skipped. Choose the checkout directly.";
 const BARE: &str = "Bare repositories and Git administrative folders are skipped.";
 const OUTSIDE: &str =
-    "Linked worktree metadata is outside the discovery root. Choose the checkout directly.";
+    "Linked worktree metadata is outside the discovery root. Select a parent containing both worktrees.";
 const POINTER: &str =
-    "Unsupported gitfile or incomplete linked worktree. Choose the checkout directly.";
+    "Invalid linked gitfile. Check its pointer and the original worktree location.";
+const MISSING_ADMIN: &str = "Linked worktree metadata is missing. Reconnect the original folder or check its gitfile in Git.";
+const REVIEW: &str = "Unknown local metadata settings. Review this checkout before registering it.";
 const MISMATCH: &str =
     "Linked worktree gitfile and return path disagree. Check the exact folder spelling and Git metadata.";
 const SUBMODULE: &str = "Submodules are skipped during discovery.";
 const MARKER: &str = "Missing or invalid Git metadata. Choose a working checkout.";
-const CONFIG: &str = "Unsupported Git settings for discovery. Choose the checkout directly.";
+const CONFIG: &str =
+    "Unsupported or invalid Git settings. Check the local configuration in a trusted tool.";
 const PRIVATE_CONFIG: &str =
     "Unsupported per-worktree Git settings. Discovery accepts only local user names and email addresses.";
 const INCLUDE: &str =
-    "Discovery skips Git settings that include another file. Choose a trusted checkout directly.";
+    "Git settings include another file. Check the configuration in a trusted tool.";
 const EXEC: &str =
-    "Discovery skips Git settings for hooks, helpers or external commands. Check the repository configuration.";
-const CHANGED: &str = "The checkout changed during discovery. Check it again.";
+    "Git settings can run hooks, helpers or external commands. Check the configuration in a trusted tool.";
+const CHANGED: &str = "The checkout or Git settings changed. Restart Search and review again.";
 const HEAD: &str = "Cannot verify this checkout's HEAD.";
 const GIT: &str = "Git could not verify this exact checkout. Choose the checkout directly.";
 const LIMIT: &str =
@@ -45,41 +53,93 @@ struct Layout {
     admin: PathBuf,
     instance: String,
     branch: String,
+    proof: String,
+    review: bool,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct Assessment {
+    #[serde(flatten)]
+    pub catalog: Catalog,
+    pub proof: String,
+    pub needs_review: bool,
 }
 
 pub fn discover(root: &Path, path: &Path) -> Check<Catalog> {
+    let result = assess(root, path, None)?;
+    if result.needs_review {
+        return Err(REVIEW);
+    }
+    Ok(result.catalog)
+}
+
+pub fn assess(root: &Path, path: &Path, approval: Option<&str>) -> Check<Assessment> {
+    assess_with(root, path, approval, Layout::verify_git)
+}
+
+fn assess_with(
+    root: &Path,
+    path: &Path,
+    approval: Option<&str>,
+    verify: impl FnOnce(&Layout, &Path) -> Check<()>,
+) -> Check<Assessment> {
     let layout = Layout::inspect(root, path)?;
-    layout.verify_git(path)?;
-    if Layout::inspect(root, path)? != layout {
+    if approval.is_some_and(|token| token != layout.proof) {
         return Err(CHANGED);
     }
-    let name = layout
-        .common
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(|s| s.to_str())
-        .ok_or(PATH)?;
-    Ok(Catalog {
+    // An unreviewed directory can supply arbitrary settings. It receives
+    // no Git process, no registered identity and no selectable siblings.
+    let needs_review = layout.review && approval.is_none();
+    let mut catalog = Catalog {
         selected: path.to_owned(),
-        entries: vec![Entry {
-            path: path.to_owned(),
-            main: layout.admin == layout.common,
-            family: repository_id(&layout.common),
-            instance: layout.instance,
-            git_dir: layout.admin,
-            name: name.to_owned(),
-            branch: layout.branch,
-            available: true,
-        }],
+        entries: vec![],
+    };
+    if !needs_review {
+        verify(&layout, path)?;
+        if Layout::inspect(root, path)? != layout {
+            return Err(CHANGED);
+        }
+        catalog.entries.push(layout.entry(path)?);
+    }
+    Ok(Assessment {
+        catalog,
+        proof: layout.proof,
+        needs_review,
     })
 }
 
+// Bind a decision to exact paths, filesystem identities and configuration
+// bytes. Never return even part of a remote URL or a config value.
+fn evidence(hash: &mut Sha256, bytes: &[u8]) {
+    hash.update((bytes.len() as u64).to_be_bytes());
+    hash.update(bytes);
+}
+
 impl Layout {
+    fn entry(&self, path: &Path) -> Check<Entry> {
+        let name = self
+            .common
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|s| s.to_str())
+            .ok_or(PATH)?;
+        Ok(Entry {
+            path: path.to_owned(),
+            main: self.admin == self.common,
+            family: repository_id(&self.common),
+            instance: self.instance.clone(),
+            git_dir: self.admin.clone(),
+            name: name.to_owned(),
+            branch: self.branch.clone(),
+            available: true,
+        })
+    }
+
     fn inspect(root: &Path, path: &Path) -> Check<Self> {
         let device = checkout_path(root, path)?;
         let marker = path.join(".git");
         let (common, admin) = match metadata(&marker, device)? {
-            Some(info) if info.is_dir() => (marker.clone(), marker),
+            Some(info) if info.is_dir() => (marker.clone(), marker.clone()),
             Some(info) if info.is_file() => linked(root, &marker, device)?,
             _ => return Err(MARKER),
         };
@@ -113,23 +173,50 @@ impl Layout {
         }
         if common != admin {
             absent(&admin.join("config"), device)?;
-            metadata(&admin.join("index"), device)?;
+            if metadata(&admin.join("index"), device)?
+                .is_some_and(|info| !info.is_file() || info.nlink() != 1)
+            {
+                return Err(MARKER);
+            }
             metadata(&common.join("HEAD"), device)?
                 .filter(fs::Metadata::is_file)
                 .ok_or(MARKER)?;
         }
-        let separate = check_config(&text(&common.join("config"), device)?, false)?;
-        check_local_config(&common, separate, device)?;
+        let config = text(&common.join("config"), device)?;
+        let policy = settings::classify(&config, false)?;
+        let mut digest = Sha256::new();
+        digest.update(b"super-git.catalog.v1");
+        for dir in [root, path, &common, &admin] {
+            evidence(&mut digest, dir.as_os_str().as_encoded_bytes());
+            evidence(
+                &mut digest,
+                repository_instance(dir).map_err(|_| MARKER)?.as_bytes(),
+            );
+        }
+        evidence(&mut digest, config.as_bytes());
+        for dir in [&common, &admin] {
+            let private = check_local_config(dir, policy.separate, device)?;
+            digest.update([u8::from(private.is_some())]);
+            evidence(&mut digest, private.unwrap_or_default().as_bytes());
+            if common == admin {
+                break;
+            }
+        }
         if common != admin {
-            check_local_config(&admin, separate, device)?;
+            for file in [marker, admin.join("commondir"), admin.join("gitdir")] {
+                evidence(&mut digest, text(&file, device)?.as_bytes());
+            }
         }
         let branch = branch(&admin, &common, device)?;
+        evidence(&mut digest, text(&admin.join("HEAD"), device)?.as_bytes());
         let instance = repository_instance(&common).map_err(|_| MARKER)?;
         Ok(Self {
             common,
             admin,
             instance,
             branch,
+            review: policy.review,
+            proof: format!("v1:{:x}", digest.finalize()),
         })
     }
 
@@ -260,9 +347,19 @@ fn text(path: &Path, device: u64) -> Check<String> {
     if before.len() > FILE_LIMIT {
         return Err(LIMIT);
     }
-    let file = fs::File::open(path).map_err(|_| MARKER)?;
+    use rustix::fs::OFlags;
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = fs::File::options()
+        .read(true)
+        .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
+        .open(path)
+        .map_err(|_| MARKER)?;
     let opened = file.metadata().map_err(|_| MARKER)?;
-    if before.dev() != opened.dev() || before.ino() != opened.ino() {
+    if before.dev() != opened.dev()
+        || before.ino() != opened.ino()
+        || opened.nlink() != 1
+        || !opened.is_file()
+    {
         return Err(CHANGED);
     }
     let mut contents = String::new();
@@ -303,12 +400,12 @@ fn resolve(root: &Path, file: &Path, prefix: &str, device: u64) -> Check<PathBuf
                 if target.ends_with(".git/modules") {
                     return Err(SUBMODULE);
                 }
-                metadata(&target, device)?.ok_or(POINTER)?;
+                metadata(&target, device)?.ok_or(MISSING_ADMIN)?;
             }
             Component::CurDir => {}
             Component::ParentDir if target != root => {
                 target.pop();
-                metadata(&target, device)?.ok_or(POINTER)?;
+                metadata(&target, device)?.ok_or(MISSING_ADMIN)?;
             }
             _ => return Err(OUTSIDE),
         }
@@ -329,6 +426,9 @@ fn linked(root: &Path, marker: &Path, device: u64) -> Check<(PathBuf, PathBuf)> 
     metadata(&admin, device)?
         .filter(fs::Metadata::is_dir)
         .ok_or(POINTER)?;
+    for key in ["HEAD", "commondir", "gitdir"] {
+        metadata(&admin.join(key), device)?.ok_or(MISSING_ADMIN)?;
+    }
     if resolve(root, &admin.join("commondir"), "", device)? != common {
         return Err(POINTER);
     }
@@ -380,127 +480,17 @@ fn branch(admin: &Path, common: &Path, device: u64) -> Check<String> {
     Err(HEAD)
 }
 
-fn check_local_config(admin: &Path, enabled: bool, device: u64) -> Check<()> {
+fn check_local_config(admin: &Path, enabled: bool, device: u64) -> Check<Option<String>> {
     let path = admin.join("config.worktree");
-    if metadata(&path, device)?.is_some() {
-        if !enabled {
-            return Err(PRIVATE_CONFIG);
-        }
-        check_config(&text(&path, device)?, true)?;
+    if metadata(&path, device)?.is_none() {
+        return Ok(None);
     }
-    Ok(())
-}
-
-// Git reads its local configuration before answering even a path query.
-// Accept plain, single-line settings from common local checkouts. Reject
-// includes, worktree redirects and executable settings before starting Git.
-fn check_config(raw: &str, local: bool) -> Check<bool> {
-    let mut section = "";
-    let mut separate = None;
-    let mut format = false;
-    let mut working = false;
-    for line in raw.lines() {
-        let line = line.trim_ascii();
-        if line.is_empty() || line.starts_with(['#', ';']) {
-            continue;
-        }
-        if line.ends_with('\\') || line.contains('\r') {
-            return Err(CONFIG);
-        }
-        if line.starts_with('[') {
-            let header = line
-                .strip_prefix('[')
-                .and_then(|s| s.strip_suffix(']'))
-                .ok_or(CONFIG)?;
-            let kind = header
-                .split([' ', '.'])
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            match kind.as_str() {
-                "include" | "includeif" => return Err(INCLUDE),
-                "credential" | "alias" | "filter" | "difftool" | "mergetool" => return Err(EXEC),
-                _ => {}
-            }
-            if local && !header.eq_ignore_ascii_case("user") {
-                return Err(PRIVATE_CONFIG);
-            }
-            section = if header.eq_ignore_ascii_case("core") {
-                "core"
-            } else if header.eq_ignore_ascii_case("extensions") {
-                "extensions"
-            } else if header.eq_ignore_ascii_case("worktree") {
-                "worktree"
-            } else if header.eq_ignore_ascii_case("user") {
-                "user"
-            } else if header.eq_ignore_ascii_case("pull") {
-                "pull"
-            } else if header.eq_ignore_ascii_case("fetch") {
-                "fetch"
-            } else if let Some((kind, label)) = header.split_once(" \"") {
-                if !label.ends_with('"') || label[..label.len() - 1].contains(['"', '\\']) {
-                    return Err(CONFIG);
-                }
-                if kind.eq_ignore_ascii_case("remote") {
-                    "remote"
-                } else if kind.eq_ignore_ascii_case("branch") {
-                    "branch"
-                } else {
-                    return Err(CONFIG);
-                }
-            } else {
-                return Err(CONFIG);
-            };
-            continue;
-        }
-        let (key, value) = line.split_once('=').ok_or(CONFIG)?;
-        let value = value.trim_ascii();
-        let key = key.trim_ascii().to_ascii_lowercase();
-        if local && !matches!((section, key.as_str()), ("user", "name" | "email")) {
-            return Err(PRIVATE_CONFIG);
-        }
-        match (section, key.as_str()) {
-            ("core", "repositoryformatversion") if matches!(value, "0" | "1") => format = true,
-            ("core", "bare") if value.eq_ignore_ascii_case("false") => working = true,
-            ("core", "bare") if value.eq_ignore_ascii_case("true") => return Err(BARE),
-            (
-                "core",
-                "filemode" | "logallrefupdates" | "ignorecase" | "precomposeunicode" | "symlinks"
-                | "autocrlf" | "eol" | "safecrlf",
-            ) => {}
-            ("core", "fsmonitor") if value.eq_ignore_ascii_case("false") => {}
-            ("core", "fsmonitor" | "hookspath" | "sshcommand" | "askpass") => return Err(EXEC),
-            ("extensions", "worktreeconfig") if separate.is_none() => {
-                separate = Some(
-                    value
-                        .to_ascii_lowercase()
-                        .parse::<bool>()
-                        .map_err(|_| CONFIG)?,
-                );
-            }
-            ("extensions", "objectformat") if matches!(value, "sha1" | "sha256") => {}
-            ("extensions", "refstorage") if value == "files" => {}
-            ("extensions", "relativeworktrees") | ("worktree", "userelativepaths") => {}
-            ("remote", "url" | "fetch" | "pushurl" | "tagopt") => {}
-            ("branch", "remote" | "merge" | "rebase" | "pushremote") => {}
-            // These flags and labels are inert in a path query. Keep fetch
-            // approval and publication governed by their own stricter checks.
-            ("pull", "rebase") if matches!(value, "true" | "false" | "merges") => {}
-            ("pull", "ff") if matches!(value, "true" | "false" | "only") => {}
-            ("fetch" | "remote", "prune") if matches!(value, "true" | "false") => {}
-            ("branch", "vscode-merge-base" | "description")
-                if !value.is_empty()
-                    && value
-                        .chars()
-                        .all(|c| c.is_alphanumeric() || ". _-/".contains(c)) => {}
-            ("user", "name" | "email" | "signingkey") => {}
-            _ => return Err(CONFIG),
-        }
+    if !enabled {
+        return Err(PRIVATE_CONFIG);
     }
-    if !local && (!format || !working) {
-        return Err(CONFIG);
-    }
-    Ok(separate.unwrap_or(false))
+    let raw = text(&path, device)?;
+    settings::classify(&raw, true)?;
+    Ok(Some(raw))
 }
 
 #[cfg(test)]
@@ -522,5 +512,53 @@ mod tests {
         assert_eq!(metadata(&admin, other).unwrap_err(), VOLUME);
         assert_eq!(text(&config, other).unwrap_err(), VOLUME);
         assert_eq!(check_local_config(&admin, true, other).unwrap_err(), VOLUME);
+    }
+
+    #[test]
+    fn passive_review_and_stale_choices_never_start_git() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let tree = root.join("Garden");
+        let admin = tree.join(".git");
+        fs::create_dir_all(admin.join("refs/heads")).unwrap();
+        fs::create_dir(admin.join("objects")).unwrap();
+        fs::write(admin.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let config = admin.join("config");
+        let basic = "[core]\nrepositoryformatversion = 0\nbare = false\n";
+        fs::write(&config, format!("{basic}[project]\nlabel = evening\n")).unwrap();
+
+        let no_git = |_: &Layout, _: &Path| -> Check<()> { panic!("unexpected Git call") };
+        let found = assess_with(&root, &tree, None, no_git).unwrap();
+        assert!(found.needs_review && found.catalog.entries.is_empty());
+        assert_eq!(discover(&root, &tree).unwrap_err(), REVIEW);
+        assert_eq!(
+            assess_with(&root, &tree, Some(""), no_git).unwrap_err(),
+            CHANGED
+        );
+        let approved = assess(&root, &tree, Some(&found.proof)).unwrap();
+        assert!(!approved.needs_review);
+        assert_eq!(approved.catalog.entries.len(), 1);
+
+        // A valid setting can replace a reviewable setting. The old
+        // decision still must not authorize the new configuration.
+        fs::write(&config, format!("{basic}[push]\nautoSetupRemote = true\n")).unwrap();
+        assert_eq!(
+            assess_with(&root, &tree, Some(&found.proof), no_git).unwrap_err(),
+            CHANGED
+        );
+        let changed = assess_with(&root, &tree, None, |_, _| {
+            fs::write(&config, format!("{basic}[push]\nautoSetupRemote = false\n")).unwrap();
+            Ok(())
+        });
+        assert_eq!(changed.unwrap_err(), CHANGED);
+        fs::write(
+            &config,
+            format!("{basic}[project]\nlabel = evening\n[include]\npath = other\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            assess_with(&root, &tree, Some(&found.proof), no_git).unwrap_err(),
+            INCLUDE
+        );
     }
 }

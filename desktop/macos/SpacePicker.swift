@@ -316,7 +316,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         dialog.canChooseFiles = false
         dialog.allowsMultipleSelection = true
         dialog.prompt = "Add Folders"
-        dialog.message = "Choose worktrees to register directly, or parent folders to search for repositories. Search results require your approval."
+        dialog.message = "Choose a trusted worktree to register its verified Git family, including linked folders. Choose a parent to search and approve individual checkouts."
         dialog.beginSheetModal(for: window) { [weak self] response in
             if response == .OK { self?.addFolders(dialog.urls.map(\.path)) }
         }
@@ -371,12 +371,20 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
                 // spaces. Only the separately reviewed catalog is published.
                 try self.store(updated, self.original)
                 let added = updated.entries.count - self.state.entries.count
+                // Scope renewals keep the original row and its order.
+                let renewed = zip(self.state.entries, updated.entries).filter {
+                    $0.reviewProof != $1.reviewProof
+                }.count
                 self.state = updated
                 self.rebuildRoots()
                 self.feedback.hide()
                 self.repositories.browse = .all
                 self.repositories.search.stringValue = ""
-                self.message("Registered \(added) worktrees. Search roots saved. Tabs and work target unchanged.")
+                var summary = [String]()
+                if added > 0 { summary.append("Registered \(added) " + (added == 1 ? "worktree." : "worktrees.")) }
+                if renewed > 0 { summary.append("Reconfirmed \(renewed) " + (renewed == 1 ? "worktree." : "worktrees.")) }
+                summary.append("Search roots saved. Tabs and work target unchanged.")
+                self.message(summary.joined(separator: " "))
             }
             panel.restoreManager()
             self.discovery = nil

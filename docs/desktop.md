@@ -179,7 +179,7 @@ Workspace** for discovery. **Example Space** only opens bundled checkouts.
    New candidates start unchecked.
 4. Leave every candidate unchecked and use **Remember Roots** to save
    just the search locations. To add worktrees, check specific rows
-   or use **Select new worktrees**. With more than 100 candidates the
+   or use **Select verified worktrees**. With more than 100 candidates the
    bulk control fills the remaining places up to 100, keeping prior
    choices. Check the paths and count, then click **Register Selected**.
    This also remembers verified roots with no checked rows. Checking a
@@ -249,12 +249,42 @@ Choose a trusted checkout directly when you want to register its Git
 family. The normal reader can check linked worktrees that Git lists in
 other directories. Discovery has a stricter boundary. It checks a single
 candidate within one search root and adds only the rows you approve.
-A folder that opens directly may therefore be skipped during a search.
+Both routes verify the same selected folder's identity and settings.
+Search still skips a linked checkout if its metadata is outside the
+selected root. Choose a parent containing both worktrees to verify it.
+A direct selection can register other verified members of that family.
 
 A worktree registered through discovery retains that root constraint.
 Selecting it again in **Add Folders…** rechecks its identity within the
 same root. This keeps an unchecked sibling out of the catalog. To add
 the sibling, use **Rescan** and select it explicitly.
+
+#### Review a single checkout
+
+A row marked **Needs Review** has additional descriptive settings that
+can be checked separately. No Git command has run for that candidate.
+Select the row and choose **Review This Checkout…**. Check the full
+path and continue only if you trust the folder and its source.
+
+1. **Cancel** returns to the same results. **Verify This Checkout**
+   checks one working folder within the selected root. It cannot add
+   its siblings or open a log.
+2. If verification succeeds, check **Register** and choose **Register
+   Selected** to save the new row. You can still go **Back** without
+   adding anything.
+3. If a reviewed checkout's settings or branch have changed, use
+   **Rescan** on its original root. A successful verification of the
+   same identity can offer **Reconfirm**. Check it and save to renew
+   the registration in place. **Other Root** indicates that you need
+   the previously saved root.
+4. If a row is **Skipped**, select it for the full reason. Missing
+   linked metadata needs inspection of the original working folder
+   and its administrative files. Unsafe or invalid settings cannot
+   be approved through the review action. The app performs no repair.
+
+The app checks every selected path again before saving. If a branch,
+local configuration or checkout changes, restart the search and review
+the new results. No part of a stale batch is registered.
 
 #### Understand partial results
 
@@ -283,8 +313,8 @@ a missing result as a deletion.
 - Discovery skips submodules and cannot verify a linked worktree whose
   Git administration lies outside the same search root. A nonstandard Git
   layout or local configuration can also prevent verification. For a
-  trusted checkout that has never been registered, try direct selection
-  with **Add Folders…**.
+  standard linked checkout, search from a parent that also contains
+  the non-bare main worktree. Manager does not register bare primaries.
 - A changed root, checkout identity or branch can invalidate pending
   choices. Reconnect the original location and search again. A linked
   worktree's administrative return path must point back to the checkout's
@@ -294,9 +324,12 @@ a missing result as a deletion.
   merge-base labels and supported pull and prune values. With
   `extensions.worktreeConfig=true`, a per-worktree configuration can
   contain only `user.name` and `user.email`. Includes, command helpers,
-  filters and unsupported settings can prevent discovery. These checks
-  authorize no Git operation. See the
-  [settings and search limits](adr/0020-manager-usability.md#discovery-settings).
+  filters and unsupported settings can prevent registration.
+  Supported preferences include common whitespace rules, push auto-setup,
+  the notes rewrite flags and mode, and repeated notes refs and active
+  submodule patterns. These preferences never authorize Git operations.
+  See [checkout verification](adr/0022-checkout-verification.md) for the
+  exact settings and review limits.
 
 ### Browse registered folders
 
@@ -1165,6 +1198,9 @@ python3 -B desktop/tests/verify_selection_fetch.py
 python3 -B desktop/tests/large_catalog_fixture.py
 python3 -B desktop/tests/verify_large_catalog.py
 python3 -B desktop/tests/verify_discovery_settings.py
+python3 -B desktop/tests/verify_discovery_parity.py
+python3 -B desktop/tests/verify_discovery_parity_ui.py
+python3 -B desktop/tests/verify_discovery_capacity.py
 python3 -B desktop/tests/verify_manager_usability.py
 python3 -B desktop/tests/verify_tab_chooser.py
 python3 -B desktop/tests/verify_usability_upgrade.py
@@ -1233,6 +1269,15 @@ reciprocal paths and unchanged file fingerprints. If
 `SUPER_GIT_LOG_PROBE` points to a trusted trial 18 probe, this check
 also runs its neighboring `desktop-catalog` helper on the same synthetic
 layouts. See `prior_catalog` in `results.json`.
+
+The checkout verification tests compare direct and scoped entries on
+real Git-generated main and linked worktrees. Set `SUPER_GIT_PARITY_BASE`
+to the absolute path of a trusted earlier `desktop-catalog` executable
+to reproduce older refusals on the same fixtures. The native checks use
+independent profiles, compare all working and Git files and cover
+overlapping roots, renewed approval, cancellation, a stale restored tab
+and changed settings. The capacity checks exercise 100 and 101 markers,
+32 saved roots and 32 tabs separately.
 
 The trial 19 upgrade check uses a private copy of synthetic Log state.
 It verifies that **Path** persists after restart without reordering tabs

@@ -38,7 +38,8 @@ For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
 [ADR 0018](docs/adr/0018-repository-discovery.md),
 [ADR 0019](docs/adr/0019-log-selection.md),
 [ADR 0020](docs/adr/0020-manager-usability.md),
-[ADR 0021](docs/adr/0021-desktop-filter-safety.md) and the
+[ADR 0021](docs/adr/0021-desktop-filter-safety.md),
+[ADR 0022](docs/adr/0022-checkout-verification.md) and the
 [demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions
@@ -56,6 +57,11 @@ selected checkouts before saving. Test hidden folders, nested checkouts,
 linked metadata outside a root, partial results, cancellation and stale
 selections on external fixtures. Compare Git and working-file fingerprints.
 Remembering a search root grants no background scan or Git approval.
+Compare Manager's direct and scoped selections using exact Git identities.
+Distinguish reviewable metadata from blocked settings and missing admin
+files. No passive Git call for a review-only candidate. Verify the same
+configuration again when checking the approved batch. Test stale choices,
+overlapping roots, forgotten paths and active drafts on separate profiles.
 Exercise explicit continuation past 100 Git checks. Preserve exact checked
 paths across batches. Reject stale continuations and clear pending choices
 on restart. Keep the separate 100-worktree registration limit.

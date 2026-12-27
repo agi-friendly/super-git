@@ -158,10 +158,20 @@ Keep selections tied to exact paths across reordered results. Refuse
 a stale continuation or cancelled search. A restart discards all choices.
 Report partial coverage and retain unavailable registrations.
 
-Discovery limits local settings before running Git. Reject external
-includes, executable configuration and unsupported per-worktree fields.
-Accepted pull and prune settings have no effect on Git operations here.
-The separate Fetch, staging and commit guards still apply.
+Manager checks the selected folder's local settings before starting Git.
+Reject includes, executable configuration, unsupported per-worktree
+fields, unsafe metadata and broken links. Never show raw settings or
+command diagnostics. A valid preference for whitespace, push, notes,
+submodule selection or pruning grants no permission to use it.
+
+For narrowly supported custom metadata, stop before Git and offer
+**Needs Review**. Require a separate user decision for exactly that
+checkout. Use only its original root and compare the configuration
+snapshot again during registration. Verification leaves a new row
+unchecked. An old decision cannot cover another sibling, a changed
+checkout or a forgotten registration. See
+[ADR 0022](adr/0022-checkout-verification.md). The separate Fetch,
+staging, filter and commit guards still apply.
 
 Only verified new candidates start with selectable, unchecked rows.
 Recheck each selected root, folder, Git identity, role and branch before

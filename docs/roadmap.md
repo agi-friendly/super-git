@@ -364,6 +364,11 @@ prediction, and graduated execution, not from generic Git summaries.
   Automatic profile migration, creating worktrees from Manager, Windows
   validation and release packaging remain open.
 
+- [Checkout verification](adr/0022-checkout-verification.md) compares
+  identities across Manager entry points, supports common preferences
+  and separates an explicit single-checkout review from registration.
+  Repair of disconnected worktrees remains outside the trial.
+
 ## Stage 12+: Integrations And Advanced Git
 
 - Windows Explorer integration
