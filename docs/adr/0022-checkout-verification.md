@@ -53,12 +53,19 @@ ordinary Git preferences within the restricted syntax.
 
 | Git setting | Supported examples or bounds |
 |---|---|
+| `branch.<name>.merge` | A single Git-quoted `refs/heads/` ref containing `#` or `;` can pass without allowing quotes in other fields. |
 | `core.whitespace` | Comma-separated whitespace rules, optional negation and one `tabwidth=1` through `tabwidth=63`. Conflicting indentation rules are rejected. |
 | `push.autoSetupRemote` | Standard boolean words or 0 and 1 |
 | `notes.rewrite.amend`, `notes.rewrite.rebase` | Boolean values in the exact `[notes "rewrite"]` subsection |
 | `notes.rewriteRef` | Repeated refs under `refs/notes/`, optionally ending in a wildcard component |
 | `notes.rewriteMode` | `overwrite`, `concatenate`, `cat_sort_uniq` or `ignore` |
 | `submodule.active` | Repeated relative patterns including `lib/*` and `:(exclude)lib/private` |
+
+Git quotes merge refs containing configuration comment delimiters. The
+quoted form must be a literal full branch ref. The supported name uses
+letters, numbers, slash-separated components and `._-+#;@` punctuation.
+Reject empty components, leading dots, a leading hyphen, a trailing dot,
+`..`, `.lock` suffixes, escapes and text outside the closing quote.
 
 These are data for the catalog decision. No preference is used to push,
 rewrite notes or activate a submodule.

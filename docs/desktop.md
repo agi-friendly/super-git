@@ -327,7 +327,9 @@ a missing result as a deletion.
   filters and unsupported settings can prevent registration.
   Supported preferences include common whitespace rules, push auto-setup,
   the notes rewrite flags and mode, and repeated notes refs and active
-  submodule patterns. These preferences never authorize Git operations.
+  submodule patterns. Branch merge refs such as `"refs/heads/harbor-#42"`
+  and `"refs/heads/ferry;v2"` can retain Git's quotes. These preferences
+  never authorize Git operations.
   See [checkout verification](adr/0022-checkout-verification.md) for the
   exact settings and review limits.
 
@@ -1200,6 +1202,8 @@ python3 -B desktop/tests/verify_large_catalog.py
 python3 -B desktop/tests/verify_discovery_settings.py
 python3 -B desktop/tests/verify_discovery_parity.py
 python3 -B desktop/tests/verify_discovery_parity_ui.py
+python3 -B desktop/tests/verify_quoted_ref.py
+python3 -B desktop/tests/verify_quoted_ref_ui.py
 python3 -B desktop/tests/verify_discovery_capacity.py
 python3 -B desktop/tests/verify_manager_usability.py
 python3 -B desktop/tests/verify_tab_chooser.py
@@ -1278,6 +1282,12 @@ independent profiles, compare all working and Git files and cover
 overlapping roots, renewed approval, cancellation, a stale restored tab
 and changed settings. The capacity checks exercise 100 and 101 markers,
 32 saved roots and 32 tabs separately.
+
+The quoted-ref checks use Git's own config writer and compare both
+checkout types. Run `verify_quoted_ref.py` with `SUPER_GIT_PARITY_BASE`
+pointing to the catalog helper immediately before quoted-ref support
+to confirm the former rejection on the same inputs. Omit this variable
+for a standalone check.
 
 The trial 19 upgrade check uses a private copy of synthetic Log state.
 It verifies that **Path** persists after restart without reordering tabs
