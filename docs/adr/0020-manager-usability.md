@@ -100,7 +100,7 @@ the following settings for discovery.
 | `pull.rebase` | `true`, `false`, `merges` |
 | `pull.ff` | `true`, `false`, `only` |
 | `fetch.prune`, `remote.<name>.prune` | `true`, `false` |
-| `core.fsmonitor` | `false` |
+| `core.fsmonitor` | Originally `false`. See the [updated monitor rules](0022-checkout-verification.md#built-in-monitor-and-cache-preferences). |
 | `branch.<name>.description`, `branch.<name>.vscode-merge-base` | Nonempty labels using letters, numbers, spaces, periods, underscores, hyphens or slashes |
 | `extensions.worktreeConfig` | A single `true` or `false` declaration |
 

@@ -167,6 +167,12 @@ Only a literal full branch merge ref containing a comment delimiter
 can use the [quoted form](adr/0022-checkout-verification.md#classify-all-settings-before-running-git).
 Do not decode escapes or expand the permission to other settings.
 
+[Built-in monitor and cache settings](adr/0022-checkout-verification.md#built-in-monitor-and-cache-preferences)
+are accepted only as single literal booleans. Override both to false
+in desktop Git children. Suppress optional index refreshes and never
+fall back to an older Git that lacks the offline flag. Recheck the
+original settings for a write. Preserve the existing Fetch exclusions.
+
 For narrowly supported custom metadata, stop before Git and offer
 **Needs Review**. Require a separate user decision for exactly that
 checkout. Use only its original root and compare the configuration
@@ -718,9 +724,9 @@ are part of the repository under inspection.
 
 - **Read commands** (`inspect [path]`, `status [path]`, `wt list [path]`,
   `repo add/save <path>`) accept arbitrary paths. They run `git` with
-  `core.fsmonitor` disabled (`-c core.fsmonitor=false`), so a hostile repo's
-  `core.fsmonitor` command does not run on read-only inspection. Other
-  read-triggered hooks are not a concern for the porcelain commands used here.
+  `core.fsmonitor=false`, `core.untrackedCache=false` and
+  `GIT_OPTIONAL_LOCKS=0`. Use a supported modern Git. Old Git versions can
+  treat even the word `false` as a hook path.
 - **Write commands** run against the repository the plan is bound to, not an
   arbitrary path. They keep standard Git behavior: in particular,
   `worktree add` fires the repository's `post-checkout` hook. Running a write

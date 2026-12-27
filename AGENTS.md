@@ -69,6 +69,10 @@ Verify manual catalog order, path sorting, tab dragging and saved member
 order independently. Block an entire Forget request if any row is in use.
 Neither forgetting registrations nor deleting a space removes Git data.
 Keep the active log, pinned draft and live tabs when deleting a space.
+For changes to Git command builders or index preferences, exercise the
+[monitor checks](docs/desktop.md#verify) on synthetic worktrees. Verify
+the two overrides before allowing Git to run. Never invoke an external
+monitor or start a real daemon. Keep the live index unchanged during reads.
 Test log selection across page boundaries, reordered columns and identical
 SHAs in different checkouts. Keep multi-selection temporary and preserve
 the last single reading position. Use synthetic data and an isolated copy

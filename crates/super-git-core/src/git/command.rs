@@ -8,6 +8,16 @@ use crate::{Result, SuperGitError};
 pub mod trace;
 use trace::TraceCommand;
 
+// Optional locks alone do not stop a repository-supplied monitor command.
+// Never query a live monitor or trust a cached directory list during a read.
+// Keep fsmonitor last for the scoped configuration check in log::filters.
+pub(crate) const INDEX_OVERRIDES: [&str; 4] = [
+    "-c",
+    "core.untrackedCache=false",
+    "-c",
+    "core.fsmonitor=false",
+];
+
 /// Build a PathBuf from raw bytes. On unix the bytes become an OsString verbatim
 /// so a non-UTF-8 filename survives; elsewhere (git emits UTF-8 on Windows) a
 /// lossy string is used. Shared by every git-path decoder so the non-UTF-8
@@ -221,17 +231,16 @@ impl Git {
 
     pub(crate) fn read_command(&self) -> Command {
         let mut command = self.base_command();
-        // Read-side commands must not opportunistically refresh or lock the index.
-        // Write actions use `write_command` so Git can take the locks it needs.
-        command.env("GIT_OPTIONAL_LOCKS", "0");
-        // Read commands accept arbitrary repository paths (inspect/status/wt
-        // list/repo add). A hostile repo's core.fsmonitor is run as a command
-        // even on read-only operations (GIT_OPTIONAL_LOCKS=0 does not suppress
-        // it), so disable it: reads have no use for an fsmonitor. The -c override
-        // wins over repo-local config. Write paths run against the plan-bound
-        // repository and keep standard Git behavior; that limitation is
-        // documented in docs/safety-model.md.
-        command.args(["-c", "core.fsmonitor=false"]);
+        command.env("GIT_OPTIONAL_LOCKS", "0").args(INDEX_OVERRIDES);
+        command
+    }
+
+    // Desktop plumbing still takes the locks required for an approved write.
+    // Suppress optional refreshes even in the final verification transaction.
+    // Public CLI writes retain their existing plan-bound Git behavior.
+    pub(crate) fn desktop_write_command(&self) -> Command {
+        let mut command = self.write_command();
+        command.env("GIT_OPTIONAL_LOCKS", "0").args(INDEX_OVERRIDES);
         command
     }
 

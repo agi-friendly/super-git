@@ -61,6 +61,10 @@ fn section(header: &str, local: bool) -> Check<&'static str> {
     }
 }
 
+fn literal_bool(value: &str) -> bool {
+    value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("false")
+}
+
 fn boolean(value: &str) -> bool {
     matches!(
         value.to_ascii_lowercase().as_str(),
@@ -188,6 +192,8 @@ fn review_metadata(key: &str, value: &str) -> bool {
 pub(super) fn classify(raw: &str, local: bool) -> Check<Settings> {
     let mut current = "";
     let mut separate = None;
+    let mut monitor = false;
+    let mut cache = false;
     let mut format = false;
     let mut working = false;
     let mut review = false;
@@ -238,7 +244,10 @@ pub(super) fn classify(raw: &str, local: bool) -> Check<Settings> {
             ("core", "safecrlf") if value == "warn" => {}
             ("core", "eol") if matches!(value, "lf" | "crlf" | "native") => {}
             ("core", "whitespace") if whitespace(value) => {}
-            ("core", "fsmonitor") if value.eq_ignore_ascii_case("false") => {}
+            // These are installation preferences, never execution permission.
+            // Broader Git boolean aliases may also be executable pathnames.
+            ("core", "fsmonitor") if !monitor && literal_bool(value) => monitor = true,
+            ("core", "untrackedcache") if !cache && literal_bool(value) => cache = true,
             ("core", "fsmonitor" | "hookspath" | "sshcommand" | "askpass") => return Err(EXEC),
             ("extensions", "worktreeconfig") if separate.is_none() => {
                 separate = Some(

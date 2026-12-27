@@ -131,8 +131,6 @@ pub(super) fn verify(git: &Git, root: &Path, head: Option<&str>) -> Result<Vec<u
         git,
         root,
         &[
-            "-c",
-            "core.untrackedCache=false",
             "ls-files",
             "--stage",
             "--cached",

@@ -320,7 +320,7 @@ a missing result as a deletion.
   worktree's administrative return path must point back to the checkout's
   exact `.git` path, including its spelling.
 - Discovery accepts a limited set of ordinary local Git settings. Examples
-  include `core.fsmonitor=false`, simple branch descriptions, VS Code
+  include literal monitor and untracked cache booleans, branch descriptions, VS Code
   merge-base labels and supported pull and prune values. With
   `extensions.worktreeConfig=true`, a per-worktree configuration can
   contain only `user.name` and `user.email`. Includes, command helpers,
@@ -332,6 +332,20 @@ a missing result as a deletion.
   never authorize Git operations.
   See [checkout verification](adr/0022-checkout-verification.md) for the
   exact settings and review limits.
+
+#### Working folders with Git performance settings
+
+Manager can open a repository with `core.fsmonitor=true` or
+`core.untrackedCache=true`. Use a modern Git with `--no-lazy-fetch`
+support. The app suppresses both performance features for its own
+commands. It leaves your preferences in place. An ordinary status read or
+preview preserves the index. After **Stage Selected Files**, Git's new
+index can omit the optional untracked cache. A later Git operation
+outside the app may rebuild it.
+
+Monitor commands, ambiguous declarations and unsupported values still
+block registration. A supported local checkout can still be ineligible
+for **Review Fetch**. See the [monitor and cache limits](adr/0022-checkout-verification.md#built-in-monitor-and-cache-preferences).
 
 ### Browse registered folders
 
@@ -1204,6 +1218,9 @@ python3 -B desktop/tests/verify_discovery_parity.py
 python3 -B desktop/tests/verify_discovery_parity_ui.py
 python3 -B desktop/tests/verify_quoted_ref.py
 python3 -B desktop/tests/verify_quoted_ref_ui.py
+python3 -B desktop/tests/verify_monitor_settings.py
+python3 -B desktop/tests/verify_monitor_operations.py
+python3 -B desktop/tests/verify_monitor_ui.py
 python3 -B desktop/tests/verify_discovery_capacity.py
 python3 -B desktop/tests/verify_manager_usability.py
 python3 -B desktop/tests/verify_tab_chooser.py
@@ -1288,6 +1305,15 @@ checkout types. Run `verify_quoted_ref.py` with `SUPER_GIT_PARITY_BASE`
 pointing to the catalog helper immediately before quoted-ref support
 to confirm the former rejection on the same inputs. Omit this variable
 for a standalone check.
+
+The monitor tests create private worktrees and enable preferences only
+after fixture setup. The command guard checks PATH-based Git calls before
+executing them. The fixed-path discovery and Fetch processes keep their
+separate boundaries. The checks cover an existing untracked cache, review
+drift, approved stage and commit, receipt verification and explicit
+continuation at 100 of 127 markers. To compare against the earlier refusal,
+set `SUPER_GIT_MONITOR_BASE` to a trusted pre-change `desktop-catalog`
+executable. Never point a test at a personal checkout or a live monitor.
 
 The trial 19 upgrade check uses a private copy of synthetic Log state.
 It verifies that **Path** persists after restart without reordering tabs
