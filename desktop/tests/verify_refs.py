@@ -103,6 +103,10 @@ class Browser:
             assert {r["name"]: r for r in page["refs"]} == self.refs
             assert page["commits"] == rows[offset:offset + 100], (label, offset)
             assert page["next"] == (offset + 100 if len(rows) > offset + 100 else None)
+            witness = rows[offset + 100] if page["next"] is not None else None
+            assert page["next_sha"] == (witness["sha"] if witness else None)
+            assert page["next_parents"] == (witness["parents"] if witness else None)
+            assert "window" not in page
             assert page["selection_available"] is True
         self.qa.cases[label] = len(rows)
         return query, [r["sha"] for r in rows]
@@ -150,7 +154,7 @@ exec {shlex.quote(real)} "$@"
         assert page["commits"] and "log" in commands.read_text().splitlines()
         commands.write_text("")
         labels = browser.read(REFS, dict(query, catalog_only=True))
-        assert labels == dict(page, commits=[], next=None)
+        assert labels == dict(page, commits=[], next=None, next_sha=None, next_parents=None)
         assert commands.read_text().splitlines() == ["for-each-ref", "for-each-ref"]
     browser.qa.cases["catalog without log walk"] = len(labels["refs"])
 

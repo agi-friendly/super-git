@@ -25,6 +25,11 @@ and keep the layout across restarts.
 after a branch change or [retry a failed session save](docs/desktop.md#when-a-session-save-fails)
 without repeating Git operations.
 
+[Scroll through history](docs/desktop.md#scroll-and-jump-through-history).
+Move down the log to read older rows. With the table focused, use ⌘↓
+to reach the oldest local row and **Jump → Back to Reading Position**
+to return to the same commits and scroll position.
+
 [Select and copy log rows](docs/desktop.md#select-and-copy-log-rows).
 In **Work**, use ⌘-click for individual commits or Shift-click for a range.
 Drag column headers into the order you want and press ⌘C in the log for

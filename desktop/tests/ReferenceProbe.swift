@@ -6,7 +6,7 @@ enum ReferenceProbe {
         let nav = app.references
         let bar = app.ui.refs
         data["refScope"] = nav.log?.scope.key ?? "head"
-        data["refSnapshot"] = nav.log?.scope.snapshot ?? ""
+        data["refSnapshot"] = nav.log?.scope.snapshot ?? app.checkout?.snapshot ?? ""
         data["refNames"] = (nav.picker?.matches ?? bar.refs).map(\.name)
         data["refCaption"] = app.ui.viewing.stringValue + "   " + bar.caption.stringValue
         data["actualBranch"] = app.checkout?.branch ?? ""
@@ -59,7 +59,8 @@ enum ReferenceProbe {
                 precondition(Date() < deadline, "The synthetic ref did not move.")
                 Thread.sleep(forTimeInterval: 0.01)
             }
-            click(action == "ref-drift-more" ? app.ui.more : app.ui.inspect)
+            if action == "ref-drift-more" { Probe.navigate(.resume, in: app.ui) }
+            else { click(app.ui.inspect) }
         case "ref-reload":
             let command = NSApp.mainMenu!.items.compactMap(\.submenu)
                 .compactMap { $0.item(withTitle: "Reload") }.first!

@@ -10,7 +10,10 @@ extends it to individual file versions.
 The desktop verifies HEAD continuation boundaries and local parent
 overrides. It separates session save failures from Git success, supports
 explicit message retention after HEAD changes and can reopen a closed
-work target for a fresh review. Automatic pagination remains separate.
+work target for a fresh review. Scrolling now requests bounded pages.
+Direct jumps locate the oldest local row or a saved full ID without
+hydrating all prior commits. Filtered and combined logs use sequential
+reading only.
 
 Direct and registered desktop checkouts share generation checks.
 History edits require exclusive local branch occupancy. Worktree

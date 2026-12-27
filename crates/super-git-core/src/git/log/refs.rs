@@ -9,14 +9,15 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    bounded_read, full_id, invalid, parse_log, read_log, LogCommit, LogRequest, LOG_FORMAT,
-    PAGE_SIZE,
+    bounded_read, full_id, invalid, parse_log, LogCommit, LogRequest, LOG_FORMAT, PAGE_SIZE,
 };
 use crate::git::command::Git;
 use crate::Result;
 
 #[cfg(all(test, unix))]
 mod tests;
+mod window;
+pub use window::{read_window, Window, WindowRequest};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -44,8 +45,13 @@ pub struct Scope {
 pub struct RefPage {
     pub refs: Vec<Reference>,
     pub snapshot: String,
+    pub shallow: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<Window>,
     pub commits: Vec<LogCommit>,
     pub next: Option<usize>,
+    pub next_sha: Option<String>,
+    pub next_parents: Option<Vec<String>>,
     pub selection_available: bool,
 }
 
@@ -123,8 +129,26 @@ fn read_page(input: RefRequest, catalog_only: bool) -> Result<RefPage> {
         )?;
         parse_log(&data)?
     };
-    let next = (commits.len() > PAGE_SIZE).then_some(input.offset + PAGE_SIZE);
-    commits.truncate(PAGE_SIZE);
+    let mut seen = HashSet::new();
+    if commits.len() > PAGE_SIZE + 1
+        || commits.iter().any(|row| {
+            tips.first().is_none_or(|tip| row.sha.len() != tip.len()) || !seen.insert(&row.sha)
+        })
+    {
+        return Err(invalid("Inconsistent reference page. Reload the log.").into());
+    }
+    // The next read must start with the same object and parent edges.
+    // An empty parent list is still a valid witness for a root commit.
+    let (next, next_sha, next_parents) = if commits.len() > PAGE_SIZE {
+        let witness = commits.remove(PAGE_SIZE);
+        (
+            Some(input.offset + PAGE_SIZE),
+            Some(witness.sha),
+            Some(witness.parents),
+        )
+    } else {
+        (None, None, None)
+    };
     if input.offset != 0 && commits.is_empty() {
         return Err(invalid("This page is outside the selected history.").into());
     }
@@ -145,8 +169,12 @@ fn read_page(input: RefRequest, catalog_only: bool) -> Result<RefPage> {
     Ok(RefPage {
         refs,
         snapshot,
+        shallow: boundary.is_some(),
+        window: None,
         commits,
         next,
+        next_sha,
+        next_parents,
         selection_available,
     })
 }
@@ -210,7 +238,7 @@ fn boundary_at(common: &Path) -> Result<Option<[u8; 32]>> {
 
 // The HEAD reader and checkpoints must describe the very same scope.
 // Resolving HEAD has no dependency on unrelated branches or tags.
-pub(super) fn head_snapshot(page: &super::LogPage, common: &Path) -> Result<String> {
+pub(super) fn head_snapshot(page: &super::LogPage, common: &Path) -> Result<(String, bool)> {
     let input = RefRequest {
         path: page.path.clone(),
         git_dir: page.git_dir.clone(),
@@ -226,20 +254,28 @@ pub(super) fn head_snapshot(page: &super::LogPage, common: &Path) -> Result<Stri
         offset: 0,
         selection: None,
     };
-    let (snapshot, _) = resolve(&input, &[], boundary_at(common)?)?;
-    Ok(snapshot)
+    let boundary = boundary_at(common)?;
+    let (snapshot, _) = resolve(&input, &[], boundary)?;
+    Ok((snapshot, boundary.is_some()))
 }
 
 pub(super) fn catalog(input: &RefRequest) -> Result<(Vec<Reference>, Option<[u8; 32]>)> {
-    let page = read_log(LogRequest {
-        path: input.path.clone(),
-        family: Some(input.family.clone()),
-        git_dir: Some(input.git_dir.clone()),
-        cursor: None,
-        selection: None,
-        metadata_only: true,
-        include_changes: false,
-    })?;
+    // Verify direct symbolic HEAD too. Worktree porcelain alone can label
+    // a switched tag like the previous branch at the same object ID.
+    let git = Git::default();
+    let (page, common) = super::checkout(
+        &git,
+        &LogRequest {
+            path: input.path.clone(),
+            family: Some(input.family.clone()),
+            git_dir: Some(input.git_dir.clone()),
+            cursor: None,
+            selection: None,
+            metadata_only: false,
+            include_changes: false,
+        },
+        Some(&input.path),
+    )?;
     if input.instance.is_empty()
         || input.instance != page.instance
         || input.path.as_os_str() != page.path.as_os_str()
@@ -249,8 +285,7 @@ pub(super) fn catalog(input: &RefRequest) -> Result<(Vec<Reference>, Option<[u8;
     {
         return Err(invalid("Checkout, branch or HEAD changed. Reopen the worktree.").into());
     }
-    let git = Git::default();
-    let boundary = graph_boundary(&git, &page.path)?;
+    let boundary = boundary_at(&common)?;
     let raw = bounded_read(&git, &page.path, &[
         "for-each-ref", "--sort=refname",
         "--format=%(refname)%00%(symref)%00%(objectname)%00%(objecttype)%00%(committerdate:unix)%00%(subject)%00%(*objectname)%00%(*objecttype)%00%(*committerdate:unix)%00%(*subject)",
@@ -457,11 +492,13 @@ fn walk_output<T>(
         let _ = child.kill();
     }
     let status = child.wait()?;
-    if !status.success()
-        || !matches!(writer.join(), Ok(Ok(())))
-        || !matches!(warnings.join(), Ok(Ok(0)))
-    {
+    let written = writer.join();
+    let warned = warnings.join();
+    // Preserve an explicit reader limit even when stopping Git early
+    // also interrupts a writer or produces a nonzero process status.
+    let value = result?;
+    if !status.success() || !matches!(written, Ok(Ok(()))) || !matches!(warned, Ok(Ok(0))) {
         return Err(invalid("Could not read a complete local history.").into());
     }
-    Ok(result?)
+    Ok(value)
 }

@@ -84,6 +84,7 @@ struct Page: Decodable {
     let commits: [Commit]
     let snapshot: String?
     let next: Cursor?
+    let shallow: Bool?
     let selectionAvailable: Bool
     let changes: [Change]?
     let changesError: String?
@@ -234,11 +235,11 @@ struct Request: Encodable {
         expectedMemberId = visit?.location.memberId
     }
 
-    func read() throws -> Page {
+    func read(control: ScanControl? = nil) throws -> Page {
         guard gitDir == nil || expectedInstance != nil else {
             throw ReaderError(message: "Older saved checkout without a local identity. Reopen the folder explicitly.")
         }
-        let page: Page = try Bridge.send(self, to: "desktop-reader")
+        let page: Page = try Bridge.send(self, to: "desktop-reader", scan: control)
         // A different clone can occupy the exact same canonical path.
         if let expectedInstance, page.instance != expectedInstance {
             throw ReaderError(message: "Repository identity changed. Open the intended folder explicitly.", outcome: "identity_changed")

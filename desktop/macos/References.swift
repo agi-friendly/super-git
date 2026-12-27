@@ -100,6 +100,10 @@ struct RefPage: Decodable {
     let snapshot: String
     let commits: [Commit]
     let next: Int?
+    let nextSha: String?
+    let nextParents: [String]?
+    let window: WindowEvidence?
+    let shallow: Bool?
     let selectionAvailable: Bool
 }
 
@@ -107,7 +111,7 @@ struct RefQuery: Encodable {
     // The app checks the generation locally. Only send the fields the
     // reference helper uses for its own history and snapshot checks.
     private enum CodingKeys: String, CodingKey {
-        case path, gitDir, family, instance, head, branch, scope, offset, selection, catalogOnly
+        case path, gitDir, family, instance, head, branch, scope, offset, selection, catalogOnly, window
     }
     let checkout: Location
     let path, gitDir, family, instance: String
@@ -116,6 +120,7 @@ struct RefQuery: Encodable {
     var offset: Int
     var selection: String?
     var catalogOnly: Bool?
+    var window: WindowRequest?
 
     init(page: Page, scope: RefScope, offset: Int = 0, selection: String? = nil) {
         checkout = page.location
@@ -130,12 +135,13 @@ struct RefQuery: Encodable {
         self.selection = selection
     }
 
-    func read(in catalog: RepoManagerState?) throws -> RefPage {
+    func read(in catalog: RepoManagerState?, control: ScanControl? = nil) throws -> RefPage {
         let data: RefPage = try checkout.readVerified(in: catalog) {
-            try Bridge.send(self, to: "desktop-refs")
+            try Bridge.send(self, to: "desktop-refs", scan: control)
         }
         guard !data.snapshot.isEmpty, scope.snapshot == nil || scope.snapshot == data.snapshot,
-              data.next == nil || data.next == offset + 100 else {
+              data.next == nil || data.next == (data.window?.offset ?? offset) + 100,
+              (window == nil) == (data.window == nil) else {
             throw ReaderError(message: "This history changed. Reload the list before continuing.")
         }
         return data
@@ -211,23 +217,44 @@ struct ReferenceLog {
     var refs = [Reference]()
     var commits = [Commit]()
     var next: Int?
+    private(set) var nextSha: String?
+    private(set) var nextParents: [String]?
     var error = ""
     var moved = false
+    var shallow = false
     var labels = [String: [String]]()
 
-    mutating func append(_ page: RefPage) {
+    mutating func append(_ page: RefPage) throws {
+        // A ref snapshot fixes the tips. The extra row also binds the
+        // exact order and parent edges at this particular page boundary.
+        var seen = Set(commits.map(\.sha))
+        guard page.commits.count <= 100,
+              page.commits.allSatisfy({ seen.insert($0.sha).inserted }),
+              commits.isEmpty || (next == commits.count && nextSha == page.commits.first?.sha &&
+                                  nextParents == page.commits.first?.parents && scope.snapshot == page.snapshot),
+              page.next == nil || (page.commits.count == 100 && page.nextSha != nil && page.nextParents != nil &&
+                                   !seen.contains(page.nextSha ?? "")) else {
+            throw ReaderError(message: "History order changed. Reload the log.")
+        }
+        shallow = page.shallow == true
+        error = ""
         if commits.isEmpty {
             if let previous = scope.snapshot { moved = previous != page.snapshot }
             scope.snapshot = page.snapshot
         }
-        // An unrelated name can move while a single selected tip stays fixed.
-        if commits.isEmpty || refs.count != page.refs.count || !zip(refs, page.refs).allSatisfy({ $0.0.identifies($0.1) }) {
-            labels.removeAll(keepingCapacity: true)
-            refs = page.refs
-            labels = Reference.labels(for: checkout, scope: scope, refs: refs)
-        }
+        refreshLabels(page.refs)
         commits.append(contentsOf: page.commits)
         next = page.next
+        nextSha = page.nextSha
+        nextParents = page.nextParents
+    }
+
+    mutating func refreshLabels(_ current: [Reference]) {
+        // A tag can move without changing the selected branch tip.
+        if labels.isEmpty || refs.count != current.count || !zip(refs, current).allSatisfy({ $0.0.identifies($0.1) }) {
+            refs = current
+            labels = Reference.labels(for: checkout, scope: scope, refs: refs)
+        }
     }
 
     func rows(matching query: String, manager: RepoManagerState) -> [LogEntry] {

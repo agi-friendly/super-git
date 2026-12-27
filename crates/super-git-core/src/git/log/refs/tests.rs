@@ -1,6 +1,7 @@
 use std::fs;
 use std::process::Command;
 
+use super::super::read_log;
 use super::*;
 
 fn git(path: &Path, args: &[&str]) -> String {
@@ -75,6 +76,161 @@ fn setup() -> tempfile::TempDir {
     dir
 }
 
+fn destination(query: &RefRequest, kind: &str) -> WindowRequest {
+    serde_json::from_value(serde_json::json!({
+        "kind": kind,
+        "member_id": super::super::worktree_generation(&query.path, &query.git_dir).unwrap()
+    }))
+    .unwrap()
+}
+
+#[test]
+fn jump_keeps_absolute_offsets_across_merges_and_a_partial_final_page() {
+    let dir = setup();
+    let path = dir.path();
+    let root = git(path, &["rev-parse", "HEAD"]);
+    let mut main = root.clone();
+    for i in 0..100 {
+        main = git(
+            path,
+            &[
+                "commit-tree",
+                "HEAD^{tree}",
+                "-p",
+                &main,
+                "-m",
+                &format!("Line {i}"),
+            ],
+        );
+    }
+    let side = git(
+        path,
+        &["commit-tree", "HEAD^{tree}", "-p", &root, "-m", "Side"],
+    );
+    let merge = git(
+        path,
+        &[
+            "commit-tree",
+            "HEAD^{tree}",
+            "-p",
+            &main,
+            "-p",
+            &side,
+            "-m",
+            "Merge",
+        ],
+    );
+    git(path, &["update-ref", "HEAD", &merge]);
+    for (kind, name) in [
+        ("head", None),
+        ("all", None),
+        ("ref", Some("refs/heads/main")),
+    ] {
+        let mut query = request(path, kind, name);
+        let ordinary = read(query.clone()).unwrap();
+        query.scope.snapshot = Some(ordinary.snapshot);
+        let jump = |q: &RefRequest, mode| read_window(q.clone(), destination(q, mode)).unwrap();
+        let first = jump(&query, "page");
+        assert_eq!(
+            serde_json::to_value(first.commits).unwrap(),
+            serde_json::to_value(ordinary.commits).unwrap()
+        );
+        let window = first.window.unwrap();
+        assert_eq!(window.total, 103);
+        assert_eq!(first.next, Some(100));
+        assert_eq!(window.offset, 0);
+        assert!(window.lanes.is_empty());
+        let last = jump(&query, "oldest");
+        assert!(last.next.is_none());
+        assert_eq!(last.commits.len(), 3);
+        assert_eq!(last.commits.last().unwrap().sha, root);
+        let witness = &last.commits[0];
+        assert_eq!(window.next_sha.as_ref(), Some(&witness.sha));
+        assert_eq!(window.next_parents.as_ref(), Some(&witness.parents));
+        assert_eq!(ordinary.next, first.next);
+        assert_eq!(ordinary.next_sha, window.next_sha);
+        assert_eq!(ordinary.next_parents, window.next_parents);
+        let tail = last.window.unwrap();
+        assert_eq!(tail.offset, 100);
+        assert!(tail.lanes.contains(&witness.sha));
+        assert!(tail.next_sha.is_none() && tail.next_parents.is_none());
+        query.selection = Some(root.clone());
+        let located = jump(&query, "selection");
+        assert_eq!(located.window.unwrap().offset, 100);
+        query.offset = 100;
+        query.selection = None;
+        let final_page = read(query).unwrap();
+        assert!(final_page.next.is_none());
+        assert!(final_page.next_sha.is_none() && final_page.next_parents.is_none());
+        assert_eq!(
+            serde_json::to_value(last.commits).unwrap(),
+            serde_json::to_value(final_page.commits).unwrap()
+        );
+    }
+}
+
+#[test]
+fn jump_requires_current_snapshot_member_and_reachable_selection() {
+    let dir = setup();
+    let path = dir.path();
+    let initial = git(path, &["rev-parse", "HEAD"]);
+    git(path, &["commit", "--allow-empty", "-qm", "Second"]);
+    let mut q = request(path, "head", None);
+    let head = read_log(LogRequest {
+        path: path.to_owned(),
+        family: None,
+        git_dir: None,
+        cursor: None,
+        selection: None,
+        metadata_only: false,
+        include_changes: false,
+    })
+    .unwrap();
+    let jump = |q: &RefRequest, mode| read_window(q.clone(), destination(q, mode));
+    assert!(jump(&q, "oldest").is_err());
+    q.scope.snapshot = head.snapshot;
+    let other = serde_json::from_str(r#"{"kind":"oldest","member_id":"other"}"#).unwrap();
+    assert!(read_window(q.clone(), other).is_err());
+    assert!(jump(&q, "selection").is_err());
+    q.offset = 1;
+    assert!(jump(&q, "page").is_err());
+    q.offset = 200_000;
+    assert!(jump(&q, "page")
+        .unwrap_err()
+        .to_string()
+        .contains("200,000"));
+    q.offset = 100;
+    assert!(jump(&q, "page").is_err());
+    assert!(jump(&q, "oldest").is_err());
+    q.offset = 0;
+    for sha in [
+        "HEAD~1".into(),
+        "0".repeat(40),
+        git(path, &["commit-tree", "HEAD^{tree}", "-m", "Unrelated"]),
+    ] {
+        q.selection = Some(sha);
+        assert!(jump(&q, "selection").is_err());
+        assert!(jump(&q, "oldest").is_err());
+    }
+    q.selection = Some(initial.clone());
+    assert_eq!(jump(&q, "selection").unwrap().commits[1].sha, initial);
+    fs::write(
+        q.git_dir.join("shallow"),
+        format!("{}\n", q.head.as_ref().unwrap()),
+    )
+    .unwrap();
+    assert!(jump(&q, "selection").is_err());
+    q.selection = None;
+    q.scope.snapshot = None;
+    let page = read(q.clone()).unwrap();
+    assert!(page.shallow);
+    q.scope.snapshot = Some(page.snapshot);
+    let last = jump(&q, "oldest").unwrap();
+    assert!(last.window.unwrap().shallow && last.commits[0].parents.is_empty());
+    git(path, &["switch", "-qc", "same-tip"]);
+    assert!(jump(&q, "oldest").is_err());
+}
+
 #[test]
 fn author_and_committer_keep_their_own_names_and_offsets_across_scopes() {
     let dir = init();
@@ -131,6 +287,7 @@ fn catalog_only_returns_verified_refs_and_boundary_without_a_history_page() {
     assert_eq!(catalog.snapshot, page.snapshot);
     assert_eq!(page.commits.len(), 1);
     assert!(catalog.commits.is_empty() && catalog.next.is_none());
+    assert!(catalog.next_sha.is_none() && catalog.next_parents.is_none());
     assert!(catalog.selection_available);
     let head = query.head.as_ref().unwrap();
     fs::write(query.git_dir.join("shallow"), format!("{head}\n")).unwrap();
@@ -305,6 +462,8 @@ fn page_boundary_requires_the_same_checkout_and_governing_roots() {
     selected.selection = Some(root.clone());
     let first = read(selected.clone()).unwrap();
     assert_eq!(first.commits.len(), 100);
+    assert_eq!(first.next_sha.as_ref(), Some(&root));
+    assert_eq!(first.next_parents, Some(Vec::new()));
     assert!(first.selection_available);
     selected.offset = first.next.unwrap();
     assert_eq!(selected.offset, 100);

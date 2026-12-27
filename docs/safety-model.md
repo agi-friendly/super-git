@@ -91,6 +91,13 @@ recovery. An abbreviated name, another checkout or an equal subject never
 substitutes for the requested scope. Ref browsing cannot fetch or switch
 a branch. The separate pinned editor keeps its own verification contract.
 
+A jump cannot change the approved root set. Read only full IDs obtained
+from the verified traversal. Reject an incomplete walk, a changed
+checkout, unknown page boundary, graph limit or mismatched parent.
+An end marker refers to local history only. Keep a shallow boundary
+visible and invalidate its cursor if the repository deepens. A cancelled
+request cannot publish a page into another tab or scope.
+
 ### Desktop trial profiles
 
 Keep [example and workspace state](adr/0015-unified-trial.md) separate.

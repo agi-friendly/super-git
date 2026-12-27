@@ -67,8 +67,9 @@ The reader resolves the root, family ID and per-worktree Git directory. It
 walks the current tip in topological order and returns 100 commits plus a
 continuation when another row exists. The next request checks the tip before
 applying an offset. The UI carries pending parent IDs across page boundaries.
-A saved selection outside the first page triggers a reachability check, then
-paging until the full ID is found. The history-edit survey cap is independent.
+A saved selection outside the first page triggers a reachability check.
+Nearby rows keep the original list context. Distant selections use the
+same bounded lookup as a jump. The history-edit survey cap is independent.
 
 The optional status request reads NUL-delimited porcelain v1 from the pinned
 worktree, even when the log shows another root. Both status columns and rename
@@ -356,6 +357,27 @@ match the stored draft byte-for-byte and validate the completed receipt
 before consuming any choices. Recover successful work targets from the
 journal separately. Publish storage failures independently of log status.
 Keep current tabs independent of both recovery and the saved work queue.
+
+### Continuous history and direct jumps
+
+The Work scroll view requests another page on downward user input within
+25 rows of the tail. Layout, restoration and repainting do not request
+pages. Only one continuation runs at a time. Superseding navigation
+invalidates the generation and asks the active reader to stop. Returning
+results cannot move a newer selection. Before publishing rows, capture
+the visible source and full ID, the partly clipped row height and the
+horizontal scroll position. Match them after rebuilding the table.
+
+The private `desktop-refs` window request walks the same verified roots
+in Git topological order. Validate the child-to-parent order, unique IDs,
+remaining lanes and complete termination. Keep the lane frontier for
+the chosen page. Hydrate only that page by its exact IDs and compare all
+parents with the compact walk. Recheck the checkout generation and
+snapshot before accepting the result. Ordinary scrolling out of a window
+uses the next SHA and parents, without requiring a new compact walk.
+The original prefix and one temporary return position remain separate
+from the jump window. Absolute offsets keep path cues and patch inspection
+on the correct source page. This cache never supplies a write target.
 
 ### Review checkpoints
 

@@ -68,6 +68,8 @@ pub struct LogPage {
     pub worktrees: Vec<WorktreeInfo>,
     pub commits: Vec<LogCommit>,
     pub snapshot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shallow: Option<bool>,
     pub next: Option<Cursor>,
     pub selection_available: bool,
     pub changes: Option<Vec<FileChange>>,
@@ -252,6 +254,7 @@ fn checkout(
         worktrees,
         commits: Vec::new(),
         snapshot: None,
+        shallow: None,
         next: None,
         selection_available: request.selection.is_none(),
         changes: None,
@@ -281,7 +284,9 @@ fn read_page(
         }
     }
     if !request.metadata_only {
-        page.snapshot = Some(refs::head_snapshot(&page, &common)?);
+        let (snapshot, shallow) = refs::head_snapshot(&page, &common)?;
+        page.snapshot = Some(snapshot);
+        page.shallow = Some(shallow);
         if let Some(cursor) = &request.cursor {
             if Some(&cursor.snapshot) != page.snapshot.as_ref() {
                 return Err(invalid("Checkout or history changed. Reload the log.").into());
@@ -350,7 +355,7 @@ fn read_page(
     // Never publish rows for a checkout replaced during this walk, even
     // if the new folder or branch points to exactly the same object.
     let (after, common) = checkout(&git, &request, expected_root)?;
-    if after.member_id != page.member_id || refs::head_snapshot(&after, &common)? != *snapshot {
+    if after.member_id != page.member_id || refs::head_snapshot(&after, &common)?.0 != *snapshot {
         return Err(invalid("Checkout or history changed while reading. Reload the log.").into());
     }
     Ok(page)
