@@ -1,0 +1,43 @@
+# Full hosted macOS verification outside the per-push/PR Linux workflow.
+# Capacity may delay a run. Run manually for release verification and
+# retain the full local M5 gate for each work item.
+name: CI macOS
+
+on:
+  schedule:
+    # 07:37 KST daily; schedules run on the default branch in UTC.
+    - cron: '37 22 * * *'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: fmt + clippy + test (macos-latest)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy (deny warnings)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Report runner Git settings
+        working-directory: ${{ runner.temp }}
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/runner-git.sh"
+
+      - name: Tests
+        run: bash scripts/ci/test.sh
+
+      - name: Whitespace errors
+        run: git diff --check

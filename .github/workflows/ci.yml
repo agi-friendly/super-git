@@ -1,5 +1,6 @@
 # Mirrors the local "every commit green" gate from AGENTS.md:
 # fmt check, clippy -D warnings, full test suite, and git diff --check.
+# Hosted macOS uses ci-macos.yml; run the full local M5 gate for each work item.
 name: CI
 
 on:
@@ -12,14 +13,8 @@ env:
 
 jobs:
   test:
-    name: fmt + clippy + test (${{ matrix.os }})
-    # Linux and macOS only: Windows is not a supported target yet (unix-only
-    # raw-bytes path handling has lossy fallbacks but no test coverage there).
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    name: fmt + clippy + test (ubuntu-latest)
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
