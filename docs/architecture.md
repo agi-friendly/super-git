@@ -77,6 +77,15 @@ an empty list. The editor saves its own path choices and message per family,
 canonical root and worktree Git directory. A sibling lock protects atomic
 session saves against a second app instance.
 
+Shared Git reads and private stage and commit commands set both
+`core.fsmonitor` and `core.untrackedCache` to false and suppress optional
+locks. The fixed-path discovery, Fetch receiver and ref publication builders
+use the same pair of command-line overrides. The required index and ref
+locks for confirmed writes remain in force. Stage and commit policy checks
+read scoped declarations before the two forced values so that an external
+monitor cannot masquerade as an ordinary preference. Public CLI writes
+retain their existing behavior.
+
 The desktop's [working-file guard](adr/0021-desktop-filter-safety.md)
 collects scoped configuration keys, the relevant file settings, private
 ignore and attribute files, and the complete set of candidate paths. Git

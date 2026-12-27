@@ -89,7 +89,7 @@ impl Drop for IndexLock {
 }
 
 pub(super) fn command(input: &CommitInput) -> Command {
-    let mut cmd = Git::default().write_command();
+    let mut cmd = Git::default().desktop_write_command();
     cmd.arg("-C")
         .arg(&input.path)
         .arg("--git-dir")
@@ -99,8 +99,6 @@ pub(super) fn command(input: &CommitInput) -> Command {
         .args([
             "--no-lazy-fetch",
             "--no-replace-objects",
-            "-c",
-            "core.fsmonitor=false",
             "-c",
             "user.useConfigOnly=true",
             "-c",

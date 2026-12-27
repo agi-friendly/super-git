@@ -90,11 +90,72 @@ fn exists(path: &Path) -> io::Result<bool> {
     }
 }
 
+// The command-line overrides hide the original setting from config --get.
+// Check all declarations before a write, including ones added since a tab
+// was opened. Never send a configured command or path to the UI or trace.
+fn index_preferences(git: &Git, path: &Path) -> Result<bool> {
+    let mut cmd = git.read_command();
+    cmd.arg("-C").arg(path).args([
+        "--no-lazy-fetch",
+        "config",
+        "--includes",
+        "--show-scope",
+        "--null",
+        "--get-regexp",
+        r"^core\.(fsmonitor|untrackedcache)$",
+    ]);
+    let bytes = crate::git::log::bounded_output(cmd, None, 64 * 1024)?;
+    Ok(supported_index_preferences(&bytes))
+}
+
+fn supported_index_preferences(bytes: &[u8]) -> bool {
+    // Require both forced values in the expected scope even on an empty
+    // repository. A truncated response cannot establish a safe default.
+    let Some(raw) = bytes
+        .strip_suffix(b"command\0core.untrackedcache\nfalse\0command\0core.fsmonitor\nfalse\0")
+    else {
+        return false;
+    };
+    if raw.is_empty() {
+        return true;
+    }
+    let Some(raw) = raw.strip_suffix(b"\0") else {
+        return false;
+    };
+    let mut records = raw.split(|&b| b == 0);
+    let mut monitor = false;
+    let mut cache = false;
+    while let Some(scope) = records.next() {
+        if !matches!(scope, b"system" | b"global" | b"local") {
+            return false;
+        }
+        let Some(pair) = records.next() else {
+            return false;
+        };
+        let Some(pos) = pair.iter().position(|&b| b == b'\n') else {
+            return false;
+        };
+        let value = &pair[pos + 1..];
+        if !value.eq_ignore_ascii_case(b"false") && !value.eq_ignore_ascii_case(b"true") {
+            return false;
+        }
+        match &pair[..pos] {
+            b"core.fsmonitor" if !monitor => monitor = true,
+            b"core.untrackedcache" if !cache => cache = true,
+            _ => return false,
+        }
+    }
+    true
+}
+
 // The plumbing below cannot reproduce a project's hook or signing workflow.
 // Decline it before writing objects. Do not silently weaken either policy.
 fn check_policy(input: &CommitInput, blockers: &mut Vec<String>) -> Result<()> {
     let git = Git::default();
     let path = &input.path;
+    if !index_preferences(&git, path)? {
+        blockers.push("Monitor or untracked cache settings need a separate Git workflow.".into());
+    }
     for key in [
         "core.hooksPath",
         "commit.gpgSign",
@@ -192,4 +253,37 @@ fn build_plan(input: &CommitInput) -> Result<CommitPreview> {
         &review,
     ))?);
     Ok(CommitPreview { plan_id, review })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::supported_index_preferences;
+
+    #[test]
+    fn require_complete_scoped_preferences_before_approving_a_write() {
+        let forced = "command\0core.untrackedcache\nfalse\0command\0core.fsmonitor\nfalse\0";
+        let accepted =
+            format!("global\0core.untrackedcache\nTRUE\0local\0core.fsmonitor\nfalse\0{forced}");
+        assert!(supported_index_preferences(forced.as_bytes()));
+        assert!(supported_index_preferences(accepted.as_bytes()));
+        for prefix in [
+            "local\0core.fsmonitor\n./monitor\0",
+            "local\0core.fsmonitor\ntrue\0local\0core.fsmonitor\nfalse\0",
+            "local\0core.untrackedcache\nkeep\0",
+            "worktree\0core.fsmonitor\ntrue\0",
+            "local\0core.fsmonitor\0",
+            "local\0core.fsmonitor\ntrue",
+            "global\0",
+        ] {
+            assert!(!supported_index_preferences(
+                format!("{prefix}{forced}").as_bytes()
+            ));
+        }
+        assert!(!supported_index_preferences(
+            accepted.trim_end_matches('\0').as_bytes()
+        ));
+        assert!(!supported_index_preferences(
+            b"command\0core.fsmonitor\nfalse\0"
+        ));
+    }
 }

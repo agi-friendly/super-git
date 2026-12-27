@@ -42,8 +42,6 @@ pub(super) fn status(git: &Git, page: &LogPage, read_only: bool) -> Result<Vec<u
     command.args([
         "-c",
         "status.submoduleSummary=false",
-        "-c",
-        "core.untrackedCache=false",
         "status",
         "--porcelain=v1",
         "-z",

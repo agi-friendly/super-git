@@ -236,7 +236,8 @@ impl Layout {
             .env("GIT_NO_LAZY_FETCH", "1")
             .env("GIT_NO_REPLACE_OBJECTS", "1")
             .env("GIT_CEILING_DIRECTORIES", path.parent().ok_or(PATH)?)
-            .args(["-c", "core.fsmonitor=false", "-C"])
+            .args(crate::git::command::INDEX_OVERRIDES)
+            .arg("-C")
             .arg(path)
             .args([
                 "--no-lazy-fetch",

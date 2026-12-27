@@ -197,6 +197,7 @@ fn git(repo: &Path) -> Command {
     let mut command = Command::new(super::git_program());
     command
         .current_dir(repo)
+        .args(crate::git::command::INDEX_OVERRIDES)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", repo)
@@ -221,8 +222,6 @@ fn git(repo: &Path) -> Command {
             "--no-pager",
             "--no-lazy-fetch",
             "--no-replace-objects",
-            "-c",
-            "core.fsmonitor=false",
             "-c",
             "core.hooksPath=/dev/null",
             "-c",

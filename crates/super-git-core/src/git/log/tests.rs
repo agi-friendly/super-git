@@ -768,6 +768,39 @@ mod discovery {
     }
 
     #[test]
+    fn built_in_monitor_and_cache_preferences_preserve_the_exact_checkout() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let (main, linked) = family(&root);
+        let before = catalog(&linked).unwrap();
+        let config = main.join(".git/config");
+        let pristine = fs::read_to_string(&config).unwrap();
+        // Finish Git setup before enabling either preference. Only guarded
+        // product reads can touch the configured worktrees from here on.
+        for settings in [
+            "[core]\n fsmonitor = true",
+            "[core]\n untrackedCache = true",
+            "[core]\n fsmonitor = TRUE\n untrackedCache = false",
+            "[core]\n fsmonitor = true\n untrackedCache = true\n[extensions]\n worktreeConfig = true",
+        ] {
+            let configured = format!("{pristine}\n{settings}\n");
+            fs::write(&config, &configured).unwrap();
+            for expected in &before.entries {
+                let index = expected.git_dir.join("index");
+                let bytes = fs::read(&index).unwrap();
+                let scoped = discover(&root, &expected.path).unwrap();
+                assert_eq!(scoped.entries.as_slice(), std::slice::from_ref(expected));
+                assert_eq!(catalog(&expected.path).unwrap().entries, before.entries);
+                let mut query = request(&expected.path);
+                query.include_changes = true;
+                assert!(read_desktop_log(query).unwrap().changes.unwrap().is_empty());
+                assert_eq!(fs::read(index).unwrap(), bytes);
+            }
+            assert_eq!(fs::read_to_string(&config).unwrap(), configured);
+        }
+    }
+
+    #[test]
     fn git_written_worktree_identity_settings_need_explicit_opt_in() {
         let temp = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(temp.path()).unwrap();
@@ -847,7 +880,15 @@ mod discovery {
             "[fetch]\n prune = yesPlease",
             "[remote \"origin\"]\n uploadpack = !run",
             "[extensions]\n worktreeConfig = true\n worktreeConfig = false",
-            "[core]\n fsmonitor = true",
+            "[core]\n fsmonitor = true.sh",
+            "[core]\n fsmonitor = true\n fsmonitor = false",
+            "[core]\n fsmonitor = ./monitor\n fsmonitor = true",
+            "[core]\n fsmonitor = on",
+            "[core]\n fsmonitor = 1",
+            "[core]\n untrackedCache = keep",
+            "[core]\n untrackedCache = true\n untrackedCache = true",
+            "[core]\n untrackedCache = yes",
+            "[core]\n fsmonitor = true\n hooksPath = other",
             "[includeIf \"gitdir:*\"]\n path = /outside",
         ] {
             fs::write(&config, format!("{pristine}\n{setting}\n")).unwrap();

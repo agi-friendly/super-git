@@ -64,7 +64,7 @@ impl Shadow {
     }
 
     fn command(&self) -> Command {
-        let mut cmd = Git::default().write_command();
+        let mut cmd = Git::default().desktop_write_command();
         cmd.arg("-C")
             .arg(&self.root)
             .arg("--git-dir")
@@ -76,11 +76,7 @@ impl Shadow {
                 "--no-replace-objects",
                 "--literal-pathspecs",
                 "-c",
-                "core.fsmonitor=false",
-                "-c",
                 "core.splitIndex=false",
-                "-c",
-                "core.untrackedCache=false",
                 "-c",
                 "gc.auto=0",
             ])
@@ -207,7 +203,7 @@ impl Shadow {
         write_index(&self.index, old, self.original_time)?;
         // Never reopen the original config after checking attributes. Keep
         // the add confined to the private index and disposable blob store.
-        let mut add = Git::default().write_command();
+        let mut add = Git::default().desktop_write_command();
         view.isolate(&mut add);
         add.arg("-C")
             .arg(&self.root)
@@ -216,11 +212,7 @@ impl Shadow {
                 "--no-replace-objects",
                 "--literal-pathspecs",
                 "-c",
-                "core.fsmonitor=false",
-                "-c",
                 "core.splitIndex=false",
-                "-c",
-                "core.untrackedCache=false",
                 "-c",
                 "gc.auto=0",
                 "add",

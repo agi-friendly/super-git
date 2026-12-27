@@ -70,6 +70,36 @@ Reject empty components, leading dots, a leading hyphen, a trailing dot,
 These are data for the catalog decision. No preference is used to push,
 rewrite notes or activate a submodule.
 
+### Built-in monitor and cache preferences
+
+An ordinary checkout may have `core.fsmonitor=true` and
+`core.untrackedCache=true` alongside `extensions.worktreeConfig=true`.
+Manager accepts one explicit `true` or `false` per key in the common
+configuration, case-insensitively. A missing key is fine. Reject duplicate
+entries, paths, commands, numeric aliases, implicit values and explicit
+`keep`. Per-worktree settings retain their existing identity-only policy.
+Neither preference qualifies for an unknown-setting override.
+
+The app must not start or consult a monitor, or trust a directory cache,
+to verify a checkout. Override both options to `false` for the child
+process and suppress optional locks. Keep both settings out of the private
+working-file configuration. Read the live index without refreshing it.
+An explicitly approved stage replaces the selected index and can drop
+its optional untracked cache extension. Never rewrite the configuration.
+
+The desktop requires a trusted Git supporting `--no-lazy-fetch`. This
+[Git 2.45 option](https://raw.githubusercontent.com/git/git/v2.45.0/Documentation/RelNotes/2.45.0.txt)
+also excludes stock Git 2.35.1 and earlier, where
+[boolean monitor values can be hook names](https://git-scm.com/docs/git-config#Documentation/git-config.txt-corefsmonitor).
+Keep the offline requirement on initial checkout and index operations.
+Never retry a failed request with legacy flags or without the overrides.
+
+The desktop write checks inspect all original monitor and cache
+declarations before allowing a stage or commit. A command-line override
+must not conceal an unsupported setting. The strict Fetch allowlist
+still rejects these options. No new remote or write authority follows
+from registration.
+
 ### Separate review from registration
 
 Reserve **Needs Review** for simple descriptive metadata under the

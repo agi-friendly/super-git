@@ -63,7 +63,7 @@ pub(super) fn execute_locked(input: &StageInput, id: &str) -> Result<StageReceip
     // Git holds both HEAD and its referent from prepare until abort. This
     // transaction verifies only; staging must never advance a branch.
     let mut child = Git::default()
-        .write_command()
+        .desktop_write_command()
         .arg("-C")
         .arg(&input.path)
         .arg("--git-dir")

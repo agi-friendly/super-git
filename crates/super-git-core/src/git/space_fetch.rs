@@ -442,12 +442,14 @@ impl Prepared {
     fn start(path: &Path, commands: &str) -> Result<Self, Failure> {
         let mut child = Command::new(git_program())
             .current_dir(path)
+            .args(crate::git::command::INDEX_OVERRIDES)
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .env("GIT_ALLOW_PROTOCOL", "")
             .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_OPTIONAL_LOCKS", "0")
             .env("GIT_COMMITTER_NAME", "Super Git")
             .env("GIT_COMMITTER_EMAIL", "fetch@example.invalid")
             .args([
@@ -455,8 +457,6 @@ impl Prepared {
                 "--no-replace-objects",
                 "-c",
                 "core.hooksPath=/dev/null",
-                "-c",
-                "core.fsmonitor=false",
                 "update-ref",
                 "--no-deref",
                 "--stdin",
