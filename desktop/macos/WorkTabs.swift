@@ -4,12 +4,31 @@ import AppKit
 // its log nor start a system drag carrying a private checkout path.
 @MainActor
 final class WorkTabs: NSSegmentedControl {
+    var onClose: ((Int) -> Void)?
+    var onReopen: (() -> Void)?
+    var onAlias: ((Int) -> Void)?
+    var canAlias: ((Int) -> Bool)?
+    var canReopen = false
+    var canClose = false {
+        didSet {
+            if canClose != oldValue {
+                clearPress()
+                updateMarks()
+            }
+        }
+    }
     var onReorder: ((Int, Int) -> Void)?
     var canReorder = false {
         didSet { if canReorder != oldValue { clearPress() } }
     }
     private(set) var dropIndex: Int?
+    private enum Press { case select, close, middle }
+    private var press = Press.select
     private var source: Int?
+    private var hovered: Int?
+    private var overClose = false
+    private var hoverArea: NSTrackingArea?
+    private weak var tabMenu: NSMenu?
     private var anchor = NSPoint.zero
     private var pointer = NSPoint.zero
     private var dragging = false
@@ -17,15 +36,39 @@ final class WorkTabs: NSSegmentedControl {
 
     override var segmentCount: Int {
         // A space switch can replace every path without changing the count.
-        willSet { clearPress() }
+        willSet {
+            tabMenu = nil
+            clearPress()
+            hovered = nil
+            overClose = false
+        }
+        didSet {
+            for i in 0..<segmentCount {
+                setAlignment(userInterfaceLayoutDirection == .rightToLeft ? .right : .left, forSegment: i)
+            }
+            updateMarks()
+        }
+    }
+
+    override var selectedSegment: Int {
+        didSet { if selectedSegment != oldValue { updateMarks() } }
     }
 
     override var isEnabled: Bool {
-        didSet { if !isEnabled { clearPress() } }
+        didSet {
+            if !isEnabled {
+                tabMenu = nil
+                clearPress()
+                setHover(nil)
+            }
+            if isEnabled != oldValue { updateMarks() }
+        }
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         clearPress()
+        tabMenu = nil
+        setHover(nil)
         if let window {
             NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
         }
@@ -36,10 +79,85 @@ final class WorkTabs: NSSegmentedControl {
         }
     }
 
-    @objc private func windowResigned(_ notification: Notification) { clearPress() }
+    @objc private func windowResigned(_ notification: Notification) {
+        clearPress()
+        setHover(nil)
+    }
+
+    // Keep the same leading image slot on every segment. Native truncation,
+    // accessible tab labels and drag coordinates stay stable during hover.
+    private static let markSize = NSSize(width: 22, height: 16)
+    private static let blank = NSImage(size: markSize)
+    private static let closeMark = mark(highlighted: false)
+    private static let hotMark = mark(highlighted: true)
+
+    private static func mark(highlighted: Bool) -> NSImage {
+        let image = NSImage(size: markSize, flipped: false) { bounds in
+            if highlighted {
+                NSColor.black.withAlphaComponent(0.18).setFill()
+                NSBezierPath(roundedRect: bounds.insetBy(dx: 3, dy: 0), xRadius: 4, yRadius: 4).fill()
+            }
+            NSColor.black.setStroke()
+            let lines = NSBezierPath()
+            lines.lineWidth = 1.5
+            lines.lineCapStyle = .round
+            for sign: CGFloat in [-1, 1] {
+                lines.move(to: NSPoint(x: bounds.midX - 3.5, y: bounds.midY - sign * 3.5))
+                lines.line(to: NSPoint(x: bounds.midX + 3.5, y: bounds.midY + sign * 3.5))
+            }
+            lines.stroke()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    private func updateMarks() {
+        for i in 0..<segmentCount {
+            let visible = isEnabled && canClose && (i == selectedSegment || i == hovered)
+            let icon = hovered == i && overClose ? Self.hotMark : Self.closeMark
+            let image = visible ? icon : Self.blank
+            if self.image(forSegment: i) !== image { setImage(image, forSegment: i) }
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        let area = NSTrackingArea(rect: .zero, options: [.activeInKeyWindow, .inVisibleRect,
+                                                        .mouseMoved, .mouseEnteredAndExited],
+                                  owner: self, userInfo: nil)
+        hoverArea = area
+        addTrackingArea(area)
+    }
+
+    private func setHover(_ point: NSPoint?) {
+        let i = point.flatMap { index(at: $0) }
+        var close = false
+        if let point, let i { close = closeRect(for: i).contains(point) }
+        guard i != hovered || close != overClose else { return }
+        hovered = i
+        overClose = close
+        updateMarks()
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseExited(with event: NSEvent) { setHover(nil) }
+
+    override func mouseMoved(with event: NSEvent) {
+        if isEnabled && source == nil { setHover(convert(event.locationInWindow, from: nil)) }
+    }
 
     // Work lays out equal-width segments in the scroll view's document.
     private var tabWidth: CGFloat { bounds.width / CGFloat(max(segmentCount, 1)) }
+
+    func closeRect(for index: Int) -> NSRect {
+        guard (0..<segmentCount).contains(index) else { return .zero }
+        let rtl = userInterfaceLayoutDirection == .rightToLeft
+        let offset = rtl ? bounds.maxX - CGFloat(index) * tabWidth - Self.markSize.width :
+                           bounds.minX + CGFloat(index) * tabWidth
+        return NSRect(x: offset, y: bounds.midY - 11, width: Self.markSize.width, height: 22)
+    }
 
     private func index(at point: NSPoint) -> Int? {
         guard segmentCount > 0, tabWidth > 0, visibleRect.intersection(bounds).contains(point) else { return nil }
@@ -49,8 +167,14 @@ final class WorkTabs: NSSegmentedControl {
 
     override func mouseDown(with event: NSEvent) {
         clearPress()
-        guard isEnabled, let i = index(at: convert(event.locationInWindow, from: nil)),
+        let point = convert(event.locationInWindow, from: nil)
+        guard isEnabled, !event.modifierFlags.contains(.control), let i = index(at: point),
               isEnabled(forSegment: i) else { return }
+        if canClose && closeRect(for: i).contains(point) {
+            guard event.clickCount == 1 else { return }
+            press = .close
+            setHover(point)
+        }
         // Native mouseDown tracks until release. Defer the selection so
         // ordinary clicks use the existing action exactly once, on mouseUp.
         source = i
@@ -58,7 +182,14 @@ final class WorkTabs: NSSegmentedControl {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard source != nil else { return }
+        guard let source else { return }
+        if press == .close {
+            let point = convert(event.locationInWindow, from: nil)
+            setHover(point)
+            if !closeRect(for: source).contains(point) { clearPress() }
+            return
+        }
+        guard press == .select else { return }
         pointer = event.locationInWindow
         if !dragging {
             guard hypot(pointer.x - anchor.x, pointer.y - anchor.y) >= 5 else { return }
@@ -71,16 +202,103 @@ final class WorkTabs: NSSegmentedControl {
     override func mouseUp(with event: NSEvent) {
         let from = source
         let wasDragging = dragging
-        let to = index(at: convert(event.locationInWindow, from: nil))
+        let gesture = press
+        let point = convert(event.locationInWindow, from: nil)
+        let to = index(at: point)
         clearPress()
         guard isEnabled, !isHiddenOrHasHiddenAncestor, let from, let to else { return }
-        if wasDragging {
+        if gesture == .close {
+            if from == to && closeRect(for: from).contains(point) { perform(.close, at: from) }
+        } else if wasDragging {
             // "to" is the final slot after removing the source. Only the
             // owner can persist the new order and reselect the viewed path.
             if canReorder && from != to { onReorder?(from, to) }
-        } else if from == to && isEnabled(forSegment: from) {
+        } else if gesture == .select && from == to && isEnabled(forSegment: from) {
             selectedSegment = from
             sendAction(action, to: target)
+        }
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { return super.otherMouseDown(with: event) }
+        clearPress()
+        guard isEnabled, canClose, event.clickCount == 1,
+              let i = index(at: convert(event.locationInWindow, from: nil)),
+              isEnabled(forSegment: i) else { return }
+        source = i
+        press = .middle
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { return super.otherMouseDragged(with: event) }
+        if press == .middle && index(at: convert(event.locationInWindow, from: nil)) != source { clearPress() }
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        guard event.buttonNumber == 2 else { return super.otherMouseUp(with: event) }
+        guard press == .middle, let source else { return }
+        clearPress()
+        if index(at: convert(event.locationInWindow, from: nil)) == source { perform(.close, at: source) }
+    }
+
+    private enum Action: String, CaseIterable {
+        case close = "Close Tab"
+        case reopen = "Reopen Closed Tab"
+        case alias = "Set Repository Alias…"
+    }
+
+    private func allowed(_ action: Action, at i: Int) -> Bool {
+        guard isEnabled, !isHiddenOrHasHiddenAncestor, (0..<segmentCount).contains(i) else { return false }
+        switch action {
+        case .close: return canClose && isEnabled(forSegment: i) && onClose != nil
+        case .reopen: return canReopen && onReopen != nil
+        case .alias: return canAlias?(i) == true && onAlias != nil
+        }
+    }
+
+    @discardableResult
+    private func perform(_ action: Action, at i: Int) -> Bool {
+        guard allowed(action, at: i) else { return false }
+        switch action {
+        case .close: onClose?(i)
+        case .reopen: onReopen?()
+        case .alias: onAlias?(i)
+        }
+        return true
+    }
+
+    // Right-clicking a background tab must not select it or load its log.
+    // Ignore callbacks from an old menu if the owner has rebuilt the tabs.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        clearPress()
+        guard isEnabled, let i = index(at: convert(event.locationInWindow, from: nil)) else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for action in Action.allCases {
+            if action == .alias { menu.addItem(.separator()) }
+            let item = menu.addItem(withTitle: action.rawValue, action: #selector(invoke), keyEquivalent: "")
+            item.target = self
+            item.tag = i
+            item.representedObject = action
+            item.isEnabled = allowed(action, at: i)
+        }
+        tabMenu = menu
+        return menu
+    }
+
+    @objc private func invoke(_ item: NSMenuItem) {
+        guard item.isEnabled, tabMenu != nil, item.menu === tabMenu,
+              let action = item.representedObject as? Action else { return }
+        perform(action, at: item.tag)
+    }
+
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+        Action.allCases.compactMap { action in
+            guard allowed(action, at: selectedSegment) else { return nil }
+            return NSAccessibilityCustomAction(name: action.rawValue) { [weak self] in
+                guard let self else { return false }
+                return self.perform(action, at: self.selectedSegment)
+            }
         }
     }
 
@@ -139,13 +357,14 @@ final class WorkTabs: NSSegmentedControl {
     }
 
     override func cancelOperation(_ sender: Any?) {
-        if source != nil { clearPress() } else { super.cancelOperation(sender) }
+        clearPress()
     }
 
     @objc private func clearPress() {
         timer?.invalidate()
         timer = nil
         source = nil
+        press = .select
         dragging = false
         dropIndex = nil
         needsDisplay = true

@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    bounded_read, full_id, invalid, parse_log, read_log, LogCommit, LogRequest, PAGE_SIZE,
+    bounded_read, full_id, invalid, parse_log, read_log, LogCommit, LogRequest, LOG_FORMAT,
+    PAGE_SIZE,
 };
 use crate::git::command::Git;
 use crate::Result;
@@ -60,6 +61,24 @@ pub struct Reference {
 }
 
 pub fn read(input: RefRequest) -> Result<RefPage> {
+    read_page(input, false)
+}
+
+/// HEAD rows already come from the checkout reader. A label refresh needs
+/// both catalog checks but must not walk the same history a second time.
+pub fn read_catalog(input: RefRequest) -> Result<RefPage> {
+    if input.scope.kind != "head"
+        || input.scope.name.is_some()
+        || input.scope.snapshot.is_some()
+        || input.offset != 0
+        || input.selection.is_some()
+    {
+        return Err(invalid("A catalog needs a fresh HEAD scope without a selection.").into());
+    }
+    read_page(input, true)
+}
+
+fn read_page(input: RefRequest, catalog_only: bool) -> Result<RefPage> {
     if !input.offset.is_multiple_of(PAGE_SIZE)
         || input.offset > i32::MAX as usize
         || (input.offset != 0 && input.scope.snapshot.is_none())
@@ -78,7 +97,7 @@ pub fn read(input: RefRequest) -> Result<RefPage> {
     {
         return Err(invalid("The selected history changed. Refresh the log.").into());
     }
-    let mut commits = if tips.is_empty() {
+    let mut commits = if catalog_only || tips.is_empty() {
         Vec::new()
     } else {
         let ids = tips.join("\n") + "\n";
@@ -96,13 +115,13 @@ pub fn read(input: RefRequest) -> Result<RefPage> {
                 "--no-textconv",
                 "--encoding=UTF-8",
                 "-z",
-                "--format=%H%x00%P%x00%an%x00%cs%x00%ct%x00%s",
+                LOG_FORMAT,
                 &format!("--skip={}", input.offset),
                 &format!("--max-count={}", PAGE_SIZE + 1),
             ],
             ids,
         )?;
-        parse_log(std::str::from_utf8(&data).map_err(|_| invalid("Non-UTF-8 commit metadata."))?)?
+        parse_log(&data)?
     };
     let next = (commits.len() > PAGE_SIZE).then_some(input.offset + PAGE_SIZE);
     commits.truncate(PAGE_SIZE);

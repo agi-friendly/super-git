@@ -3,11 +3,20 @@ import Foundation
 struct LogEntry {
     let commit: Commit
     let source: Location
-    let label: String
+    var label: String
     let head: String
     let offset: Int
     var reference: RefQuery?
     var names: [String] = []
+
+    // A checked-out branch already appears in “HEAD → branch”. Keep its
+    // full ref in the menu without counting that same label a second time.
+    var extraLabels: Int {
+        guard let first = names.first else { return 0 }
+        let combined = first.hasPrefix("HEAD → ") &&
+            names.containsPath("refs/heads/" + String(first.dropFirst("HEAD → ".count)))
+        return names.count - (combined ? 2 : 1)
+    }
 
     struct ID: Hashable {
         let family: String
@@ -30,7 +39,8 @@ struct LogEntry {
     }
 
     func matches(_ query: String) -> Bool {
-        query.isEmpty || ([commit.subject, commit.sha, commit.author, label] + names).contains {
+        query.isEmpty || ([commit.subject, commit.sha, commit.author, commit.committer ?? "",
+                           source.folder, label] + names).contains {
             $0.localizedCaseInsensitiveContains(query)
         }
     }
@@ -66,12 +76,14 @@ struct Timeline {
         commits.append(contentsOf: next.commits)
     }
 
-    func rows(including other: Timeline?, matching query: String) -> [LogEntry] {
+    func rows(including other: Timeline?, matching query: String, manager: RepoManagerState,
+              labels: [String: [String]]) -> [LogEntry] {
         let place = page.location
         guard let other else {
-            let name = place.folder
+            let name = manager.displayFolder(for: place)
             return commits.enumerated().map { index, commit in
-                LogEntry(commit: commit, source: place, label: name, head: page.head ?? "", offset: index / 100 * 100)
+                LogEntry(commit: commit, source: place, label: name, head: page.head ?? "", offset: index / 100 * 100,
+                         names: labels[commit.sha] ?? [])
             }.filter { $0.matches(query) }
         }
 
@@ -82,9 +94,12 @@ struct Timeline {
         // and full ID match, keeping the viewed checkout as its source.
         for log in [self, other] {
             let origin = log.page.location
-            let name = origin.logLabel(comparedTo: origin.sameWorktree(as: place) ? second : place)
+            let viewed = origin.sameWorktree(as: place)
+            let name = manager.sourceLabel(for: origin, comparedTo: viewed ? second : place)
+            let decorations = viewed ? labels : Reference.labels(for: log.page, scope: .head, refs: [])
             for (index, commit) in log.commits.enumerated() {
-                let entry = LogEntry(commit: commit, source: origin, label: name, head: log.page.head ?? "", offset: index / 100 * 100)
+                let entry = LogEntry(commit: commit, source: origin, label: name, head: log.page.head ?? "", offset: index / 100 * 100,
+                                     names: decorations[commit.sha] ?? [])
                 if entry.matches(query), seen.insert(entry.id).inserted {
                     result.append(entry)
                 }
@@ -92,5 +107,13 @@ struct Timeline {
         }
         // A time-ordered list has no cross-repository graph edges.
         return result.sorted { $0.commit.timestamp > $1.commit.timestamp }
+    }
+}
+
+extension RepoManagerState {
+    func sourceLabel(for place: Location, comparedTo other: Location) -> String {
+        let name = place.logLabel(comparedTo: other)
+        guard let alias = alias(for: place) else { return name }
+        return alias + " · " + name
     }
 }

@@ -11,8 +11,13 @@ a profile restores its tabs, draft and reading position. Neither choice
 performs an automatic fetch. [Start the trial](docs/desktop.md#start-the-trial).
 
 [Open or switch tabs](docs/desktop.md#open-and-reorder-tabs-in-work) with
-**+** in **Work**. Search by folder, branch or path. Drag a tab to change
-the current order while keeping your place in the log.
+**+** or ⌘T. Search by folder, repository alias, branch or path. Close
+with × or ⌘W and use ⇧⌘T to reopen a closed tab. The draft stays pinned.
+
+[Read branch and tag labels](docs/desktop.md#read-the-labels-on-a-commit)
+beside the subject. Check the actual HEAD while viewing a cached remote
+history. Choose **Columns** to compare author and committer timestamps
+and keep the layout across restarts.
 
 [Select and copy log rows](docs/desktop.md#select-and-copy-log-rows).
 In **Work**, use ⌘-click for individual commits or Shift-click for a range.
@@ -295,6 +300,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0020: Manager usability](docs/adr/0020-manager-usability.md)
 - [ADR 0021: Desktop filter safety](docs/adr/0021-desktop-filter-safety.md)
 - [ADR 0022: Checkout verification](docs/adr/0022-checkout-verification.md)
+- [ADR 0023: Work navigation](docs/adr/0023-work-navigation.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

@@ -76,6 +76,102 @@ fn setup() -> tempfile::TempDir {
 }
 
 #[test]
+fn author_and_committer_keep_their_own_names_and_offsets_across_scopes() {
+    let dir = init();
+    let path = dir.path();
+    // The later committer timestamp falls on the previous day in its time zone.
+    dated_git(
+        path,
+        &[
+            "commit",
+            "--allow-empty",
+            "--author=하늘 <sky@example.invalid>",
+            "--date=2025-01-01T09:00:00+09:00",
+            "-qm",
+            "Evening walk",
+        ],
+        "1735693200 -0730",
+    );
+    let scope = request(path, "ref", Some("refs/heads/main"));
+    let head = read_log(LogRequest {
+        path: path.to_owned(),
+        family: None,
+        git_dir: None,
+        cursor: None,
+        selection: None,
+        metadata_only: false,
+        include_changes: false,
+    })
+    .unwrap();
+    let named = read(scope).unwrap();
+    let all = read(request(path, "all", None)).unwrap();
+    let recent = super::super::overview::commits(&Git::default(), path, "HEAD", None).unwrap();
+    let expected = serde_json::json!({
+        "sha": head.head.unwrap(), "parents": [], "subject": "Evening walk",
+        "author": "하늘", "authored_at": "2025-01-01T09:00:00+09:00",
+        "committer": "Test", "committed_at": "2024-12-31T17:30:00-07:30",
+        "timestamp": 1735693200, "date": "2024-12-31",
+    });
+    for rows in [head.commits, named.commits, all.commits, recent] {
+        assert_eq!(rows.len(), 1);
+        assert_eq!(serde_json::to_value(&rows[0]).unwrap(), expected);
+    }
+}
+
+#[test]
+fn catalog_only_returns_verified_refs_and_boundary_without_a_history_page() {
+    let dir = setup();
+    let path = dir.path();
+    git(path, &["tag", "-a", "-m", "Annotation", "release"]);
+    git(path, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    let query = request(path, "head", None);
+    let page = read(query.clone()).unwrap();
+    let catalog = read_catalog(query.clone()).unwrap();
+    assert_eq!(catalog.refs, page.refs);
+    assert_eq!(catalog.snapshot, page.snapshot);
+    assert_eq!(page.commits.len(), 1);
+    assert!(catalog.commits.is_empty() && catalog.next.is_none());
+    assert!(catalog.selection_available);
+    let head = query.head.as_ref().unwrap();
+    fs::write(query.git_dir.join("shallow"), format!("{head}\n")).unwrap();
+    assert_ne!(
+        read_catalog(query.clone()).unwrap().snapshot,
+        catalog.snapshot
+    );
+    git(path, &["commit", "--allow-empty", "-qm", "Changed"]);
+    assert!(read_catalog(query).is_err());
+}
+
+#[test]
+fn catalog_only_rejects_history_options_and_other_checkouts() {
+    let dir = setup();
+    let path = dir.path();
+    let query = request(path, "head", None);
+    for input in [
+        request(path, "all", None),
+        request(path, "ref", Some("refs/heads/main")),
+        request(path, "head", Some("refs/heads/main")),
+        RefRequest {
+            selection: query.head.clone(),
+            ..query.clone()
+        },
+        RefRequest {
+            offset: PAGE_SIZE,
+            ..query.clone()
+        },
+        RefRequest {
+            instance: "another".into(),
+            ..query.clone()
+        },
+    ] {
+        assert!(read_catalog(input).is_err());
+    }
+    let mut pinned = query;
+    pinned.scope.snapshot = Some(read(pinned.clone()).unwrap().snapshot);
+    assert!(read_catalog(pinned).is_err());
+}
+
+#[test]
 fn annotated_nested_and_noncommit_tags_are_distinct_from_a_same_named_branch() {
     let dir = setup();
     let path = dir.path();

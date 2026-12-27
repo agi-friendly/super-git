@@ -1,12 +1,24 @@
 //! Private read-only reference browser. Never accept Git revision expressions.
 use std::io::{self, Read};
 
+use serde::Deserialize;
 use serde_json::json;
-use super_git_core::git::log::refs::{read, RefPage};
+use super_git_core::git::log::refs::{read, read_catalog, RefPage, RefRequest};
 use super_git_core::Result;
 
 #[path = "support/offline.rs"]
 mod offline;
+
+// Keep this switch local to the reference browser. A detail read or
+// bookmark lookup must still retrieve and verify the requested page.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    #[serde(default)]
+    catalog_only: bool,
+    #[serde(flatten)]
+    query: RefRequest,
+}
 
 fn run() -> Result<RefPage> {
     const LIMIT: u64 = 64 * 1024;
@@ -19,7 +31,12 @@ fn run() -> Result<RefPage> {
         )
         .into());
     }
-    read(serde_json::from_slice(&bytes)?)
+    let request: Request = serde_json::from_slice(&bytes)?;
+    if request.catalog_only {
+        read_catalog(request.query)
+    } else {
+        read(request.query)
+    }
 }
 
 fn main() {
@@ -29,4 +46,40 @@ fn main() {
         Err(error) => json!({"ok": false, "error": {"message": error.to_string()}}),
     };
     println!("{response}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_browser_accepts_the_catalog_flag_and_rejects_ambiguous_requests() {
+        let page = r#""path":"/repo","git_dir":"/repo/.git","family":"family","instance":"id","scope":{"kind":"head"},"offset":0"#;
+        let original = format!("{{{page}}}");
+        assert!(
+            !serde_json::from_str::<Request>(&original)
+                .unwrap()
+                .catalog_only
+        );
+        let catalog = format!(r#"{{{page},"catalog_only":true}}"#);
+        assert!(
+            serde_json::from_str::<Request>(&catalog)
+                .unwrap()
+                .catalog_only
+        );
+        assert!(serde_json::from_str::<RefRequest>(&catalog).is_err());
+        for field in [
+            r#""catalog_only":null"#,
+            r#""catalog_only":"true""#,
+            r#""catalog_only":1"#,
+            r#""catalog_only":false,"catalog_only":true"#,
+            r#""catalog_only":true,"offset":0"#,
+            r#""catalog_only":true,"unknown":false"#,
+        ] {
+            assert!(
+                serde_json::from_str::<Request>(&format!("{{{page},{field}}}")).is_err(),
+                "{field}"
+            );
+        }
+    }
 }

@@ -5,6 +5,11 @@ struct Commit: Codable {
     let sha: String
     let parents: [String]
     let author: String
+    // Previously saved history records may contain only the short date.
+    // Never substitute the author or an inferred timestamp for missing data.
+    let committer: String?
+    let authoredAt: String?
+    let committedAt: String?
     let date: String
     let timestamp: Int64
     let subject: String
@@ -87,6 +92,7 @@ struct Session: Codable {
     var space: [String]?
     var manager: RepoManagerState?
     var treeLayout: Bool?
+    var logColumns: LogColumnLayout?
     var watch: SpaceWatch?
     var cues: CueSettings?
     var refHistory: [RefHistory]?

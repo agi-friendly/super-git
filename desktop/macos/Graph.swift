@@ -79,6 +79,42 @@ final class HistoryHeader: NSTableHeaderView {
     }
 }
 
+// Preserve the exact caption as text for copy and accessibility. Selected
+// rows follow the system contrast instead of painting blue on blue.
+private final class SubjectCell: NSTableCellView {
+    private var caption = ""
+    private var ref = NSRange()
+    private var color = NSColor.labelColor
+
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet { if oldValue != backgroundStyle { render() } }
+    }
+
+    func display(_ text: String, first: String?, subject: String) {
+        caption = text
+        let length = first == nil ? 0 : (text as NSString).length - (subject as NSString).length
+        ref = NSRange(location: 0, length: length)
+        color = first?.hasPrefix("HEAD") == true ? .systemTeal :
+            (first?.hasPrefix("refs/tags/") == true ? .systemOrange : .systemBlue)
+        render()
+    }
+
+    private func render() {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
+        let value = NSMutableAttributedString(string: caption, attributes: [
+            .font: NSFont.systemFont(ofSize: 14), .paragraphStyle: paragraph,
+        ])
+        if ref.length > 0 {
+            value.addAttribute(.font, value: NSFont.systemFont(ofSize: 13, weight: .semibold), range: ref)
+            if backgroundStyle != .emphasized {
+                value.addAttribute(.foregroundColor, value: color, range: ref)
+            }
+        }
+        textField?.attributedStringValue = value
+    }
+}
+
 @MainActor
 final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     let table = LogTableView()
@@ -89,7 +125,10 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     var onMultiple: ([LogEntry]) -> Void = { _ in }
     let cues = CueBoard()
     let checks = CheckpointBar()
-    private let graphColumn = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("Graph"))
+    private lazy var columns = LogColumns(table: table, cues: cues, checks: checks)
+    var columnsButton: NSPopUpButton { columns.button }
+    var onLayoutChange: (LogColumnLayout?) -> Void = { _ in }
+    func restoreLayout(_ layout: LogColumnLayout?) { columns.restore(layout) }
     private(set) var entries = [LogEntry]()
     private var drawsGraph = true
     private(set) var graphs = [GraphRow]()
@@ -116,21 +155,8 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         table.allowsColumnReordering = true
         table.allowsMultipleSelection = true
         table.setAccessibilityHelp("Command-click to toggle rows. Shift selects a range. Command-C copies the visible text columns.")
-        table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
         table.setAccessibilityLabel("Commit history")
-        for (title, width) in [("Graph", 62), ("Commit", 98), ("Subject", 410),
-                               ("Author", 116), ("Date", 94)] {
-            let column = title == "Graph" ? graphColumn :
-                NSTableColumn(identifier: NSUserInterfaceItemIdentifier(title))
-            column.title = title
-            column.width = CGFloat(width)
-            column.minWidth = title == "Subject" ? 175 : CGFloat(width)
-            column.maxWidth = title == "Subject" || title == "Graph" ? 4000 : CGFloat(width)
-            column.resizingMask = title == "Subject" ? [.autoresizingMask] : []
-            table.addTableColumn(column)
-        }
-        cues.install(in: table, after: 2)
-        checks.install(in: table)
+        columns.onChange = { [weak self] layout in self?.onLayoutChange(layout) }
         table.delegate = self
         table.dataSource = self
     }
@@ -141,7 +167,6 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         entries = rows
         drawsGraph = graph
         graphs.removeAll(keepingCapacity: true)
-        graphColumn.title = graph ? "Graph" : "Source"
         var lanes = [String]()
         var width: CGFloat = graph ? 62 : 125
         if graph {
@@ -151,11 +176,34 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
                 width = max(width, 18 + 16 * CGFloat(max(lanes.count, graph.node + 1)))
             }
         }
-        if let subject = table.tableColumns.first(where: { $0.identifier.rawValue == "Subject" }) {
-            subject.width += graphColumn.width - width
-        }
-        graphColumn.width = width
+        columns.display(graph: graph, width: width)
         table.reloadData()
+    }
+
+    func tableViewColumnDidMove(_ notification: Notification) { columns.moved() }
+
+    func tableViewColumnDidResize(_ notification: Notification) {
+        if let column = notification.userInfo?["NSTableColumn"] as? NSTableColumn {
+            columns.resized(column)
+        }
+    }
+
+    // Labels can arrive after the user has scrolled or selected a range.
+    // Repainting those cells must not trigger another selection or Git read.
+    func relabel(_ rows: [LogEntry]) {
+        guard rows.map(\.rowKey) == entries.map(\.rowKey) else { return }
+        entries = rows
+        let visible = table.rows(in: table.visibleRect)
+        guard visible.length > 0, visible.location < rows.count else { return }
+        let indexes = table.tableColumns.indices.filter { i in
+            let column = table.tableColumns[i]
+            let key = column.identifier.rawValue
+            return !column.isHidden && (key == "Subject" || key == "Source" || (key == "Graph" && !drawsGraph))
+        }
+        guard !indexes.isEmpty else { return }
+        let end = min(rows.count, visible.location + visible.length)
+        table.reloadData(forRowIndexes: IndexSet(integersIn: visible.location..<end),
+                         columnIndexes: IndexSet(indexes))
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
@@ -178,9 +226,9 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         if key.rawValue == "Cues" { return cues.cell(at: row) }
         let entry = entries[row]
         let commit = entry.commit
-        if column == graphColumn && !drawsGraph { key = NSUserInterfaceItemIdentifier("Source") }
+        if key.rawValue == "Graph" && !drawsGraph { key = NSUserInterfaceItemIdentifier("Source") }
         let view = table.makeView(withIdentifier: key, owner: self)
-        if column == graphColumn && drawsGraph {
+        if key.rawValue == "Graph" && drawsGraph {
             let graph = view as? GraphCell ?? GraphCell()
             graph.identifier = key
             graph.graph = graphs[row]
@@ -190,7 +238,7 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
             return graph
         }
 
-        let cell = view as? NSTableCellView ?? NSTableCellView()
+        let cell = view as? NSTableCellView ?? (key.rawValue == "Subject" ? SubjectCell() : NSTableCellView())
         if cell.textField == nil {
             cell.identifier = key
             let label = NSTextField(labelWithString: "")
@@ -215,13 +263,12 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
             cell.toolTip = entry.source.path + "\n" + commit.sha
         }
         if key.rawValue == "Commit" { cell.toolTip = commit.sha }
-        if key.rawValue == "Subject" {
+        if let subject = cell as? SubjectCell {
+            let title = commit.subject.isEmpty ? "(No subject)" : commit.subject
+            subject.display(value, first: entry.names.first, subject: title)
+            cell.toolTip = ([title] + entry.names).joined(separator: "\n")
             let prefix = linked.contains(entry.id) ? "Linked commit, " : ""
-            cell.textField?.setAccessibilityLabel(prefix + value)
-        }
-        if key.rawValue == "Subject", !entry.names.isEmpty {
-            cell.toolTip = ([commit.subject] + entry.names).joined(separator: "\n")
-            cell.textField?.setAccessibilityLabel(cell.toolTip)
+            cell.textField?.setAccessibilityLabel(prefix + (cell.toolTip ?? value))
         }
         return cell
     }
@@ -231,7 +278,7 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     var textColumns: [String] {
         table.tableColumns.compactMap { column in
             if column.isHidden { return nil }
-            if column == graphColumn { return drawsGraph ? nil : "Source" }
+            if column.identifier.rawValue == "Graph" { return drawsGraph ? nil : "Source" }
             return column.identifier.rawValue
         }
     }
@@ -245,7 +292,7 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         case "Subject":
             let subject = commit.subject.isEmpty ? "(No subject)" : commit.subject
             let decoration = entry.names.first.map { first -> String in
-                let extra = entry.names.count > 1 ? " +\(entry.names.count - 1)" : ""
+                let extra = entry.extraLabels > 0 ? " +\(entry.extraLabels)" : ""
                 return "[" + Reference.title(first) + extra + "]  "
             } ?? ""
             return (linked.contains(entry.id) ? "↗  " : "") + decoration + subject
@@ -253,6 +300,9 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         case "Cues": return cues.evidence.indices.contains(row) ? cues.evidence[row].summary : ""
         case "Author": return commit.author
         case "Date": return commit.date
+        case "Committer": return commit.committer ?? "—"
+        case "AuthorTime": return commit.authoredAt ?? "—"
+        case "CommitTime": return commit.committedAt ?? "—"
         default: return ""
         }
     }

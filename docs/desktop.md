@@ -46,8 +46,8 @@ success and failure records.
 
 ## Open and reorder tabs in Work
 
-Click **+** beside the Work tabs to search registered and recently visited
-worktrees by folder, branch or path. Check the full path when names match.
+Click **+** beside the Work tabs or press ⌘T to search registered and
+recently visited worktrees by folder, alias, branch or path. Check the full path when names match.
 Use ↑ or ↓ to choose a row and Return to open it. **Switch to Tab**
 selects an existing tab without adding a duplicate. **Open Tab** adds a
 verified checkout. Escape cancels. At 32 tabs, close a tab before adding
@@ -66,10 +66,71 @@ last single commit selected. A **•** marks changes to an active saved
 layout. Use **Update Space…** in Manager to replace that layout explicitly.
 Switching spaces without updating discards the temporary order.
 
+| Action in Work | macOS control |
+|---|---|
+| Switch logs | Click a tab. Use ⇧⌘[ and ⇧⌘] for the previous and next tab. |
+| Close a particular tab | Use its ×, middle-click it or right-click and choose **Close Tab**. |
+| Close the viewed tab | ⌘W or **Close Tab** |
+| Reopen the most recently closed tab | ⇧⌘T or **Reopen Closed Tab** in the tab menu |
+| Visit the pinned worktree's HEAD | **Show Log** or ⌥⌘T |
+
+Closing an inactive tab leaves the current search and selected commits
+alone. Closing the viewed tab selects the next tab, falling back to the
+previous tab at the end. After closing the last tab you can still edit
+the pinned draft. **OUTSIDE TABS** identifies a target whose tab was
+closed. Up to 32 closed positions are available during this run.
+Switching spaces clears that list. Reopening a missing or replaced
+checkout leaves the current log intact.
+
+### Give a repository a short name
+
+Right-click a verified tab or a repository row in Manager and choose
+**Set Repository Alias…**. A single selection in Manager also has an
+alias button. Enter up to 64 characters and click **Save Alias**.
+Choose **Clear** and then save to remove the name. Cancel discards edits.
+
+Linked worktrees share their repository's alias. Two repositories can
+have the same alias. Check the working folder and full path in the tab
+tooltip. You can still find the original folder or branch in Manager
+and the tab chooser. Changing an alias never renames a Git repository,
+moves a path, updates a remote or changes a saved work target.
+
+In Manager, a single row's context menu can open its log. In All
+Repositories, **Forget** opens the existing confirmation. Keyboard
+deletion in a text field never unregisters a folder.
+
+### Read the labels on a commit
+
+The log shows one representative name and a count of additional labels.
+Select a row and use the refs menu beside **Details…** to see the full
+names and follow one in this checkout. An annotated tag labels its target
+commit. A symbolic remote alias shows an arrow to its target.
+
+The viewed ref comes first, followed by actual HEAD, local branches,
+remote-tracking branches, tags and symbolic aliases. Names in the same
+group use UTF-8 order. When **HEAD → main** represents both HEAD and
+the local branch, the additional count skips that branch. Detached HEAD
+is labeled explicitly. Viewing a remote-tracking ref only reads the local
+cache. Check **Checked out** and **Work Target** before reviewing a write.
+
+### Choose log columns
+
+Use **Columns** or right-click the header. Drag a header to reorder it
+and a divider to resize it. **Restore Default Columns** resets the layout.
+Order, widths and visibility belong to this profile. At least one
+information column stays visible. Source always appears once in filtered
+and combined views. Cues and Review appear with their respective features.
+
+**Commit Date** is the original short committer date. **Author Date &
+Time** and **Commit Date & Time** show the recorded times and offsets.
+Enable **Committer** to compare the person recording the commit with its
+author. Hiding a column removes it from row copy. The dedicated full SHA,
+subject and path actions still use the original Git data.
+
 ## Select and copy log rows
 
 Choose **Open Example Space** and focus the log in **Work**. Drag a column
-header to move it. The order lasts for this window. Try moving **Author** before **Subject**.
+header to move it. The order survives reopening this profile. Try moving **Author** before **Subject**.
 
 1. Click one commit, then ⌘-click another to add or remove an individual
    row. Shift-click to select a range. Check the selection count and
@@ -1023,7 +1084,7 @@ association. No cross-device sync or automatic matching is provided.
 3. Click the **comet** tab. The left panel still belongs to **atlas**.
    Check **Include target log** to see both histories. Search (⌘F) for
    `city guide`, an author, a hash or a source. Clear the field to return.
-4. Click **Show Log** (⌘T). Check the selected commit, draft and file
+4. Click **Show Log** (⌥⌘T). Check the selected commit, draft and file
    choices. Quit with ⌘Q and run the same command again.
 5. Choose **Atlas Review**, then **Set as Work Target** to start a separate
    draft in a linked checkout. Pin **atlas** again to recover its draft.
@@ -1209,6 +1270,10 @@ python3 -B desktop/tests/verify_discovery_limits.py
 python3 -B desktop/tests/verify_discovery_upgrade.py
 python3 -B desktop/tests/selection_fixture.py
 python3 -B desktop/tests/verify_selection_ui.py
+python3 -B desktop/tests/verify_work_tabs.py
+python3 -B desktop/tests/verify_work_log.py
+python3 -B desktop/tests/measure_work_navigation.py
+cargo test --locked -p super-git-core --example desktop-refs
 python3 -B desktop/tests/verify_selection_upgrade.py
 python3 -B desktop/tests/verify_selection_fetch.py
 python3 -B desktop/tests/large_catalog_fixture.py
@@ -1477,6 +1542,16 @@ A simulated prior-week timestamp is used only in a separate test copy. The
 walkthrough keeps the actual event times.
 
 ## Interpreting timings
+
+The Work navigation measurement separates the synchronous tab action
+from the point when the verified history and editor are ready and from
+the later point when local labels have settled. It samples three private
+profiles and 15 repeat switches in an optimized offscreen build. A separate
+instrumented run checks that opening a tab does not preload other logs,
+patches or line histories. These measurements exclude display hardware,
+real keyboard latency and the cost of creating fixtures.
+
+The original history measurement below uses a different timing boundary.
 
 First open and restore start immediately before spawning a fresh process.
 Switches start before the menu action or folder request. Each timed sample

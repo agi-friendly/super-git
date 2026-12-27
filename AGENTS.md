@@ -39,7 +39,8 @@ For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
 [ADR 0019](docs/adr/0019-log-selection.md),
 [ADR 0020](docs/adr/0020-manager-usability.md),
 [ADR 0021](docs/adr/0021-desktop-filter-safety.md),
-[ADR 0022](docs/adr/0022-checkout-verification.md) and the
+[ADR 0022](docs/adr/0022-checkout-verification.md),
+[ADR 0023](docs/adr/0023-work-navigation.md) and the
 [demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions
@@ -73,6 +74,10 @@ For changes to Git command builders or index preferences, exercise the
 [monitor checks](docs/desktop.md#verify) on synthetic worktrees. Verify
 the two overrides before allowing Git to run. Never invoke an external
 monitor or start a real daemon. Keep the live index unchanged during reads.
+Test closing a background tab without replacing its neighbor's selection.
+Keep aliases and column layouts private to the profile. Verify identity
+collisions, detached HEAD, peeled tags and both recorded timestamps.
+Exercise text-field focus and composition without global input.
 Test log selection across page boundaries, reordered columns and identical
 SHAs in different checkouts. Keep multi-selection temporary and preserve
 the last single reading position. Use synthetic data and an isolated copy

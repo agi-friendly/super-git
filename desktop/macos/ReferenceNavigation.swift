@@ -7,6 +7,9 @@ final class ReferenceNavigation: NSObject {
     private var catalogTicket = 0
     private var checkout: Page?
     private(set) var catalogPending = false
+    private(set) var headLabels = [String: [String]]()
+    var refreshed: () -> Void = {}
+    var displayName: (Location) -> String = { $0.folder }
     private(set) var picker: ReferencePicker?
     private(set) var log: ReferenceLog?
     var active: Bool { log != nil }
@@ -31,6 +34,7 @@ final class ReferenceNavigation: NSObject {
         catalogTicket += 1
         catalogPending = false
         checkout = page
+        headLabels = page.map { Reference.labels(for: $0, scope: .head, refs: []) } ?? [:]
         log = nil
         ui.refs.reset(page)
     }
@@ -63,7 +67,9 @@ final class ReferenceNavigation: NSObject {
         let ticket = catalogTicket
         catalogPending = true
         if open { ui.showStatus("Reading local branches and tags…") }
-        let query = RefQuery(page: checkout, scope: .head)
+        var request = RefQuery(page: checkout, scope: .head)
+        request.catalogOnly = true
+        let query = request
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { try query.read() }
             DispatchQueue.main.async {
@@ -72,6 +78,7 @@ final class ReferenceNavigation: NSObject {
                 switch result {
                 case .success(let data):
                     self.ui.refs.catalog(data.refs)
+                    self.headLabels = Reference.labels(for: checkout, scope: .head, refs: data.refs)
                     self.ui.refs.select(self.log?.scope, moved: self.log?.moved == true,
                                         unavailable: self.log?.error.isEmpty == false)
                     if open && self.ui.refs.browse.isEnabled {
@@ -79,10 +86,12 @@ final class ReferenceNavigation: NSObject {
                     }
                 case .failure(let error):
                     self.ui.refs.catalog(nil)
+                    self.headLabels = Reference.labels(for: checkout, scope: .head, refs: [])
                     if open {
                         self.ui.showStatus("Cannot list refs. Reload the checkout. " + error.localizedDescription, warning: true)
                     }
                 }
+                if self.log == nil { self.refreshed() }
                 if open { self.settled() }
             }
         }
@@ -130,7 +139,7 @@ final class ReferenceNavigation: NSObject {
     func display() {
         guard let log else { return }
         ui.refs.select(log.scope, moved: log.moved, unavailable: !log.error.isEmpty)
-        ui.viewing.stringValue = log.checkout.location.folder + "   ·   " + log.scope.title
+        ui.viewing.stringValue = displayName(log.checkout.location) + "   ·   " + log.scope.title
         ui.viewing.toolTip = log.checkout.path + "\nViewing " + log.scope.key
         ui.window.title = ui.title + "  ·  " + ui.viewing.stringValue
     }

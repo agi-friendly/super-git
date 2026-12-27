@@ -371,6 +371,11 @@ prediction, and graduated execution, not from generic Git summaries.
   [monitor and cache booleans](adr/0022-checkout-verification.md#built-in-monitor-and-cache-preferences).
   Repair of disconnected worktrees remains outside the trial.
 
+- [Work navigation](adr/0023-work-navigation.md) adds reversible tab
+  closing, local aliases, checkout and ref labels, and a persistent log
+  layout with distinct author and committer times. Cross-platform key
+  mapping and other work views still require separate decisions.
+
 ## Stage 12+: Integrations And Advanced Git
 
 - Windows Explorer integration

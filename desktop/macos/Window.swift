@@ -64,6 +64,7 @@ final class HistoryWindow {
     lazy var tabsWidth = tabs.widthAnchor.constraint(equalToConstant: 0)
     let combined = NSButton(checkboxWithTitle: "Include target log", target: nil, action: nil)
     let past = NSButton(title: "Work History…", target: nil, action: nil)
+    let refNames = NSPopUpButton(frame: .zero, pullsDown: true)
     let inspect = NSButton(title: "Details…", target: nil, action: nil)
     let work = NSButton(title: "Work Commit…", target: nil, action: nil)
     let copyRows = NSPopUpButton(frame: .zero, pullsDown: true)
@@ -99,6 +100,11 @@ final class HistoryWindow {
         overview.isEnabled = false
         overview.toolTip = "Check local worktrees and cached upstream changes (⇧⌘O)"
         past.isEnabled = false
+        refNames.setAccessibilityLabel("References at the selected commit")
+        // Keep a stable slot while the asynchronously verified labels arrive.
+        refNames.addItem(withTitle: "Refs")
+        refNames.isEnabled = false
+        refNames.widthAnchor.constraint(equalToConstant: 88).isActive = true
         inspect.isEnabled = false
         past.toolTip = "Find active and archived work on this Mac (⌘Y)"
         inspect.toolTip = "Read the selected commit, files and patch"
@@ -134,7 +140,8 @@ final class HistoryWindow {
         spaces.addItem(withTitle: "Open Tabs")
         spaces.isEnabled = false
         addTab.setAccessibilityLabel("Open a registered worktree tab")
-        addTab.toolTip = "Search registered worktrees or open Manager"
+        addTab.toolTip = "Open a registered worktree or Repo Manager (⌘T)"
+        closeTab.toolTip = "Close the viewed tab (⌘W). The work target and draft stay pinned."
         addTab.isEnabled = false
         closeTab.isEnabled = false
         tabScroll.drawsBackground = false
@@ -152,7 +159,7 @@ final class HistoryWindow {
         tabs.heightAnchor.constraint(equalToConstant: 26).isActive = true
         combined.isEnabled = false
         combined.toolTip = "Show commits from the viewed worktree and the pinned work target"
-        search.placeholderString = "Search subject, author, SHA or source   ⌘F"
+        search.placeholderString = "Search subject, person, SHA, ref or source   ⌘F"
         search.setAccessibilityLabel("Search commit history")
         search.sendsSearchStringImmediately = true
         search.isEnabled = false
@@ -178,7 +185,7 @@ final class HistoryWindow {
         let rows: [NSView] = [
             bar([logLabel, viewing, work, switcher, open, modes], height: 50),
             bar([spaces, tabScroll, addTab, closeTab], height: 34),
-            bar([profile, NSView(), fetch, overview, pin], height: 32),
+            bar([profile, NSView(), history.columnsButton, fetch, overview, pin], height: 32),
             refLine,
             checkLine,
             bar([search, combined, history.cues.configure], height: 42),
@@ -186,7 +193,7 @@ final class HistoryWindow {
             scroll,
             bar([status, copyRows, past, more], height: 42),
             separator,
-            bar([subject, details, inspect], height: 36),
+            bar([subject, details, refNames, inspect], height: 36),
             bar([sha], height: 24),
             bar([parents], height: 28),
             linkBar,
@@ -228,8 +235,12 @@ final class HistoryWindow {
         subject.stringValue = commit?.subject ?? "No commit selected"
         subject.toolTip = commit?.subject
         sha.stringValue = commit.map { "Commit    " + $0.sha } ?? ""
+        refNames.isEnabled = false
+        refNames.removeAllItems()
+        refNames.addItem(withTitle: "Refs")
+        refNames.toolTip = nil
         details.toolTip = nil
-        details.stringValue = commit.map { "\($0.author)   ·   \($0.date)" } ?? ""
+        details.stringValue = commit.map { "\($0.author)   ·   Committed \($0.date)" } ?? ""
         parents.stringValue = commit.map { row in
             if row.parents.isEmpty { return "Root commit" }
             return row.parents.enumerated().map { "P\($0.offset + 1)  \($0.element)" }.joined(separator: "    ")

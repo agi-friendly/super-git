@@ -55,6 +55,7 @@ final class TabChooser: NSObject, NSTableViewDelegate, NSTableViewDataSource, NS
     private let entries: [RepoEntry]
     private let tabs: [String]
     private let viewing: String?
+    private let catalog: RepoManagerState
     private let onOpen: (String) -> Void
     private let onManager: () -> Void
     private let onCancel: () -> Void
@@ -67,11 +68,15 @@ final class TabChooser: NSObject, NSTableViewDelegate, NSTableViewDataSource, NS
         rows.indices.contains(table.selectedRow) ? rows[table.selectedRow] : nil
     }
 
-    init(entries: [RepoEntry], tabs: [String], viewing: String? = nil, onOpen: @escaping (String) -> Void,
+    init(entries: [RepoEntry], tabs: [String], viewing: String? = nil, manager layout: RepoManagerState = RepoManagerState(),
+         onOpen: @escaping (String) -> Void,
          onManager: @escaping () -> Void, onCancel: @escaping () -> Void) {
         self.entries = entries
         self.tabs = tabs
         self.viewing = viewing
+        var catalog = layout
+        catalog.entries = entries
+        self.catalog = catalog
         self.onOpen = onOpen
         self.onManager = onManager
         self.onCancel = onCancel
@@ -81,7 +86,7 @@ final class TabChooser: NSObject, NSTableViewDelegate, NSTableViewDataSource, NS
         table = list
         super.init()
 
-        search.placeholderString = "Search folder, branch or path"
+        search.placeholderString = "Search folder, alias, branch or path"
         search.setAccessibilityLabel("Search registered checkouts")
         search.sendsSearchStringImmediately = true
         search.delegate = self
@@ -159,8 +164,12 @@ final class TabChooser: NSObject, NSTableViewDelegate, NSTableViewDataSource, NS
         // always uses the original checkout path, never a display label.
         rows = entries.filter { entry in
             let place = entry.location
-            // Match the checkout shown here. A linked folder can be
-            // unrelated to a query that only matches its parent’s name.
+            // An alias is shared by the family. Without one, keep the
+            // chooser scoped to the visible folder, branch and path.
+            if let alias = catalog.alias(for: place),
+               alias.localizedCaseInsensitiveContains(query) || place.name.localizedCaseInsensitiveContains(query) {
+                return true
+            }
             return query.isEmpty || [place.folder, place.branch, place.path].contains {
                 $0.localizedCaseInsensitiveContains(query)
             }
@@ -200,8 +209,10 @@ final class TabChooser: NSObject, NSTableViewDelegate, NSTableViewDataSource, NS
         }
     }
 
+    private var composing: Bool { (search.currentEditor() as? NSTextView)?.hasMarkedText() == true }
+
     @objc private func openSelected() {
-        guard open.isEnabled, let entry = selected, entry.available else { return }
+        guard !composing, open.isEnabled, let entry = selected, entry.available else { return }
         onOpen(entry.location.path)
     }
 
@@ -210,7 +221,7 @@ final class TabChooser: NSObject, NSTableViewDelegate, NSTableViewDataSource, NS
     }
 
     @objc private func showManager() { onManager() }
-    @objc private func dismiss() { onCancel() }
+    @objc private func dismiss() { if !composing { onCancel() } }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
         guard !textView.hasMarkedText() else { return false }
@@ -233,7 +244,7 @@ final class TabChooser: NSObject, NSTableViewDelegate, NSTableViewDataSource, NS
         let entry = rows[row]
         let place = entry.location
         let cell = TabChoiceCell(frame: .zero)
-        cell.folder.stringValue = (place.path as NSString).lastPathComponent
+        cell.folder.stringValue = catalog.displayFolder(for: place)
         cell.branch.stringValue = place.branch
         cell.path.stringValue = place.path
         var tags = [String]()
@@ -249,10 +260,10 @@ final class TabChooser: NSObject, NSTableViewDelegate, NSTableViewDataSource, NS
             cell.state.textColor = .secondaryLabelColor
         }
         cell.state.stringValue = tags.joined(separator: "  ·  ")
-        cell.toolTip = "\(place.name)    ·    \(place.branch)\n\(place.path)"
+        cell.toolTip = catalog.title(for: place) + "\n" + place.path
         cell.setAccessibilityElement(true)
         cell.setAccessibilityRole(.staticText)
-        cell.setAccessibilityLabel([place.name, place.branch, place.path, cell.state.stringValue].joined(separator: ", "))
+        cell.setAccessibilityLabel([cell.folder.stringValue, place.branch, place.path, cell.state.stringValue].joined(separator: ", "))
         return cell
     }
 }
