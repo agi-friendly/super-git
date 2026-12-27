@@ -4,11 +4,15 @@ Browse worktrees, compare staged and unstaged edits and create a reviewed
 local commit on macOS. The JSON-first CLI provides inspection and guarded
 operations for automation.
 
-On macOS, run **`desktop/trial.command`** or open **Super Git Log.app** after
+On macOS, run **`desktop/trial.command`** or open **Super Git Organizer.app** after
 building. Choose **Open Example Space** for real Git histories in a private
 external directory, or **Open My Workspace** for your own folders. Reopening
 a profile restores its tabs, draft and reading position. Neither choice
 performs an automatic fetch. [Start the trial](docs/desktop.md#start-the-trial).
+
+[Open or switch tabs](docs/desktop.md#open-and-reorder-tabs-in-work) with
+**+** in **Work**. Search by folder, branch or path. Drag a tab to change
+the current order while keeping your place in the log.
 
 [Select and copy log rows](docs/desktop.md#select-and-copy-log-rows).
 In **Work**, use ⌘-click for individual commits or Shift-click for a range.
@@ -18,14 +22,17 @@ tab-separated text. Use **Copy** for full IDs or a single commit message.
 [Find repositories under a folder](docs/desktop.md#find-repositories-under-a-folder).
 In **Manager**, choose **Add Folders…**. Select an existing worktree to
 register it directly, or select a project folder and click **Find Repositories…**.
-Review each result before registering it. Remember the folder to **Rescan**
-later. Searches run only on request.
+When a search has more than 100 Git markers, use **Continue** to check
+the next batch. Review individual paths before registering them. Remember
+the folder to **Rescan** later. Searches run only on request.
 
 [Organize worktrees with Repo Manager](docs/desktop.md#organize-worktrees-with-repo-manager).
-Choose **Manager** to find a favorite repository, a recent checkout or
-an open tab. **Open** takes you to the log in **Work**. Save an ordered
-list of worktrees as a **Repo Space** and reuse a folder in several spaces.
+Arrange repository families manually or sort by path. Save an ordered list
+of worktrees as a **Repo Space** and reuse a folder in several spaces.
+Reorder, rename or delete a saved space without changing Git files.
 Switching spaces keeps the draft pinned to its original checkout.
+[Forget unused registrations](docs/desktop.md#forget-unused-registrations)
+after reviewing the selected paths.
 [Try a copy of a previous workspace](docs/desktop.md#try-a-copy-of-a-previous-workspace).
 
 [Review changes since a checkpoint](docs/desktop.md#review-changes-since-a-checkpoint)
@@ -282,6 +289,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0017: Work and Manager navigation](docs/adr/0017-manager-navigation.md)
 - [ADR 0018: Repository discovery](docs/adr/0018-repository-discovery.md)
 - [ADR 0019: Work log selection and copying](docs/adr/0019-log-selection.md)
+- [ADR 0020: Manager usability](docs/adr/0020-manager-usability.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

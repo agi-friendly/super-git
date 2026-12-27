@@ -79,9 +79,24 @@ struct DiscoveryScan {
     private(set) var issues = 0
     private(set) var partial: String?
     private(set) var cancelled = false
+    private(set) var stale = false
+    private(set) var markers = 0
+    private(set) var lastBatch = 0
+    var remaining: Int { pending.count }
+    var canContinue: Bool { !pending.isEmpty && !cancelled && !stale && !timedOut }
+    static let markerLimit = 100
+    private struct Candidate {
+        let node: ScanRoot
+        let root: ScanRoot
+    }
+
+    // Kept only while the review panel is open. A restart replaces both
+    // the filesystem snapshot and all decisions made against it.
+    private var pending = [Candidate]()
+    private var stamps = [DiscoveryWalker.Stamp]()
     private var seen = Set<Data>()
-    private var markers = 0
-    private static let markerLimit = 100
+    private var timedOut = false
+    private var coverage: String?
     private static let issueLimit = 100
 
     private static func unchanged(_ root: ScanRoot, checkout: Bool) throws {
@@ -135,14 +150,10 @@ struct DiscoveryScan {
     }
 
     private mutating func consider(_ node: ScanRoot, in root: ScanRoot, state: RepoManagerState,
-                                   known: [Location], control: ScanControl) -> Bool {
+                                   known: [Location], control: ScanControl) {
         let key = Data(node.path.utf8)
-        guard !seen.contains(key) else { return true }
-        guard markers < Self.markerLimit else {
-            partial = "Checkout limit reached"
-            return false
-        }
         markers += 1
+        lastBatch += 1
         do {
             let entry = try Self.verify(node, in: root, control: control)
             // A narrower overlapping root may not contain this worktree's
@@ -157,7 +168,7 @@ struct DiscoveryScan {
             guard matches.allSatisfy({ location.sameWorktree(as: $0) }),
                   state.entry(node.path).map({ $0.location.sameWorktree(as: location) }) != false else {
                 issue(node.path, "The saved checkout identity changed. No replacement was registered.", status: "Changed")
-                return true
+                return
             }
             let saved = state.entry(node.path) != nil
             let kind = entry.main ? "Main Worktree" : "Linked Worktree"
@@ -165,17 +176,16 @@ struct DiscoveryScan {
                                      detail: kind + "  ·  " + location.branch,
                                      checkout: saved ? nil : node, entry: entry))
         } catch {
-            if control.stopped { return false }
+            if control.stopped { return }
             if !rows.contains(where: { $0.path.utf8.elementsEqual(node.path.utf8) }) {
                 issue(node.path, error.localizedDescription)
             }
         }
-        return !control.stopped
     }
 
     init(requested: [ScanRoot], state: RepoManagerState, known: [Location],
-         control: ScanControl, progress: (Int, String) -> Void) {
-        for (position, root) in requested.enumerated() {
+         control: ScanControl, progress: (String, String) -> Void) {
+        for root in requested {
             if control.stopped { break }
             if let prior = state.scanRoots?.first(where: { $0.path.utf8.elementsEqual(root.path.utf8) }),
                prior != root {
@@ -192,23 +202,27 @@ struct DiscoveryScan {
             }
             roots.append(root)
             let base = directories
-            let visited = DiscoveryWalker.walk(root, stop: { control.stopped }, visit: { node in
-                self.consider(node, in: root, state: state, known: known, control: control)
+            var candidates = [Candidate]()
+            let visited = DiscoveryWalker.walk(root, stop: { control.stopped }, record: { stamp in
+                self.stamps.append(stamp)
+            }, visit: { node in
+                candidates.append(Candidate(node: node, root: root))
             }, issue: { path, reason in
                 self.issue(path, reason)
             }, progress: { count in
-                if count == 1 || count % 50 == 0 { progress(base + count, root.path) }
+                if count == 1 || count % 50 == 0 { progress("\(base + count) folders checked", root.path) }
             })
             directories += visited
-            if markers >= Self.markerLimit {
-                if position + 1 < requested.count { partial = "Checkout limit reached" }
-                break
-            }
+            // Enumeration order is filesystem-specific. Keep page boundaries
+            // stable within each chosen root, without guessing Git families.
+            pending += candidates.sorted { $0.node.path.utf8.lexicographicallyPrecedes($1.node.path.utf8) }
         }
-        recordStop(control)
-        // A pruned or partial search is not proof of deletion. Show saved
-        // paths not observed during this pass without mutating the catalog.
+        coverage = partial
+        checkBatch(state: state, known: known, control: control, progress: progress)
+        // A pruned search is not proof of deletion. Queued candidates have
+        // their own pending count and must not be reported as missing.
         var reported = Set(rows.map { Data($0.path.utf8) })
+        reported.formUnion(pending.map { Data($0.node.path.utf8) })
         for entry in state.entries {
             let path = entry.location.path
             guard requested.contains(where: { path.utf8.starts(with: ($0.path + "/").utf8) }),
@@ -219,15 +233,66 @@ struct DiscoveryScan {
         rows.sort(by: DiscoveryRow.ordered)
     }
 
+    private mutating func checkBatch(state: RepoManagerState, known: [Location], control: ScanControl,
+                                     progress: (String, String) -> Void) {
+        lastBatch = 0
+        partial = coverage
+        var advanced = 0
+        while advanced < pending.count && lastBatch < Self.markerLimit && !control.stopped {
+            let candidate = pending[advanced]
+            advanced += 1
+            guard !seen.contains(Data(candidate.node.path.utf8)) else { continue }
+            progress("Checking Git marker \(markers + 1)", candidate.node.path)
+            consider(candidate.node, in: candidate.root, state: state, known: known, control: control)
+        }
+        pending.removeFirst(advanced)
+        let verified = seen
+        pending.removeAll { verified.contains(Data($0.node.path.utf8)) }
+        coverage = partial
+        if !pending.isEmpty { partial = "Checkout limit reached" }
+        recordStop(control)
+    }
+
+    mutating func resume(state: RepoManagerState, known: [Location], control: ScanControl,
+                         progress: (String, String) -> Void) {
+        guard canContinue else { return }
+        lastBatch = 0
+        // Recheck the bounded snapshot without enumerating new folders.
+        // An earlier page may already have checked rows. Never reinterpret
+        // those choices using a new pathname, marker or parent.
+        guard revalidate(control, progress: progress) else { return }
+        checkBatch(state: state, known: known, control: control, progress: progress)
+        _ = revalidate(control, progress: progress)
+        rows.sort(by: DiscoveryRow.ordered)
+    }
+
+    private mutating func revalidate(_ control: ScanControl, progress: (String, String) -> Void) -> Bool {
+        for (index, stamp) in stamps.enumerated() {
+            if control.stopped { recordStop(control); return false }
+            if index % 100 == 0 {
+                progress("Rechecking folder \(index + 1) of \(stamps.count)", stamp.node.path)
+            }
+            guard (try? DiscoveryWalker.matches(stamp)) == true else {
+                stale = true
+                partial = "Search folders changed"
+                return false
+            }
+        }
+        return true
+    }
+
     mutating func recordStop(_ control: ScanControl) {
         if let reason = control.reason {
             cancelled = reason == "Cancelled"
+            timedOut = !cancelled
             partial = reason
         }
     }
 
     func applying(_ selected: IndexSet, to state: RepoManagerState, control: ScanControl) throws -> RepoManagerState {
-        guard !cancelled, !roots.isEmpty else { throw ReaderError(message: "Search again before saving.") }
+        guard !cancelled, !stale, !roots.isEmpty, selected.count <= Self.markerLimit else {
+            throw ReaderError(message: "Search again before saving up to 100 worktrees.")
+        }
         var next = state
         var saved = state.scanRoots ?? []
         for root in roots {
@@ -240,24 +305,31 @@ struct DiscoveryScan {
         next.scanRoots = saved
         // Never widen a selection to siblings. Recheck the reviewed identity
         // and branch at the last moment, then publish a single local save.
+        var witnesses = [(ScanRoot, ScanRoot, String, [String])]()
         for i in selected {
             guard rows.indices.contains(i), let entry = rows[i].entry,
                   let node = rows[i].checkout, let root = entry.discoveredIn,
                   saved.contains(root), next.entry(node.path) == nil else {
                 throw ReaderError(message: "The selection is stale. Search again.")
             }
+            let admin = entry.location.gitDir
+            let stamp = try DiscoveryWalker.approvalStamp(node, root: root, admin: admin)
+            witnesses.append((node, root, admin, stamp))
             let fresh = try Self.verify(node, in: root, control: control)
             guard fresh.location.sameWorktree(as: entry.location), fresh.main == entry.main,
                   fresh.location.branch.utf8.elementsEqual(entry.location.branch.utf8) else {
                 throw ReaderError(message: "Checkout or branch changed after review. Search again.")
             }
             next.entries.append(fresh)
+            next.forgotten?.removeAll { $0.path.utf8.elementsEqual(fresh.location.path.utf8) }
         }
         // An earlier selection could move while Git verifies later entries.
         // Check all folder identities once more before publishing the batch.
         for root in roots { try Self.unchanged(root, checkout: false) }
-        for i in selected {
-            if let node = rows[i].checkout { try Self.unchanged(node, checkout: true) }
+        for (node, root, admin, stamp) in witnesses {
+            guard !control.stopped, try DiscoveryWalker.approvalStamp(node, root: root, admin: admin) == stamp else {
+                throw ReaderError(message: "A selected checkout changed while verifying. Search again.")
+            }
         }
         guard !control.stopped else { throw ReaderError(message: "Verification stopped. No changes saved.") }
         return next

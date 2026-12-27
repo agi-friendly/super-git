@@ -14,7 +14,7 @@ import tempfile
 from dogfood import CHECKOUT, dogfood_root, external_path
 
 
-APP = CHECKOUT / "target/Super Git Log.app/Contents/MacOS/SuperGit"
+APP = CHECKOUT / "target/Super Git Organizer.app/Contents/MacOS/SuperGit"
 PROBE = CHECKOUT / "target/ui-tests/Probe"
 OWNER = ".super-git-demo.json"
 TABS = ("atlas", "comet", "beacon", "Atlas Review")

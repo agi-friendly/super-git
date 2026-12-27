@@ -28,8 +28,9 @@ This directory contains the current product documentation for `super-git`.
 22. [ADR 0017: Work and Manager navigation](adr/0017-manager-navigation.md)
 23. [ADR 0018: Repository discovery](adr/0018-repository-discovery.md)
 24. [ADR 0019: Work log selection and copying](adr/0019-log-selection.md)
-25. [Desktop setup, log selection, discovery, Repo Manager and verification](desktop.md)
-26. [Commit messages](contributing/commit-messages.md)
+25. [ADR 0020: Manager usability](adr/0020-manager-usability.md)
+26. [Desktop setup, tabs, log selection, discovery, Repo Manager and verification](desktop.md)
+27. [Commit messages](contributing/commit-messages.md)
 
 ## Current Source Of Truth
 
@@ -71,7 +72,7 @@ Original research and dual-brain notes moved to:
 
 - [archive/original-notes](archive/original-notes/README.md)
 
-ADRs 0002 through 0019 record the desktop trials and their boundaries. The
+ADRs 0002 through 0020 record the desktop trials and their boundaries. The
 archived notes remain historical. The CLI still guards supported writes through
 the following lifecycle.
 

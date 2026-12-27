@@ -166,17 +166,47 @@ known locations updates availability without searching for new folders.
 The history loader checks its request generation before publishing a new
 selection.
 
+### Catalog and tab ordering
+
+The manual catalog order lives in `manager.entries`. The optional
+`manager.pathOrder` flag changes the display order without rewriting that
+array. A manual family move keeps the main checkout and its linked entries
+together. Space order and each space's member order are separate lists.
+The space ID survives a rename. Deleting the active space clears its ID
+and preserves the open paths, current visit and pinned editor.
+
+Forget checks every highlighted path against the live layout and saved
+references before updating the catalog. `manager.forgotten` retains local
+checkout identities so a visit or family refresh cannot silently restore
+a forgotten row. Explicit re-registration can clear the corresponding
+record. This profile data is private.
+
+The Work tab chooser filters registered entries and eligible visits.
+Opening a result goes through the same checkout verification as opening
+a folder. A tab drag saves the reordered `space` array and selects the
+viewed path without reloading its log. See
+[ADR 0020](adr/0020-manager-usability.md) for persistence boundaries.
+
 ### Repository discovery
 
-On macOS, `DiscoveryWalker` classifies explicitly selected paths. Only
-**Find Repositories…** and **Rescan** start a directory walk. The walker
-opens one component at a time, checks filesystem identities, stays on
-the selected volume and stops descending at checkout markers.
-`DiscoveryScan` owns the candidate list, limits and cancellation for one
-search. Each candidate goes to the existing private `desktop-catalog`
-helper with its search root. This Rust path checks the exact checkout,
-Git directories and linked pointers within that root. It does not ask
-Git to enumerate sibling worktrees.
+On macOS, **Find Repositories…**, **Rescan** and **Restart Search**
+each start a directory walk on request. `DiscoveryWalker` opens one component
+at a time, checks directory identities, stays on the selected volume and
+stops descending at checkout markers. It records directory and marker
+metadata for a bounded, in-memory queue.
+
+`DiscoveryScan` checks up to 100 markers per step. **Continue** rechecks
+the recorded folders and markers before processing the next queued
+candidates. Each step has its own 15-second budget. The panel restores
+checked candidates by exact path when it sorts the combined results.
+Restarting replaces the queue and clears the choices.
+
+Each candidate goes to the private `desktop-catalog` helper with its
+search root. This Rust path checks the exact checkout, Git directories,
+supported settings and linked pointers within that root. It does not ask
+Git to enumerate sibling worktrees. A first direct registration uses
+the normal family reader and may include checkouts elsewhere. Adding
+an already discovered path again retains its original scope.
 
 `manager.scanRoots` records paths and local directory identities. A
 discovered catalog entry retains its approving root in `discoveredIn`.
@@ -184,7 +214,8 @@ The app rechecks roots and selected entries before saving the updated
 session. A later availability check of that entry can verify the exact
 path without walking the root. Search results, progress and pending
 choices stay transient. See [ADR 0018](adr/0018-repository-discovery.md)
-for search limits and registration rules.
+for root boundaries and [ADR 0020](adr/0020-manager-usability.md)
+for continuation and registration limits.
 
 ### Work Commit
 

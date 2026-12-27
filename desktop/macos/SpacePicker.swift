@@ -3,6 +3,20 @@ import AppKit
 @MainActor
 final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     let window: NSWindow
+    private let protection: CatalogProtection
+    private(set) var review: CatalogReview?
+    let order = NSSegmentedControl(labels: ["Manual", "Path"], trackingMode: .selectOne, target: nil, action: nil)
+    let forget = NSButton(title: "Forget…", target: nil, action: nil)
+    let deleteSpace = NSButton(title: "Delete Space…", target: nil, action: nil)
+    private let catalogUp = NSButton(title: "↑", target: nil, action: nil)
+    private let catalogDown = NSButton(title: "↓", target: nil, action: nil)
+    private var catalogBar: NSStackView!
+    private var panes: NSStackView!
+    private var catalog: NSStackView!
+    private var editorWidth: NSLayoutConstraint!
+    private var catalogWidth: NSLayoutConstraint!
+    private var dragSource: (NSTableView, Int)?
+    private static let orderType = NSPasteboard.PasteboardType("com.agi-friendly.super-git.ordered-member")
     private let workView: NSView
     private let workTitle: String
     let modes = workModes(selected: 1)
@@ -61,15 +75,19 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         if case .update = mode { return true }
         return mode == .create
     }
+    private var proposedName: String { name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var pending: Bool {
-        if let i = selectedSpace { return !paths.samePaths(state.spaces[i].paths) }
+        if let i = selectedSpace {
+            return !paths.samePaths(state.spaces[i].paths) || proposedName != state.spaces[i].name
+        }
         return editing || !paths.samePaths(original)
     }
 
-    init(window: NSWindow, state: RepoManagerState, tabs: [String], known: [Location], recentPaths: [String],
+    init(window: NSWindow, state: RepoManagerState, tabs: [String], known: [Location], recentPaths: [String], protection: CatalogProtection,
          store: @escaping (RepoManagerState, [String]) throws -> Void,
          finish: @escaping (Bool) -> Void) {
         self.window = window
+        self.protection = protection
         workView = window.contentView!
         workTitle = window.title
         repositories.recent = recentPaths
@@ -81,6 +99,9 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         self.finish = finish
         super.init()
         configure()
+        repositories.onMoveFamily = { [weak self] from, to, after in
+            self?.moveFamily(from: from, to: to, after: after)
+        }
         repositories.onToggle = { [weak self] in self?.toggle($0) }
         repositories.onFavorite = { [weak self] in self?.favorite($0) }
         repositories.onOpen = { [weak self] in self?.openEntry($0) }
@@ -109,6 +130,9 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
 
     private func list(_ table: NSTableView, _ title: String) -> NSScrollView {
         table.headerView = nil
+        table.registerForDraggedTypes([Self.orderType])
+        table.setDraggingSourceOperationMask(.move, forLocal: true)
+        table.setDraggingSourceOperationMask([], forLocal: false)
         table.setAccessibilityLabel(title)
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(title))
         column.resizingMask = .autoresizingMask
@@ -142,7 +166,17 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         roots.setAccessibilityLabel("Saved search roots")
         roots.widthAnchor.constraint(equalToConstant: 218).isActive = true
         rebuildRoots()
+        order.setAccessibilityLabel("Catalog order")
+        order.toolTip = "Manual keeps your saved family order. Path sorts by the full working folder path."
+        order.target = self
+        order.action = #selector(sortCatalog)
+        forget.toolTip = "Highlight one or more rows to forget them. Checkboxes edit tabs and spaces."
+        deleteSpace.toolTip = "Review removal of the saved space only"
+        catalogUp.setAccessibilityLabel("Move repository family up")
+        catalogDown.setAccessibilityLabel("Move repository family down")
         let actions: [(NSButton, Selector)] = [
+            (forget, #selector(reviewForget)), (deleteSpace, #selector(reviewDeletion)),
+            (catalogUp, #selector(arrowFamily)), (catalogDown, #selector(arrowFamily)),
             (tabs, #selector(browse)), (plus, #selector(create)), (add, #selector(chooseFolders)),
              (saveAs, #selector(saveTabs)), (replace, #selector(updateSpace)),
             (spaceUp, #selector(moveSpace)), (spaceDown, #selector(moveSpace)),
@@ -183,11 +217,13 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
                            row([groupHeading, NSView(), plus]), list(spaces, "Repo Spaces"),
                            row([spaceUp, spaceDown, NSView()])])
         left.widthAnchor.constraint(equalToConstant: 180).isActive = true
-        let center = column([row([scope, NSView(), roots, rescan, add]), feedback.view, repositories.view])
+        catalogBar = row([order, catalogUp, catalogDown, NSView(), forget])
+        catalog = column([row([scope, NSView(), roots, rescan, add]), feedback.view, repositories.view, catalogBar])
         editor = column([row([heading, NSView(), count]), name, list(members, "Ordered worktrees"),
                          row([up, down, NSView(), remove])])
-        editor.widthAnchor.constraint(equalToConstant: 258).isActive = true
-        let panes = row([left, center, editor])
+        editorWidth = editor.widthAnchor.constraint(equalToConstant: 258)
+        catalogWidth = catalog.widthAnchor.constraint(equalToConstant: 454)
+        panes = row([left, catalog, editor])
         panes.spacing = 16
         panes.alignment = .top
         for pane in panes.arrangedSubviews {
@@ -196,7 +232,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         let brand = label("Super Git", size: 18, weight: .bold)
         brand.setContentCompressionResistancePriority(.required, for: .horizontal)
         let top = row([brand, context, NSView(), modes])
-        let footer = row([status, NSView(), replace, saveAs, cancel, apply])
+        let footer = row([status, NSView(), deleteSpace, replace, saveAs, cancel, apply])
         status.setContentHuggingPriority(.defaultLow, for: .horizontal)
         status.lineBreakMode = .byTruncatingTail
         let body = Surface(views: [top, panes, footer])
@@ -254,7 +290,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     }
 
     private func favorite(_ entry: RepoEntry) {
-        guard entry.main, !loading else { return }
+        guard entry.main, !loading, review == nil else { return }
         var next = state
         var saved = next.favorites ?? []
         if let i = saved.indexOfPath(entry.location.path) {
@@ -368,6 +404,13 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
                 self.loading = false
                 var next = self.state
                 next.entries = catalog.entries
+                if adding {
+                    for result in catalog.results {
+                        if let selected = result.selected {
+                            next.forgotten?.removeAll { $0.path.utf8.elementsEqual(selected.utf8) }
+                        }
+                    }
+                }
                 if self.persist(next, tabs: self.original) {
                     let missing = next.entries.filter { !$0.available }.count
                     if adding {
@@ -421,6 +464,20 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             members.selectRowIndexes([member], byExtendingSelection: false)
             members.scrollRowToVisible(member)
         }
+        // The ordered members are the subject when editing a named space.
+        // Keep the same search field and filtered selection in the compact catalog.
+        let compact = mode != .tabs
+        if compact != repositories.compact {
+            editorWidth.isActive = false
+            catalogWidth.isActive = false
+            panes.removeArrangedSubview(editor)
+            panes.insertArrangedSubview(editor, at: compact ? 1 : 2)
+            repositories.compact = compact
+        }
+        editorWidth.isActive = !compact && (pending || repositories.browse == .tabs)
+        catalogWidth.isActive = compact
+        repositories.pathOrder = state.pathOrder == true
+        repositories.recent.removeAll(where: state.isForgotten)
         repositories.spaces = state.spaces
         repositories.favorites = state.favorites ?? []
         repositories.openTabs = original
@@ -433,7 +490,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     private func controls() {
         let i = selectedSpace
         let row = members.selectedRow
-        let unlocked = !loading && !closed
+        let unlocked = !loading && !closed && review == nil
         let browsing = repositories.browse
         let choices: [(NSButton, RepositoryBrowse, String, Int)] = [
             (all, .all, "All Repositories", Set(state.entries.map {
@@ -452,7 +509,26 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             if key == browsing { scope.stringValue = title }
         }
         let modified = state.current.map { !original.samePaths($0.paths) } ?? false
-        if let i, browsing == .all { scope.stringValue = "Edit “" + state.spaces[i].name + "”" }
+        let compact = mode != .tabs
+        if compact && browsing == .all { scope.stringValue = "Add worktrees" }
+        let managing = !compact && browsing == .all
+        catalogBar.isHidden = !managing
+        let selected = repositories.selectedEntries
+        let canArrange = unlocked && managing && !pending && state.pathOrder != true &&
+            repositories.search.stringValue.isEmpty && selected.count == 1 && selected.first?.main == true
+        let parents = repositories.visible.filter(\.main)
+        let position = parents.firstIndex { $0.location.path == selected.first?.location.path }
+        catalogUp.isEnabled = canArrange && (position ?? 0) > 0
+        catalogDown.isEnabled = canArrange && (position ?? parents.count) + 1 < parents.count
+        order.selectedSegment = state.pathOrder == true ? 1 : 0
+        order.isEnabled = unlocked && !pending
+        forget.isEnabled = unlocked && managing && !pending && !selected.isEmpty
+        forget.title = selected.count > 1 ? "Forget \(selected.count)…" : "Forget…"
+        deleteSpace.isHidden = i == nil
+        deleteSpace.isEnabled = unlocked && i != nil && !pending
+        add.isHidden = compact || Trial.demoRoot != nil
+        roots.isHidden = add.isHidden || (state.scanRoots ?? []).isEmpty
+        rescan.isHidden = roots.isHidden
         context.stringValue = "  /  " + (state.current?.name ?? "Open Tabs") + (modified ? "  ·  Temporary changes" : "")
         context.toolTip = context.stringValue
         modes.isEnabled = unlocked
@@ -475,18 +551,19 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             state.current?.paths.samePaths(paths) == false
         repositories.table.isEnabled = unlocked
         count.stringValue = "\(paths.count) / \(RepoManagerState.limit)"
-        name.isHidden = mode != .create
+        name.isHidden = mode != .create && i == nil
         apply.isHidden = mode == .tabs && !pending && browsing != .tabs
-        let title = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let validName = !title.isEmpty && title.count <= 64 &&
-            !state.spaces.contains { $0.name.localizedCaseInsensitiveCompare(title) == .orderedSame }
+        let validName = !proposedName.isEmpty && proposedName.count <= 64 &&
+            !state.spaces.indices.contains { index in
+                index != i && state.spaces[index].name.localizedCaseInsensitiveCompare(proposedName) == .orderedSame
+            }
         cancel.title = mode == .tabs && !pending ? "Done" : "Cancel"
         switch mode {
         case .tabs:
             heading.stringValue = "Open Tabs"
             apply.title = "Apply Tabs"
         case .saved:
-            heading.stringValue = i.map { state.spaces[$0].name } ?? ""
+            heading.stringValue = "Edit Repo Space"
             apply.title = pending ? "Save Changes" : "Open Space"
         case .create:
             heading.stringValue = "New Repo Space"
@@ -495,7 +572,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             heading.stringValue = state.spaces.first { $0.id == id }?.name ?? ""
             apply.title = "Update Space"
         }
-        apply.isEnabled = unlocked && (mode == .tabs || !paths.isEmpty) && (mode != .create || validName)
+        apply.isEnabled = unlocked && (mode == .tabs || !paths.isEmpty) && (name.isHidden || validName)
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -520,7 +597,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     @objc private func updateSpace() {
         guard let current = state.current else { return }
         mode = .update(current.id)
-        message("Replace “\(current.name)” with the worktrees on the right? Other spaces will stay unchanged.")
+        message("Replace “\(current.name)” with this ordered list? Other spaces stay unchanged.")
         refresh()
     }
 
@@ -528,21 +605,151 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         guard let index = selectedSpace else { return }
         let destination = index + (sender === spaceUp ? -1 : 1)
         guard state.spaces.indices.contains(destination) else { return }
-        var next = state
-        next.spaces.swapAt(index, destination)
-        if persist(next, tabs: original) {
-            message("Space order saved.")
-            refresh()
-            spaces.scrollRowToVisible(destination)
-        }
+        _ = reorder(spaces, from: index, to: destination)
     }
 
     @objc private func movePath(_ sender: NSButton) {
         let row = members.selectedRow
         let destination = row + (sender === up ? -1 : 1)
         guard paths.indices.contains(row), paths.indices.contains(destination) else { return }
-        paths.swapAt(row, destination)
-        changed(row: destination)
+        _ = reorder(members, from: row, to: destination)
+    }
+
+    @objc private func sortCatalog() {
+        guard order.isEnabled else { return }
+        var next = state
+        next.pathOrder = order.selectedSegment == 1
+        if persist(next, tabs: original) {
+            message(next.pathOrder == true ? "Sorted by path. Your manual order is saved." :
+                    "Drag a main worktree or use the arrows to move its family.")
+        }
+        refresh()
+    }
+
+    @objc private func arrowFamily(_ button: NSButton) {
+        let parents = repositories.visible.filter(\.main)
+        guard button.isEnabled, let selected = repositories.selected,
+              let index = parents.firstIndex(of: selected) else { return }
+        let target = index + (button === catalogUp ? -1 : 1)
+        guard parents.indices.contains(target) else { return }
+        moveFamily(from: selected.location.path, to: parents[target].location.path, after: target > index)
+    }
+
+    private func moveFamily(from: String, to: String, after: Bool) {
+        guard !pending, !loading, review == nil, !closed else { return }
+        var next = state
+        guard next.moveFamily(from, relativeTo: to, after: after) else { return }
+        if persist(next, tabs: original) {
+            message("Manual family order saved. Open Tabs and spaces are unchanged.")
+            refresh(reveal: from)
+        }
+    }
+
+    // Drop positions are local to this table. No URL, path or commit data
+    // goes on the temporary drag pasteboard or into another application.
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard tableView.isEnabled, !loading, review == nil else { return nil }
+        dragSource = (tableView, row)
+        let item = NSPasteboardItem()
+        item.setString("reorder", forType: Self.orderType)
+        return item
+    }
+
+    private func drop(_ info: NSDraggingInfo, table: NSTableView, row: Int) -> (Int, Int)? {
+        guard let (source, from) = dragSource, source === table, table.isEnabled,
+              (info.draggingSource as? NSTableView) === table, (0...table.numberOfRows).contains(row),
+              (0..<table.numberOfRows).contains(from) else { return nil }
+        let to = row > from ? row - 1 : row
+        return from == to ? nil : (from, to)
+    }
+
+    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+        guard drop(info, table: tableView, row: row) != nil else { return [] }
+        tableView.setDropRow(row, dropOperation: .above)
+        return .move
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+                   dropOperation operation: NSTableView.DropOperation) -> Bool {
+        defer { dragSource = nil }
+        guard let (from, to) = drop(info, table: tableView, row: row) else { return false }
+        return reorder(tableView, from: from, to: to)
+    }
+
+    func reorder(_ table: NSTableView, from: Int, to: Int) -> Bool {
+        guard !loading, !closed, review == nil, table.isEnabled, from != to else { return false }
+        if table === spaces {
+            guard !pending, state.spaces.indices.contains(from), state.spaces.indices.contains(to) else { return false }
+            var next = state
+            let moved = next.spaces.remove(at: from)
+            next.spaces.insert(moved, at: to)
+            guard persist(next, tabs: original) else { return false }
+            message("Space order saved.")
+            refresh()
+            spaces.scrollRowToVisible(to)
+        } else {
+            guard table === members, showsEditor, paths.indices.contains(from), paths.indices.contains(to) else { return false }
+            paths.insert(paths.remove(at: from), at: to)
+            changed(row: to)
+        }
+        return true
+    }
+
+    @objc private func reviewForget() {
+        let rows = repositories.selectedEntries
+        guard !pending, !rows.isEmpty, forget.isEnabled, review == nil else { return }
+        let selected = rows.map { $0.location }
+        let reasons = selected.map { protection.references(to: $0.path, state: state, tabs: original) }
+        let blocked = reasons.contains { !$0.isEmpty }
+        let lines = zip(selected, reasons).map { location, links in
+            let status = links.isEmpty ? "No active references" : "In use: " + links.joined(separator: ", ")
+            return location.title + "    ·    " + status + "\n" + location.path
+        }
+        let description = blocked ?
+            "No items will be forgotten. Close the listed tabs, move the Work Target, resolve drafts, or remove favorites and space references first. You can also select only unused rows." :
+            "Remove only these highlighted checkouts from the catalog. Git files, branches and worktrees stay on disk. Add these folders explicitly to register them again."
+        let title = rows.count == 1 ? "Forget this checkout?" : "Forget \(rows.count) selected checkouts?"
+        review = CatalogReview(window: window, title: title,
+                               action: "Forget from Catalog", description: description, lines: lines,
+                               blocked: blocked) { [weak self] accepted in
+            guard let self else { return }
+            self.review = nil
+            guard accepted, !blocked else { return }
+            var next = self.state
+            let keys = Set(selected.map { Data($0.path.utf8) })
+            next.entries.removeAll { keys.contains(Data($0.location.path.utf8)) }
+            next.forgotten = (next.forgotten ?? []) + selected
+            guard self.persist(next, tabs: self.original) else { return }
+            self.feedback.hide()
+            self.message("Forgot \(selected.count) checkouts. Files and Git history are unchanged.")
+            self.refresh()
+        }
+    }
+
+    @objc private func reviewDeletion() {
+        guard !pending, let i = selectedSpace, deleteSpace.isEnabled, review == nil else { return }
+        let item = state.spaces[i]
+        let result = state.active == item.id ? "The current layout will become Open Tabs." :
+            "Your current layout will stay open."
+        review = CatalogReview(window: window, title: "Delete space “\(item.name)”?",
+                               action: "Delete Space",
+                               description: result + " Only this saved grouping will be removed. Its folders, other spaces, target and drafts are kept.",
+                               lines: item.paths) { [weak self] accepted in
+            guard let self else { return }
+            self.review = nil
+            guard accepted else { return }
+            var next = self.state
+            next.spaces.removeAll { $0.id == item.id }
+            if next.active == item.id { next.active = nil }
+            guard self.persist(next, tabs: self.original) else { return }
+            self.mode = .tabs
+            self.paths = self.original
+            self.repositories.browse = .all
+            self.repositories.search.stringValue = ""
+            self.message("Space removed. All open tabs and checkouts were kept.")
+            self.refresh()
+        }
     }
 
     private func toggle(_ entry: RepoEntry) {
@@ -614,7 +821,9 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         case .saved(let id), .update(let id):
             guard let index = state.spaces.firstIndex(where: { $0.id == id }) else { return }
             let prior = state.spaces[index]
+            if mode == .saved(id) { next.spaces[index].name = proposedName }
             next.spaces[index].paths = paths
+            if !paths.containsPath(prior.lastViewed ?? "") { next.spaces[index].lastViewed = nil }
             if pending && mode == .saved(id) && (id != state.active || !original.samePaths(prior.paths)) {
                 // Editing an inactive space must not replace a working layout.
                 result = original
@@ -658,11 +867,12 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         }
         let space = state.spaces[i]
         mode = .saved(space.id)
+        name.stringValue = space.name
         repositories.browse = .all
         repositories.search.stringValue = ""
         feedback.hide()
         paths = space.paths
-        message("Open this space or edit its ordered worktrees. Changes require Save Changes.")
+        message("Rename here, drag to reorder, or check worktrees on the right. Save Changes applies your edits.")
         refresh()
     }
 
@@ -677,9 +887,9 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         }
         let path = paths[row]
         let item = state.entry(path)
-        let title = item?.location.folder ?? URL(fileURLWithPath: path).lastPathComponent
-        let detail = item?.available == true ? item?.location.branch ?? "" : "Unavailable"
-        let field = label("\(row + 1). \(title)   ·   \(detail)", weight: .medium,
+        let title = item.map { state.title(for: $0.location) } ?? URL(fileURLWithPath: path).lastPathComponent
+        let detail = item?.available == true ? title : title + "   ·   Unavailable"
+        let field = label("\(row + 1). \(detail)", weight: .medium,
                           color: item?.available == true ? .labelColor : .systemRed)
         let line = label(path, size: 11, color: .secondaryLabelColor)
         line.lineBreakMode = .byTruncatingHead

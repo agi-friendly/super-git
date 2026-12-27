@@ -64,6 +64,32 @@ struct RepoManagerState: Codable {
     var version = 1
     var entries = [RepoEntry]()
     var favorites: [String]?
+    var pathOrder: Bool?
+    // A family read can rediscover an intentionally hidden sibling. Keep
+    // its identity out of the catalog until an explicit registration.
+    var forgotten: [Location]?
+
+    func isForgotten(_ path: String) -> Bool {
+        forgotten?.contains { $0.path.utf8.elementsEqual(path.utf8) } == true
+    }
+
+    mutating func moveFamily(_ from: String, relativeTo destination: String, after: Bool) -> Bool {
+        guard pathOrder != true, let source = entry(from), let target = entry(destination),
+              source.main, target.main, source.location.family != target.location.family,
+              !source.location.family.isEmpty, !target.location.family.isEmpty else { return false }
+        func belongs(_ row: RepoEntry, to family: RepoEntry) -> Bool {
+            row.location.family == family.location.family && row.location.instance == family.location.instance
+        }
+        let moved = entries.filter { belongs($0, to: source) }
+        var remaining = entries.filter { !belongs($0, to: source) }
+        // A linked entry may have been registered long after its parent.
+        // The main row anchors the family's position in Manual view.
+        guard let index = remaining.firstIndex(where: { $0.main && belongs($0, to: target) }) else { return false }
+        remaining.insert(contentsOf: moved, at: after ? index + 1 : index)
+        entries = remaining
+        return true
+    }
+
     var scanRoots: [ScanRoot]?
     var spaces = [RepoSpace]()
     var active: UUID?
@@ -101,7 +127,9 @@ struct RepoManagerState: Codable {
             Set(paths.map { Data($0.utf8) }).count == paths.count
         }
         let roots = scanRoots ?? []
-        guard roots.count <= Self.limit, valid(roots.map(\.path)),
+        let hidden = (forgotten ?? []).map(\.path)
+        guard valid(hidden), !entries.contains(where: { hidden.containsPath($0.location.path) }),
+              roots.count <= Self.limit, valid(roots.map(\.path)),
               roots.allSatisfy({ !$0.identity.isEmpty && $0.path != "/" }),
               entries.allSatisfy({ $0.discoveredIn.map(roots.contains) != false }),
               version == 1, valid(entries.map { $0.location.path }),
@@ -139,10 +167,12 @@ struct RepoCatalog {
     var refused = 0
     var results = [FolderResult]()
     private let savedRoots: [ScanRoot]
+    private let excluded: Set<Data>
 
     init(state: RepoManagerState, known: [Location], requested: [String], adding: Bool) {
         entries = state.entries
         savedRoots = state.scanRoots ?? []
+        excluded = Set((state.forgotten ?? []).map { Data($0.path.utf8) })
         let trusted = state.locations + known
         var checked = Set<Data>()
         if adding {
@@ -161,7 +191,7 @@ struct RepoCatalog {
         // Skip siblings already verified by the same Git family read.
         let paths = requested + trusted.map(\.path) + entries.map { $0.location.path }
         for i in entries.indices { entries[i].available = false }
-        for path in paths where checked.insert(Data(path.utf8)).inserted {
+        for path in paths where !excluded.contains(Data(path.utf8)) && checked.insert(Data(path.utf8)).inserted {
             // A saved root is not permission to walk it at startup. Only
             // recheck a previously approved checkout at its original path.
             if let i = entries.firstIndex(where: { $0.location.path.utf8.elementsEqual(path.utf8) }),
@@ -273,6 +303,7 @@ struct RepoCatalog {
         for row in group {
             let key = row.location.path
             if Self.administrative(key) { continue }
+            if excluded.contains(Data(key.utf8)) && (exact || !key.utf8.elementsEqual(requested.utf8)) { continue }
             if exact {
                 // Reading a registered family must not silently accept new
                 // siblings inside a search root or widen a prior selection.

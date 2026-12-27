@@ -50,7 +50,7 @@ final class HistoryWindow {
                           backing: .buffered, defer: false)
     let history = HistoryTable()
     let profile = label("MY WORKSPACE", size: 11, weight: .bold, color: .secondaryLabelColor)
-    var title: String { "Super Git Log  ·  " + profile.stringValue }
+    var title: String { "Super Git Organizer  ·  " + profile.stringValue }
     let refs = ReferenceBar()
     let viewing = label("Open a Git folder", size: 18, weight: .semibold)
     let panel = DraftPanel()
@@ -59,7 +59,8 @@ final class HistoryWindow {
     let spaces = NSPopUpButton(frame: .zero, pullsDown: false)
     let closeTab = NSButton(title: "Close Tab", target: nil, action: nil)
     let tabScroll = NSScrollView()
-    let tabs = NSSegmentedControl()
+    let tabs = WorkTabs()
+    let addTab = NSButton(title: "+", target: nil, action: nil)
     lazy var tabsWidth = tabs.widthAnchor.constraint(equalToConstant: 0)
     let combined = NSButton(checkboxWithTitle: "Include target log", target: nil, action: nil)
     let past = NSButton(title: "Work History…", target: nil, action: nil)
@@ -132,6 +133,9 @@ final class HistoryWindow {
         spaces.widthAnchor.constraint(equalToConstant: 180).isActive = true
         spaces.addItem(withTitle: "Open Tabs")
         spaces.isEnabled = false
+        addTab.setAccessibilityLabel("Open a registered worktree tab")
+        addTab.toolTip = "Search registered worktrees or open Manager"
+        addTab.isEnabled = false
         closeTab.isEnabled = false
         tabScroll.drawsBackground = false
         tabScroll.hasHorizontalScroller = true
@@ -173,7 +177,7 @@ final class HistoryWindow {
         cueLine.edgeInsets = NSEdgeInsets(top: 2, left: 18, bottom: 8, right: 18)
         let rows: [NSView] = [
             bar([logLabel, viewing, work, switcher, open, modes], height: 50),
-            bar([spaces, tabScroll, closeTab], height: 34),
+            bar([spaces, tabScroll, addTab, closeTab], height: 34),
             bar([profile, NSView(), fetch, overview, pin], height: 32),
             refLine,
             checkLine,

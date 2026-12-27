@@ -10,7 +10,7 @@ from dogfood import CHECKOUT, qa_output
 import fixture
 
 
-APP = CHECKOUT / "target/Super Git Log.app/Contents/MacOS/SuperGit"
+APP = CHECKOUT / "target/Super Git Organizer.app/Contents/MacOS/SuperGit"
 PROBE = CHECKOUT / "target/ui-tests/Probe"
 
 
