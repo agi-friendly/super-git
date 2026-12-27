@@ -105,7 +105,8 @@ def run(output):
            "cmd-click 0|multi|nav-close 0|without-pin|nav-context-reopen 1|north-again|"
            "tab 1|south-again|multi 0,2|two-selected|nav-context-close 2|without-child|"
            "nav-reopen|child-again|nav-middle 0|middle|nav-reopen|restored-pin|"
-           "nav-cmd-w|closed-active|nav-reopen|restored-active|nav-previous|wrap-last|nav-next|wrap-first")
+           "nav-cmd-w|closed-active|nav-reopen|restored-active|nav-previous|wrap-last|nav-next|wrap-first|"
+           "nav-ctrl-backtab|ctrl-last|nav-ctrl-tab|ctrl-first|nav-ctrl-tab|ctrl-second|nav-ctrl-backtab|ctrl-back")
     assert work("multi", harbor, 2)["selectedRows"] == [0, 2, 3]
     for earlier, later, tabs, viewed in (
         ("multi", "without-pin", paths(2, 1), 2),
@@ -122,6 +123,10 @@ def run(output):
     assert work("child-again", harbor, 1)["sha"].endswith(expected[TABS[1]]["head"])
     work("wrap-last", harbor, 1)
     assert work("wrap-first", harbor, 0)["sha"].endswith(north_cursor)
+    work("ctrl-last", harbor, 1)
+    work("ctrl-second", harbor, 2)
+    for name in ("ctrl-first", "ctrl-back"):
+        assert work(name, harbor, 0)["sha"].endswith(north_cursor)
     persisted(harbor, 0)
 
     # A linked tab edits its family's name, never the neighboring same-name
@@ -140,6 +145,13 @@ def run(output):
     assert screen("discarded")["navAliases"] == ["", "", ""]
     assert screen("aliased")["navAliases"] == [ALIAS, "", ALIAS]
     north = original["target"]
+    labels = screen("aliased")["tabs"]
+    assert ALIAS in labels[0] and "main" in labels[0] and labels[1] == "atlas"
+    assert ALIAS in labels[2] and "coast" in labels[2]
+    for path, tip in zip(harbor, screen("aliased")["navTabTips"]):
+        place = next(row["location"] for row in baseline["entries"] if row["location"]["path"] == path)
+        assert all(text in tip for text in (place["name"], place["branch"], path,
+                                           place["family"].removeprefix("sha256:")[:8]))
     assert persisted(harbor, 2)["aliases"] == [
         dict(family=north["family"], instance=north["instance"], name=ALIAS)
     ]
@@ -149,7 +161,7 @@ def run(output):
     decomposed = unicodedata.normalize("NFD", ALIAS)
     launch("reopened|manager|library|m-alias south/atlas|edit-south|"
            f"nav-alias {ALIAS}|second-name|nav-save|saved|m-find {ALIAS}|alias-match|m-clear|"
-           f"unfiltered|m-work|twins|nav-cmd-t|plus|plus-find {decomposed}|by-alias|"
+           f"unfiltered|m-work|twins|nav-cmd-t|plus|nav-check-tab-focus|guarded|plus-find {decomposed}|by-alias|"
            "plus-find atlas|by-folder|plus-find south/Atlas Review|by-path|plus-find feature/coast|"
            "by-branch|plus-close|no-change|tab-plus|button|plus-find review/night-sky|"
            "korean|plus-enter|added|nav-close 3|closed-extra")
@@ -164,6 +176,7 @@ def run(output):
         row = work(name, harbor, 2)
         assert row["navAliases"] == [ALIAS] * 3 and len(set(row["tabs"])) == 3, name
         assert all(ALIAS in label for label in row["tabs"]), name
+        assert all(part in label for part, label in zip(("north", "south", "coast"), row["tabs"])), name
         assert row["viewing"] != row["target"], name
     assert work("added", harbor + paths(5), 5)["navAliases"] == [ALIAS, ALIAS, ALIAS, ""]
     assert work("closed-extra", harbor, 1)["navReopen"]
@@ -196,7 +209,8 @@ def run(output):
     assert screen("existing")["navAliasText"] == ALIAS and not screen("blank-name")["navAliasText"]
     assert work("kept", harbor, 1)["navAliases"] == [ALIAS] * 3
     assert work("removed", harbor, 1)["navAliases"] == [ALIAS, "", ALIAS]
-    assert work("short", paths(2, 1), 1)["navReopen"]
+    short = work("short", paths(2, 1), 1)
+    assert short["navReopen"] and short["tabs"] == ["atlas", ALIAS]
     assert not work("away", night, 2)["navReopen"]
     work("back", harbor, 1)
     for name, tabs, viewed in (
@@ -261,9 +275,11 @@ def run(output):
         assert not (profile / "fetch.json").exists() and not (profile / "work-run.json").exists()
     result = dict(registered=len(folders), spaces=len(groups), restored=north_cursor,
                   protected_draft=True, duplicate_aliases=True, stale_reopen_blocked=True,
+                  control_tab_order=[screen(s)["mgrTab"] for s in ("ctrl-last", "ctrl-first", "ctrl-second", "ctrl-back")],
+                  single_alias=short["tabs"][1],
                   guarded_editors=4, cancelled_forget=True, entries=len(before), unchanged=True)
     (output / "verified.json").write_text(json.dumps(result, indent=2) + "\n")
-    print("Verified Work tab close gestures, reopen order, family aliases, search and draft isolation.")
+    print("Verified Work tab gestures, Ctrl-Tab cycling, reopen order, family aliases, search and draft isolation.")
 
 
 if __name__ == "__main__":

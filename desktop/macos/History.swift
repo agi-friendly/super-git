@@ -41,11 +41,11 @@ struct Location: Codable, Equatable {
             gitDir.utf8.elementsEqual(other.gitDir.utf8)
     }
 
-    var folder: String { URL(fileURLWithPath: path).lastPathComponent }
+    var folder: String { (path as NSString).lastPathComponent }
 
     var shortIdentity: String {
         let id = family.dropFirst("sha256:".count).prefix(8)
-        return "\(id) / \(URL(fileURLWithPath: gitDir).lastPathComponent)"
+        return "\(id) / \((gitDir as NSString).lastPathComponent)"
     }
 
     var title: String {
@@ -178,10 +178,12 @@ final class SessionLock {
 struct ReaderError: LocalizedError, Decodable {
     let message: String
     let outcome: String?
+    let diagnostic: String?
 
     init(message: String, outcome: String? = nil) {
         self.message = message
         self.outcome = outcome
+        diagnostic = nil
     }
 
     var errorDescription: String? {
@@ -195,6 +197,7 @@ struct Request: Encodable {
     let gitDir: String?
     let selection: String?
     private let expectedInstance: String?
+    var expectedCheckout: String?
     var cursor: Cursor?
     var metadataOnly = false
     var includeChanges = false

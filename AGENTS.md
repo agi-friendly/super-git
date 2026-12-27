@@ -40,7 +40,8 @@ For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
 [ADR 0020](docs/adr/0020-manager-usability.md),
 [ADR 0021](docs/adr/0021-desktop-filter-safety.md),
 [ADR 0022](docs/adr/0022-checkout-verification.md),
-[ADR 0023](docs/adr/0023-work-navigation.md) and the
+[ADR 0023](docs/adr/0023-work-navigation.md),
+[ADR 0024](docs/adr/0024-responsive-manager.md) and the
 [demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions
@@ -49,7 +50,10 @@ Test Repo Manager with distinct Git families, linked checkouts, duplicate names,
 missing paths and more than four tabs. Keep tab edits separate from saved
 spaces and execution approvals. Verify older profiles on private copies of
 synthetic state. Leave the original checkout locations and profiles in place.
-Check one result per folder in mixed batches. Test the Work and Manager views
+Check one result per folder in mixed batches. Verify Manager search and
+editing while a catalog check is pending. Test delayed results after
+switching spaces, cancelling, forgetting a row and a failed session save.
+Confirm a failed folder proposal preserves the previous Work selection. Test the Work and Manager views
 with long names, favorite families, recent checkouts and shared members.
 A space switch must never move a pin or display a late reply for another tab.
 Discovery needs a separate user action for each search or rescan. Keep

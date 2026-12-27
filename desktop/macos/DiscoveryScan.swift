@@ -8,7 +8,12 @@ final class ScanControl: @unchecked Sendable {
     private var cancelled = false
     private let deadline: DispatchTime
 
-    init(seconds: Int = 15) {
+    // A single slow path still has its own deadline. Leaving Manager
+    // cancels the entire refresh, including the helper currently in flight.
+    private let parent: ScanControl?
+
+    init(seconds: Int = 15, parent: ScanControl? = nil) {
+        self.parent = parent
         deadline = .now() + .seconds(seconds)
     }
 
@@ -22,6 +27,7 @@ final class ScanControl: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         if cancelled { return "Cancelled" }
+        if let reason = parent?.reason { return reason }
         if DispatchTime.now() >= deadline { return "Time limit reached" }
         return nil
     }
@@ -122,13 +128,13 @@ struct DiscoveryScan {
         throw ReaderError(message: "Folder changed. Restore the original folder and search again.")
     }
 
-    static func verifyKnown(_ path: String, root: ScanRoot, approved: String?) throws -> RepoEntry {
+    static func verifyKnown(_ path: String, root: ScanRoot, approved: String?, refresh: ScanControl? = nil) throws -> RepoEntry {
         try unchanged(root, checkout: false)
         let (node, _) = try DiscoveryWalker.inspect(path)
         guard node.path.utf8.elementsEqual(path.utf8) else {
             throw ReaderError(message: "The saved checkout path changed.")
         }
-        let control = ScanControl(seconds: 3)
+        let control = ScanControl(seconds: 3, parent: refresh)
         switch try inspect(node, in: root, control: control) {
         case .verified(let row, _):
             return row

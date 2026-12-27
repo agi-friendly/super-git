@@ -191,6 +191,12 @@ Recent uses verified visits. Open Tabs follows the current tab order.
 The Spaces column lists the saved spaces containing each checkout. A
 collapsed parent can show how many linked worktrees belong to spaces.
 
+[Manager verification](adr/0024-responsive-manager.md) runs separately
+from browsing the cached catalog. A cancellable job delivers only
+checkout observations to the latest layout on the main thread. The
+editor keeps pending changes local to its window. Saving a named
+combination and opening it are independent actions.
+
 An Add Folders request keeps one transient result per chosen path, in
 input order. A successful result identifies the canonical checkout.
 Another selection from an already verified family can reuse its catalog

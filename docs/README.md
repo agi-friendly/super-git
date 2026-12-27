@@ -32,8 +32,9 @@ This directory contains the current product documentation for `super-git`.
 26. [ADR 0021: Desktop filter safety](adr/0021-desktop-filter-safety.md)
 27. [ADR 0022: Checkout verification](adr/0022-checkout-verification.md)
 28. [ADR 0023: Work navigation](adr/0023-work-navigation.md)
-29. [Desktop setup, tabs, log selection, discovery, Repo Manager and verification](desktop.md)
-30. [Commit messages](contributing/commit-messages.md)
+29. [ADR 0024: Responsive Manager](adr/0024-responsive-manager.md)
+30. [Desktop setup, tabs, log selection, discovery, Repo Manager and verification](desktop.md)
+31. [Commit messages](contributing/commit-messages.md)
 
 ## Current Source Of Truth
 

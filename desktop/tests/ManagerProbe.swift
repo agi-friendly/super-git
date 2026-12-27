@@ -11,7 +11,7 @@ enum ManagerProbe {
         return [
             "active": ui.spaces.titleOfSelectedItem ?? "",
             "paths": app.openPaths, "selected": ui.tabs.selectedSegment,
-            "labelPaths": (0..<ui.tabs.segmentCount).map { ui.tabs.toolTip(forSegment: $0) ?? "" },
+            "labelPaths": (0..<ui.tabs.segmentCount).map { ui.tabs.toolTip(forSegment: $0)?.components(separatedBy: "\n").last ?? "" },
             "viewing": ui.viewing.toolTip?.components(separatedBy: "\n").first ?? "",
             "heading": ui.viewing.stringValue, "title": ui.window.title,
             "status": ui.status.stringValue, "sha": ui.sha.stringValue,
@@ -57,6 +57,10 @@ enum ManagerProbe {
         info["mgrFavorites"] = state.favorites ?? []
         info["mgrWindow"] = [app.ui.window.contentView!.bounds.width, app.ui.window.contentView!.bounds.height]
         if let picker {
+            info["mgrPaused"] = picker.hasPausedEdit
+            info["mgrCompact"] = picker.repositories.compact
+            info["mgrSource"] = String(describing: picker.repositories.browse)
+            info["mgrInput"] = picker.name.stringValue
             info["mgrGeometry"] = geometry(picker)
             info["mgrFolderSummary"] = picker.feedback.summary.stringValue
             info["mgrFolderDetails"] = picker.feedback.report.string
@@ -210,6 +214,16 @@ enum ManagerProbe {
             let size = value.split(separator: "x").map { Int($0)! }
             picker.window.setContentSize(NSSize(width: size[0], height: size[1]))
             picker.window.contentView?.layoutSubtreeIfNeeded()
+        case "m-source":
+            let source = picker.source
+            precondition(source.isEnabled && !source.isHidden)
+            source.selectItem(at: ["all", "favorites", "recent", "tabs"].firstIndex(of: value)!)
+            source.sendAction(source.action!, to: source.target)
+        case "m-resume": click(picker.resume)
+        case "m-create-only": click(picker.createOnly); return true
+        case "m-name-enter":
+            picker.name.sendAction(picker.name.action!, to: picker.name.target)
+            if app.spacePicker == nil { return true }
         case "m-browse":
             let buttons = ["all": picker.all, "favorites": picker.favorites, "recent": picker.recent, "tabs": picker.tabs]
             click(buttons[value]!)

@@ -108,6 +108,12 @@ malicious replacement of the profile or executable is outside this model.
 
 ### Repo Manager and saved spaces
 
+[Cached entries](adr/0024-responsive-manager.md) are navigation hints.
+Opening a checkout still verifies its identity. A late background check
+cannot restore a forgotten entry or replace newer layout edits. Keep
+the current log on a failed interactive folder choice. An offer to
+search an ordinary parent folder never starts discovery automatically.
+
 [Repo Manager](adr/0016-repo-manager.md) registers existing local worktrees.
 A branch label, folder name or matching commit cannot identify a checkout.
 Use the actual path, repository family, local instance and per-worktree Git

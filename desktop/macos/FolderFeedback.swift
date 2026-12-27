@@ -79,5 +79,14 @@ final class FolderFeedback: NSObject {
         details.title = scroll.isHidden ? "Details" : "Hide Details"
     }
 
+    func reset() {
+        results = []
+        summary.stringValue = ""
+        summary.toolTip = nil
+        report.string = ""
+        scan.isHidden = true
+        hide()
+    }
+
     @objc func hide() { view.isHidden = true }
 }

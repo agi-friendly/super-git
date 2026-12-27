@@ -39,6 +39,8 @@ enum Probe {
     }
 
     static func step(_ app: Application) {
+        guard !ManagerTimingProbe.holding else { return }
+        if app.spacePicker?.checking == true && !ManagerTimingProbe.allowChecking { return }
         guard !app.readingMore, app.spacePicker?.loading != true else { return }
         if app.checkpoints.pending || app.references.catalogPending || app.ui.history.cues.pending > 0 || (app.overview.panel?.cues.pending ?? 0) > 0 {
             let turn = sequence
@@ -51,7 +53,7 @@ enum Probe {
         let table = ui.history.table
         let workWindow = app.work.sheet?.window ?? app.work.dashboard?.window
         let historyWindow = app.past.detail?.window ?? app.past.browser?.window
-        let mainWindow = app.tabPreview ?? app.links.sheet ?? app.commitSheet?.window ?? app.spacePicker?.window ?? ui.window
+        let mainWindow = app.folderIssue?.window ?? app.tabPreview ?? app.links.sheet ?? app.commitSheet?.window ?? app.spacePicker?.window ?? ui.window
         let overviewWindow = app.overview.detail?.window ?? app.overview.panel?.window
         let fetch = app.overview.fetch
         let fetchWindow = fetch.auth?.window ?? fetch.detail?.window ?? fetch.sheet?.window
@@ -147,6 +149,7 @@ enum Probe {
             info["staging"] = sheet.tabs.isHidden
             info["acknowledge"] = sheet.acknowledge.isEnabled
         }
+        OpenFolderProbe.record(app, into: &info)
         WorkNavigationProbe.record(app, into: &info)
         SelectionProbe.record(app, into: &info)
         ManagerProbe.record(app, into: &info)
@@ -176,6 +179,8 @@ enum Probe {
                 step(app)
             }
         }
+        if ManagerTimingProbe.handle(action, in: app, output: output, next: next) { return }
+        if OpenFolderProbe.handle(action, app, root: root, next: next) { return }
         if WorkNavigationProbe.handle(action, app, root: root, next: next) { return }
         if SelectionProbe.handle(action, in: app, next: next) { return }
         if ManagerProbe.handle(action, in: app, root: root, next: next) { return }

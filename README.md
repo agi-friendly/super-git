@@ -12,7 +12,8 @@ performs an automatic fetch. [Start the trial](docs/desktop.md#start-the-trial).
 
 [Open or switch tabs](docs/desktop.md#open-and-reorder-tabs-in-work) with
 **+** or ⌘T. Search by folder, repository alias, branch or path. Close
-with × or ⌘W and use ⇧⌘T to reopen a closed tab. The draft stays pinned.
+with × or ⌘W and use ⇧⌘T to reopen a closed tab. Control-Tab cycles
+through the visible layout. The draft stays pinned.
 
 [Read branch and tag labels](docs/desktop.md#read-the-labels-on-a-commit)
 beside the subject. Check the actual HEAD while viewing a cached remote
@@ -35,7 +36,8 @@ when a row needs a closer look. Verification leaves the row unchecked.
 A broken link or unsafe setting stays blocked.
 
 [Organize worktrees with Repo Manager](docs/desktop.md#organize-worktrees-with-repo-manager).
-Arrange repository families manually or sort by path. Save an ordered list
+Search the saved catalog while local checks run. Arrange repository
+families manually or sort by path. Save an ordered list
 of worktrees as a **Repo Space** and reuse a folder in several spaces.
 Reorder, rename or delete a saved space without changing Git files.
 Switching spaces keeps the draft pinned to its original checkout.
@@ -301,6 +303,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0021: Desktop filter safety](docs/adr/0021-desktop-filter-safety.md)
 - [ADR 0022: Checkout verification](docs/adr/0022-checkout-verification.md)
 - [ADR 0023: Work navigation](docs/adr/0023-work-navigation.md)
+- [ADR 0024: Responsive Manager](docs/adr/0024-responsive-manager.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 
