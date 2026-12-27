@@ -96,7 +96,8 @@ enum DiscoveryWalker {
         return .folder
     }
 
-    private static func withRoot<T>(_ path: String, _ body: (Int32, ScanRoot, stat, FolderKind) throws -> T) throws -> T {
+    private static func withRoot<T>(_ path: String, subfolder: ((ScanRoot) -> T)? = nil,
+                                    _ body: (Int32, ScanRoot, stat, FolderKind) throws -> T) throws -> T {
         guard path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count < Int(MAXPATHLEN) else {
             throw Failure("Choose an absolute local folder path.")
         }
@@ -112,6 +113,7 @@ enum DiscoveryWalker {
         var info = stat()
         var excludedRoot = false
         var insideRepository = false
+        var enclosing: ScanRoot?
         for (index, name) in parts.enumerated() {
             guard name.lowercased() != ".git" else { throw Failure("Git administrative paths are not scanned.") }
             guard let item = try metadata(fd, name) else { throw Failure("Folder missing. Reconnect the original folder.") }
@@ -125,12 +127,20 @@ enum DiscoveryWalker {
                 throw Failure("Search is limited to locally mounted folders.")
             }
             if skip(name, item) { excludedRoot = true }
-            if index + 1 < parts.count && !insideRepository {
-                // Selecting a checkout explicitly is allowed. Selecting one
-                // of its ordinary subfolders must not start a nested scan.
+            if index + 1 < parts.count && (!insideRepository || subfolder != nil) {
+                // Discovery stops at the first marker. Open Folder needs
+                // the nearest one, even when a broken inner .git would
+                // make Git fall through to a working outer repository.
                 switch try kind(fd, item) {
                 case .folder: break
-                case .checkout, .blocked: insideRepository = true
+                case .checkout:
+                    insideRepository = true
+                    if subfolder != nil {
+                        enclosing = ScanRoot(path: try self.path(of: fd), identity: identity(item))
+                    }
+                case .blocked(let reason):
+                    if subfolder != nil { throw Failure(reason) }
+                    insideRepository = true
                 }
             }
         }
@@ -146,6 +156,7 @@ enum DiscoveryWalker {
         let type = try kind(fd, info)
         if case .folder = type {
             if insideRepository {
+                if let subfolder, let enclosing { return subfolder(enclosing) }
                 return try body(fd, root, info, .blocked("This folder is inside a repository. Choose the checkout itself."))
             }
             if excludedRoot {
@@ -157,6 +168,12 @@ enum DiscoveryWalker {
 
     static func inspect(_ path: String) throws -> (ScanRoot, FolderKind) {
         try withRoot(path) { _, root, _, kind in (root, kind) }
+    }
+
+    // An ordinary subdirectory can open its enclosing checkout, but
+    // must never become a search root or a separate registration.
+    static func inspectForOpening(_ path: String) throws -> (ScanRoot, FolderKind) {
+        try withRoot(path, subfolder: { ($0, .checkout) }) { _, root, _, kind in (root, kind) }
     }
 
     // A continuation may verify only candidates from the original bounded

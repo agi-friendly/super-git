@@ -173,6 +173,7 @@ def run(output):
            tabs=True, profile=output / "aliases")
     alias_copy = copied("mapped")
     assert alias_copy["navAliases"][:2] == ["Map", "Map"]
+    assert alias_copy["tabs"][:2] == ["Map · north", "Map · south"]
     assert alias_copy["sources"][:2] == ["Map · south/atlas", "Map · north/atlas"]
     assert alias_copy["rowPaths"][:2] == [str(south), str(north)]
     assert [r["sha"] for r in alias_copy["rows"][:2]] == [ids[0], ids[0]]

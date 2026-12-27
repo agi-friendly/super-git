@@ -371,6 +371,9 @@ prediction, and graduated execution, not from generic Git summaries.
   [monitor and cache booleans](adr/0022-checkout-verification.md#built-in-monitor-and-cache-preferences).
   Repair of disconnected worktrees remains outside the trial.
 
+- [Responsive Manager](adr/0024-responsive-manager.md) keeps local
+  search and space editing available during verification, separates
+  saving from opening a space and preserves Work on a failed folder choice.
 - [Work navigation](adr/0023-work-navigation.md) adds reversible tab
   closing, local aliases, checkout and ref labels, and a persistent log
   layout with distinct author and committer times. Cross-platform key

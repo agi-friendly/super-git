@@ -4,6 +4,7 @@ import AppKit
 // its log nor start a system drag carrying a private checkout path.
 @MainActor
 final class WorkTabs: NSSegmentedControl {
+    var onCycle: ((Int) -> Bool)?
     var onClose: ((Int) -> Void)?
     var onReopen: (() -> Void)?
     var onAlias: ((Int) -> Void)?
@@ -86,10 +87,22 @@ final class WorkTabs: NSSegmentedControl {
 
     // Keep the same leading image slot on every segment. Native truncation,
     // accessible tab labels and drag coordinates stay stable during hover.
+    static let slotWidth: CGFloat = 126
     private static let markSize = NSSize(width: 22, height: 16)
     private static let blank = NSImage(size: markSize)
     private static let closeMark = mark(highlighted: false)
     private static let hotMark = mark(highlighted: true)
+
+    func distinguish(_ alias: String, by detail: String, index: Int) -> String {
+        // Reserve the close button and segment padding. Prioritize the
+        // distinguishing text when the native label would truncate it.
+        let room = Self.slotWidth - Self.markSize.width - 18
+        let attributes = [NSAttributedString.Key.font: font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)]
+        let title = alias + " · " + detail
+        if (title as NSString).size(withAttributes: attributes).width <= room { return title }
+        if (detail as NSString).size(withAttributes: attributes).width <= room { return detail + " · " + alias }
+        return "\(index + 1) · " + alias
+    }
 
     private static func mark(highlighted: Bool) -> NSImage {
         let image = NSImage(size: markSize, flipped: false) { bounds in
@@ -349,6 +362,16 @@ final class WorkTabs: NSSegmentedControl {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // Ask only the visible Work control. Leave field editors, input
+        // methods and sheet focus traversal to AppKit, including Backtab.
+        if event.type == .keyDown && event.keyCode == 48 {
+            let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
+            guard flags == .control || flags == [.control, .shift],
+                  let window, window.attachedSheet == nil, NSApp.modalWindow == nil,
+                  !(window.firstResponder is NSText), !(window.firstResponder is NSTextField),
+                  source == nil, isEnabled, canReorder, !isHiddenOrHasHiddenAncestor else { return false }
+            return onCycle?(flags.contains(.shift) ? -1 : 1) == true
+        }
         if source != nil && event.keyCode == 53 {
             clearPress()
             return true

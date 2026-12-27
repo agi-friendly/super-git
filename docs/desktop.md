@@ -68,11 +68,14 @@ Switching spaces without updating discards the temporary order.
 
 | Action in Work | macOS control |
 |---|---|
-| Switch logs | Click a tab. Use ⇧⌘[ and ⇧⌘] for the previous and next tab. |
+| Switch logs | Control-Tab goes forward and Control-Shift-Tab goes back in tab order, wrapping at the ends. ⇧⌘[ and ⇧⌘] also work. |
 | Close a particular tab | Use its ×, middle-click it or right-click and choose **Close Tab**. |
 | Close the viewed tab | ⌘W or **Close Tab** |
 | Reopen the most recently closed tab | ⇧⌘T or **Reopen Closed Tab** in the tab menu |
 | Visit the pinned worktree's HEAD | **Show Log** or ⌥⌘T |
+
+The Control-Tab shortcuts apply inside Work. Text editors, active
+input composition and sheets keep their normal focus behavior.
 
 Closing an inactive tab leaves the current search and selected commits
 alone. Closing the viewed tab selects the next tab, falling back to the
@@ -90,7 +93,8 @@ alias button. Enter up to 64 characters and click **Save Alias**.
 Choose **Clear** and then save to remove the name. Cancel discards edits.
 
 Linked worktrees share their repository's alias. Two repositories can
-have the same alias. Check the working folder and full path in the tab
+have the same alias. A unique alias appears on its own. When it
+collides, look for a branch or folder hint. Check the full path in the tab
 tooltip. You can still find the original folder or branch in Manager
 and the tab chooser. Changing an alias never renames a Git repository,
 moves a path, updates a remote or changes a saved work target.
@@ -201,6 +205,16 @@ and pinned editor. **Manager** lets you find a checkout or arrange a group.
 ordered list you can reopen. Both survive a restart. Each profile has
 its own catalog and spaces.
 
+### Use the catalog while it checks
+
+Manager shows the saved catalog immediately. **Cached** means its
+branches and availability may be stale. You can search, change the sort
+order, arrange spaces or return to Work while checks run. **Stop** leaves
+the cached list in place. **Refresh** checks known locations again.
+Use **Rescan** for an explicit folder search. Neither command fetches.
+If a checkout is missing, reconnect it and refresh. Opening a new log
+still verifies the checkout independently.
+
 ### Start with one log
 
 1. Choose **Open My Workspace**, then **Manager**. Use **Add Folders…**
@@ -219,6 +233,20 @@ its own catalog and spaces.
    while browsing. **Work** opens that log. The first checkout becomes
    both **Viewing** and **Work Target**. Later choices change the log.
    Use **Set as Work Target** to move the editor explicitly.
+
+### Open a project folder from Work
+
+In **My Workspace**, use **Open Folder…**. A checkout opens its log.
+A subfolder inside a checkout can open its enclosing log. For an ordinary
+folder outside a repository, choose **Find Repositories…** to search
+inside it, **Choose Another Folder…** to try again or **Cancel** to keep
+reading. The app never starts that search on its own. The search results
+need a separate selection and registration.
+
+A failed folder choice keeps the existing log, search, selection and
+pinned draft. **Show Technical Details** provides a short diagnostic
+without displaying arbitrary Git error output. Missing folders, blocked
+metadata and broken checkouts do not offer a search in their place.
 
 ### Find repositories under a folder
 
@@ -471,15 +499,16 @@ SUPER_GIT_DESKTOP_HOME="/path/to/empty/practice-state" desktop/trial.command --w
    or use the up and down arrows to arrange them, then choose **Apply Tabs**.
    You can also drag tabs directly in Work.
 2. Open **Manager** again. Choose **Save Tabs as Repo Space**,
-   enter `Coast` and click **Create Space**. A space needs at least one
+   enter `Coast` and click **Create & Open**. A space needs at least one
    folder and a unique name of up to 64 characters.
 3. Reopen **Manager**. Click **+** beside **Repo Spaces** to start
    with an empty selection. Name it `Tide`. Search for `hotfix/tide`,
    check that linked checkout, then search for and check a folder shared
    with `Coast`. Leave `north/atlas` out of `Tide`. The member list keeps
    your choices across searches. **Cancel** discards pending edits without
-   creating a space. Registered folders remain available. **Create Space**
-   saves and opens the new list.
+   creating a space. Registered folders remain available. **Create & Open**
+   saves and opens the new list. **Create Only** saves it while keeping
+   the current tabs and log.
 4. In **Work**, use the space pop-up to return to `Coast`. Write a draft
    on the pinned `north/atlas` and read a different tab. Switch to `Tide`.
    **Viewing** shows the requested checkout while the log loads. If you
@@ -511,9 +540,17 @@ SUPER_GIT_DESKTOP_HOME="/path/to/empty/practice-state" desktop/trial.command --w
 - Select a saved space on the left. Its members appear in the center
   with a compact catalog on the right. Edit the name field to rename the
   space. Drag members or use **↑** and **↓** to change their order.
-  Use the catalog to add a checkout or choose **Remove from Space** to
-  drop a member. **Save Changes** applies the name and member edits.
-  **Cancel** discards pending edits. **Open Space** opens the saved list.
+  In **Add worktrees**, choose All Repositories, Favorites, Recent or
+  Open Tabs to narrow the candidates. Changing this source keeps the
+  search and checked members. Choose **Remove from Space** to drop a
+  member. **Save Changes** updates only the saved combination, even for
+  the active space. Pressing Return in a changed, valid name field also
+  confirms the edit. Use **Open Space** to load the saved list into Work.
+- The left **Browse** buttons always return to a full catalog view. If
+  you have pending edits, **Resume Editing** restores the name, members,
+  source and search. **Discard Edits** abandons them. Resolve this
+  temporary edit before leaving Manager. **Cancel** in the editor also
+  discards it. Pending edits are kept in memory for this window only.
 - Finish or cancel any pending edits first. Select the saved space, click
   **Delete Space…**, review its name and paths, then confirm with
   **Delete Space** to remove that grouping. Other spaces and registered
@@ -1273,6 +1310,9 @@ python3 -B desktop/tests/verify_selection_ui.py
 python3 -B desktop/tests/verify_work_tabs.py
 python3 -B desktop/tests/verify_work_log.py
 python3 -B desktop/tests/measure_work_navigation.py
+python3 -B desktop/tests/verify_manager_editing.py
+python3 -B desktop/tests/verify_open_folder.py
+python3 -B desktop/tests/measure_manager.py
 cargo test --locked -p super-git-core --example desktop-refs
 python3 -B desktop/tests/verify_selection_upgrade.py
 python3 -B desktop/tests/verify_selection_fetch.py
@@ -1542,6 +1582,20 @@ A simulated prior-week timestamp is used only in a separate test copy. The
 walkthrough keeps the actual event times.
 
 ## Interpreting timings
+
+The Manager benchmark includes independent repositories, a missing
+checkout and five families with 25 linked worktrees each. It times the
+first switch and a return from Work. It measures initial layout, an
+actual search and the end of verification separately. A second process
+forces an offscreen bitmap draw so image readback cannot delay the search.
+A separate audit counts replies from the unmodified catalog helper.
+For these scoped, verified checkouts each success requires one isolated
+Git path query. The missing path is refused before that call.
+
+The delayed case pauses a real reply while editing, changing spaces or
+forgetting a folder. It also checks cancellation, a failed local save
+and refusal to open an available-looking row whose identity changed.
+The tests do not measure presentation on a physical display.
 
 The Work navigation measurement separates the synchronous tab action
 from the point when the verified history and editor are ready and from

@@ -68,6 +68,21 @@ fn malformed_records_do_not_create_graph_edges() {
 }
 
 #[test]
+fn selected_folder_cannot_fall_through_to_the_outer_checkout() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = fs::canonicalize(temp.path()).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    git(&repo, &["commit", "--allow-empty", "-qm", "outer"]);
+    let inner = repo.join("nested");
+    let docs = inner.join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    let page = read_desktop_log_at(request(&docs), &repo).unwrap();
+    assert_eq!(page.path, repo);
+    fs::create_dir(inner.join(".git")).unwrap();
+    assert!(read_desktop_log_at(request(&docs), &inner).is_err());
+}
+
+#[test]
 fn unborn_detached_and_missing_selection_are_distinct() {
     let temp = tempfile::tempdir().unwrap();
     let repo = temp.path();

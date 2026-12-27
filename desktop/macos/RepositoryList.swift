@@ -146,6 +146,7 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
     var openTabs = [String]()
     var browse: RepositoryBrowse = .all
     var allowsOpening = true
+    var allowsEditing = true
     var compact = false {
         didSet {
             guard compact != oldValue else { return }
@@ -195,6 +196,24 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
     private var expanded = Set<Family>()
     private var checked = Set<Data>()
     private var focusedPath: String?
+    private static let cellID = NSUserInterfaceItemIdentifier("WorktreeRow")
+    private var initialRows = [RepositoryCell]()
+
+    // Allocate only a viewport of empty controls alongside Work. Binding
+    // data, filesystem verification and constructing further rows are lazy.
+    func prepareRows() {
+        guard entries.isEmpty, initialRows.isEmpty else { return }
+        initialRows = (0..<10).map { _ in RepositoryCell(frame: .zero) }
+    }
+
+    func reset(recent: [String]) {
+        self.recent = recent
+        browse = .all
+        expanded.removeAll()
+        focusedPath = nil
+        search.stringValue = ""
+    }
+
     private var updating = false
     private var query: String { search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var hierarchical: Bool { browse == .all || browse == .favorites }
@@ -257,7 +276,7 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         }
     }
 
-    func display(_ entries: [RepoEntry], checked: [String], reveal: String? = nil) {
+    func display(_ entries: [RepoEntry], checked: [String], reveal: String? = nil, preserveSelection: Bool = false) {
         self.entries = entries
         self.checked = Set(checked.map { Data($0.utf8) })
         children = Dictionary(grouping: entries.filter { !$0.main }, by: Family.init)
@@ -272,7 +291,12 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
             if !matches(entry, query) { search.stringValue = "" }
             focusedPath = reveal
         }
-        refresh()
+        if preserveSelection {
+            let picked = Set(selectedEntries.map { Data($0.location.path.utf8) })
+            rebuild(preserving: picked)
+        } else {
+            refresh()
+        }
     }
 
     private func matches(_ entry: RepoEntry, _ filter: String) -> Bool {
@@ -324,7 +348,9 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         return rows
     }
 
-    @objc func refresh() {
+    @objc func refresh() { rebuild(preserving: nil) }
+
+    private func rebuild(preserving selected: Set<Data>?) {
         // Returning to a filter restores a previously focused row without
         // changing the independently checked set or the user's disclosures.
         updating = true
@@ -332,7 +358,12 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         visible = filtered(query)
         table.deselectAll(nil)
         table.reloadData()
-        if !visible.isEmpty {
+        if let selected {
+            // Background verification can change a branch filter. Never
+            // transfer a multi-selection to whatever now occupies its rows.
+            let kept = IndexSet(visible.indices.filter { selected.contains(Data(visible[$0].location.path.utf8)) })
+            table.selectRowIndexes(kept, byExtendingSelection: false)
+        } else if !visible.isEmpty {
             let row = focusedPath.flatMap { path in
                 visible.firstIndex { $0.location.path.utf8.elementsEqual(path.utf8) }
             } ?? 0
@@ -459,7 +490,13 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         let family = Family(entry)
         let kind = entry.main ? "Main Worktree" : "Linked Worktree"
         let linked = children[family] ?? []
-        let cell = RepositoryCell(frame: .zero)
+        let reused = table.makeView(withIdentifier: Self.cellID, owner: self) as? RepositoryCell
+        let cell = reused ?? initialRows.popLast() ?? RepositoryCell(frame: .zero)
+        cell.identifier = Self.cellID
+        cell.count.stringValue = ""
+        cell.branch.textColor = .systemBlue
+        cell.spaces.textColor = .systemOrange
+        cell.needsLayout = true
         cell.compact = compact
         cell.linked = !entry.main
         cell.spaces.isHidden = compact
@@ -475,7 +512,7 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         }
         let key = Data(place.path.utf8)
         cell.check.state = checked.contains(key) ? .on : .off
-        cell.check.isEnabled = entry.available || cell.check.state == .on
+        cell.check.isEnabled = allowsEditing && (entry.available || cell.check.state == .on)
         let display = manager.displayFolder(for: place)
         cell.check.setAccessibilityLabel("\(kind), \(display), \(place.branch), \(place.path)")
         cell.star.isHidden = compact || !entry.main

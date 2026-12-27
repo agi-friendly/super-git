@@ -57,6 +57,7 @@ pub fn read(input: CatalogRequest) -> Result<Catalog> {
             metadata_only: true,
             include_changes: false,
         },
+        None,
     )?;
     let mut entries = Vec::new();
     let mut paths = HashSet::new();

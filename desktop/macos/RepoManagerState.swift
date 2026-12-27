@@ -167,11 +167,12 @@ struct RepoManagerState: Codable {
     // Prefix duplicate folder names with the parent, then use the short ID
     // if both the folder and its immediate parent match.
     private func distinctFolder(for place: Location) -> (name: String, suffix: String)? {
-        let matches = locations.filter { $0.folder == place.folder }
+        let folder = place.folder
+        let matches = locations.filter { $0.folder == folder }
         guard matches.count > 1 else { return nil }
-        let parent = URL(fileURLWithPath: place.path).deletingLastPathComponent().lastPathComponent
+        let parent = URL(fileURLWithPath: place.path, isDirectory: true).deletingLastPathComponent().lastPathComponent
         let duplicate = matches.filter {
-            URL(fileURLWithPath: $0.path).deletingLastPathComponent().lastPathComponent == parent
+            URL(fileURLWithPath: $0.path, isDirectory: true).deletingLastPathComponent().lastPathComponent == parent
         }.count > 1
         return (parent + "/" + place.folder, duplicate ? "    " + place.shortIdentity : "")
     }
@@ -240,10 +241,13 @@ struct RepoCatalog {
     var reveal: String?
     var refused = 0
     var results = [FolderResult]()
+    private let refresh: ScanControl?
     private let savedRoots: [ScanRoot]
     private let excluded: Set<Data>
 
-    init(state: RepoManagerState, known: [Location], requested: [String], adding: Bool) {
+    init(state: RepoManagerState, known: [Location], requested: [String], adding: Bool,
+         refresh: ScanControl? = nil) {
+        self.refresh = refresh
         entries = state.entries
         savedRoots = state.scanRoots ?? []
         excluded = Set((state.forgotten ?? []).map { Data($0.path.utf8) })
@@ -266,11 +270,13 @@ struct RepoCatalog {
         let paths = requested + trusted.map(\.path) + entries.map { $0.location.path }
         for i in entries.indices { entries[i].available = false }
         for path in paths where !excluded.contains(Data(path.utf8)) && checked.insert(Data(path.utf8)).inserted {
+            if refresh?.stopped == true { return }
             // A saved root is not permission to walk it at startup. Only
             // recheck a previously approved checkout at its original path.
             if let i = entries.firstIndex(where: { $0.location.path.utf8.elementsEqual(path.utf8) }),
                let root = entries[i].discoveredIn {
-                if let row = try? DiscoveryScan.verifyKnown(path, root: root, approved: entries[i].reviewProof),
+                if let row = try? DiscoveryScan.verifyKnown(path, root: root, approved: entries[i].reviewProof,
+                                                           refresh: refresh),
                    accepts(row, trusted: trusted) {
                     entries[i] = row
                 } else {
@@ -349,7 +355,8 @@ struct RepoCatalog {
         }
         let result: Response
         do {
-            result = try Bridge.send(Query(path: path), to: "desktop-catalog")
+            let timeout = refresh.map { ScanControl(seconds: 3, parent: $0) }
+            result = try Bridge.send(Query(path: path), to: "desktop-catalog", scan: timeout)
         } catch {
             markUnavailable(requested)
             return rejected(Self.reason(for: error))

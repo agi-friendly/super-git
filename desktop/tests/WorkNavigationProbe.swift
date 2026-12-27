@@ -68,6 +68,18 @@ enum WorkNavigationProbe {
         }
     }
 
+    private static func tabKey(_ flags: NSEvent.ModifierFlags, in window: NSWindow) -> NSEvent {
+        let text = flags.contains(.shift) ? "\u{19}" : "\t"
+        return NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+            context: nil, characters: text, charactersIgnoringModifiers: "\t", isARepeat: false, keyCode: 48)!
+    }
+
+    private static func checkTabFocus(_ ui: HistoryWindow) {
+        precondition(!ui.tabs.performKeyEquivalent(with: tabKey(.control, in: ui.window)))
+        precondition(!ui.tabs.performKeyEquivalent(with: tabKey([.control, .shift], in: ui.window)))
+    }
+
     static func handle(_ action: String, _ app: Application, root: URL, next: () -> Void) -> Bool {
         let words = action.split(separator: " ", maxSplits: 1)
         let code = String(words[0])
@@ -76,6 +88,16 @@ enum WorkNavigationProbe {
         let ui = app.ui
         let editor = app.aliasEditor ?? app.spacePicker?.aliasEditor
         switch code {
+        case "nav-ctrl-tab", "nav-ctrl-backtab":
+            precondition(ui.window.makeFirstResponder(ui.history.table))
+            for flags: NSEvent.ModifierFlags in [[], .shift, [.control, .option], [.command, .control]] {
+                precondition(!ui.tabs.performKeyEquivalent(with: tabKey(flags, in: ui.window)))
+            }
+            let flags: NSEvent.ModifierFlags = code == "nav-ctrl-tab" ? .control : [.control, .shift]
+            precondition(ui.window.performKeyEquivalent(with: tabKey(flags, in: ui.window)))
+            return true
+        case "nav-check-tab-focus":
+            checkTabFocus(ui)
         case "nav-close", "nav-middle", "nav-context-close", "nav-context-reopen", "nav-context-alias":
             tabEvent(code, index: Int(value)!, tabs: ui.tabs)
             if code != "nav-context-alias" { return true }
@@ -117,6 +139,7 @@ enum WorkNavigationProbe {
             }
             precondition(ui.window.makeFirstResponder(field))
             let text = ui.window.firstResponder as! NSTextView
+            checkTabFocus(ui)
             let before = text.string
             let original = app.openPaths
             let count = app.managerState?.entries.count
@@ -127,6 +150,7 @@ enum WorkNavigationProbe {
             text.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0),
                                replacementRange: text.selectedRange())
             precondition(text.hasMarkedText())
+            checkTabFocus(ui)
             for title in ["Close Tab", "Open Tab…", "Repo Manager…", "Reopen Closed Tab"] {
                 precondition(!app.validateMenuItem(menu.item(withTitle: title)!))
             }
@@ -146,6 +170,7 @@ enum WorkNavigationProbe {
             text.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0),
                                replacementRange: text.selectedRange())
             precondition(text.hasMarkedText())
+            checkTabFocus(ui)
             editor!.cancel.performClick(nil)
             precondition(app.aliasEditor != nil || app.spacePicker?.aliasEditor != nil)
             text.insertText("", replacementRange: text.markedRange())

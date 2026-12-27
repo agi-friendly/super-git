@@ -118,21 +118,34 @@ fn repository_instance(_common: &std::path::Path) -> io::Result<String> {
 }
 
 pub fn read_log(request: LogRequest) -> Result<LogPage> {
-    read_page(request, false)
+    read_page(request, false, None)
 }
 
 /// The desktop must also avoid side effects on split-index timestamps.
 /// Existing write previews have their own split-index rejection contract.
 pub fn read_desktop_log(request: LogRequest) -> Result<LogPage> {
-    read_page(request, true)
+    read_page(request, true, None)
 }
 
-fn checkout(git: &Git, request: &LogRequest) -> Result<(LogPage, PathBuf)> {
+/// An explicit picker has already located the nearest checkout marker.
+/// Its absence or damage must not redirect the read to another repository.
+pub fn read_desktop_log_at(request: LogRequest, expected_root: &Path) -> Result<LogPage> {
+    read_page(request, true, Some(expected_root))
+}
+
+fn checkout(
+    git: &Git,
+    request: &LogRequest,
+    expected_root: Option<&Path>,
+) -> Result<(LogPage, PathBuf)> {
     let folder = normalize_existing_path(&request.path)?;
     // Refuse Git versions without offline reads, even on a partial clone.
     let path = fs::canonicalize(
         git.run_path_in(&folder, ["--no-lazy-fetch", "rev-parse", "--show-toplevel"])?,
     )?;
+    if expected_root.is_some_and(|root| root != path) {
+        return Err(invalid("Git found a different checkout from the selected marker.").into());
+    }
     let common = fs::canonicalize(git.run_path_in(
         &path,
         [
@@ -198,9 +211,13 @@ fn checkout(git: &Git, request: &LogRequest) -> Result<(LogPage, PathBuf)> {
     Ok((page, common))
 }
 
-fn read_page(request: LogRequest, read_only: bool) -> Result<LogPage> {
+fn read_page(
+    request: LogRequest,
+    read_only: bool,
+    expected_root: Option<&Path>,
+) -> Result<LogPage> {
     let git = Git::default();
-    let (mut page, _) = checkout(&git, &request)?;
+    let (mut page, _) = checkout(&git, &request, expected_root)?;
     if let Some(cursor) = &request.cursor {
         if page.head.as_ref() != Some(&cursor.tip) {
             return Err(invalid("HEAD changed while browsing. Reload the log.").into());
