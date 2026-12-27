@@ -120,11 +120,22 @@ over a related checkout. Treat each folder request independently. Report
 invalid choices without adopting an enclosing repository for an existing
 missing checkout. Use a short failure reason in place of raw Git diagnostics.
 
-Super Git Log has separate workspace and example defaults. Test older
-state only on a private copy of a closed profile. Retain the original for
-rollback. Older encoders can discard search roots, favorites or named
-spaces. A profile copy still points to the same repositories and cannot
-isolate Git writes.
+Keep highlighted catalog rows independent of membership checkboxes.
+For **Forget…**, block the entire selection if any checkout supplies the
+current log, is open, is pinned, has a draft, is a favorite or belongs to
+a saved space. Require confirmation for an eligible batch. Retain private
+identities to prevent automatic re-registration. Forget preserves local
+history and must never delete repository data.
+
+Confirm deletion of a saved space separately. Keep member checkouts,
+other spaces, open tabs, reading position, work target and drafts. A
+tab drag must never update saved membership or a Git approval.
+
+Super Git Organizer uses separate workspace and example defaults. Test
+older state on a private copy of a closed profile and retain the original
+for rollback. Older encoders can discard catalog ordering, forgotten
+identities, search roots, favorites or spaces. A profile copy still
+points to the same repositories and cannot isolate Git writes.
 
 ### Repository discovery
 
@@ -133,18 +144,31 @@ separate action to search or rescan. A saved root never authorizes a
 watcher, background traversal or network request. Keep root paths and
 directory identities private.
 
-Stay inside each reviewed root. Skip symbolic links, other volumes,
-bare and administrative directories, and unexpected Git layouts. Stop
+Direct registration of a new checkout can verify its wider Git family.
+During discovery stay inside each reviewed root. A previously discovered
+checkout keeps its saved root when rechecked. Skip symbolic links, other
+volumes, bare and administrative directories, and unexpected Git layouts. Stop
 at the first checkout marker in each branch of the walk. Verify a linked
 checkout only when its reciprocal administrative pointers remain inside
 the same root. Never follow an outside sibling during discovery.
 
-Only verified new candidates may be selected. Start unchecked and recheck
-the root, folder, Git identity, role and branch before registering any
-selection. Reject stale choices and cancelled searches. Report partial
-coverage and retain existing registrations, including unavailable paths.
-An absent result cannot prove deletion. A search grants no tab, space,
-pin or Git write permission. See [ADR 0018](adr/0018-repository-discovery.md).
+Check up to 100 Git markers per explicit step, including registered
+and rejected markers. Revalidate the original walk before continuing.
+Keep selections tied to exact paths across reordered results. Refuse
+a stale continuation or cancelled search. A restart discards all choices.
+Report partial coverage and retain unavailable registrations.
+
+Discovery limits local settings before running Git. Reject external
+includes, executable configuration and unsupported per-worktree fields.
+Accepted pull and prune settings have no effect on Git operations here.
+The separate Fetch, staging and commit guards still apply.
+
+Only verified new candidates start with selectable, unchecked rows.
+Recheck each selected root, folder, Git identity, role and branch before
+publishing up to 100 registrations together. An absent result cannot
+prove deletion. A search grants no tab, space, pin or Git write permission.
+See [ADR 0018](adr/0018-repository-discovery.md) and
+[ADR 0020](adr/0020-manager-usability.md).
 
 ### Local review checkpoints
 

@@ -16,8 +16,8 @@ root run
 desktop/trial.command
 ```
 
-It builds **Super Git Log** if missing. After source changes rebuild with
-`desktop/build.sh`. You can also open **Super Git Log.app** in `target`
+It builds **Super Git Organizer** if missing. After source changes rebuild with
+`desktop/build.sh`. You can also open **Super Git Organizer.app** in `target`
 directly from Finder. The build signs this local bundle ad hoc and verifies
 its nested helpers. No developer account or installation is required. This
 trial is not a notarized release.
@@ -43,6 +43,28 @@ separate reviews. Only the example's own repositories are accessible in
 Example Space. Unsaved approvals never carry over. Work History starts
 without fabricated activity. Use the history walkthrough below for prepared
 success and failure records.
+
+## Open and reorder tabs in Work
+
+Click **+** beside the Work tabs to search registered and recently visited
+worktrees by folder, branch or path. Check the full path when names match.
+Use ↑ or ↓ to choose a row and Return to open it. **Switch to Tab**
+selects an existing tab without adding a duplicate. **Open Tab** adds a
+verified checkout. Escape cancels. At 32 tabs, close a tab before adding
+another one. You can still switch between open tabs.
+
+If the folder is missing, unverified or absent from the list, choose
+**Repo Manager…**. Use **Add Folders…** there to register a checkout
+or [search a parent folder](#find-repositories-under-a-folder). The
+chooser uses local history and the catalog. It never searches the disk
+for additional repositories.
+
+Drag a tab to change its position. Dragging the viewed tab or moving a
+different tab across it keeps the same log, search, current selection,
+work target and draft. The temporary order survives a restart with the
+last single commit selected. A **•** marks changes to an active saved
+layout. Use **Update Space…** in Manager to replace that layout explicitly.
+Switching spaces without updating discards the temporary order.
 
 ## Select and copy log rows
 
@@ -151,24 +173,49 @@ Workspace** for discovery. **Example Space** only opens bundled checkouts.
    candidate's path, role and branch. **New** checkouts start unchecked.
    **Registered** rows already belong to your catalog. Check the reason
    on a skipped, unavailable or changed row before trying again.
-3. To keep just the search locations, leave every candidate unchecked
-   and choose **Remember Roots**. To add checkouts, check individual
-   rows or use **Select new worktrees**. Review the count, then click
-   **Register Selected**. This also remembers the verified search roots,
-   including those with no checked rows. Choosing one main worktree
-   here leaves its linked siblings unchecked.
-4. Return to **All Repositories** to open a log or arrange tabs. Searches
-   and registration leave your current tabs, spaces, work target and draft
-   in place. For another search, choose a remembered folder or **All
-   search roots** and click **Rescan**. Each search requires a new
-   selection before it can add a checkout.
+3. If **Continue (N)** is available, click it to check the next batch
+   of up to N Git markers. Results accumulate. Earlier choices stay
+   attached to their exact paths even when the table changes order.
+   New candidates start unchecked.
+4. Leave every candidate unchecked and use **Remember Roots** to save
+   just the search locations. To add worktrees, check specific rows
+   or use **Select new worktrees**. With more than 100 candidates the
+   bulk control fills the remaining places up to 100, keeping prior
+   choices. Check the paths and count, then click **Register Selected**.
+   This also remembers verified roots with no checked rows. Checking a
+   main worktree here leaves its linked siblings unchecked.
+5. Return to **All Repositories** to open a log or arrange tabs. For
+   another search, choose a remembered folder or **All search roots**
+   and click **Rescan**. Use this after registering a first group if
+   you want to add more than 100 worktrees. Review the new results and
+   choose again. No search changes the open tabs, spaces, pin or draft.
 
-The app remembers up to 32 roots per profile. It does not watch folders
-or search them at startup. A rescan never automatically adds, removes or
-relocates a registration. **Stop** or Escape cancels a running search.
-A cancelled run cannot save results. Choose **Back** to return to Manager
-without saving the search. Any direct registrations from Add Folders stay
-in place.
+The app accepts up to 32 search roots at a time and remembers up to
+32 roots per profile. It never watches or scans them at startup. A
+rescan leaves existing registrations in place. **Back** closes the
+search without saving its pending choices. Direct registrations from
+Add Folders remain available.
+
+#### Continue or restart a search
+
+The summary counts verified worktrees, skipped results and pending Git
+checks. For example, 40 registered worktrees and 60 rejected markers
+can use the first 100 checks with zero new rows. If eight markers are
+pending, **Continue (8)** checks those eight. The count describes how
+many markers the next step can check. Some may already be registered or
+may fail verification.
+
+- **Continue** rechecks the recorded folders and markers, then processes
+  the next part of the original queue. New folders require a fresh walk.
+- **Restart Search** discards the queue and pending choices and starts a
+  fresh walk of the same roots. Use it if a folder or Git marker changed
+  between batches. Stale results cannot be continued or saved.
+- **Stop** or Escape cancels the current operation. A cancelled search
+  cannot be saved. Restart it or go **Back**. Closing the review or the
+  app also discards the pending queue.
+- On a timeout, review any verified results or try a narrower search.
+  A timed-out search cannot continue. The app rechecks every selected
+  checkout before saving. If a check fails, none of the batch is saved.
 
 #### Try it with local examples
 
@@ -189,6 +236,26 @@ a row. Quit and rerun only the second command. Choose the remembered root,
 click **Rescan** and register a single checkout. Verify that only the
 chosen checkout appears in **All Repositories**.
 
+To exercise continuation, run `python3 -B desktop/tests/large_catalog_fixture.py`
+and open a fresh practice profile. In **Add Folders…**, select the 40
+worktree folders inside `catalog/01-registered` directly. Next, choose
+the parent `catalog` and click **Find Repositories…**. Check that
+**Continue (8)** reaches the remaining candidates. Try checking one,
+then choosing **Restart Search** to clear that pending choice.
+
+#### Direct registration and discovery
+
+Choose a trusted checkout directly when you want to register its Git
+family. The normal reader can check linked worktrees that Git lists in
+other directories. Discovery has a stricter boundary. It checks a single
+candidate within one search root and adds only the rows you approve.
+A folder that opens directly may therefore be skipped during a search.
+
+A worktree registered through discovery retains that root constraint.
+Selecting it again in **Add Folders…** rechecks its identity within the
+same root. This keeps an unchecked sibling out of the catalog. To add
+the sibling, use **Rescan** and select it explicitly.
+
 #### Understand partial results
 
 | Limit | Scope |
@@ -196,8 +263,10 @@ chosen checkout appears in **All Repositories**.
 | 5 levels below the selected folder | Each root, with the root at level 0 |
 | 2,000 directories including the root | Each root |
 | 20,000 directory entries, including files | Each root |
-| 100 checkout markers | The entire search |
-| 15 seconds | The entire search, including Git checks |
+| 100 Git marker checks, including registered and rejected entries | Each search step across all roots |
+| 15 seconds | Each initial search, continuation or save verification |
+| 100 selected worktrees | Each registration, across all batches in the review |
+| 64 KiB | Each Git metadata text file read by discovery, including configuration and pointer files |
 
 **Partial** means a permission failure, interrupted read or search limit
 may have left part of the tree unexamined. Review the verified results,
@@ -209,17 +278,25 @@ a missing result as a deletion.
 - The walk stops at the first checkout marker on each path, even if the
   marker is invalid. It skips hidden folders, common build and dependency
   folders, bare repositories, Git administrative directories, symbolic
-  links and other volumes. Select a specific project folder. The app
-  rejects broad locations such as a home directory or volume root.
+  links and other volumes. Select a specific folder on a local volume.
+  Broad locations such as a home directory or volume root are blocked.
 - Discovery skips submodules and cannot verify a linked worktree whose
   Git administration lies outside the same search root. A nonstandard Git
-  layout or local configuration can also prevent verification. Select a
-  trusted checkout directly with **Add Folders…** to try the normal
-  worktree checks.
-- A changed root, checkout identity or branch can invalidate a pending
-  selection. Reconnect the original location and search again. Review
-  the new results before saving. See
-  [ADR 0018](adr/0018-repository-discovery.md) for the verification rules.
+  layout or local configuration can also prevent verification. For a
+  trusted checkout that has never been registered, try direct selection
+  with **Add Folders…**.
+- A changed root, checkout identity or branch can invalidate pending
+  choices. Reconnect the original location and search again. A linked
+  worktree's administrative return path must point back to the checkout's
+  exact `.git` path, including its spelling.
+- Discovery accepts a limited set of ordinary local Git settings. Examples
+  include `core.fsmonitor=false`, simple branch descriptions, VS Code
+  merge-base labels and supported pull and prune values. With
+  `extensions.worktreeConfig=true`, a per-worktree configuration can
+  contain only `user.name` and `user.email`. Includes, command helpers,
+  filters and unsupported settings can prevent discovery. These checks
+  authorize no Git operation. See the
+  [settings and search limits](adr/0020-manager-usability.md#discovery-settings).
 
 ### Browse registered folders
 
@@ -236,10 +313,32 @@ worktree. On a collapsed main row with no membership of its own,
 to see which ones. The **+** count near the disclosure arrow counts all
 linked worktrees. A star changes only the current profile's favorites.
 
-The ordered list on the right appears when you choose **Open Tabs**, check
-or uncheck a worktree, or select, create or update a space. Apply, save or
-cancel pending edits before returning to **Work**. Checking a row edits the
-list. It never stages a file or changes the work target.
+In **All Repositories**, choose **Manual** and clear the search. Select
+one main row and drag it or use the arrows to move its whole family.
+**Path** orders families by full folder path. Choose **Manual** again
+to recover your arrangement. The choice survives a restart and leaves
+Open Tabs, the order of spaces and their membership unchanged.
+
+### Forget unused registrations
+
+Highlight a row in **All Repositories**. Use ⌘-click to add or remove
+individual rows and Shift-click for a range. **Forget…** uses these
+highlighted rows. Checkboxes edit membership separately.
+
+1. Choose **Forget…** and review the exact paths and any reasons shown.
+2. A path in **Open Tabs**, **Viewing**, **Work Target**, a draft,
+   **Favorites** or any saved space blocks the entire request. No other
+   selected row is removed. Cancel and select only unused rows.
+3. Choose **Forget from Catalog** to confirm an eligible request. The
+   working directories, Git data and saved search roots stay in place.
+   Forgetting a linked checkout leaves its main worktree intact.
+
+The private profile remembers forgotten locations so refreshing a
+family or reopening the app cannot add them back automatically. This
+hides those checkouts from the catalog, Recent and the Work tab chooser.
+Local history remains on this Mac. To restore an entry, select the exact
+checkout again with **Add Folders…** or review and register it in a
+search. Opening that checkout explicitly also makes it available again.
 
 ### Save two combinations
 
@@ -258,16 +357,16 @@ SUPER_GIT_DESKTOP_HOME="/path/to/empty/practice-state" desktop/trial.command --w
 1. In **Manager**, add and open `north/atlas` from the generated folder.
    Return to **Manager**. Add `south/atlas` and one of the main checkouts
    with a Korean folder name. Check additional worktrees to reach five
-   open tabs. Press Space to toggle a selected row. Use the arrows below
-   the right column to set the order, then choose **Apply Tabs**. You can
-   scroll the tab strip horizontally.
+   open tabs. Use the checkboxes to edit the open list. Drag the members
+   or use the up and down arrows to arrange them, then choose **Apply Tabs**.
+   You can also drag tabs directly in Work.
 2. Open **Manager** again. Choose **Save Tabs as Repo Space**,
    enter `Coast` and click **Create Space**. A space needs at least one
    folder and a unique name of up to 64 characters.
 3. Reopen **Manager**. Click **+** beside **Repo Spaces** to start
    with an empty selection. Name it `Tide`. Search for `hotfix/tide`,
    check that linked checkout, then search for and check a folder shared
-   with `Coast`. Leave `north/atlas` out of `Tide`. The right column keeps
+   with `Coast`. Leave `north/atlas` out of `Tide`. The member list keeps
    your choices across searches. **Cancel** discards pending edits without
    creating a space. Registered folders remain available. **Create Space**
    saves and opens the new list.
@@ -294,13 +393,23 @@ SUPER_GIT_DESKTOP_HOME="/path/to/empty/practice-state" desktop/trial.command --w
 - Choosing **Open Tabs** in the main pop-up keeps the current tabs and
   clears the connection to the active space. To replace a saved combination,
   keep that space active while making the temporary changes.
-- Choose **Update Space** in the manager to review replacing the active
-  space with the tabs on the right. Confirm with **Update Space**. To keep
+- Choose **Update Space…** in Manager to review replacing the active
+  space with the current tabs. Confirm with **Update Space**. To keep
   both combinations, use **Save Tabs as Repo Space** with a new name.
-- Select a saved space on the left. Its **↑** and **↓** buttons immediately
-  save the order of spaces. The arrows on the right reorder the selected
-  space's folders. Use **Remove from Space** to drop a member, then **Save
-  Changes**. **Open Space** opens a saved list without editing it.
+- Drag a saved space in the sidebar or use **↑** and **↓** to save the
+  order of spaces immediately.
+- Select a saved space on the left. Its members appear in the center
+  with a compact catalog on the right. Edit the name field to rename the
+  space. Drag members or use **↑** and **↓** to change their order.
+  Use the catalog to add a checkout or choose **Remove from Space** to
+  drop a member. **Save Changes** applies the name and member edits.
+  **Cancel** discards pending edits. **Open Space** opens the saved list.
+- Finish or cancel any pending edits first. Select the saved space, click
+  **Delete Space…**, review its name and paths, then confirm with
+  **Delete Space** to remove that grouping. Other spaces and registered
+  checkouts stay available. Deleting the active space keeps the current
+  layout as **Open Tabs**, including its order, viewing position, work
+  target and draft.
 - A closed tab or removed member leaves other spaces and disk folders
   untouched. **Unavailable** preserves a missing or changed path. Reconnect
   the original checkout. The app never substitutes a same-named folder.
@@ -322,9 +431,9 @@ The first configured choice wins.
 2. For Finder launches from this checkout, put one absolute path in the
    ignored UTF-8 file `target/dogfood-root.txt`. Recreate it after cleaning
    build output. A standalone copy of the app does not use this preference.
-3. The default is `~/Library/Application Support/Super Git Log/Dogfood`
+3. The default is `~/Library/Application Support/Super Git Organizer/Dogfood`
    on macOS. Portable Python scripts otherwise use
-   `~/.local/share/super-git-log/dogfood`.
+   `~/.local/share/super-git-organizer/dogfood`.
 
 Use a private directory on a trusted local volume. Avoid symbolic links,
 Git checkouts, bare repositories and IDE project directories. An invalid
@@ -332,7 +441,7 @@ setting fails without falling back to another root. For example, choose an
 external directory in the shell before launching
 
 ```sh
-export SUPER_GIT_DOGFOOD_ROOT="$HOME/Super Git Log Examples"
+export SUPER_GIT_DOGFOOD_ROOT="$HOME/Super Git Organizer Examples"
 desktop/trial.command --example
 ```
 
@@ -923,7 +1032,7 @@ the bundle, choose My Workspace and use ⌘O. Use `--workspace` to resume.
 
 ```sh
 desktop/build.sh
-app="target/Super Git Log.app/Contents/MacOS/SuperGit"
+app="target/Super Git Organizer.app/Contents/MacOS/SuperGit"
 "$app" "/path/to/worktree"
 "$app" --all "/path/to/worktree"
 "$app" --tabs "/path/to/first" "/path/to/second"
@@ -934,12 +1043,13 @@ app="target/Super Git Log.app/Contents/MacOS/SuperGit"
 The optional `--tabs` list supplies up to 32 initial folder shortcuts.
 The first folder opens in a fresh session. Existing saved tabs take precedence.
 The normal session lives in
-`~/Library/Application Support/Super Git Log/Workspace/session.json`.
+`~/Library/Application Support/Super Git Organizer/Workspace/session.json`.
 Set `SUPER_GIT_DESKTOP_HOME` to an absolute directory outside the repositories
 to isolate it. The file contains local paths, worktree identities, branch
-labels, search roots, named spaces, favorites, plain-text drafts, watch
-filters and interest settings. Keep it private. Discovery uses its own
-default directories and never imports a previous profile automatically.
+labels, search roots, named spaces, favorites, catalog order, forgotten
+locations, plain-text drafts, watch filters and interest settings.
+Keep it private. Organizer uses its own default directories and never
+imports a previous profile automatically.
 Desktop history does not use the CLI registry. The sibling
 `linked-work.json` file holds local marks and groups.
 It stores plain-text group names, repository paths, checkout labels and
@@ -956,19 +1066,19 @@ UTF-8 paths. Bare repositories need a working checkout.
 
 ## Try a copy of a previous workspace
 
-**Super Git Log** (trial 18) starts with a separate workspace. There is
-no automatic migration. A private copy of a closed **Super Git Discovery**
-(trial 17) profile keeps its search roots, registered worktrees, named
-spaces, favorites, tabs, pinned draft and single reading position. A 16.1
-copy starts without search roots. A 16.0 copy starts without favorites.
-A trial 15 copy can open its tabs without creating a named space.
-The [upgrade checks](#verify) use only disposable data.
+**Super Git Organizer** (trial 19) has a separate workspace and performs
+no automatic migration. A private copy of a closed **Super Git Log**
+(trial 18) workspace retains its registered worktrees, search roots,
+spaces, favorites, tabs, pinned draft and last single reading position.
+The catalog starts in **Manual** order. The [upgrade checks](#verify)
+use disposable data.
 
 To try a copy of an existing trusted workspace on the same Mac, follow
 these steps.
 
-1. Quit both builds. Locate the old workspace. The default for trial 17
-   is `~/Library/Application Support/Super Git Discovery/Workspace`.
+1. Quit both builds. Locate the old workspace. The default for trial 18
+   is `~/Library/Application Support/Super Git Log/Workspace`.
+   For 17 use `~/Library/Application Support/Super Git Discovery/Workspace`.
    For 16.1 use `~/Library/Application Support/Super Git Spaces/Workspace`.
    For 16.0 use `~/Library/Application Support/Super Git Manager/Workspace`.
    For 15 use `~/Library/Application Support/Super Git Trial/Workspace`.
@@ -986,10 +1096,11 @@ these steps.
 
 4. Check search roots, registered worktrees, spaces and their order,
    favorites, tabs, pinned checkout, draft versions and reading position.
-   Select multiple log rows and reopen the copy with the same override.
-   Expect the previous single cursor. This copy still references the
-   original repositories. Use disposable repositories for write tests.
-5. To roll back, quit **Super Git Log** and reopen the earlier app with
+   In **All Repositories**, choose **Path** and reopen the copy with
+   the same override. Check that the sort persisted while the order of
+   tabs and spaces stayed intact. The copy still references the original
+   repositories. Use disposable repositories for write tests.
+5. To roll back, quit **Super Git Organizer** and reopen the earlier app with
    its original profile and settings. Keep the copy separate. Never replace
    the original with the new copy or open newer state in an older build.
    That build can drop fields it does not recognize. Rolling back a profile
@@ -997,7 +1108,7 @@ these steps.
 
 Choose a fresh `SUPER_GIT_DOGFOOD_ROOT` if you override the bundled example
 location. Do not reuse a previous build's example or QA directory. See
-[ADR 0019](adr/0019-log-selection.md) for copy behavior and compatibility.
+[ADR 0020](adr/0020-manager-usability.md) for ordering, discovery and compatibility.
 
 ## Verify
 
@@ -1028,6 +1139,12 @@ python3 -B desktop/tests/selection_fixture.py
 python3 -B desktop/tests/verify_selection_ui.py
 python3 -B desktop/tests/verify_selection_upgrade.py
 python3 -B desktop/tests/verify_selection_fetch.py
+python3 -B desktop/tests/large_catalog_fixture.py
+python3 -B desktop/tests/verify_large_catalog.py
+python3 -B desktop/tests/verify_discovery_settings.py
+python3 -B desktop/tests/verify_manager_usability.py
+python3 -B desktop/tests/verify_tab_chooser.py
+python3 -B desktop/tests/verify_usability_upgrade.py
 python3 -B desktop/tests/verify.py
 python3 -B desktop/tests/verify_drafts.py
 python3 -B desktop/tests/verify_commit.py
@@ -1068,6 +1185,33 @@ python3 -B desktop/tests/verify_checkpoints_ui.py
 desktop/checkpoints.command --check
 desktop/demo.command --check
 ```
+
+The Organizer checks exercise a first batch with 40 existing registrations
+and 60 rejected markers, followed by eight new candidates. They cover
+continuation, cancellation, changing roots, overlapping locations and
+explicit approval. Manager checks cover sorting, protected removal,
+re-registration and space edits. Tab checks exercise search and dragging
+while preserving the pinned draft and selected commits.
+
+The settings check requires a Git build with `git worktree add` support
+for `--relative-paths` and `--no-relative-paths`. It compares direct and
+root-scoped catalog reads for main and linked worktrees, both pointer
+styles and selected local settings. It checks refused configurations,
+reciprocal paths and unchanged file fingerprints. If
+`SUPER_GIT_LOG_PROBE` points to a trusted trial 18 probe, this check
+also runs its neighboring `desktop-catalog` helper on the same synthetic
+layouts. See `prior_catalog` in `results.json`.
+
+The trial 19 upgrade check uses a private copy of synthetic Log state.
+It verifies that **Path** persists after restart without reordering tabs
+or spaces. It also checks the cursor, working version, favorites, saved
+roots and unregistered checkouts. For a cross-build run, set
+`SUPER_GIT_LOG_PROBE` to the absolute path of a trusted, separately built
+trial 18 `target/ui-tests/Probe` beside its helpers. Run
+`python3 -B desktop/tests/verify_usability_upgrade.py` again. The older
+probe creates the previous profile and reopens a separate copy for rollback.
+Without it, the verifier seeds the older schema with local identities.
+Check `previous_probe` and `rollback_reopened` in `upgrade.json`.
 
 The log selection fixture prints the external location of two `atlas`
 checkouts with matching histories, a linked worktree, an empty checkout

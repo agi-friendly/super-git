@@ -38,7 +38,7 @@ enum Probe {
         let table = ui.history.table
         let workWindow = app.work.sheet?.window ?? app.work.dashboard?.window
         let historyWindow = app.past.detail?.window ?? app.past.browser?.window
-        let mainWindow = app.links.sheet ?? app.commitSheet?.window ?? app.spacePicker?.window ?? ui.window
+        let mainWindow = app.tabPreview ?? app.links.sheet ?? app.commitSheet?.window ?? app.spacePicker?.window ?? ui.window
         let overviewWindow = app.overview.detail?.window ?? app.overview.panel?.window
         let fetch = app.overview.fetch
         let fetchWindow = fetch.auth?.window ?? fetch.detail?.window ?? fetch.sheet?.window

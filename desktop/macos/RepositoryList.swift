@@ -3,30 +3,39 @@ import AppKit
 // The longest path or branch must never move the action and membership
 // columns. The header and every row use the table's actual available width.
 private struct RepositoryColumns {
-    static let nameX: CGFloat = 108
+    let nameX: CGFloat
     let spacesX: CGFloat
     let openX: CGFloat
 
-    init(width: CGFloat) {
-        openX = width - 68
-        spacesX = openX - min(260, max(104, (width * 0.19).rounded())) - 10
+    init(width: CGFloat, compact: Bool) {
+        nameX = compact ? 82 : 108
+        openX = compact ? width : width - 68
+        spacesX = compact ? width : openX - min(260, max(104, (width * 0.19).rounded())) - 10
     }
 }
 
 private final class RepositoryHeader: NSView {
+    var compact = false {
+        didSet {
+            spaces.isHidden = compact
+            needsLayout = true
+        }
+    }
     let title = label("Repository / Worktree", size: 12, weight: .semibold, color: .secondaryLabelColor)
     let spaces = label("Spaces", size: 12, weight: .semibold, color: .secondaryLabelColor)
 
     override func layout() {
         super.layout()
-        let columns = RepositoryColumns(width: bounds.width)
-        let x = RepositoryColumns.nameX
+        let columns = RepositoryColumns(width: bounds.width, compact: compact)
+        let x = columns.nameX
         title.frame = NSRect(x: x, y: 0, width: max(0, columns.spacesX - x - 8), height: bounds.height)
-        spaces.frame = NSRect(x: columns.spacesX, y: 0, width: 90, height: bounds.height)
+        spaces.frame = compact ? .zero : NSRect(x: columns.spacesX, y: 0, width: 90, height: bounds.height)
     }
 }
 
 private final class RepositoryCell: NSView {
+    var linked = false
+    var compact = false
     let check = NSButton(checkboxWithTitle: "", target: nil, action: nil)
     let star = NSButton(title: "", target: nil, action: nil)
     let disclosure = NSButton(title: "", target: nil, action: nil)
@@ -65,14 +74,14 @@ private final class RepositoryCell: NSView {
 
     override func layout() {
         super.layout()
-        let columns = RepositoryColumns(width: bounds.width)
+        let columns = RepositoryColumns(width: bounds.width, compact: compact)
         let mid = bounds.midY.rounded()
         check.frame = NSRect(x: 8, y: mid - 10, width: 20, height: 20)
         star.frame = NSRect(x: 30, y: mid - 11, width: 24, height: 22)
-        disclosure.frame = NSRect(x: 54, y: mid - 9, width: 18, height: 18)
-        let linked = star.isHidden
-        count.frame = NSRect(x: linked ? 94 : 74, y: mid - 9, width: 32, height: 18)
-        let x = RepositoryColumns.nameX + (linked ? 14 : 0)
+        disclosure.frame = NSRect(x: compact ? 28 : 54, y: mid - 9, width: 18, height: 18)
+        let countX = columns.nameX - (linked ? 14 : 34)
+        count.frame = NSRect(x: countX, y: mid - 9, width: linked ? 24 : 32, height: 18)
+        let x = columns.nameX + (linked ? 14 : 0)
         let available = max(0, columns.spacesX - x - 14)
         // Reserve text-cell insets as well as glyphs. On narrow windows
         // put long identifiers on separate lines instead of squeezing either
@@ -86,8 +95,10 @@ private final class RepositoryCell: NSView {
         branch.frame = NSRect(x: branchX, y: stack ? top + 19 : top + 1,
                               width: x + available - branchX, height: 18)
         path.frame = NSRect(x: x, y: stack ? mid + 10 : mid + 2, width: available, height: 18)
-        spaces.frame = NSRect(x: columns.spacesX, y: mid - 9, width: columns.openX - columns.spacesX - 10, height: 18)
-        open.frame = NSRect(x: columns.openX, y: mid - 12, width: 60, height: 24)
+        if !compact {
+            spaces.frame = NSRect(x: columns.spacesX, y: mid - 9, width: columns.openX - columns.spacesX - 10, height: 18)
+            open.frame = NSRect(x: columns.openX, y: mid - 12, width: 60, height: 24)
+        }
     }
 }
 
@@ -126,12 +137,31 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
     var openTabs = [String]()
     var browse: RepositoryBrowse = .all
     var allowsOpening = true
+    var compact = false {
+        didSet {
+            guard compact != oldValue else { return }
+            header.compact = compact
+            table.setAccessibilityHelp(compact ? "Press Space or Return to select a worktree." :
+                "Press Space to select a worktree or Return to open its log.")
+            table.reloadData()
+        }
+    }
+    var pathOrder = false {
+        didSet { if pathOrder != oldValue { refresh() } }
+    }
+    var onMoveFamily: ((String, String, Bool) -> Void)?
     var onFavorite: ((RepoEntry) -> Void)?
     var onOpen: ((RepoEntry) -> Void)?
     var onToggle: ((RepoEntry) -> Void)?
     var onSelection: (() -> Void)?
     var selected: RepoEntry? {
         visible.indices.contains(table.selectedRow) ? visible[table.selectedRow] : nil
+    }
+
+    // Forget acts on the highlighted rows, independently of the checkboxes
+    // used to compose a space. A filtered-out row cannot be forgotten.
+    var selectedEntries: [RepoEntry] {
+        table.selectedRowIndexes.compactMap { visible.indices.contains($0) ? visible[$0] : nil }
     }
 
     // Two directories can share names and branch labels. Only the verified
@@ -146,6 +176,9 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         }
     }
 
+    private let header = RepositoryHeader(frame: .zero)
+    private static let dragType = NSPasteboard.PasteboardType("com.agi-friendly.super-git.repository-family")
+    private var draggingRow: Int?
     private var entries = [RepoEntry]()
     private var children = [Family: [RepoEntry]]()
     private var memberships = [Data: [String]]()
@@ -175,6 +208,10 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         list.target = self
         list.doubleAction = #selector(openSelected)
         list.headerView = nil
+        list.allowsMultipleSelection = true
+        list.registerForDraggedTypes([Self.dragType])
+        list.setDraggingSourceOperationMask(.move, forLocal: true)
+        list.setDraggingSourceOperationMask([], forLocal: false)
         list.style = .plain
         list.intercellSpacing = .zero
         list.rowHeight = 60
@@ -188,7 +225,6 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         list.delegate = self
         list.dataSource = self
 
-        let header = RepositoryHeader(frame: .zero)
         header.title.identifier = NSUserInterfaceItemIdentifier("repoHeader")
         header.spaces.identifier = NSUserInterfaceItemIdentifier("repoSpacesHeader")
         header.addSubview(header.title)
@@ -235,6 +271,10 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         }
     }
 
+    private func pathPrecedes(_ left: RepoEntry, _ right: RepoEntry) -> Bool {
+        left.location.path.utf8.lexicographicallyPrecedes(right.location.path.utf8)
+    }
+
     private func filtered(_ filter: String) -> [RepoEntry] {
         // Recent and Open Tabs describe exact checkouts in user order. Adding
         // their siblings would make an unrelated folder look like an open tab.
@@ -243,15 +283,30 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
             let byPath = Dictionary(uniqueKeysWithValues: entries.map { (Data($0.location.path.utf8), $0) })
             return paths.compactMap { byPath[Data($0.utf8)] }.filter { matches($0, filter) }
         }
+        let byPath = pathOrder && browse == .all
+        let ordered = byPath ? entries.sorted(by: pathPrecedes) : entries
         let parents = Set(entries.filter(\.main).map(Family.init))
+        let linked = byPath ? Dictionary(grouping: ordered.filter { !$0.main }, by: Family.init) : children
+        var shown = Set<Family>()
         var rows = [RepoEntry]()
-        for entry in entries {
+        for entry in ordered {
             let family = Family(entry)
-            if !entry.main && parents.contains(family) { continue }
             if browse == .favorites && (!entry.main || !favorites.containsPath(entry.location.path)) { continue }
+            if !entry.main {
+                if parents.contains(family) { continue }
+                // A family discovered via linked checkouts may have no
+                // registered main. Its first sorted child anchors the group.
+                if byPath {
+                    guard shown.insert(family).inserted else { continue }
+                    rows.append(contentsOf: (linked[family] ?? []).filter { matches($0, filter) })
+                } else if matches(entry, filter) {
+                    rows.append(entry)
+                }
+                continue
+            }
             if matches(entry, filter) { rows.append(entry) }
-            if entry.main && (!filter.isEmpty || expanded.contains(family)) {
-                rows.append(contentsOf: (children[family] ?? []).filter { matches($0, filter) })
+            if !filter.isEmpty || expanded.contains(family) {
+                rows.append(contentsOf: (linked[family] ?? []).filter { matches($0, filter) })
             }
         }
         return rows
@@ -261,6 +316,7 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         // Returning to a filter restores a previously focused row without
         // changing the independently checked set or the user's disclosures.
         updating = true
+        draggingRow = nil
         visible = filtered(query)
         table.deselectAll(nil)
         table.reloadData()
@@ -289,7 +345,7 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     @objc private func openSelected() {
         guard table.isEnabled, let selected, selected.available else { return }
-        onOpen?(selected)
+        if compact { onToggle?(selected) } else { onOpen?(selected) }
     }
 
     private func clicked(_ sender: NSButton) -> RepoEntry? {
@@ -319,6 +375,69 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         refresh()
     }
 
+    private var allowsReorder: Bool {
+        table.isEnabled && browse == .all && !compact && !pathOrder && query.isEmpty && onMoveFamily != nil
+    }
+
+    @discardableResult
+    func moveFamily(from: Int, to: Int, after: Bool) -> Bool {
+        guard allowsReorder, from != to, visible.indices.contains(from), visible.indices.contains(to),
+              visible[from].main, visible[to].main, let onMoveFamily else { return false }
+        let source = visible[from].location.path
+        focusedPath = source
+        onMoveFamily(source, visible[to].location.path, after)
+        return true
+    }
+
+    func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+        guard allowsReorder, table.numberOfSelectedRows <= 1, visible.indices.contains(row),
+              visible[row].main else { return nil }
+        // A drag never publishes repository paths. The row is local to this
+        // table and expires whenever the displayed catalog changes.
+        let marker = NSPasteboardItem()
+        guard marker.setString("move", forType: Self.dragType) else { return nil }
+        draggingRow = row
+        return marker
+    }
+
+    private func destination(_ info: NSDraggingInfo, row: Int, operation: NSTableView.DropOperation)
+        -> (source: Int, target: Int, after: Bool)? {
+        guard allowsReorder, (info.draggingSource as? NSTableView) === table, let source = draggingRow,
+              row >= 0, row <= visible.count else { return nil }
+        if operation == .above, row < visible.count, visible[row].main {
+            return source == row ? nil : (source, row, false)
+        }
+
+        // Dropping among expanded children must never split the family.
+        let anchor = operation == .above ? row - 1 : row
+        guard visible.indices.contains(anchor) else { return nil }
+        let family = Family(visible[anchor])
+        guard let target = visible[...anchor].lastIndex(where: { $0.main && Family($0) == family }),
+              source != target else { return nil }
+        return (source, target, true)
+    }
+
+    func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
+                   proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
+        guard let drop = destination(info, row: row, operation: operation) else { return [] }
+        var boundary = drop.target
+        if drop.after {
+            let family = Family(visible[boundary])
+            boundary += 1
+            while boundary < visible.count && !visible[boundary].main && Family(visible[boundary]) == family {
+                boundary += 1
+            }
+        }
+        tableView.setDropRow(boundary, dropOperation: .above)
+        return .move
+    }
+
+    func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int,
+                   dropOperation operation: NSTableView.DropOperation) -> Bool {
+        guard let drop = destination(info, row: row, operation: operation) else { return false }
+        return moveFamily(from: drop.source, to: drop.target, after: drop.after)
+    }
+
     func numberOfRows(in tableView: NSTableView) -> Int { visible.count }
 
     func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
@@ -328,6 +447,10 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         let kind = entry.main ? "Main Worktree" : "Linked Worktree"
         let linked = children[family] ?? []
         let cell = RepositoryCell(frame: .zero)
+        cell.compact = compact
+        cell.linked = !entry.main
+        cell.spaces.isHidden = compact
+        cell.open.isHidden = compact
         let buttons: [(NSButton, Selector)] = [
             (cell.check, #selector(toggle(_:))), (cell.disclosure, #selector(disclose(_:))),
             (cell.star, #selector(favorite(_:))), (cell.open, #selector(openRow(_:))),
@@ -341,7 +464,7 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         cell.check.state = checked.contains(key) ? .on : .off
         cell.check.isEnabled = entry.available || cell.check.state == .on
         cell.check.setAccessibilityLabel("\(kind), \(place.folder), \(place.branch), \(place.path)")
-        cell.star.isHidden = !entry.main
+        cell.star.isHidden = compact || !entry.main
         let marked = favorites.containsPath(place.path)
         cell.star.state = marked ? .on : .off
         cell.star.image = NSImage(systemSymbolName: marked ? "star.fill" : "star", accessibilityDescription: nil)
@@ -368,6 +491,10 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         if !entry.available {
             cell.spaces.stringValue = "Unavailable"
             cell.spaces.textColor = .systemRed
+            if compact {
+                cell.branch.stringValue = "Unavailable · " + place.branch
+                cell.branch.textColor = .systemRed
+            }
         } else if !groups.isEmpty {
             cell.spaces.stringValue = groups.joined(separator: " · ")
         } else {

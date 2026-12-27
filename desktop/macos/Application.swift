@@ -1,13 +1,16 @@
 import AppKit
 
 @MainActor
-final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSPopoverDelegate {
     let ui = HistoryWindow()
     private lazy var logCopy = LogCopy(ui: ui)
     private var resetSelection = false
     private var session = Session()
     private var lock: SessionLock?
     private(set) var cueSheet: CueSheet?
+    private(set) var tabChooser: TabChooser?
+    private var tabPopover: NSPopover?
+    private(set) var tabPreview: NSWindow?
     private(set) var spacePicker: SpacePicker?
     private(set) var commitSheet: CommitSheet?
     private var reviewing = false
@@ -213,6 +216,9 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         ui.panel.review.action = #selector(reviewCommit)
         ui.spaces.target = self
         ui.spaces.action = #selector(switchSpace)
+        ui.addTab.target = self
+        ui.addTab.action = #selector(chooseTab)
+        ui.tabs.onReorder = { [weak self] from, to in self?.reorderTab(from: from, to: to) }
         ui.closeTab.target = self
         ui.closeTab.action = #selector(closeCurrentTab)
         ui.tabs.target = self
@@ -383,12 +389,12 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             ui.switcher.menu?.addItem(item.copy() as! NSMenuItem)
             destinations.append(request)
         }
-        for visit in session.visits {
+        for visit in session.visits where session.manager?.isForgotten(visit.location.path) != true {
             let place = visit.location
             add(place.title + "    —    " + place.path, Request(path: place.path, visit: visit))
         }
         if let page {
-            for tree in page.worktrees where !tree.bare && !destinations.contains(where: { $0.path == tree.path }) {
+            for tree in page.worktrees where !tree.bare && session.manager?.isForgotten(tree.path) != true && !destinations.contains(where: { $0.path == tree.path }) {
                 let folder = URL(fileURLWithPath: tree.path).lastPathComponent
                 let title = "\(folder)    ·    \(tree.branch ?? "Detached HEAD")    —    \(tree.path)"
                 add(title, Request(path: tree.path, family: page.family))
@@ -546,6 +552,83 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
+    private func reorderTab(from: Int, to: Int) {
+        guard ui.tabs.canReorder, from != to, tabPaths.indices.contains(from),
+              tabPaths.indices.contains(to) else { return }
+        var updated = tabPaths
+        updated.insert(updated.remove(at: from), at: to)
+        do {
+            // Do not reopen the log. Reordering a shortcut must preserve
+            // its transient selection, search and the active work target.
+            try persistLayout(layoutState, tabs: updated)
+            rebuildTabs()
+        } catch {
+            ui.showStatus("Cannot reorder tabs. " + error.localizedDescription, warning: true)
+        }
+    }
+
+    @objc private func chooseTab() {
+        guard ui.addTab.isEnabled, tabChooser == nil, !ui.panel.message.hasMarkedText() else { return }
+        let layout = layoutState
+        var entries = layout.entries
+        for visit in session.visits where !layout.isForgotten(visit.location.path) &&
+            !entries.contains(where: { $0.location.path.utf8.elementsEqual(visit.location.path.utf8) }) {
+            let location = visit.location
+            entries.append(RepoEntry(location: location, main: location.gitDir == location.path + "/.git",
+                                     available: FileManager.default.fileExists(atPath: location.path)))
+        }
+        let picker = TabChooser(entries: entries, tabs: tabPaths, viewing: requestedPath,
+                                onOpen: { [weak self] path in
+            guard let self else { return }
+            self.closeTabChooser()
+            if let viewed = self.page, viewed.path.utf8.elementsEqual(path.utf8) {
+                self.finished()
+                return
+            }
+            // A cached shortcut can disappear while the chooser is open.
+            // Keep the original search and selection until Git confirms it.
+            let prior = self.session.visits.first { $0.location.path.utf8.elementsEqual(path.utf8) }
+            let saved = prior ?? self.session.manager?.entry(path).map { Visit(location: $0.location) }
+            self.open(Request(path: path, visit: saved), keepViewUntilReady: true)
+        }, onManager: { [weak self] in
+            self?.closeTabChooser()
+            self?.editSpace()
+        }, onCancel: { [weak self] in
+            self?.closeTabChooser()
+            self?.finished()
+        })
+        tabChooser = picker
+        if check {
+            let window = NSWindow(contentRect: picker.view.frame, styleMask: .titled, backing: .buffered, defer: false)
+            window.contentView = picker.view
+            tabPreview = window
+        } else {
+            let popover = NSPopover()
+            let controller = NSViewController()
+            controller.view = picker.view
+            popover.contentViewController = controller
+            popover.contentSize = picker.view.frame.size
+            popover.behavior = .transient
+            popover.delegate = self
+            tabPopover = popover
+            popover.show(relativeTo: ui.addTab.bounds, of: ui.addTab, preferredEdge: .maxY)
+        }
+        picker.view.window?.makeFirstResponder(picker.search)
+        finished()
+    }
+
+    private func closeTabChooser() {
+        tabPreview = nil
+        tabPopover?.delegate = nil
+        tabPopover?.close()
+        tabPopover = nil
+        tabChooser = nil
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        if notification.object as? NSPopover === tabPopover { closeTabChooser() }
+    }
+
     @objc private func closeCurrentTab() {
         let i = ui.tabs.selectedSegment
         guard ui.closeTab.isEnabled, tabPaths.indices.contains(i) else { return }
@@ -683,6 +766,8 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             links.sheet == nil && spacePicker == nil && commitSheet == nil && cueSheet == nil &&
             references.picker == nil
         ui.spaces.isEnabled = (canChange || switching) && !(session.manager?.spaces.isEmpty ?? true)
+        ui.addTab.isEnabled = canChange
+        ui.tabs.canReorder = canChange && tabPaths.count > 1
         ui.closeTab.isEnabled = canChange && tabPaths.indices.contains(ui.tabs.selectedSegment)
         let uncertain = verifiedTarget.map { work.unresolved($0.location) } ?? false
         let ready = available && !uncertain && verifiedTarget?.changes != nil
@@ -692,19 +777,8 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         ui.panel.review.isEnabled = ready && !needsStage
     }
 
-    private func open(_ source: Request, pinOnSuccess: Bool = false, forceHead: Bool = false,
-                      destination: LinkEndpoint? = nil) {
-        guard !checkpoints.active, references.picker == nil, cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, commitSheet == nil, spacePicker == nil, links.sheet == nil, !executing else { return }
-        guard tabPaths.count < RepoManagerState.limit || tabPaths.containsPath(source.path) else {
-            ui.showStatus("Close a tab before opening another folder (32 tabs maximum).", warning: true)
-            finished()
-            return
-        }
+    private func beginViewing(_ source: Request) {
         requestedPath = source.path
-        // A previous lookup must never replace a newer navigation choice.
-        generation += 1
-        let ticket = generation
-        loading = true
         primary = nil
         checkpoints.reset()
         references.reset(nil)
@@ -729,6 +803,27 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         ui.viewing.toolTip = source.path
         ui.showStatus("Reading history…")
         rebuildTabs()
+    }
+
+    private func open(_ source: Request, pinOnSuccess: Bool = false, forceHead: Bool = false,
+                      destination: LinkEndpoint? = nil, keepViewUntilReady: Bool = false) {
+        guard !checkpoints.active, references.picker == nil, cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, commitSheet == nil, spacePicker == nil, links.sheet == nil, !executing else { return }
+        guard tabPaths.count < RepoManagerState.limit || tabPaths.containsPath(source.path) else {
+            ui.showStatus("Close a tab before opening another folder (32 tabs maximum).", warning: true)
+            finished()
+            return
+        }
+        if tabChooser != nil { closeTabChooser() }
+        // A previous lookup must never replace a newer navigation choice.
+        generation += 1
+        let ticket = generation
+        loading = true
+        if keepViewUntilReady {
+            controls()
+            ui.showStatus("Verifying the selected tab…")
+        } else {
+            beginViewing(source)
+        }
         let target = session.target
         let registered = session.manager?.locations ?? []
         DispatchQueue.global(qos: .userInitiated).async {
@@ -763,9 +858,11 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     if source.gitDir == nil, let prior = self.session.visits.first(where: {
                         $0.location.sameWorktree(as: page.location) && $0.selection != nil
                     }) {
-                        self.open(Request(path: page.path, visit: prior), forceHead: forceHead, destination: destination)
+                        self.open(Request(path: page.path, visit: prior), forceHead: forceHead, destination: destination,
+                                  keepViewUntilReady: keepViewUntilReady)
                         return
                     }
+                    if keepViewUntilReady { self.beginViewing(source) }
                     self.requestedPath = page.path
                     // Explicit shortcut paths can arrive in decomposed macOS
                     // spelling. Only the verified reader can canonicalize them.
@@ -776,6 +873,11 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     }
                     if !self.tabPaths.containsPath(page.path) && self.tabPaths.count < RepoManagerState.limit {
                         self.tabPaths.append(page.path)
+                    }
+                    if self.session.manager?.isForgotten(page.path) == true {
+                        // Opening a forgotten folder explicitly is registration
+                        // intent. An automatic sibling lookup never clears it.
+                        self.session.manager?.forgotten?.removeAll { $0.path.utf8.elementsEqual(page.path.utf8) }
                     }
                     self.session.space = self.tabPaths
                     self.session.manager?.remember(page.path)
@@ -805,6 +907,13 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                         self.restore(source.selection, available: page.selectionAvailable)
                     }
                 case .failure(let error):
+                    if keepViewUntilReady {
+                        self.loading = false
+                        self.controls()
+                        self.ui.showStatus("Tab not opened. " + error.localizedDescription, warning: true)
+                        self.finished()
+                        return
+                    }
                     if self.tabPaths.containsPath(source.path), self.session.manager != nil {
                         self.session.manager?.remember(source.path)
                         if let i = self.session.manager?.entries.firstIndex(where: {
@@ -882,7 +991,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func find() {
         if let picker = spacePicker {
-            guard picker.discovery == nil else { return }
+            guard picker.discovery == nil, picker.review == nil else { return }
             ui.window.makeFirstResponder(picker.repositories.search)
             return
         }
@@ -1378,8 +1487,10 @@ extension Application {
         }
         var known = session.visits.map(\.location) + (session.drafts?.map(\.location) ?? [])
         if let target = session.target { known.append(target) }
+        let protection = CatalogProtection(target: session.target?.path,
+                                           drafts: (session.drafts ?? []).map { $0.location.path })
         let picker = SpacePicker(window: ui.window, state: layoutState, tabs: tabPaths, known: known,
-                                 recentPaths: session.visits.map { $0.location.path },
+                                 recentPaths: session.visits.map { $0.location.path }, protection: protection,
                                  store: { [weak self] state, paths in
             try self?.persistLayout(state, tabs: paths)
         }, finish: { [weak self] apply in self?.closeSpace(apply: apply) })
@@ -1396,10 +1507,13 @@ extension Application {
         spacePicker = nil
         historyMenu.supermenu?.items.first { $0.submenu === historyMenu }?.isHidden = false
         ui.window.makeFirstResponder(ui.history.table)
-        if apply {
+        // Editing an unrelated saved layout must not reset the current
+        // search, mixed history or multiple selection.
+        let sameView = page?.path.utf8.elementsEqual((session.manager?.viewing ?? "").utf8) == true
+        if apply && !sameView {
             showLayout()
         } else {
-            rebuildTabs()
+            rebuildSwitcher()
             finished()
         }
     }

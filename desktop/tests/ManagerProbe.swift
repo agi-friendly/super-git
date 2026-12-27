@@ -47,6 +47,13 @@ enum ManagerProbe {
         // A correct preview alone cannot prove which space will be restored.
         info["mgrRoots"] = (state.scanRoots ?? []).map(\.path)
         info["mgrRegistered"] = state.entries.map { $0.location.path }
+        info["plusOpen"] = app.tabChooser != nil
+        info["plusRows"] = app.tabChooser?.rows.map { $0.location.path } ?? []
+        info["plusCanOpen"] = app.tabChooser?.open.isEnabled == true
+        info["plusStatus"] = app.tabChooser?.status.stringValue ?? ""
+        info["mgrPrompt"] = picker?.review?.prompt ?? ""
+        info["mgrAllowed"] = picker?.review?.confirm.isEnabled == true
+        info["mgrSort"] = state.pathOrder == true ? "Path" : "Manual"
         info["mgrFavorites"] = state.favorites ?? []
         info["mgrWindow"] = [app.ui.window.contentView!.bounds.width, app.ui.window.contentView!.bounds.height]
         if let picker {
@@ -59,6 +66,12 @@ enum ManagerProbe {
             info["mgrCanRescan"] = !picker.rescan.isHidden && picker.rescan.isEnabled
             if let panel = picker.discovery {
                 let rows = panel.result?.rows ?? []
+                info["scanMarkers"] = panel.result?.markers ?? 0
+                info["scanBatch"] = panel.result?.lastBatch ?? 0
+                info["scanRemaining"] = panel.result?.remaining ?? 0
+                info["scanStale"] = panel.result?.stale ?? false
+                info["scanCanContinue"] = panel.continueScan.isEnabled
+                info["scanCanRestart"] = panel.restart.isEnabled
                 info["scanNew"] = rows.filter(\.selectable).map(\.path)
                 info["scanChecked"] = panel.selected.map { rows[$0].path }
                 info["scanRows"] = rows.map { ["path": $0.path, "status": $0.status, "detail": $0.detail] }
@@ -141,6 +154,42 @@ enum ManagerProbe {
             let menu = NSApp.mainMenu!.items.compactMap(\.submenu).first { $0.title == "History" }!
             menu.performActionForItem(at: menu.indexOfItem(withTitle: "Reload"))
             return true
+        case "tab-plus": click(app.ui.addTab); return true
+        case "plus-find", "plus-pick", "plus-open", "plus-enter", "plus-manager", "plus-close":
+            let picker = app.tabChooser!
+            switch words.first {
+            case "plus-find":
+                picker.search.stringValue = value
+                picker.search.sendAction(picker.search.action!, to: picker.search.target)
+            case "plus-pick": select(Int(value)!, in: picker.table)
+            case "plus-close": click(picker.cancel); return true
+            case "plus-manager": click(picker.manager); return true
+            case "plus-open": click(picker.open); return true
+            default:
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: picker.table.window!.windowNumber,
+                    context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
+                picker.table.keyDown(with: event)
+                return true
+            }
+            next()
+            return true
+        case "drag-tab", "drag-tab-cancel":
+            let pair = value.split(separator: ",").map { Int($0)! }
+            let tabs = app.ui.tabs
+            func event(_ kind: NSEvent.EventType, _ i: Int) -> NSEvent {
+                let point = tabs.convert(NSPoint(x: CGFloat(i) * 126 + 63, y: 13), to: nil)
+                return NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: tabs.window!.windowNumber,
+                    context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            }
+            tabs.mouseDown(with: event(.leftMouseDown, pair[0]))
+            tabs.mouseDragged(with: event(.leftMouseDragged, pair[1]))
+            precondition(tabs.dropIndex == pair[1], "No reorder feedback")
+            if words.first == "drag-tab-cancel" { tabs.cancelOperation(nil) }
+            tabs.mouseUp(with: event(.leftMouseUp, pair[1]))
+            next()
+            return true
         case "close-tab": click(app.ui.closeTab); return true
         case "quick":
             let menu = app.ui.spaces
@@ -168,6 +217,40 @@ enum ManagerProbe {
             if app.spacePicker == nil { return true }
         case "m-details": click(picker.feedback.details)
         case "m-dismiss": click(picker.feedback.dismiss)
+        case "m-sort-path", "m-sort-manual":
+            picker.order.selectedSegment = words.first == "m-sort-path" ? 1 : 0
+            picker.order.sendAction(picker.order.action!, to: picker.order.target)
+        case "m-select":
+            let paths = value.split(separator: ";").map { root.path + "/" + $0 }
+            let indexes = IndexSet(list.visible.indices.filter { paths.containsPath(list.visible[$0].location.path) })
+            precondition(indexes.count == paths.count, "A requested row is unavailable")
+            list.table.selectRowIndexes(indexes, byExtendingSelection: false)
+        case "m-drag-family", "m-drag-member", "m-drag-space":
+            let pair = value.split(separator: ",").map { Int($0)! }
+            let table = words.first == "m-drag-family" ? list.table :
+                (words.first == "m-drag-member" ? picker.members : picker.spaces)
+            TableDrag(table).move(from: pair[0], to: pair[1])
+        case "m-forget": click(picker.forget)
+        case "m-delete": click(picker.deleteSpace)
+        case "m-confirm": click(picker.review!.confirm)
+        case "m-keep": click(picker.review!.keep)
+        case "m-scan-restart": click(picker.discovery!.restart); return true
+        case "m-scan-continue", "m-scan-continue-stop", "m-scan-continue-drift":
+            if words.first == "m-scan-continue-drift" {
+                let gate = URL(fileURLWithPath: ProcessInfo.processInfo.environment["EVIDENCE"]!)
+                    .appendingPathComponent("continue").path
+                let deadline = Date().addingTimeInterval(25)
+                while !FileManager.default.fileExists(atPath: gate) && Date() < deadline {
+                    Thread.sleep(forTimeInterval: 0.01)
+                }
+                precondition(FileManager.default.fileExists(atPath: gate))
+            }
+            click(picker.discovery!.continueScan)
+            if words.first == "m-scan-continue-stop" {
+                let stop = picker.discovery!.stop
+                stop.sendAction(stop.action!, to: stop.target)
+            }
+            return true
         case "m-scan", "m-scan-stop":
             click(picker.feedback.scan)
             if words.first == "m-scan-stop" {
@@ -241,7 +324,7 @@ enum ManagerProbe {
         case "m-plus": click(picker.plus)
         case "m-as": click(picker.saveAs)
         case "m-update": click(picker.replace)
-        case "m-name":
+        case "m-name", "m-rename":
             precondition(!picker.name.isHidden, "No space being named")
             picker.name.stringValue = value
             picker.controlTextDidChange(Notification(name: NSText.didChangeNotification, object: picker.name))
@@ -259,4 +342,40 @@ enum ManagerProbe {
         next()
         return true
     }
+}
+
+// The probe exercises the table's own writer, validation and drop callbacks.
+// No system drag or general pasteboard is needed to test an in-app move.
+@MainActor
+private final class TableDrag: NSObject, NSDraggingInfo {
+    let table: NSTableView
+    init(_ table: NSTableView) { self.table = table }
+
+    func move(from: Int, to: Int) {
+        let data = table.dataSource!
+        let row = from < to ? to + 1 : to
+        precondition(data.tableView?(table, pasteboardWriterForRow: from) != nil)
+        precondition(data.tableView?(table, validateDrop: self, proposedRow: row,
+                                      proposedDropOperation: .above) == .move)
+        precondition(data.tableView?(table, acceptDrop: self, row: row, dropOperation: .above) == true)
+    }
+
+    var draggingSource: Any? { table }
+    var draggingDestinationWindow: NSWindow? { table.window }
+    var draggingSourceOperationMask: NSDragOperation { .move }
+    var draggingLocation: NSPoint { .zero }
+    var draggedImageLocation: NSPoint { .zero }
+    nonisolated var draggedImage: NSImage? { nil }
+    var draggingPasteboard: NSPasteboard { fatalError("Unexpected pasteboard access") }
+    var draggingSequenceNumber: Int { 1 }
+    var draggingFormation: NSDraggingFormation = .none
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func resetSpringLoading() {}
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    nonisolated override func namesOfPromisedFilesDropped(atDestination dropDestination: URL) -> [String]? { nil }
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?,
+                                classes: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
 }

@@ -159,8 +159,82 @@ enum DiscoveryWalker {
         try withRoot(path) { _, root, _, kind in (root, kind) }
     }
 
-    static func walk(_ root: ScanRoot, stop: () -> Bool, visit: (ScanRoot) -> Bool,
-                     issue: (String, String) -> Void, progress: (Int) -> Void) -> Int {
+    // A continuation may verify only candidates from the original bounded
+    // walk. Directory changes invalidate that list, including a new sibling
+    // under a previously empty parent. No files or pointers are read here.
+    struct Stamp: Equatable {
+        let node: ScanRoot
+        let revision: String
+        let marker: String?
+    }
+
+    private static func revision(_ info: stat) -> String {
+        let changed = info.st_ctimespec
+        return "\(identity(info)):\(changed.tv_sec):\(changed.tv_nsec):\(info.st_size)"
+    }
+
+    private static func stamp(_ fd: Int32, _ node: ScanRoot, _ info: stat, _ type: FolderKind) throws -> Stamp {
+        var marker: String?
+        if case .checkout = type {
+            guard let item = try metadata(fd, ".git"), item.st_dev == info.st_dev,
+                  [S_IFDIR, S_IFREG].contains(item.st_mode & S_IFMT) else {
+                throw Failure("Git marker changed during discovery.")
+            }
+            marker = revision(item)
+        }
+        return Stamp(node: node, revision: revision(info), marker: marker)
+    }
+
+    static func matches(_ prior: Stamp) throws -> Bool {
+        try withRoot(prior.node.path) { fd, node, info, type in
+            if case .blocked = type { return false }
+            return try stamp(fd, node, info, type) == prior
+        }
+    }
+
+    // A later verification in a batch may take seconds. Keep a lightweight
+    // witness of the earlier checkout, its admin directory and branch pointer.
+    // Walk the exact, already verified relative path without following links.
+    static func approvalStamp(_ node: ScanRoot, root: ScanRoot, admin: String) throws -> [String] {
+        let prefix = (root.path + "/").utf8
+        guard admin.utf8.starts(with: prefix), !admin.utf8.contains(0) else {
+            throw Failure("Git metadata is outside the approved root.")
+        }
+        let marker = try withRoot(node.path) { fd, actual, info, type in
+            guard node == actual, case .checkout = type else {
+                throw Failure("The checkout changed during verification.")
+            }
+            return try stamp(fd, node, info, type)
+        }
+        return try withRoot(root.path) { fd, actual, info, _ in
+            guard actual == root else { throw Failure("The search root changed.") }
+            var parent = fd
+            defer { if parent != fd { close(parent) } }
+            var result = [marker.revision, marker.marker ?? ""]
+            for component in admin.utf8.dropFirst(prefix.count).split(separator: 47) {
+                let name = String(decoding: component, as: UTF8.self)
+                guard name != ".", name != "..", let item = try metadata(parent, name), item.st_dev == info.st_dev else {
+                    throw Failure("Cannot verify the Git administrative path.")
+                }
+                let child = try directory(parent, name, item)
+                if parent != fd { close(parent) }
+                parent = child
+                result.append(revision(item))
+                if name == ".git" { result.append(try metadata(child, "config").map(revision) ?? "") }
+            }
+            guard try path(of: parent).utf8.elementsEqual(admin.utf8) else {
+                throw Failure("Git metadata moved during verification.")
+            }
+            for name in ["HEAD", "commondir", "gitdir", "config.worktree"] {
+                result.append(try metadata(parent, name).map(revision) ?? "")
+            }
+            return result
+        }
+    }
+
+    static func walk(_ root: ScanRoot, stop: () -> Bool, record: (Stamp) -> Void,
+                     visit: (ScanRoot) -> Void, issue: (String, String) -> Void,
+                     progress: (Int) -> Void) -> Int {
         var directories = 0
         var entries = 0
 
@@ -170,10 +244,19 @@ enum DiscoveryWalker {
             guard !stop() else { return false }
             directories += 1
             progress(directories)
-            switch type {
-            case .blocked(let reason): issue(node.path, reason); return true
-            case .checkout: return !stop() && visit(node)
-            case .folder: break
+            if case .blocked(let reason) = type {
+                issue(node.path, reason)
+                return true
+            }
+            do {
+                record(try stamp(fd, node, info, type))
+            } catch {
+                issue(node.path, error.localizedDescription)
+                return true
+            }
+            if case .checkout = type {
+                visit(node)
+                return true
             }
 
             let copy = fcntl(fd, F_DUPFD_CLOEXEC, 0)

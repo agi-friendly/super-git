@@ -17,6 +17,8 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
     let summary = label("Checking the selected folders…", size: 15, weight: .semibold)
     let note = label("", size: 12, weight: .medium, color: .secondaryLabelColor)
     let roots: [ScanRoot]
+    let continueScan = NSButton(title: "Continue", target: nil, action: nil)
+    let restart = NSButton(title: "Restart Search", target: nil, action: nil)
     let stop = NSButton(title: "Stop", target: nil, action: nil)
     let back = NSButton(title: "Back", target: nil, action: nil)
     let remember = NSButton(title: "Remember Roots", target: nil, action: nil)
@@ -58,11 +60,14 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         window.title = "Find Repositories"
         for (button, action) in [(back, #selector(closePanel)), (stop, #selector(cancel)),
                                  (remember, #selector(save)), (register, #selector(save)),
+                                 (continueScan, #selector(more)), (restart, #selector(startOver)),
                                  (selectAll, #selector(toggleAll))] {
             button.target = self
             button.action = action
         }
         register.bezelColor = .controlAccentColor
+        continueScan.toolTip = "Check up to 100 more Git markers. Existing checks and choices stay visible."
+        restart.toolTip = "Discard pending choices and search the same roots again."
         register.toolTip = "Recheck the selected worktrees, register only those folders and remember these roots."
         remember.toolTip = "Keep these locations for manual rescans without adding any worktrees."
         progress.style = .spinning
@@ -90,9 +95,9 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         rootCount.setContentCompressionResistancePriority(.required, for: .horizontal)
         let scope = row([rootCount, paths])
         scope.alignment = .top
-        let limits = label("Local only   ·   5 levels   ·   2,000 folders and 20,000 entries per root   ·   100 checkouts   ·   15 seconds",
+        let limits = label("Local only   ·   5 levels   ·   2,000 folders and 20,000 entries per root   ·   100 Git checks and 15 seconds per step",
                            size: 12, color: .secondaryLabelColor)
-        let indicators = row([progress, summary, NSView(), stop])
+        let indicators = row([progress, summary, NSView(), restart, continueScan, stop])
         table.headerView = nil
         table.style = .plain
         table.rowHeight = 49
@@ -146,6 +151,7 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         stop.isHidden = !running
         stop.isEnabled = running
         table.isEnabled = !running
+        table.reloadData()
         back.keyEquivalent = running ? "" : "\u{1b}"
         stop.keyEquivalent = running ? "\u{1b}" : ""
         controls()
@@ -153,62 +159,118 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     private func controls() {
         let candidates = result?.rows.filter(\.selectable).count ?? 0
-        let ready = job == nil && result?.cancelled == false
+        let ready = job == nil && result?.cancelled == false && result?.stale == false
+        let limit = DiscoveryScan.markerLimit
+        let full = selected.count == min(candidates, limit)
         selectAll.isEnabled = ready && candidates > 0
-        selectAll.title = candidates == 0 ? "Select new worktrees" : "Select new worktrees (\(selected.count) of \(candidates))"
-        selectAll.state = selected.isEmpty ? .off : selected.count == candidates ? .on : .mixed
+        if candidates > limit {
+            selectAll.title = full ? "Clear \(selected.count) choices" : "Select up to \(limit) of \(candidates) new worktrees"
+        } else {
+            selectAll.title = candidates == 0 ? "Select new worktrees" : "Select new worktrees (\(selected.count) of \(candidates))"
+        }
+        selectAll.state = selected.isEmpty ? .off : full ? .on : .mixed
         register.title = selected.isEmpty ? "Register Selected" : "Register Selected (\(selected.count))"
         register.isEnabled = ready && !selected.isEmpty
         let previous = initial.scanRoots ?? []
         remember.isEnabled = ready && selected.isEmpty && result?.roots.contains(where: { !previous.contains($0) }) == true
+        continueScan.isEnabled = ready && result?.canContinue == true
+        continueScan.isHidden = !continueScan.isEnabled
+        continueScan.title = "Continue (\(min(limit, result?.remaining ?? 0)))"
+        restart.isEnabled = job == nil && result != nil
+        restart.isHidden = !restart.isEnabled
     }
 
-    func start() {
+    func start() { run(nil) }
+
+    @objc private func startOver() {
+        guard job == nil else { return }
+        selected.removeAll()
+        result = nil
+        run(nil)
+    }
+
+    @objc private func more() {
+        guard job == nil, let result, result.canContinue else { return }
+        run(result)
+    }
+
+    private func run(_ prior: DiscoveryScan?) {
         let control = ScanControl()
+        let choices = Set(selected.compactMap { prior?.rows[$0].path }.map { Data($0.utf8) })
         busy(control)
-        message("Stops at the first checkout. Hidden, dependency and build folders are skipped. No links are followed.")
+        summary.stringValue = prior == nil ? "Checking the selected folders…" : "Rechecking the previous search…"
+        summary.textColor = .labelColor
+        detail.stringValue = ""
+        fullPath.stringValue = ""
+        message("Each step checks up to 100 Git markers. Registered worktrees and rejected markers also count.")
         let roots = self.roots
         let initial = self.initial
         let known = self.known
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let review = DiscoveryScan(requested: roots, state: initial, known: known, control: control) { count, path in
+            func update(_ status: String, _ path: String) {
                 DispatchQueue.main.async {
                     guard let self, self.job === control, !control.stopped else { return }
-                    self.summary.stringValue = "\(count) folders checked"
+                    self.summary.stringValue = status
                     self.fullPath.stringValue = path
                 }
+            }
+            let review: DiscoveryScan
+            if var scan = prior {
+                scan.resume(state: initial, known: known, control: control, progress: update)
+                review = scan
+            } else {
+                review = DiscoveryScan(requested: roots, state: initial, known: known, control: control, progress: update)
             }
             DispatchQueue.main.async {
                 guard let self, self.job === control else { return }
                 var scan = review
                 scan.recordStop(control)
-                self.result = scan
-                self.busy(nil)
-                let added = scan.rows.filter(\.selectable).count
-                let existing = scan.rows.filter { $0.status == "Registered" }.count
-                let prefix = scan.partial.map { "Partial · " + $0 + "   ·   " } ?? ""
-                self.summary.stringValue = prefix + "\(added) new   ·   \(existing) registered   ·   \(scan.issues) skipped   ·   \(scan.directories) folders"
-                self.summary.toolTip = self.summary.stringValue
-                self.summary.textColor = scan.partial == nil ? .labelColor : .systemOrange
-                self.fullPath.stringValue = ""
-                if scan.cancelled {
-                    self.message("Search stopped. Nothing was saved. Go back to start another search.", warning: true)
-                } else if let partial = scan.partial {
-                    self.message(partial + ". Registration is limited to verified matches. Try a narrower folder.", warning: true)
-                } else {
-                    self.message("Only checked worktrees will be registered. Roots are kept for manual rescans. Open Tabs and Work Target stay unchanged.")
-                }
-                if scan.issues > 100 {
-                    self.message("Showing the first 100 issues. Use a narrower search to review the rest.", warning: true)
-                }
-                self.table.reloadData()
-                if !scan.rows.isEmpty {
-                    self.table.selectRowIndexes([0], byExtendingSelection: false)
-                } else {
-                    self.detail.stringValue = "No worktrees found within this search."
-                }
+                self.present(scan, choices: choices, prior: prior)
                 self.settled()
             }
+        }
+    }
+
+    private func present(_ scan: DiscoveryScan, choices: Set<Data>, prior: DiscoveryScan?) {
+        result = scan
+        // New rows can sort above old ones. A checked index would approve a
+        // different checkout after continuing, so restore exact paths only.
+        selected = IndexSet(scan.rows.indices.filter { i in
+            scan.rows[i].selectable && choices.contains(Data(scan.rows[i].path.utf8))
+        })
+        busy(nil)
+        let added = scan.rows.filter(\.selectable).count
+        let existing = scan.rows.filter { $0.status == "Registered" }.count
+        let partial = scan.partial == nil ? "" : "Partial  ·  "
+        let pending = scan.remaining == 0 ? "" : "  ·  \(scan.remaining) pending"
+        summary.stringValue = partial + "\(added) new  ·  \(existing) registered  ·  \(scan.issues) skipped  ·  \(scan.markers) checked" + pending
+        summary.toolTip = "\(scan.directories) folders searched. \(scan.lastBatch) Git checks this step. " + summary.stringValue
+        summary.textColor = scan.partial == nil ? .labelColor : .systemOrange
+        fullPath.stringValue = ""
+        if scan.cancelled {
+            message("Search stopped. Nothing was saved. Restart to search again.", warning: true)
+        } else if scan.stale {
+            message("Search folders or Git markers changed. Nothing was saved. Restart Search to review them again.", warning: true)
+        } else if scan.canContinue {
+            message("Continue to check the next Git markers. Registered and rejected markers count toward 100. Your choices stay checked.")
+        } else if let partial = scan.partial {
+            message(partial + ". Registration is limited to verified matches. Try a narrower folder.", warning: true)
+        } else if added > DiscoveryScan.markerLimit {
+            message("Register up to 100 worktrees at a time. Rescan to register more. No unchecked worktrees will be added.")
+        } else {
+            message("Only checked worktrees will be registered. Roots are kept for manual rescans. Open Tabs and Work Target stay unchanged.")
+        }
+        if scan.issues > 100 && !scan.cancelled && !scan.stale {
+            message(note.stringValue + " Showing the first 100 issues.", warning: true)
+        }
+        if !scan.rows.isEmpty {
+            let previous = Set((prior?.rows ?? []).filter(\.selectable).map { Data($0.path.utf8) })
+            let row = scan.rows.firstIndex { $0.selectable && !previous.contains(Data($0.path.utf8)) } ?? 0
+            table.selectRowIndexes([row], byExtendingSelection: false)
+            table.scrollRowToVisible(row)
+            tableViewSelectionDidChange(Notification(name: NSTableView.selectionDidChangeNotification))
+        } else {
+            detail.stringValue = "No worktrees found within this search."
         }
     }
 
@@ -221,14 +283,26 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
     @objc private func toggleAll() {
         guard let result, selectAll.isEnabled else { return }
         let all = IndexSet(result.rows.indices.filter { result.rows[$0].selectable })
-        selected = selected == all ? [] : all
+        if selected.count == min(all.count, DiscoveryScan.markerLimit) {
+            selected.removeAll()
+        } else {
+            for i in all {
+                if selected.count == DiscoveryScan.markerLimit { break }
+                selected.insert(i)
+            }
+        }
         table.reloadData()
         controls()
     }
 
     @objc private func toggle(_ sender: NSButton) {
         guard let result, job == nil, result.rows.indices.contains(sender.tag),
-              result.rows[sender.tag].selectable, !result.cancelled else { return }
+              result.rows[sender.tag].selectable, !result.cancelled, !result.stale else { return }
+        if sender.state == .on && selected.count >= DiscoveryScan.markerLimit {
+            sender.state = .off
+            message("Register up to 100 worktrees at once. Uncheck another row or register these and rescan.", warning: true)
+            return
+        }
         if sender.state == .on { selected.insert(sender.tag) } else { selected.remove(sender.tag) }
         table.selectRowIndexes([sender.tag], byExtendingSelection: false)
         controls()
@@ -289,7 +363,7 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
                 let box = NSButton(checkboxWithTitle: "Register", target: self, action: #selector(toggle(_:)))
                 box.tag = row
                 box.state = selected.contains(row) ? .on : .off
-                box.isEnabled = job == nil && result?.cancelled == false
+                box.isEnabled = job == nil && result?.cancelled == false && result?.stale == false
                 box.setAccessibilityLabel("Register " + item.path)
                 return box
             }

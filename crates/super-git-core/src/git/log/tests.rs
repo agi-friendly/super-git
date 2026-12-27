@@ -600,6 +600,154 @@ mod discovery {
     }
 
     #[test]
+    fn common_editor_and_tracking_preferences_preserve_checkout_identity() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let (main, linked) = family(&root);
+        let before = catalog(&linked).unwrap();
+        for (key, value) in [
+            ("branch.work/topic.vscode-merge-base", "origin/main"),
+            ("branch.main.description", "Review the evening route"),
+            ("pull.rebase", "true"),
+            ("pull.ff", "only"),
+            ("fetch.prune", "true"),
+            ("remote.origin.prune", "false"),
+            ("core.fsmonitor", "false"),
+        ] {
+            git(&main, &["config", key, value]);
+        }
+        let config = main.join(".git/config");
+        let preserved = fs::read(&config).unwrap();
+        for entry in before.entries {
+            let result = discover(&root, &entry.path).unwrap();
+            assert_eq!(result.entries.len(), 1);
+            assert_eq!(
+                serde_json::to_value(&result.entries[0]).unwrap(),
+                serde_json::to_value(entry).unwrap()
+            );
+        }
+        assert_eq!(fs::read(&config).unwrap(), preserved);
+    }
+
+    #[test]
+    fn git_written_worktree_identity_settings_need_explicit_opt_in() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let (main, linked) = family(&root);
+        git(&main, &["config", "extensions.worktreeConfig", "true"]);
+        git(
+            &main,
+            &[
+                "config",
+                "--worktree",
+                "user.email",
+                "route@example.invalid",
+            ],
+        );
+        git(
+            &linked,
+            &["config", "--worktree", "user.name", "Route Reviewer"],
+        );
+        let direct = catalog(&linked).unwrap();
+        let file = direct.entries[1].git_dir.join("config.worktree");
+        let original = fs::read(&file).unwrap();
+        for entry in direct.entries {
+            let scoped = discover(&root, &entry.path).unwrap();
+            assert_eq!(
+                serde_json::to_value(&scoped.entries[0]).unwrap(),
+                serde_json::to_value(&entry).unwrap()
+            );
+        }
+        assert_eq!(fs::read(&file).unwrap(), original);
+        git(&main, &["config", "extensions.worktreeConfig", "false"]);
+        refused(&root, &linked, "per-worktree");
+        refused(&root, &main, "per-worktree");
+    }
+
+    #[test]
+    fn individual_worktree_settings_cannot_redirect_the_reader() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let (main, linked) = family(&root);
+        git(&main, &["config", "extensions.worktreeConfig", "true"]);
+        let admin = catalog(&linked).unwrap().entries[1].git_dir.clone();
+        let local = admin.join("config.worktree");
+        for setting in [
+            "[include]\n path = /outside",
+            "[includeIf \"gitdir:*\"]\n path = /outside",
+            "[core]\n worktree = /outside",
+            "[core]\n fsmonitor = !run",
+            "[credential]\n helper = !run",
+            "[user]\n signingkey = ignored",
+            "[user]\n name = sample\\\ncontinued",
+        ] {
+            fs::write(&local, setting).unwrap();
+            refused(&root, &linked, "settings");
+            // Discovery of the primary must not inspect sibling configurations.
+            assert!(discover(&root, &main).is_ok());
+        }
+        fs::remove_file(&local).unwrap();
+        let other = root.join("other");
+        fs::write(&other, "[user]\n name = sample\n").unwrap();
+        symlink(&other, &local).unwrap();
+        refused(&root, &linked, "Symbolic");
+        fs::remove_file(&local).unwrap();
+        fs::hard_link(&other, &local).unwrap();
+        refused(&root, &linked, "metadata");
+    }
+
+    #[test]
+    fn preference_keys_do_not_allow_unknown_or_executable_settings() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let (main, linked) = family(&root);
+        let config = main.join(".git/config");
+        let pristine = fs::read_to_string(&config).unwrap();
+        for setting in [
+            "[branch \"main\"]\n vscode-merge-base = !run",
+            "[pull]\n rebase = !run",
+            "[fetch]\n prune = yesPlease",
+            "[remote \"origin\"]\n uploadpack = !run",
+            "[extensions]\n worktreeConfig = true\n worktreeConfig = false",
+            "[core]\n fsmonitor = true",
+            "[includeIf \"gitdir:*\"]\n path = /outside",
+        ] {
+            fs::write(&config, format!("{pristine}\n{setting}\n")).unwrap();
+            refused(&root, &main, "settings");
+            refused(&root, &linked, "settings");
+        }
+    }
+
+    #[test]
+    fn crlf_gitfiles_keep_exact_reciprocal_checkout_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let (main, linked) = family(&root);
+        let admin = catalog(&linked).unwrap().entries[1].git_dir.clone();
+        for file in [
+            linked.join(".git"),
+            admin.join("gitdir"),
+            admin.join("commondir"),
+        ] {
+            let text = fs::read_to_string(&file).unwrap();
+            fs::write(
+                &file,
+                format!("{}\r\n", text.trim_end_matches(['\r', '\n'])),
+            )
+            .unwrap();
+        }
+        assert_eq!(discover(&root, &linked).unwrap().entries[0].git_dir, admin);
+        // A return pointer to a different existing .git must fail even if
+        // both Git directories share this checkout's common directory.
+        fs::write(
+            admin.join("gitdir"),
+            format!("{}\n", main.join(".git").display()),
+        )
+        .unwrap();
+        refused(&root, &linked, "return path");
+    }
+
+    #[test]
     fn metadata_redirects_and_executable_settings_are_not_eligible() {
         let temp = tempfile::tempdir().unwrap();
         let root = fs::canonicalize(temp.path()).unwrap();

@@ -36,7 +36,8 @@ For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
 [ADR 0016](docs/adr/0016-repo-manager.md),
 [ADR 0017](docs/adr/0017-manager-navigation.md),
 [ADR 0018](docs/adr/0018-repository-discovery.md),
-[ADR 0019](docs/adr/0019-log-selection.md) and the
+[ADR 0019](docs/adr/0019-log-selection.md),
+[ADR 0020](docs/adr/0020-manager-usability.md) and the
 [demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions
@@ -54,6 +55,13 @@ selected checkouts before saving. Test hidden folders, nested checkouts,
 linked metadata outside a root, partial results, cancellation and stale
 selections on external fixtures. Compare Git and working-file fingerprints.
 Remembering a search root grants no background scan or Git approval.
+Exercise explicit continuation past 100 Git checks. Preserve exact checked
+paths across batches. Reject stale continuations and clear pending choices
+on restart. Keep the separate 100-worktree registration limit.
+Verify manual catalog order, path sorting, tab dragging and saved member
+order independently. Block an entire Forget request if any row is in use.
+Neither forgetting registrations nor deleting a space removes Git data.
+Keep the active log, pinned draft and live tabs when deleting a space.
 Test log selection across page boundaries, reordered columns and identical
 SHAs in different checkouts. Keep multi-selection temporary and preserve
 the last single reading position. Use synthetic data and an isolated copy

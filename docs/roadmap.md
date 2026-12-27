@@ -353,6 +353,10 @@ prediction, and graduated execution, not from generic Git summaries.
   full IDs, a single verified message or worktree paths with full IDs.
   [Review Fetch](desktop.md#review-fetch-from-work) is available directly
   from Work and stays scoped to the upstreams of Open Tabs.
+- [Manager usability](adr/0020-manager-usability.md) adds explicit search
+  continuation, manual and path ordering, protected catalog removal and
+  editing for named spaces. [Rearrange tabs](desktop.md#open-and-reorder-tabs-in-work)
+  in Work without changing the saved layout or moving the pinned draft.
   Automatic profile migration, creating worktrees from Manager, Windows
   validation and release packaging remain open.
 
