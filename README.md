@@ -10,6 +10,11 @@ external directory, or **Open My Workspace** for your own folders. Reopening
 a profile restores its tabs, draft and reading position. Neither choice
 performs an automatic fetch. [Start the trial](docs/desktop.md#start-the-trial).
 
+[Practice with large logs](docs/desktop.md#practice-with-large-logs) using
+`desktop/practice.command` for three isolated Git histories. To add your own
+folders in a separate, initially empty profile, use `desktop/workspace.command`.
+Neither launcher imports the standard workspace.
+
 [Open or switch tabs](docs/desktop.md#open-and-reorder-tabs-in-work) with
 **+** or ⌘T. Search by folder, repository alias, branch or path. Close
 with × or ⌘W and use ⇧⌘T to reopen a closed tab. Control-Tab cycles

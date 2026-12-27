@@ -44,6 +44,34 @@ Example Space. Unsaved approvals never carry over. Work History starts
 without fabricated activity. Use the history walkthrough below for prepared
 success and failure records.
 
+## Practice with large logs
+
+Run these two launchers from a development checkout. Each reopens its own
+profile under the external data root. The regular app chooser and older
+walkthroughs keep their own profiles.
+
+| Launcher | First use | How to add folders |
+|---|---|---|
+| `desktop/practice.command` | Creates Map 1k, Harbor 10k and Routes 100k using local Git. | **Demo folders only**. Outside folders and folder discovery are unavailable. |
+| `desktop/workspace.command` | Opens an empty **My Workspace**. | Choose **Open Folder** in Work or **Add Folders** in Manager. |
+
+Practice checks all three identities with both the catalog and log readers
+before saving the initial tabs. It reads the first log only. Try **Manager**
+first. All three folders should show `main`, with **Checked · 3 worktrees**
+after verification. In Work, switch tabs, scroll past row 100 and use ⌘↓
+and ⌘↑ with table focus. The work target stays pinned unless you change it.
+Opening a blank new space and returning to Browse keeps no pending edit.
+Entering a name or selecting a worktree keeps the edit available to resume.
+
+The practice data lives under `demos/practice-history-v1`. If a previous
+demo is incomplete, keep it and run `desktop/practice.command --fresh` to
+create a separate session. A fresh run does not redirect the default
+launcher. To keep using an alternate root, set `SUPER_GIT_DOGFOOD_ROOT`
+to the same new external directory on each launch. The separate workspace
+launcher uses `workspaces/manual-v1/state`. It keeps local paths and drafts
+in that private folder and uses the existing Git preferences for checkouts
+you choose. Loading either profile does not run a fetch or change a branch.
+
 ## Open and reorder tabs in Work
 
 Click **+** beside the Work tabs or press ⌘T to search registered and
@@ -1418,6 +1446,8 @@ desktop/trial.command --check
 python3 -B desktop/tests/verify_filter_safety.py
 python3 -B desktop/tests/verify_filter_ui.py
 python3 -B desktop/tests/verify_trial_paths.py
+python3 -B desktop/tests/verify_practice_launch.py
+python3 -B desktop/tests/verify_practice_safety.py
 python3 -B desktop/tests/verify_trial_ui.py
 python3 -B desktop/tests/verify_manager_catalog.py
 python3 -B desktop/tests/verify_manager_upgrade.py

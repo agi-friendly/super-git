@@ -162,7 +162,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             ui.profile.stringValue = Trial.example == nil ? "DEMO" : "EXAMPLE SPACE"
             ui.profile.textColor = .systemOrange
             ui.open.isEnabled = false
-            ui.open.toolTip = "Quit and choose My Workspace to open your own folders."
+            ui.open.title = "Demo folders only"
+            ui.open.toolTip = "Use My Workspace to open your own folders. Your demo will be kept."
         }
         ui.window.title = ui.title
         if check && ProcessInfo.processInfo.environment["SUPER_GIT_DEMO_ROOT"] == nil { print("Profile", ui.profile.stringValue) }

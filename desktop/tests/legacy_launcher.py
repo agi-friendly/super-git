@@ -21,6 +21,7 @@ TABS = ("atlas", "comet", "beacon", "Atlas Review")
 REF_TABS = ("atlas", "comet", "Atlas Review", "empty")
 HISTORY_TABS = ("Atlas Review", "comet", "beacon", "atlas")
 PROFILES = {
+    "practice": "practice-history-v1",
     "demo": "history-demo", "history": "history-walkthrough",
     "overview": "overview-demo", "fetch": "fetch-demo",
     "https": "https-demo", "incremental": "incremental-demo",
@@ -45,6 +46,9 @@ def options(name, args):
 
 
 def tabs(name):
+    if name == "practice":
+        from practice_fixture import SIZES
+        return tuple(SIZES)
     if name == "history":
         return HISTORY_TABS
     if name in ("checkpoints", "refs"):
@@ -58,6 +62,10 @@ def prepare(name, demo):
         # Case creates the profile exclusively before running the Probe.
         import history_demo
         history_demo.prepare(demo)
+    elif name == "practice":
+        import practice_fixture
+        print("Preparing three local practice histories…", flush=True, file=sys.stderr)
+        practice_fixture.create(demo, APP.parent)
     elif name == "demo":
         import fixture
         fixture.create(root, folders=True, work=True)
@@ -109,7 +117,14 @@ def fingerprint(name, demo):
     root = demo / "repos"
     paths = [demo / "state", demo / "cli"]
     if name != "incremental":
-        paths += [root, root / ".home", root / "expected.json"]
+        paths += [root, root / ".home"]
+        if name == "practice":
+            # The app replaces the session file on save. Require it to
+            # remain present without binding the mutable file's inode.
+            if not (demo / "state/session.json").is_file():
+                raise ValueError("Practice session missing. Existing files were kept.")
+        else:
+            paths.append(root / "expected.json")
         for tab in tabs(name):
             paths += [root / tab, root / tab / ".git"]
         if name == "history":
@@ -119,7 +134,7 @@ def fingerprint(name, demo):
         if name == "https":
             paths.append(root / ".https-fixture.json")
     result = {str(path.relative_to(demo)): identity(path) for path in paths}
-    if name != "incremental":
+    if name not in ("incremental", "practice"):
         # A linked checkout can be redirected merely by editing its gitfile.
         pointer = root / "Atlas Review" / ".git"
         if pointer.stat().st_size > 8192:
@@ -192,6 +207,9 @@ def run(name, args):
             "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ALLOW_PROTOCOL": "",
             "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0",
         }
+        if name == "practice":
+            env["CFFIXED_USER_HOME"] = home
+            env["GIT_CEILING_DIRECTORIES"] = str(root)
         flags = ["--check"] if check else []
         if name == "history":
             flags.append("--history")

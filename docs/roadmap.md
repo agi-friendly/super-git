@@ -7,6 +7,10 @@ extends it to individual file versions.
 
 ## Current Position
 
+The large-history practice launcher verifies every initial tab for both
+Manager and Work. The separate workspace launcher accepts user-selected
+folders without importing the demo or a previous workspace.
+
 The desktop verifies HEAD continuation boundaries and local parent
 overrides. It separates session save failures from Git success, supports
 explicit message retention after HEAD changes and can reopen a closed
