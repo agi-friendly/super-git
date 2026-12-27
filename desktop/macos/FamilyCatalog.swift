@@ -37,7 +37,7 @@ struct FamilySnapshot: Decodable {
         let status, memberId: String
 
         var location: Location {
-            Location(path: path, family: family, gitDir: gitDir, name: name, branch: branch, instance: instance)
+            Location(path: path, family: family, gitDir: gitDir, name: name, branch: branch, instance: instance, memberId: memberId.isEmpty ? nil : memberId)
         }
 
         var member: FamilyMember {
@@ -122,6 +122,9 @@ extension RepoManagerState {
     // identity check there, during pagination and at the review boundary.
     func verifyStored(_ path: String) throws {
         guard let row = entry(path) else { return }
+        if row.member == nil, row.discoveredIn == nil, row.location.memberId != nil {
+            try row.location.verifyGeneration()
+        }
         try FamilySnapshot.verify(row, in: trackedFamilies ?? [])
         if let scope = row.discoveredIn {
             let current = try DiscoveryScan.verifyKnown(path, root: scope, approved: row.reviewProof)

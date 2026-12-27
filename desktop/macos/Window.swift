@@ -74,7 +74,10 @@ final class HistoryWindow {
     let open = NSButton(title: "Open Folder…", target: nil, action: nil)
     let switcher = NSPopUpButton(frame: .zero, pullsDown: true)
     let pin = NSButton(title: "Set as Work Target", target: nil, action: nil)
-    let more = NSButton(title: "Load More   ⌘L", target: nil, action: nil)
+    let saveWarning = label("", weight: .semibold, color: .systemOrange)
+    let retrySave = NSButton(title: "Retry Save", target: nil, action: nil)
+    private(set) var saveBar: NSStackView!
+    let paging = LogPaging()
     let status = label("Choose a folder with ⌘O", weight: .medium)
     let subject = label("No commit selected", size: 15, weight: .semibold)
     let sha = label("")
@@ -112,7 +115,7 @@ final class HistoryWindow {
         window.isRestorable = false
         window.contentMinSize = NSSize(width: 1060, height: 625)
         window.center()
-        let scroll = NSScrollView()
+        let scroll = LogScrollView()
         scroll.hasVerticalScroller = true
         scroll.hasHorizontalScroller = true
         scroll.autohidesScrollers = true
@@ -123,7 +126,6 @@ final class HistoryWindow {
         switcher.widthAnchor.constraint(equalToConstant: 130).isActive = true
         switcher.isEnabled = false
         pin.isEnabled = false
-        more.isEnabled = false
         for field in [sha, parents] {
             field.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
         }
@@ -182,7 +184,13 @@ final class HistoryWindow {
         checkLine.detachesHiddenViews = true
         let cueLine = history.cues.strip
         cueLine.edgeInsets = NSEdgeInsets(top: 2, left: 18, bottom: 8, right: 18)
+        // Keep storage failures separate from transient log and Git status.
+        saveWarning.lineBreakMode = .byTruncatingTail
+        saveWarning.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        saveBar = bar([saveWarning, NSView(), retrySave], height: 36)
+        saveBar.isHidden = true
         let rows: [NSView] = [
+            saveBar,
             bar([logLabel, viewing, work, switcher, open, modes], height: 50),
             bar([spaces, tabScroll, addTab, closeTab], height: 34),
             bar([profile, NSView(), history.columnsButton, fetch, overview, pin], height: 32),
@@ -191,7 +199,7 @@ final class HistoryWindow {
             bar([search, combined, history.cues.configure], height: 42),
             cueLine,
             scroll,
-            bar([status, copyRows, past, more], height: 42),
+            bar([status, copyRows, past, paging.menu], height: 42),
             separator,
             bar([subject, details, refNames, inspect], height: 36),
             bar([sha], height: 24),

@@ -126,6 +126,8 @@ impl Layout {
             .and_then(|s| s.to_str())
             .ok_or(PATH)?;
         Ok(Entry {
+            member_id: crate::git::log::worktree_generation(path, &self.admin)
+                .map_err(|_| MARKER)?,
             path: path.to_owned(),
             main: self.admin == self.common,
             family: repository_id(&self.common),

@@ -132,6 +132,7 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     private(set) var entries = [LogEntry]()
     private var drawsGraph = true
     private(set) var graphs = [GraphRow]()
+    private(set) var outgoingLanes = [String]()
     var commits: [Commit] { entries.map(\.commit) }
     var linked = Set<LogEntry.ID>() {
         didSet {
@@ -145,6 +146,8 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     }
     var onClear: () -> Void = {}
     var onSelect: (LogEntry) -> Void = { _ in }
+    var onNearEnd: (_ stepPastLast: Bool) -> Bool = { _ in false }
+    var onJump: (_ oldest: Bool) -> Bool = { _ in false }
 
     override init() {
         super.init()
@@ -154,28 +157,29 @@ final class HistoryTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         table.usesAlternatingRowBackgroundColors = true
         table.allowsColumnReordering = true
         table.allowsMultipleSelection = true
-        table.setAccessibilityHelp("Command-click to toggle rows. Shift selects a range. Command-C copies the visible text columns.")
+        table.setAccessibilityHelp("Scroll down for older commits. Command-Down and Command-Up jump to the oldest and newest ends. Command-click to toggle rows. Shift selects a range. Command-C copies the visible text columns.")
         table.setAccessibilityLabel("Commit history")
         columns.onChange = { [weak self] layout in self?.onLayoutChange(layout) }
         table.delegate = self
         table.dataSource = self
     }
 
-    func display(_ rows: [LogEntry], graph: Bool) {
+    func display(_ rows: [LogEntry], graph: Bool, initialLanes: [String] = []) {
         revision += 1
         table.deselectAll(nil)
         entries = rows
         drawsGraph = graph
         graphs.removeAll(keepingCapacity: true)
-        var lanes = [String]()
+        var lanes = initialLanes
         var width: CGFloat = graph ? 62 : 125
         if graph {
             for row in rows {
                 let graph = GraphRow(commit: row.commit, lanes: &lanes)
                 graphs.append(graph)
-                width = max(width, 18 + 16 * CGFloat(max(lanes.count, graph.node + 1)))
+                width = max(width, 18 + 16 * CGFloat(max(graph.incoming, lanes.count, graph.node + 1)))
             }
         }
+        outgoingLanes = lanes
         columns.display(graph: graph, width: width)
         table.reloadData()
     }

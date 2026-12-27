@@ -14,7 +14,7 @@ from verify_locate import snapshot
 
 OVERVIEW = "desktop-overview"
 INCOMING = "desktop-incoming"
-IDENTITY = ("path", "git_dir", "family", "instance")
+IDENTITY = ("path", "git_dir", "family", "instance", "member_id")
 PIN = IDENTITY + ("branch", "head", "upstream", "upstream_tip")
 COUNTS = ("staged", "unstaged", "untracked", "conflicts")
 
@@ -99,7 +99,7 @@ def run(output):
 
     def overview(label, tree, tracking, branch="main", operation=None):
         page = read(label, OVERVIEW, {"path": str(tree)})
-        assert page["path"] == str(tree) and page["instance"] and page["family"]
+        assert page["path"] == str(tree) and page["instance"] and page["family"] and page["member_id"]
         assert page["git_dir"] == git(tree, "rev-parse", "--absolute-git-dir").decode().strip()
         assert page["branch"] == branch and page["operation"] == operation
         assert page["tracking"] == tracking, label
@@ -146,6 +146,7 @@ def run(output):
     assert missing["upstream"] == "refs/remotes/origin/review" and missing["comparison_error"]
     assert a["family"] == missing["family"] and a["instance"] == missing["instance"]
     assert a["git_dir"] != missing["git_dir"]
+    assert a["member_id"] != missing["member_id"]
     notes = root / "Atlas Notes"
     overview("no upstream", notes, "none", "notes")
     git(notes, "config", "branch.notes.remote", ".")
@@ -157,6 +158,8 @@ def run(output):
     initial = overview("unborn", empty, "unborn")
     pinned = {key: a[key] for key in IDENTITY}
     assert read("pinned", OVERVIEW, pinned) == a
+    read("incomplete checkout identity", OVERVIEW, {k: v for k, v in pinned.items() if k != "member_id"}, reject=True)
+    read("sibling generation", OVERVIEW, dict(pinned, member_id=missing["member_id"]), reject=True)
     for key in ("family", "instance", "git_dir"):
         read("wrong overview " + key, OVERVIEW, dict(pinned, **{key: b[key]}), reject=True)
 
@@ -166,7 +169,7 @@ def run(output):
                        ("current tip", a["head"]), ("shared ancestor", ancestor),
                        ("other checkout tip", missing["head"]), ("other repository", second["sha"])):
         refuse(label, dict(request, sha=oid))
-    for key in ("branch", "head", "instance", "git_dir", "family", "upstream_tip"):
+    for key in ("branch", "head", "instance", "git_dir", "family", "member_id", "upstream_tip"):
         forged = missing[key] if key == "branch" else b[key]
         assert forged != request[key]
         refuse("wrong incoming " + key, dict(request, **{key: forged}))

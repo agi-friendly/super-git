@@ -13,6 +13,15 @@ enum Probe {
     private(set) static var sequence = 0
     private static var ready: Double?
     private static var response: Double?
+    private static var edgeY: CGFloat = 0
+
+    static func navigate(_ action: LogAction, in ui: HistoryWindow) {
+        let menu = ui.paging.menu.menu!
+        let index = action.rawValue + 1
+        precondition(menu.item(at: index)?.isEnabled == true, "Unavailable log action: " + action.title)
+        menu.performActionForItem(at: index)
+    }
+
     static func workReady() {
         if ready == nil { ready = (Date().timeIntervalSince1970 - started) * 1000 }
     }
@@ -115,6 +124,17 @@ enum Probe {
         let rowEncoder = JSONEncoder()
         rowEncoder.keyEncodingStrategy = .convertToSnakeCase
         var info: [String: Any] = [
+            "windowOffset": ui.paging.window?.offset ?? 0,
+            "windowTotal": ui.paging.window?.total ?? 0,
+            "edgeScrollY": edgeY,
+            "beforeAppendX": app.beforeAppend?.x ?? 0,
+            "beforeAppendY": app.beforeAppend?.y ?? 0,
+            "beforeAppendSHA": app.beforeAppend?.rowKey.id.sha ?? "",
+            "draftFocused": ui.window.firstResponder === ui.panel.message,
+            "visibleSHA": ui.history.captureViewport()?.rowKey.id.sha ?? "",
+            "partialY": ui.history.captureViewport()?.y ?? 0,
+            "partialX": ui.history.captureViewport()?.x ?? 0,
+            "incomingLanes": ui.history.graphs.map(\.incoming),
             "navReadyMs": ready ?? settled,
             "navRespondMs": response ?? 0,
             "navSettledMs": settled,
@@ -161,6 +181,12 @@ enum Probe {
             info["acknowledge"] = sheet.acknowledge.isEnabled
         }
         OpenFolderProbe.record(app, into: &info)
+        info["headCanReview"] = ui.panel.reviewHead.isEnabled && !ui.panel.reviewHead.isHidden
+        info["headQuestion"] = app.headPrompt?.informativeText ?? ""
+        info["saveWarning"] = ui.saveWarning.stringValue
+        info["savePending"] = app.savePending
+        info["canRetrySave"] = !ui.saveBar.isHidden && ui.retrySave.isEnabled
+        info["saveExitPrompt"] = app.exitPrompt != nil
         WorkNavigationProbe.record(app, into: &info)
         SelectionProbe.record(app, into: &info)
         ManagerProbe.record(app, into: &info)
@@ -191,6 +217,28 @@ enum Probe {
                 view.layoutSubtreeIfNeeded()
                 step(app)
             }
+        }
+        if action.hasPrefix("save-wait ") || action == "head-after-drift" {
+            let name = action == "head-after-drift" ? "continue" : String(action.dropFirst(10))
+            precondition(!name.isEmpty && !name.contains("/") && name != "..")
+            let gate = output.appendingPathComponent(name)
+            let deadline = Date().addingTimeInterval(8)
+            while !FileManager.default.fileExists(atPath: gate.path) && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            precondition(FileManager.default.fileExists(atPath: gate.path))
+            if action == "head-after-drift" { app.resolveHead(accept: true) }
+            else { next() }
+            return
+        }
+        switch action {
+        case "head-review": ui.panel.reviewHead.performClick(nil); return
+        case "head-cancel": app.resolveHead(accept: false); return
+        case "head-confirm": app.resolveHead(accept: true); return
+        case "save-retry": ui.retrySave.performClick(nil); next(); return
+        case "save-exit": precondition(!app.confirmExit()); next(); return
+        case "save-stay": precondition(!app.resolveExit(.alertFirstButtonReturn)); next(); return
+        default: break
         }
         if ManagerTimingProbe.handle(action, in: app, output: output, next: next) { return }
         if OpenFolderProbe.handle(action, app, root: root, next: next) { return }
@@ -329,8 +377,66 @@ enum Probe {
             ui.window.setContentSize(ui.window.contentMinSize)
             next()
         } else if action == "more" {
-            precondition(ui.more.isEnabled)
-            NSApp.sendAction(ui.more.action!, to: ui.more.target, from: ui.more)
+            navigate(.resume, in: ui)
+        } else if action == "auto-edge" {
+            let scroll = table.enclosingScrollView!
+            table.scrollRowToVisible(table.numberOfRows - 1)
+            scroll.layoutSubtreeIfNeeded()
+            edgeY = table.visibleRect.minY
+            let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                wheel1: -6, wheel2: 0, wheel3: 0)!
+            scroll.scrollWheel(with: NSEvent(cgEvent: wheel)!)
+            require(app.readingMore, "No continuation on an explicit downward scroll")
+        } else if action == "key-past-end" {
+            ui.window.makeFirstResponder(table)
+            arrow(table, down: true)
+            require(app.readingMore, "Down should cross the page boundary")
+        } else if action == "jump-focus" || action == "jump-select" {
+            navigate(.oldest, in: ui)
+            require(app.readingMore, "Expected an in-flight read")
+            if action == "jump-select" {
+                table.selectRowIndexes([4], byExtendingSelection: false)
+            } else {
+                require(ui.window.makeFirstResponder(ui.panel.message), "Draft unavailable during a read")
+            }
+        } else if action == "jump-down" || action == "jump-up" {
+            let down = action == "jump-down"
+            ui.window.makeFirstResponder(table)
+            let key = String(UnicodeScalar(down ? NSDownArrowFunctionKey : NSUpArrowFunctionKey)!)
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command, .function],
+                                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: ui.window.windowNumber,
+                                         context: nil, characters: key, charactersIgnoringModifiers: key,
+                                         isARepeat: false, keyCode: down ? 125 : 126)!
+            require(table.performKeyEquivalent(with: event), "Log jump shortcut unavailable")
+        } else if action == "partial-row" {
+            let scroll = table.enclosingScrollView!
+            let clip = scroll.contentView
+            clip.scroll(to: NSPoint(x: 20, y: table.rect(ofRow: 80).minY + 13 - clip.contentInsets.top))
+            scroll.reflectScrolledClipView(clip)
+            require(!app.readingMore, "Layout started an automatic page")
+            next()
+        } else if action == "wheel-repeat" {
+            let scroll = table.enclosingScrollView!
+            let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
+                                wheel1: -1, wheel2: 0, wheel3: 0)!
+            for _ in 0..<3 { scroll.scrollWheel(with: NSEvent(cgEvent: wheel)!) }
+            require(app.readingMore, "Expected one page in flight")
+            edgeY = table.visibleRect.minY
+        } else if action == "jump-back" {
+            navigate(.back, in: ui)
+        } else if action == "jump-newer" {
+            navigate(.newer, in: ui)
+        } else if action == "jump-oldest" || action == "jump-newest" {
+            navigate(action == "jump-oldest" ? .oldest : .newest, in: ui)
+        } else if action == "jump-cancel" || action == "jump-switch" {
+            navigate(.oldest, in: ui)
+            require(app.readingMore, "Expected an in-flight read")
+            if action == "jump-cancel" {
+                navigate(.stop, in: ui)
+            } else {
+                ui.tabs.selectedSegment = 1
+                NSApp.sendAction(ui.tabs.action!, to: ui.tabs.target, from: ui.tabs)
+            }
         } else if action == "cross" {
             table.selectRowIndexes(IndexSet(integer: 99), byExtendingSelection: false)
             arrow(table, down: true)

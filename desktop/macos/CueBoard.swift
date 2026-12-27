@@ -43,6 +43,7 @@ final class CueBoard: NSObject {
     private var settings = CueSettings()
     private let queue = OperationQueue()
     var onUpdate: () -> Void = {}
+    var catalogState: () -> RepoManagerState? = { nil }
     var interactive = true { didSet { selectionChanged() } }
 
     var focused: CueEvidence? {
@@ -157,12 +158,13 @@ final class CueBoard: NSObject {
         update()
         // Run one bounded request per source page, never one process per
         // commit. Prefer the earliest displayed groups on long histories.
+        let catalog = catalogState()
         for (page, indices) in groups.sorted(by: { $0.value[0] < $1.value[0] }) {
             let shas = indices.map { items[$0].commit.sha }
             let prefixes = settings.paths[page.location.cueKey] ?? []
             batches += 1
             queue.addOperation { [weak self] in
-                let result = PathEvidence.read(page, shas: shas, prefixes: prefixes)
+                let result = PathEvidence.read(page, shas: shas, prefixes: prefixes, catalog: catalog)
                 DispatchQueue.main.async { [weak self] in
                     guard let self, self.generation == ticket else { return }
                     for (index, hit) in zip(indices, result) {

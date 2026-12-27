@@ -1,9 +1,9 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 use super::{execute, preview, StageInput};
-use crate::config::store::SavedRepository;
+use crate::git::log::{read_desktop_log, LogRequest};
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -36,14 +36,132 @@ fn setup() -> tempfile::TempDir {
 }
 
 fn request(repo: &Path, paths: &[&str]) -> StageInput {
+    let page = read_desktop_log(LogRequest {
+        path: repo.into(),
+        family: None,
+        git_dir: None,
+        cursor: None,
+        selection: None,
+        metadata_only: true,
+        include_changes: false,
+    })
+    .unwrap();
     StageInput {
-        path: fs::canonicalize(repo).unwrap(),
-        git_dir: PathBuf::from(git(repo, &["rev-parse", "--absolute-git-dir"])),
-        family: SavedRepository::from_path(repo).unwrap().id,
-        head: git(repo, &["rev-parse", "HEAD"]),
-        branch: git(repo, &["branch", "--show-current"]),
+        path: page.path,
+        git_dir: page.git_dir,
+        family: page.family,
+        instance: page.instance,
+        member_id: page.member_id,
+        head: page.head.unwrap(),
+        branch: page.branch.unwrap(),
         selected: paths.iter().map(|path| path.to_string()).collect(),
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn direct_open_registration_discovery_and_tracking_agree_on_the_stage_target() {
+    use crate::git::log::catalog::{discover, inspect_family, register, CatalogRequest};
+    use serde_json::json;
+
+    let temp = setup();
+    let input = request(temp.path(), &["guide"]);
+    let root = input.path.parent().unwrap();
+    let direct = register(CatalogRequest {
+        path: input.path.clone(),
+    })
+    .unwrap();
+    let search = discover(root, &input.path).unwrap();
+    assert_eq!(direct.entries, search.entries);
+    let query = json!({
+        "path": input.path, "family": input.family, "instance": input.instance,
+        "git_dir": input.git_dir, "roots": [root]
+    });
+    let family = inspect_family(serde_json::from_value(query).unwrap()).unwrap();
+    let tracked = serde_json::to_value(family).unwrap();
+    let opened = serde_json::to_value(&input).unwrap();
+    let registered = serde_json::to_value(&direct.entries[0]).unwrap();
+    assert_eq!(tracked["entries"][0]["member_id"], opened["member_id"]);
+    for key in ["path", "family", "instance", "git_dir", "branch"] {
+        assert_eq!(registered[key], opened[key]);
+        assert_eq!(tracked["entries"][0][key], opened[key]);
+    }
+}
+
+#[test]
+fn stage_requires_the_original_instance_even_when_every_git_byte_matches() {
+    let temp = setup();
+    let other = setup();
+    let repo = temp.path();
+    fs::write(repo.join("guide"), "chosen\n").unwrap();
+    let mut input = request(repo, &["guide"]);
+    let mut legacy = serde_json::to_value(&input).unwrap();
+    legacy.as_object_mut().unwrap().remove("instance");
+    assert!(serde_json::from_value::<StageInput>(legacy).is_err());
+
+    let before = index(&input);
+    let ids = objects(repo);
+    let refs = git(repo, &["for-each-ref"]);
+    let plan = preview(&input).unwrap();
+    assert_eq!(
+        plan.plan_id,
+        super::hash(&serde_json::to_vec(&("super-git.stage.v3", &input, &plan.review)).unwrap())
+    );
+    // Supply a stale instance without swapping or deleting the live checkout.
+    let stale = request(other.path(), &["guide"]).instance;
+    assert_ne!(stale, input.instance);
+    for id in [String::new(), stale] {
+        input.instance = id;
+        for err in [
+            preview(&input).unwrap_err(),
+            execute(&input, &plan.plan_id, true, false).unwrap_err(),
+            super::install::execute_locked(&input, &plan.plan_id).unwrap_err(),
+        ] {
+            assert!(err.to_string().contains("Repository identity changed"));
+        }
+        assert_eq!(index(&input), before);
+        assert_eq!(objects(repo), ids);
+        assert_eq!(git(repo, &["for-each-ref"]), refs);
+        assert_eq!(fs::read(repo.join("guide")).unwrap(), b"chosen\n");
+        assert!(!input.git_dir.join("index.lock").exists());
+        assert!(!input.git_dir.join("super-git-stage").exists());
+    }
+}
+
+#[test]
+fn staging_needs_this_member_even_at_the_same_family_and_tip() {
+    let temp = setup();
+    let owner = tempfile::tempdir().unwrap();
+    let linked = owner.path().join("linked");
+    git(
+        temp.path(),
+        &["worktree", "add", "-qb", "review", linked.to_str().unwrap()],
+    );
+    fs::write(linked.join("guide"), "chosen\n").unwrap();
+    let main = request(temp.path(), &["guide"]);
+    let mut input = request(&linked, &["guide"]);
+    assert_eq!(main.instance, input.instance);
+    assert_eq!(main.head, input.head);
+    assert_ne!(main.member_id, input.member_id);
+    let mut old = serde_json::to_value(&input).unwrap();
+    old.as_object_mut().unwrap().remove("member_id");
+    assert!(serde_json::from_value::<StageInput>(old).is_err());
+    let before = index(&input);
+    let ids = objects(&linked);
+    let refs = git(&linked, &["for-each-ref"]);
+    assert!(preview(&input).unwrap().review.blockers.is_empty());
+    for stale in [String::new(), main.member_id] {
+        input.member_id = stale;
+        for include_changes in [true, false] {
+            assert!(super::verified_target(&input, include_changes).is_err());
+        }
+        assert!(preview(&input).is_err());
+    }
+    assert_eq!(index(&input), before);
+    assert_eq!(objects(&linked), ids);
+    assert_eq!(git(&linked, &["for-each-ref"]), refs);
+    assert_eq!(fs::read(linked.join("guide")).unwrap(), b"chosen\n");
+    assert!(!input.git_dir.join("super-git-stage").exists());
 }
 
 fn index(input: &StageInput) -> Vec<u8> {

@@ -66,12 +66,14 @@ struct CuePage: Hashable {
     var branch: String?
 
     static func == (a: Self, b: Self) -> Bool {
+        a.location.memberId == b.location.memberId &&
         a.location.sameWorktree(as: b.location) && a.scope == b.scope && a.branch == b.branch && a.head == b.head && a.offset == b.offset &&
         a.upstreamTip == b.upstreamTip && a.upstream.map { Data($0.utf8) } == b.upstream.map { Data($0.utf8) }
     }
 
     func hash(into hasher: inout Hasher) {
         hasher.combine(location.cueKey)
+        hasher.combine(location.memberId)
         hasher.combine(Data(location.gitDir.utf8))
         hasher.combine(head)
         hasher.combine(upstream)
@@ -109,6 +111,7 @@ struct PathEvidence: Decodable {
 
     private struct Request: Encodable {
         let path, gitDir, family, instance, head: String
+        let memberId: String?
         let upstream, upstreamTip: String?
         let offset: Int
         let shas, prefixes: [String]
@@ -117,14 +120,17 @@ struct PathEvidence: Decodable {
     }
     private struct Response: Decodable { let rows: [PathEvidence] }
 
-    static func read(_ page: CuePage, shas: [String], prefixes: [String]) -> [PathEvidence] {
+    static func read(_ page: CuePage, shas: [String], prefixes: [String], catalog: RepoManagerState?) -> [PathEvidence] {
         let place = page.location
         let request = Request(path: place.path, gitDir: place.gitDir, family: place.family,
                               instance: place.instance ?? "", head: page.head,
+                              memberId: place.memberId,
                               upstream: page.upstream, upstreamTip: page.upstreamTip, offset: page.offset,
                               shas: shas, prefixes: prefixes, scope: page.scope, branch: page.branch)
         do {
-            let result: Response = try Bridge.send(request, to: "desktop-cues")
+            let result: Response = try place.readVerified(in: catalog) {
+                try Bridge.send(request, to: "desktop-cues")
+            }
             guard result.rows.map(\.sha) == shas else {
                 throw ReaderError(message: "Incomplete path evidence.")
             }

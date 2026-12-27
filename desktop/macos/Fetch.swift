@@ -1,17 +1,18 @@
 import Foundation
 
 struct FetchTarget: Encodable {
-    let path, gitDir, family, instance, branch, head, upstream: String
+    let path, gitDir, family, instance, memberId, branch, head, upstream: String
     let upstreamTip: String?
 
     init?(_ snapshot: SpaceSnapshot) {
-        guard let branch = snapshot.branch, let head = snapshot.head,
+        guard !snapshot.memberId.isEmpty, let branch = snapshot.branch, let head = snapshot.head,
               let upstream = snapshot.upstream, upstream.hasPrefix("refs/remotes/"),
               ["remote", "missing"].contains(snapshot.tracking) else { return nil }
         path = snapshot.path
         gitDir = snapshot.gitDir
         family = snapshot.family
         instance = snapshot.instance
+        memberId = snapshot.memberId
         self.branch = branch
         self.head = head
         self.upstream = upstream
@@ -136,8 +137,8 @@ struct FetchChange {
     let checkout: SpaceSnapshot
     let tip: String
 
-    func read() throws -> CommitDetail {
-        let current = try SpaceSnapshot.read(path: checkout.path, expected: checkout.location)
+    func read(in catalog: RepoManagerState?) throws -> CommitDetail {
+        let current = try SpaceSnapshot.read(path: checkout.path, expected: checkout.location, catalog: catalog)
         guard current.head == checkout.head, current.branch == checkout.branch,
               current.upstream == checkout.upstream, current.upstreamTip == tip else {
             throw ReaderError(message: "Tracking or checkout changed. Return to Overview and refresh.")
@@ -145,7 +146,7 @@ struct FetchChange {
         // Arrivals cover old upstream..new upstream. A local branch can
         // already contain an arrival, so it may require the HEAD reader.
         let incoming = current.incoming.contains { $0.sha == commit.sha }
-        return try SpaceChange(checkout: current, commit: commit, incoming: incoming, index: 0).read()
+        return try SpaceChange(checkout: current, commit: commit, incoming: incoming, index: 0).read(in: catalog)
     }
 }
 
@@ -184,7 +185,20 @@ struct FetchRow {
     }
     var targets: [FetchTarget] { checkouts.compactMap(FetchTarget.init) }
 
-    static func prepare(_ rows: [SpaceRow], journal: FetchJournal) -> [FetchRow] {
+    // Recheck every member before passing anything to the Fetch helper.
+    // A later group can be waiting while an earlier transfer finishes.
+    func verifyScope(in catalog: RepoManagerState?) throws {
+        guard !checkouts.isEmpty, targets.count == checkouts.count else { throw FamilySnapshot.changed }
+        for item in checkouts {
+            guard catalog?.entry(item.path)?.location.sameWorktree(as: item.location) != false else {
+                throw FamilySnapshot.changed
+            }
+            try catalog?.verifyStored(item.path)
+            try item.location.verifyGeneration()
+        }
+    }
+
+    static func prepare(_ rows: [SpaceRow], journal: FetchJournal, catalog: RepoManagerState?) -> [FetchRow] {
         var groups = [FetchRow]()
         for row in rows {
             guard let snapshot = row.snapshot, let target = FetchTarget(snapshot) else {
@@ -215,12 +229,12 @@ struct FetchRow {
             }
         }
         for index in groups.indices where !groups[index].checkouts.isEmpty {
-            groups[index].review(journal: journal)
+            groups[index].review(journal: journal, catalog: catalog)
         }
         return groups
     }
 
-    private mutating func review(journal: FetchJournal) {
+    private mutating func review(journal: FetchJournal, catalog: RepoManagerState?) {
         let request = targets
         refs = request.map { target in
             let before = target.upstreamTip.map { String($0.prefix(10)) } ?? "new ref"
@@ -232,6 +246,7 @@ struct FetchRow {
             return
         }
         do {
+            try verifyScope(in: catalog)
             let report = try FetchReport.preview(request)
             path = report.source
             if report.transport == "https" {

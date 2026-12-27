@@ -88,7 +88,8 @@ def run(output):
     assert len(new) == len(old) == 2
     for previous, current in zip(old, new):
         assert previous["instance"] != current["instance"]
-        assert dict(previous, instance=current["instance"]) == current
+        assert previous["member_id"] != current["member_id"]
+        assert dict(previous, instance=current["instance"], member_id=current["member_id"]) == current
 
     # A stale linked entry must not be silently pruned or adopted when
     # another independent repository occupies its former folder.

@@ -1,7 +1,7 @@
 import AppKit
 
 @MainActor
-final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSPopoverDelegate {
+final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, NSPopoverDelegate {
     let ui = HistoryWindow()
     private lazy var logCopy = LogCopy(ui: ui)
     private var resetSelection = false
@@ -30,7 +30,15 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var verifiedTarget: Page?
     private var query: String { ui.search.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var exploring: Bool { secondary != nil || !query.isEmpty }
+    private var paging: LogPaging { ui.paging }
+    private var visibleWindow: LogWindow? { exploring ? nil : paging.window }
+    private var capped: Bool {
+        if let window = visibleWindow { return window.commits.count >= LogPaging.rowLimit }
+        if let log = references.log { return log.commits.count >= LogPaging.rowLimit }
+        return max(primary?.commits.count ?? 0, secondary?.commits.count ?? 0) >= LogPaging.rowLimit
+    }
     private var hasMore: Bool {
+        if let window = visibleWindow { return window.nextSha != nil }
         if let ref = references.log { return ref.next != nil }
         return page?.next != nil || secondary?.page.next != nil
     }
@@ -40,11 +48,18 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     // preceding successful log as a substitute for the requested folder.
     private var requestedPath: String?
     private(set) var folderIssue: OpenFolderSheet?
-    private var generation = 0
+    private var generation = 0 {
+        didSet { paging.cancel() }
+    }
     private var savingEnabled = true
+    private(set) var savePending = false
+    private var unsavedCommit = false
+    private(set) var exitPrompt: NSAlert?
+    private(set) var headPrompt: NSAlert?
     private var loading = false
     #if UI_TESTS
     var readingMore: Bool { loading }
+    private(set) var beforeAppend: LogViewport?
     var managerState: RepoManagerState? { session.manager }
     var openPaths: [String] { tabPaths }
     #endif
@@ -54,6 +69,8 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private(set) lazy var work = WorkController(ui: ui, links: links, offscreen: check)
     private(set) lazy var past = HistoryController(ui: ui, links: links, work: work, offscreen: check)
     private var reloadAfterWork = false
+    private var publishedWhileOpen = [Location]()
+    private var headProposal: (page: Page, draft: Draft)?
     private var groupAfterReload: UUID?
     private(set) lazy var overview = OverviewController(ui: ui, offscreen: check)
     private var openOverviewOnLaunch = false
@@ -149,6 +166,13 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         ui.window.title = ui.title
         if check && ProcessInfo.processInfo.environment["SUPER_GIT_DEMO_ROOT"] == nil { print("Profile", ui.profile.stringValue) }
+        let catalogState = { [weak self] in self?.session.historyCatalog() }
+        checkpoints.catalogState = catalogState
+        references.catalogState = catalogState
+        past.catalogState = catalogState
+        logCopy.catalogState = catalogState
+        links.catalogState = catalogState
+        ui.history.cues.catalogState = catalogState
         checkpoints.settled = { [weak self] in self?.finished() }
         checkpoints.update = { [weak self] in self?.controls() }
         checkpoints.more = { [weak self] in self?.advance(searchBudget: 0) }
@@ -193,8 +217,8 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         ui.work.target = self
         ui.work.action = #selector(showWork)
         work.settled = { [weak self] in self?.finished() }
-        work.consume = { [weak self] target in try self?.recordWorkResult(target) }
-        work.dismissed = { [weak self] group in self?.dismissedWork(group: group) }
+        work.consume = { [weak self] target, fresh in try self?.recordWorkResult(target, fresh: fresh) }
+        work.dismissed = { [weak self] group, original in self?.dismissedWork(group: group, original: original) }
         links.navigate = { [weak self] endpoint in
             guard let self else { return }
             let place = endpoint.location
@@ -216,6 +240,11 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         ui.history.onMultiple = { [weak self] in self?.selectedGroup($0) }
         ui.modes.target = self
         ui.modes.action = #selector(changeMode)
+        ui.window.delegate = self
+        ui.retrySave.target = self
+        ui.retrySave.action = #selector(retrySave)
+        ui.panel.reviewHead.target = self
+        ui.panel.reviewHead.action = #selector(reviewHead)
         ui.panel.useStaged.target = self
         ui.panel.useStaged.action = #selector(chooseStaged)
         ui.panel.stage.target = self
@@ -239,8 +268,14 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         ui.tabs.action = #selector(selectTab)
         ui.open.target = self
         ui.open.action = #selector(chooseFolder)
-        ui.more.target = self
-        ui.more.action = #selector(loadMore)
+        paging.run = { [weak self] action in self?.navigateHistory(action) }
+        ui.history.onNearEnd = { [weak self] step in self?.nearEnd(step: step) == true }
+        ui.history.onJump = { [weak self] oldest in
+            guard let self, self.canJump else { return false }
+            self.navigateHistory(oldest ? .oldest : .newest)
+            return true
+        }
+        ui.history.observePaging()
         ui.pin.target = self
         ui.pin.action = #selector(pinViewed)
         ui.combined.target = self
@@ -286,6 +321,35 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             finished()
             return
         }
+        let pending = session.commitReview
+        let run = work.run
+        // A crash can fall between a successful journal write and its
+        // session update, before any sessionError event could be written.
+        let recorded = run?.targets.filter { $0.status == .succeeded && session.hasOriginal($0.draft) } ?? []
+        guard pending != nil || !recorded.isEmpty else {
+            openSession(arguments)
+            return
+        }
+        // A previous Git success and its session save are separate facts.
+        // Only read completed receipts, and never start another Git write.
+        let snapshot = session
+        loading = true
+        controls()
+        ui.showStatus("Checking previous commit receipts…")
+        DispatchQueue.global(qos: .userInitiated).async {
+            let results = snapshot.recover(review: pending, run: run, recorded: recorded)
+            DispatchQueue.main.async {
+                self.loading = false
+                for result in results { self.session.consume(result) }
+                if !results.isEmpty {
+                    self.save(committed: true)
+                }
+                self.openSession(arguments)
+            }
+        }
+    }
+
+    private func openSession(_ arguments: ArraySlice<String>) {
         var args = arguments
         if args.first == "--https-demo" {
             // The generated fixture login is supplied once through a pipe.
@@ -352,7 +416,9 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        executing || work.busy || overview.fetch.running || checkpoints.saving ? .terminateCancel : .terminateNow
+        if executing || work.busy || overview.fetch.running || checkpoints.saving { return .terminateCancel }
+        if !check && savePending { return confirmExit() ? .terminateNow : .terminateCancel }
+        return .terminateNow
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -407,7 +473,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         targetLog.keyEquivalentModifierMask = [.command, .option]
         targetLog.target = self
         ui.panel.showLog.toolTip = "Show the work target’s HEAD history (⌥⌘T)"
-        historyMenu.addItem(withTitle: "Load More", action: #selector(loadMore), keyEquivalent: "l").target = self
+        historyMenu.addItem(withTitle: "Continue Reading", action: #selector(continueReading), keyEquivalent: "l").target = self
         historyMenu.addItem(withTitle: "Reload", action: #selector(reload), keyEquivalent: "r").target = self
         historyMenu.addItem(.separator())
         ui.switcher.removeAllItems()
@@ -523,6 +589,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         if session.manager?.active != state.active { closedTabs.removeAll() }
         closedTabs.removeAll { tabs.containsPath($0.path) || state.isForgotten($0.path) }
         session = updated
+        sessionSaved()
         tabPaths = tabs
     }
 
@@ -549,7 +616,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func showEmptyTabs() {
         requestedPath = nil
         generation += 1
-        let ticket = generation
+        paging.reset()
         primary = nil
         secondary = nil
         ui.search.stringValue = ""
@@ -567,6 +634,11 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         ui.showStatus("Choose a folder with ⌘O or open Repo Manager.")
         rebuildSwitcher()
         guard let target = session.target else { finished(); return }
+        refreshEditor(target)
+    }
+
+    private func refreshEditor(_ target: Location) {
+        let ticket = generation
         loading = true
         controls()
         let catalog = session.manager
@@ -765,6 +837,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     @objc private func reload() {
         if let path = requestedPath { openFolder(path) }
+        else if tabPaths.isEmpty, let target = session.target, !loading { refreshEditor(target) }
     }
 
     @objc private func returnToTarget() {
@@ -791,6 +864,12 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     private func displayTarget(_ verified: Page?) {
+        // Upgrade the pin only after a fresh read. An old draft keeps its
+        // original evidence and must be reviewed separately before use.
+        if let location = verified?.location, let prior = session.target,
+           prior.memberId == nil, prior.sameWorktree(as: location) {
+            session.target = location
+        }
         verifiedTarget = verified
         links.lastCommit(nil)
         guard let pin = session.target else { return }
@@ -826,7 +905,6 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let joining = ui.combined.state == .on && secondary == nil
         ui.search.isEnabled = !checkpoints.active && page != nil && !joining && references.picker == nil &&
             (!references.active || (!loading && references.log?.error.isEmpty == true)) && (!loading || !ui.history.entries.isEmpty || !query.isEmpty)
-        ui.more.isEnabled = !checkpoints.active && hasMore && !loading
         let available = aliasEditor == nil && savingEnabled && !checkpoints.active && cueSheet == nil && references.picker == nil && !loading &&
             !reviewing && !executing && work.dashboard == nil && !overview.active && !past.active
         checkpoints.interactive = available && commitSheet == nil && spacePicker == nil && links.sheet == nil
@@ -845,7 +923,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         ui.modes.isEnabled = canChange
         // A user can change their mind during a local lookup. The generation
         // check in open() rejects late pages without granting any write.
-        let switching = loading && primary == nil && savingEnabled && !reviewing && !executing &&
+        let switching = loading && (primary == nil || paging.task != nil) && savingEnabled && !reviewing && !executing &&
             !checkpoints.active && !overview.active && !past.active && work.dashboard == nil &&
             links.sheet == nil && spacePicker == nil && commitSheet == nil && cueSheet == nil &&
             references.picker == nil
@@ -856,9 +934,11 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         ui.tabs.canClose = canChange && !tabPaths.isEmpty
         ui.tabs.canReopen = canChange && !closedTabs.isEmpty && tabPaths.count < RepoManagerState.limit
         ui.history.columnsButton.isEnabled = canChange
+        paging.update(enabled: canChange, single: canJump, more: hasMore, search: !query.isEmpty, capped: capped)
         ui.closeTab.isEnabled = canChange && tabPaths.indices.contains(ui.tabs.selectedSegment)
         let uncertain = verifiedTarget.map { work.unresolved($0.location) } ?? false
-        let ready = available && !uncertain && verifiedTarget?.changes != nil
+        ui.panel.reviewHead.isEnabled = canChange && !uncertain && !ui.panel.reviewHead.isHidden && ui.panel.needsHeadReview
+        let ready = available && !uncertain && verifiedTarget?.changes != nil && !ui.panel.needsHeadReview
         let needsStage = ui.panel.draft?.workingPaths.isEmpty == false
         links.enable(available && commitSheet == nil && spacePicker == nil)
         ui.panel.stage.isEnabled = ready && needsStage
@@ -867,6 +947,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     private func beginViewing(_ source: Request) {
         requestedPath = source.path
+        paging.reset()
         primary = nil
         checkpoints.reset()
         references.reset(nil)
@@ -1061,8 +1142,16 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         guard let primary else { return }
         if let sha, available, !primary.commits.contains(where: { $0.sha == sha }),
            let request = primary.nextRequest() {
+            // Keep nearby bookmarks in their original scrolling context.
+            // Deeper bookmarks need one compact walk, not thousands of readers.
+            if primary.commits.count >= 200 || primary.page.next?.nextSha != sha {
+                seek(.selection(sha))
+                return
+            }
             ui.showStatus("Locating saved commit…")
             read([request]) { pages in
+                do { try self.primary?.validateContinuation(pages[0]) }
+                catch { self.failed(error); return }
                 self.primary?.append(pages[0])
                 self.restore(sha, available: true)
             }
@@ -1072,7 +1161,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         controls()
         render()
         if ui.history.table.selectedRow < 0 { save() }
-        ui.window.makeFirstResponder(ui.history.table)
+        focusHistoryUnlessEditing()
         finished()
     }
 
@@ -1138,21 +1227,23 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     private func searchOlder(remaining: Int) {
-        // Bound the automatic scan on very large histories. Load More lets
-        // the user continue without a full-repository read on each keystroke.
-        if !query.isEmpty, remaining > 0, hasMore, ui.history.entries.count < 100 {
+        // A sparse query may leave no rows to scroll. Keep a finite
+        // automatic budget and allow an explicit continuation with ⌘L.
+        if !query.isEmpty, remaining > 0, hasMore, !capped, ui.history.entries.count < 100 {
             advance(searchBudget: remaining - 1)
         } else {
             finished()
         }
     }
 
-    @objc private func loadMore() {
-        guard !checkpoints.active, references.picker == nil, cueSheet == nil, !overview.active, !past.active, work.dashboard == nil, !loading, links.sheet == nil, hasMore else { return }
-        advance(searchBudget: 9)
-    }
+    @objc private func continueReading() { navigateHistory(.resume) }
 
     private func advance(searchBudget: Int) {
+        guard !loading, hasMore, !capped else { return }
+        if visibleWindow != nil {
+            seek(.forward(append: true))
+            return
+        }
         if references.active {
             readReference(first: false, searchBudget: searchBudget)
             return
@@ -1161,6 +1252,15 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let second = secondary?.nextRequest()
         ui.showStatus(query.isEmpty ? "Loading older commits…" : "Searching older commits…")
         read([first, second].compactMap { $0 }) { pages in
+            // Validate both sources before publishing either half of a
+            // combined page. One stale response invalidates this batch.
+            do {
+                if first != nil { try self.primary?.validateContinuation(pages[0]) }
+                if second != nil, let last = pages.last { try self.secondary?.validateContinuation(last) }
+            } catch {
+                self.failed(error)
+                return
+            }
             if first != nil { self.primary?.append(pages[0]) }
             if second != nil, let last = pages.last { self.secondary?.append(last) }
             self.loading = false
@@ -1172,18 +1272,35 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     private func read(_ requests: [Request], then apply: @escaping ([Page]) -> Void) {
         let ticket = generation
+        let control = requests.contains { $0.cursor != nil } ? paging.begin() : nil
         loading = true
         controls()
         let catalog = session.manager
-        DispatchQueue.global(qos: .userInitiated).async {
+        LogPaging.reads.async {
             let result = Result {
-                try requests.map {
-                    if catalog?.entry($0.path)?.member != nil { try catalog?.verifyStored($0.path) }
-                    return try $0.read()
+                // A Git cursor cannot vouch for the parent directory or
+                // settings approved during discovery. Recheck every source
+                // after the slowest read, before publishing a combined page.
+                let pages = try requests.map { request in
+                    if control?.stopped == true { throw ReaderError(message: "History lookup stopped.") }
+                    try catalog?.verifyStored(request.path)
+                    return try request.read(control: control)
                 }
+                for (request, page) in zip(requests, pages) {
+                    try catalog?.verifyStored(request.path)
+                    guard catalog?.entry(request.path)?.location.sameWorktree(as: page.location) != false else {
+                        throw ReaderError(message: "Checkout identity changed. Reopen the log.")
+                    }
+                }
+                return pages
             }
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
+                self.paging.finish()
+                if control?.stopped == true {
+                    self.failed(ReaderError(message: "Page read stopped. Retry with ⌘L."))
+                    return
+                }
                 switch result {
                 case .success(let pages): apply(pages)
                 case .failure(let error): self.failed(error)
@@ -1195,30 +1312,46 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func render(extending: Bool = false) {
         guard let primary else { return }
         let previous = ui.history.selection
+        let anchor = extending ? ui.history.captureViewport() : nil
+        #if UI_TESTS
+        beforeAppend = anchor
+        #endif
         let keep = extending ? Set(previous.map(\.rowKey)) : []
         let keepEmpty = extending && !ui.history.entries.isEmpty && previous.isEmpty
         if !extending && previous.count > 1 { resetSelection = true }
         let rows = logRows(primary)
         links.select(nil)
-        ui.history.display(rows, graph: !exploring)
+        ui.history.display(rows, graph: !exploring, initialLanes: visibleWindow?.lanes ?? [])
         showLogCues()
-        checkpoints.display(page: primary.page, scope: references.log?.scope ?? .head,
-                            combined: secondary != nil, filtered: !query.isEmpty, hasMore: hasMore)
+        let headScope = RefScope(kind: "head", snapshot: primary.page.snapshot)
+        checkpoints.display(page: primary.page, scope: references.log?.scope ?? headScope,
+                            combined: secondary != nil, filtered: !query.isEmpty, hasMore: hasMore && !capped)
         ui.showDetails(nil)
         // A combined page may insert rows between earlier results. Never
         // restore a multi-selection by index or by SHA alone.
-        if keepEmpty { count(); return }
+        let step = paging.stepFrom
+        paging.stepFrom = nil
+        if keepEmpty {
+            ui.history.restoreViewport(anchor)
+            count()
+            return
+        }
         if !keep.isEmpty {
             let indexes = IndexSet(rows.indices.filter { keep.contains(rows[$0].rowKey) })
             guard indexes.count == keep.count else {
                 ui.showStatus("Selection cleared. A worktree or commit left this view.", warning: true)
                 return
             }
-            if indexes.count > 1 {
+            // A queued Down belongs only to the same single selection.
+            // Ordinary appends preserve the visible document, even when
+            // the selected commits are nowhere near the current viewport.
+            if let step, keep.count == 1, keep.contains(step), let index = indexes.first, rows.indices.contains(index + 1) {
+                ui.history.table.selectRowIndexes([index + 1], byExtendingSelection: false)
+                ui.history.restoreViewport(anchor)
+                ui.history.table.scrollRowToVisible(index + 1)
+            } else {
                 ui.history.table.selectRowIndexes(indexes, byExtendingSelection: false)
-                if let first = indexes.first { ui.history.table.scrollRowToVisible(first) }
-            } else if let index = indexes.first {
-                select(index)
+                ui.history.restoreViewport(anchor)
             }
             return
         }
@@ -1233,7 +1366,8 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         } else if !rows.isEmpty {
             select(0)
         } else if !query.isEmpty {
-            ui.showStatus(hasMore ? "No matches in loaded history. Load more to continue." : "No matching commits.")
+            if capped && hasMore { ui.showStatus("No matches in the first \(LogPaging.rowLimit) rows. Choose a narrower scope.") }
+            else { ui.showStatus(hasMore ? "No matches in loaded history. Continue Search with ⌘L." : "No matching commits.") }
         } else {
             ui.showStatus("No commits yet on this branch.")
         }
@@ -1304,31 +1438,172 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     private func count() {
         let total = ui.history.entries.count
-        let suffix = hasMore ? "More available" : "End of history"
+        let shallow = visibleWindow?.shallow ?? references.log?.shallow ??
+            (page?.shallow == true || secondary?.page.shallow == true)
+        let end = shallow ? "Shallow boundary · local history only" : "End of history"
+        let suffix: String
+        if capped && hasMore {
+            suffix = exploring ? "Local reading limit · narrow the scope" : "Jump → Next History Window"
+        } else if let deep = visibleWindow {
+            suffix = "Rows \(deep.offset + 1)–\(deep.end)" + (hasMore ? "" : " · " + end)
+        } else if !query.isEmpty && hasMore {
+            suffix = "Continue Search ⌘L"
+        } else {
+            suffix = hasMore ? "Scroll for older commits" : end
+        }
         let index = ui.history.table.selectedRow
         let selected = ui.history.table.numberOfSelectedRows
         let position = selected > 1 ? "\(selected) selected of " : (index < 0 ? "" : "Selected \(index + 1) of ")
         let unit = total == 1 ? "commit" : "commits"
         let reset = resetSelection && selected > 0 ? "Selection reset   ·   " : ""
         if selected > 0 { resetSelection = false }
-        ui.showStatus("\(reset)\(position)\(total) \(unit)    ·    \(suffix)")
+        if let window = visibleWindow {
+            let location = selected == 1 ? "Commit \(window.offset + index + 1)" : "\(selected) selected"
+            let length = window.total.map { " of \($0)" } ?? ""
+            ui.showStatus("\(reset)\(location)\(length)    ·    \(suffix)")
+        } else {
+            ui.showStatus("\(reset)\(position)\(total) \(unit)    ·    \(suffix)")
+        }
     }
 
-    private func save() {
+    // A later status update must not hide unsaved edits or imply the user
+    // should repeat a successful commit. Retry only the current session.
+    private func persistSession(committed: Bool = false) throws {
+        do {
+            try session.save()
+            sessionSaved()
+        } catch {
+            savePending = true
+            unsavedCommit = unsavedCommit || committed
+            ui.panel.saved.stringValue = "Save failed"
+            ui.saveWarning.stringValue = unsavedCommit ?
+                "Commit verified · Session not saved. Retry saving only." :
+                "Session not saved · Keep this window open and retry."
+            ui.saveWarning.toolTip = error.localizedDescription
+            ui.retrySave.isEnabled = true
+            ui.saveBar.isHidden = false
+            throw error
+        }
+    }
+
+    private func sessionSaved() {
+        savePending = false
+        unsavedCommit = false
+        ui.saveWarning.stringValue = ""
+        ui.saveBar.isHidden = true
+        ui.retrySave.isEnabled = false
+        ui.panel.saved.stringValue = ui.panel.message.isEditable ? "Saved locally" : "Read only"
+    }
+
+    private func save(committed: Bool = false) {
         guard savingEnabled else {
             ui.showStatus("Session unavailable. Changes will not be saved.", warning: true)
             return
         }
-        do {
-            try session.save()
-            ui.panel.saved.stringValue = ui.panel.message.isEditable ? "Saved locally" : "Read only"
-        } catch {
-            ui.panel.saved.stringValue = "Save failed"
-            ui.showStatus("Could not save session. " + error.localizedDescription, warning: true)
+        do { try persistSession(committed: committed) }
+        catch { ui.showStatus("Could not save session. " + error.localizedDescription, warning: true) }
+    }
+
+    @objc func retrySave() {
+        guard savePending, !composing, !executing, !work.busy else { return }
+        save()
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard !executing, !work.busy, !overview.fetch.running, !checkpoints.saving else { return false }
+        return !savePending || confirmExit()
+    }
+
+    func confirmExit() -> Bool {
+        guard savePending else { return true }
+        guard exitPrompt == nil else { return false }
+        let alert = NSAlert()
+        alert.messageText = "Session changes have not been saved"
+        alert.informativeText = "Retry saving, or stay to copy your draft. Quitting loses unsaved edits. Git operations will not be repeated."
+        alert.addButton(withTitle: "Stay")
+        alert.addButton(withTitle: "Retry Save")
+        alert.addButton(withTitle: "Quit Without Saving")
+        exitPrompt = alert
+        if check { return false }
+        return resolveExit(alert.runModal())
+    }
+
+    func resolveExit(_ choice: NSApplication.ModalResponse) -> Bool {
+        guard exitPrompt != nil else { return false }
+        exitPrompt = nil
+        if choice == .alertSecondButtonReturn { retrySave() }
+        if choice == .alertThirdButtonReturn {
+            savePending = false
+            return true
+        }
+        return !savePending
+    }
+
+    @objc func reviewHead() {
+        guard ui.panel.reviewHead.isEnabled, navigationReady, let page = verifiedTarget,
+              let draft = ui.panel.draft, let alert = ui.panel.headReviewAlert(for: page) else { return }
+        headProposal = (page, draft)
+        headPrompt = alert
+        if !check {
+            alert.beginSheetModal(for: ui.window) { [weak self] answer in
+                self?.resolveHead(accept: answer == .alertSecondButtonReturn)
+            }
+        }
+        finished()
+    }
+
+    func resolveHead(accept: Bool) {
+        guard let (expected, prior) = headProposal else { return }
+        headPrompt = nil
+        headProposal = nil
+        guard accept else { finished(); return }
+        guard session.hasOriginal(prior), !composing, !reviewing, !loading,
+              session.target?.sameWorktree(as: expected.location) == true else {
+            ui.showStatus("Draft or work target changed. Reload and review again.", warning: true)
+            finished()
+            return
+        }
+        let place = expected.location
+        let catalog = session.manager
+        reviewing = true
+        controls()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { () throws -> Page in
+                try catalog?.verifyStored(place.path)
+                var request = Request(path: place.path, visit: Visit(location: place))
+                request.metadataOnly = true
+                request.includeChanges = true
+                return try request.read()
+            }
+            DispatchQueue.main.async {
+                self.reviewing = false
+                defer { self.controls(); self.finished() }
+                do {
+                    let fresh = try result.get()
+                    guard fresh.head == expected.head, fresh.location.branch.utf8.elementsEqual(place.branch.utf8),
+                          fresh.location.sameWorktree(as: place), self.session.target?.sameWorktree(as: place) == true,
+                          self.session.hasOriginal(prior), let revised = prior.reviewingNewHead(fresh) else {
+                        throw ReaderError(message: "Work target changed again. Reload and review the current HEAD.")
+                    }
+                    var next = self.session
+                    next.target = fresh.location
+                    next.update(revised)
+                    try next.save()
+                    self.session = next
+                    self.sessionSaved()
+                    self.displayTarget(fresh)
+                    self.ui.showStatus("Message kept. Select the file versions to review.")
+                } catch {
+                    self.ui.showStatus(error.localizedDescription, warning: true)
+                }
+            }
         }
     }
 
     private func failed(_ error: Error) {
+        paging.finish()
+        paging.blocked = true
+        paging.stepFrom = nil
         // Never leave a copyable batch spanning an unverified page boundary.
         let cleared = ui.history.table.numberOfSelectedRows > 1
         if cleared { ui.history.table.deselectAll(nil) }
@@ -1430,6 +1705,7 @@ extension Application {
             failed(error)
             return
         }
+        paging.reset()
         let prior = session.bookmark(scope, in: page.location)
         generation += 1
         secondary = nil
@@ -1449,16 +1725,23 @@ extension Application {
         guard let log = references.log else { return }
         let ticket = generation
         loading = true
-        controls()
         ui.showStatus("Reading \(log.scope.title) from local objects…")
-        references.readPage(first: first, expected: expected) { result in
+        let control = first ? nil : paging.begin()
+        controls()
+        references.readPage(first: first, expected: expected, control: control) { result in
             guard self.generation == ticket else { return }
+            self.paging.finish()
             switch result {
             case .failure(let error):
                 self.references.failed(error)
                 self.failed(error)
             case .success(let data):
-                self.references.append(data)
+                do { try self.references.append(data) }
+                catch {
+                    self.references.failed(error)
+                    self.failed(error)
+                    return
+                }
                 guard let current = self.references.log else { return }
                 if first {
                     let bookmark = RefBookmark(scope: current.scope, selection: current.selected)
@@ -1469,7 +1752,11 @@ extension Application {
                 // past a page boundary. A missing commit stays unselected.
                 if searchBudget == nil, let sha = current.selected, current.next != nil,
                    (data.selectionAvailable || !first), !current.commits.contains(where: { $0.sha == sha }) {
-                    self.readReference(first: false)
+                    if current.commits.count >= 200 {
+                        self.seek(.selection(sha))
+                    } else {
+                        self.readReference(first: false)
+                    }
                     return
                 }
                 self.loading = false
@@ -1478,7 +1765,7 @@ extension Application {
                 if let searchBudget {
                     self.searchOlder(remaining: searchBudget)
                 } else {
-                    self.ui.window.makeFirstResponder(self.ui.history.table)
+                    self.focusHistoryUnlessEditing()
                     self.finished()
                 }
             }
@@ -1517,6 +1804,7 @@ extension Application {
             copy.cues = value == CueSettings() ? nil : value
             try copy.save()
             session = copy
+            sessionSaved()
             // Updating interest cues must not re-run navigation or alter
             // the saved AND filter, selected row, draft or work target.
             // Git distinguishes byte-different Unicode spellings even if
@@ -1543,6 +1831,7 @@ extension Application {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard folderIssue == nil, aliasEditor == nil, spacePicker?.aliasEditor == nil, !composing else { return false }
         switch item.action {
+        case #selector(continueReading): return canRead && hasMore && (!capped || canJump)
         case #selector(chooseTab): return ui.addTab.isEnabled && navigationReady
         case #selector(closeCurrentTab): return ui.closeTab.isEnabled && navigationReady
         case #selector(reopenTab): return ui.tabs.canReopen && navigationReady
@@ -1571,6 +1860,7 @@ extension Application {
             next.watch = watch == SpaceWatch() ? nil : watch
             try next.save()
             self.session = next
+            self.sessionSaved()
         }
     }
 
@@ -1581,44 +1871,63 @@ extension Application {
             ui.showStatus("Finish typing the message before preparing a review.", warning: true)
             return
         }
-        do { try session.save() }
+        do { try persistSession() }
         catch { ui.showStatus(error.localizedDescription, warning: true); return }
         // Restrict this operation to the user's active space and tab order.
         // A recently visited but unrelated checkout must never join implicitly.
         let candidates = tabPaths.compactMap { path in
             session.drafts?.first { $0.location.path.utf8.elementsEqual(path.utf8) }
         }
-        work.show(drafts: candidates, catalog: session.manager)
+        work.show(drafts: candidates, allDrafts: session.drafts ?? [], catalog: session.manager)
         controls()
     }
 
-    private func recordWorkResult(_ target: WorkTarget) throws {
+    private func recordWorkResult(_ target: WorkTarget, fresh: Bool) throws {
         guard let receipt = target.receipt else { return }
         reloadAfterWork = true
+        if fresh { publishedWhileOpen.append(target.location) }
         session.lastTarget = target.location
         session.lastCommit = receipt
-        if session.draft(for: target.location) == target.draft {
+        if session.hasOriginal(target.draft) {
             // A shared message may replace the individual one for this
             // commit only. Keep unsent text, but consume the committed picks.
             let original = target.draft.message
             let keep = original.utf8.elementsEqual(target.message.utf8) ? "" : original
             session.update(Draft(location: target.location, head: receipt.commit, message: keep))
         }
-        if let i = session.visits.firstIndex(where: { $0.location.sameWorktree(as: target.location) }) {
+        if fresh, let i = session.visits.firstIndex(where: { $0.location.sameWorktree(as: target.location) }) {
             session.visits[i].selection = receipt.commit
         }
-        try session.save()
+        try persistSession(committed: true)
     }
 
-    private func dismissedWork(group: UUID?) {
+    private func dismissedWork(group: UUID?, original: WorkTarget?) {
         groupAfterReload = group
         controls()
-        if reloadAfterWork, let visit = session.visits.first {
-            reloadAfterWork = false
-            open(Request(path: visit.location.path, visit: visit))
-        } else {
-            finished()
-        }
+        let refresh = reloadAfterWork
+        let published = publishedWhileOpen
+        publishedWhileOpen.removeAll()
+        reloadAfterWork = false
+        if let original {
+            guard session.hasOriginal(original.draft), original.location.memberId != nil else {
+                ui.showStatus("The original draft changed. Check its checkout before resuming.", warning: true)
+                finished()
+                return
+            }
+            let cursor = session.visits.first { $0.location.sameWorktree(as: original.location) }?.selection
+            let visit = Visit(location: original.location, selection: cursor)
+            var request = Request(path: original.location.path, visit: visit)
+            request.expectedCheckout = original.location.path
+            open(request, origin: .tabPicker)
+        } else if refresh, tabPaths.isEmpty {
+            showEmptyTabs()
+        } else if refresh, let active = page?.location, tabPaths.containsPath(active.path),
+                  published.contains(where: { $0.sameWorktree(as: active) }) {
+            openFolder(active.path)
+        } else if refresh, let target = session.target {
+            // A commit elsewhere does not own the current log or selection.
+            refreshEditor(target)
+        } else { finished() }
     }
 
     @objc private func changeMode() {
@@ -1660,7 +1969,7 @@ extension Application {
         // search, mixed history or multiple selection.
         let sameView = page?.path.utf8.elementsEqual((session.manager?.viewing ?? "").utf8) == true
         if let pin = session.target, let row = session.manager?.entry(pin.path),
-           row.member != nil && !row.available {
+           !row.available {
             displayTarget(nil)
         }
         if apply && !sameView {
@@ -1678,6 +1987,7 @@ extension Application {
 
     private func liveInput() throws -> CommitInput {
         guard let page = verifiedTarget, let draft = ui.panel.draft,
+              session.target?.memberId == page.memberId,
               session.target?.sameWorktree(as: page.location) == true,
               ui.panel.message.string == draft.message, !ui.panel.message.hasMarkedText() else {
             throw ReaderError(message: "Finish editing the message and reload the work target.")
@@ -1695,7 +2005,7 @@ extension Application {
         let input: CommitInput
         do {
             input = try liveInput()
-            try session.save()
+            try persistSession()
         } catch {
             ui.showStatus(error.localizedDescription, warning: true)
             finished()
@@ -1719,6 +2029,18 @@ extension Application {
                     let preview = try result.get()
                     guard try self.liveInput() == input else {
                         throw ReaderError(message: "Draft changed. Review again.")
+                    }
+                    if case .commit(let plan) = preview, plan.review.blockers.isEmpty {
+                        guard let draft = self.ui.panel.draft, self.session.hasOriginal(draft) else {
+                            throw ReaderError(message: "Draft changed. Review again.")
+                        }
+                        // Record only the reviewed draft and receipt lookup
+                        // key. A restart can verify it but cannot execute it.
+                        var reviewed = self.session
+                        reviewed.commitReview = CommitReviewRecord(draft: draft, planId: plan.planId)
+                        try reviewed.save()
+                        self.session = reviewed
+                        self.sessionSaved()
                     }
                     let sheet = preview.sheet(location: target.location, message: input.message,
                         onCancel: { [weak owner = self] in owner?.cancelReview() },
@@ -1744,6 +2066,10 @@ extension Application {
         guard !executing else { return }
         if let sheet = commitSheet, !check { ui.window.endSheet(sheet.window) }
         commitSheet = nil
+        if session.commitReview != nil {
+            session.commitReview = nil
+            save()
+        }
         controls()
         finished()
     }
@@ -1832,11 +2158,15 @@ extension Application {
         // loses its draft. Browsing another repository must keep its cursor.
         session.lastCommit = receipt
         session.lastTarget = target
-        session.update(Draft(location: target, head: receipt.commit))
+        if let reviewed = session.commitReview, reviewed.planId == receipt.planId,
+           session.hasOriginal(reviewed.draft) {
+            session.update(Draft(location: target, head: receipt.commit))
+        }
+        session.commitReview = nil
         if let index = session.visits.firstIndex(where: { $0.location.sameWorktree(as: target) }) {
             session.visits[index].selection = receipt.commit
         }
-        save()
+        save(committed: true)
         displayTarget(refresh)
         controls()
         guard refresh?.head == receipt.commit, refresh?.branch == receipt.branch else {
@@ -1874,7 +2204,7 @@ extension Application {
     }
 
     private var navigationReady: Bool {
-        folderIssue == nil && aliasEditor == nil && spacePicker == nil && tabChooser == nil && !composing &&
+        headPrompt == nil && exitPrompt == nil && folderIssue == nil && aliasEditor == nil && spacePicker == nil && tabChooser == nil && !composing &&
             ui.window.attachedSheet == nil
     }
 
@@ -2019,6 +2349,11 @@ extension Application {
 
     private func logRows(_ primary: Timeline) -> [LogEntry] {
         let manager = layoutState
+        if let window = visibleWindow {
+            return window.rows(checkout: primary.page, scope: references.log?.scope,
+                               name: manager.displayFolder(for: primary.page.location),
+                               labels: references.log?.labels ?? references.headLabels)
+        }
         return references.log?.rows(matching: query, manager: manager) ??
             primary.rows(including: secondary, matching: query, manager: manager, labels: references.headLabels)
     }
@@ -2083,6 +2418,189 @@ extension Application {
             $0.name.utf8.elementsEqual(name.utf8) && $0.tip == entry.commit.sha
         }) {
             showReference(RefScope(kind: "ref", name: ref.name), expected: ref)
+        }
+    }
+}
+
+// All navigation here is read-only. In particular, a jump never replaces
+// the checkout page used by the editor or grants a write target.
+extension Application {
+    private var canRead: Bool {
+        page != nil && navigationReady && !loading && !checkpoints.active && !reviewing &&
+            !executing && references.picker == nil && cueSheet == nil && !overview.active &&
+            !past.active && work.dashboard == nil && links.sheet == nil && commitSheet == nil
+    }
+
+    private var canJump: Bool {
+        canRead && !exploring && (references.log?.error.isEmpty ?? true) &&
+            !(references.log?.commits.isEmpty ?? primary?.commits.isEmpty ?? true)
+    }
+
+    private func nearEnd(step: Bool) -> Bool {
+        guard !capped, !paging.blocked, hasMore, navigationReady else { return false }
+        guard paging.task != nil || canRead else { return false }
+        if step && ui.history.selection.count == 1 {
+            paging.stepFrom = ui.history.selection.first?.rowKey
+        }
+        if paging.task != nil { return true }
+        advance(searchBudget: 0)
+        return true
+    }
+
+    private func navigateHistory(_ action: LogAction) {
+        if action == .stop, paging.task != nil {
+            generation += 1
+            loading = false
+            controls()
+            if ui.history.entries.isEmpty, !exploring, page != nil { render() }
+            ui.showStatus("Stopped. Showing the verified rows already read.")
+            finished()
+            return
+        }
+        guard canRead else { return }
+        if action == .resume {
+            guard hasMore else { return }
+            if !capped { advance(searchBudget: 9) }
+            else if canJump { seek(.forward(append: false)) }
+            return
+        }
+        guard canJump else { return }
+        switch action {
+        case .oldest: seek(.oldest)
+        case .newer:
+            if let offset = visibleWindow?.offset, offset >= 100 { seek(.page(offset - 100)) }
+        case .back:
+            guard let position = paging.origin else { return }
+            paging.origin = nil
+            displayPosition(position)
+        case .newest:
+            let first = references.log?.commits.first ?? primary?.commits.first
+            guard let first else { return }
+            paging.origin = readingPosition()
+            displayPosition(ReadingPosition(window: nil, viewport: nil, selected: [], saved: first.sha))
+        default: break
+        }
+    }
+
+    private func readingPosition() -> ReadingPosition {
+        ReadingPosition(window: visibleWindow, viewport: ui.history.captureViewport(),
+                        selected: Set(ui.history.selection.map(\.rowKey)),
+                        saved: references.active ? references.log?.selected : session.visits.first?.selection)
+    }
+
+    private func displayPosition(_ position: ReadingPosition) {
+        paging.window = position.window
+        if references.active { references.select(position.saved) }
+        else { session.visits[0].selection = position.saved }
+        controls()
+        render()
+        if let viewport = position.viewport {
+            let rows = ui.history.entries
+            let indexes = IndexSet(rows.indices.filter { position.selected.contains(rows[$0].rowKey) })
+            ui.history.table.selectRowIndexes(indexes, byExtendingSelection: false)
+            ui.history.restoreViewport(viewport)
+        }
+        focusHistoryUnlessEditing()
+        finished()
+    }
+
+    private func focusHistoryUnlessEditing() {
+        if !(ui.window.firstResponder is NSTextView) && !composing {
+            ui.window.makeFirstResponder(ui.history.table)
+        }
+    }
+
+    private enum Seek {
+        case oldest
+        case selection(String)
+        case page(Int)
+        case forward(append: Bool)
+    }
+
+    private func seek(_ destination: Seek) {
+        guard let checkout = page else { return }
+        let scope = references.log?.scope ?? RefScope(kind: "head", snapshot: checkout.snapshot)
+        var request = RefQuery(page: checkout, scope: scope)
+        var edge: LogBoundary?
+        switch destination {
+        case .oldest:
+            request.window = WindowRequest(memberId: checkout.memberId, kind: .oldest)
+        case .selection(let sha):
+            request.window = WindowRequest(memberId: checkout.memberId, kind: .selection)
+            request.selection = sha
+        case .page(let start):
+            request.window = WindowRequest(memberId: checkout.memberId, kind: .page)
+            request.offset = start
+        case .forward:
+            let sha = visibleWindow?.nextSha ?? references.log?.nextSha ?? checkout.next?.nextSha
+            let parents = visibleWindow?.nextParents ?? references.log?.nextParents ?? checkout.next?.nextParents
+            guard let sha, let parents else { return }
+            request.offset = visibleWindow?.end ?? ui.history.entries.count
+            edge = LogBoundary(offset: request.offset, lanes: ui.history.outgoingLanes,
+                               sha: sha, parents: parents, total: visibleWindow?.total)
+        }
+        let boundary = edge
+        let ticket = generation
+        let catalog = session.manager
+        let query = request
+        let selectionRevision = ui.history.revision
+        let control = paging.begin()
+        loading = true
+        controls()
+        ui.showStatus("Locating commits in the current local history…")
+        LogPaging.reads.async {
+            let result = Result {
+                guard !control.stopped else { throw ReaderError(message: "History lookup stopped.") }
+                return try LogWindow(page: query.read(in: catalog, control: control), request: query,
+                                     continuing: boundary)
+            }
+            DispatchQueue.main.async {
+                guard self.generation == ticket, self.paging.task === control else { return }
+                self.paging.finish()
+                self.loading = false
+                // A deliberate selection made during the walk supersedes a
+                // jump. A scroll append always keeps the latest selection.
+                if self.ui.history.revision != selectionRevision {
+                    switch destination {
+                    case .forward(true): break
+                    default:
+                        self.controls()
+                        self.count()
+                        self.finished()
+                        return
+                    }
+                }
+                do {
+                    if control.stopped { throw ReaderError(message: "History lookup stopped.") }
+                    let window = try result.get()
+                    switch destination {
+                    case .forward(true):
+                        try self.paging.window?.append(window)
+                        self.references.acceptLabels(window.refs)
+                        self.controls()
+                        self.render(extending: true)
+                        self.finished()
+                    case .oldest, .page, .selection, .forward(false):
+                        self.references.acceptLabels(window.refs)
+                        if query.window?.kind == .oldest || boundary != nil {
+                            self.paging.origin = self.readingPosition()
+                        }
+                        let anchor = boundary != nil ? window.commits.first : window.commits.last
+                        self.displayPosition(ReadingPosition(window: window, viewport: nil, selected: [],
+                                                             saved: query.selection ?? anchor?.sha))
+                    }
+                } catch {
+                    // Keep the previous rows and the saved full ID if an
+                    // explicit seek fails. A retry must verify the same scope.
+                    self.paging.blocked = boundary != nil
+                    self.paging.stepFrom = nil
+                    self.controls()
+                    if case .selection = destination { self.render() }
+                    self.ui.showStatus("Could not locate this page. Reload or retry. " + error.localizedDescription,
+                                       warning: true)
+                    self.finished()
+                }
+            }
         }
     }
 }

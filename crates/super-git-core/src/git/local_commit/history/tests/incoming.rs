@@ -9,6 +9,7 @@ fn selection(path: &Path, upstream: &str) -> IncomingRequest {
     let here = request(path);
     let tip = git(path, &["rev-parse", upstream]);
     IncomingRequest {
+        member_id: crate::git::log::worktree_generation(&here.path, &here.git_dir).unwrap(),
         path: here.path,
         git_dir: here.git_dir,
         family: here.family,
@@ -153,6 +154,11 @@ fn only_the_exact_selected_window_is_eligible() {
     }
     assert!(inspect(IncomingRequest {
         instance: "other".into(),
+        ..row.clone()
+    })
+    .is_err());
+    assert!(inspect(IncomingRequest {
+        member_id: "previous".into(),
         ..row.clone()
     })
     .is_err());

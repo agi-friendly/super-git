@@ -44,7 +44,8 @@ fn invalid(message: &str) -> SuperGitError {
 }
 
 pub fn inspect(input: &CommitInput) -> Result<Review> {
-    super::validate_work_id(input.work_id.as_deref(), input.instance.as_deref())?;
+    super::validate_work_id(input.work_id.as_deref())?;
+    input.verify_member()?;
     let page = read_log(LogRequest {
         path: input.path.clone(),
         family: Some(input.family.clone()),
@@ -54,10 +55,9 @@ pub fn inspect(input: &CommitInput) -> Result<Review> {
         metadata_only: true,
         include_changes: true,
     })?;
-    if input
-        .instance
-        .as_ref()
-        .is_some_and(|id| id.is_empty() || id != &page.instance)
+    if input.instance.is_empty()
+        || input.instance != page.instance
+        || input.member_id != page.member_id
     {
         return Err(invalid(
             "Repository identity changed. Reopen the work target.",
@@ -192,6 +192,7 @@ pub fn inspect(input: &CommitInput) -> Result<Review> {
             "The index changed during review. Reload the work target.",
         ));
     }
+    input.verify_member()?;
     Ok(Review {
         branch: input.branch.clone(),
         head: input.head.clone(),
@@ -239,12 +240,16 @@ fn identity(git: &Git, path: &Path, name: &str, blockers: &mut Vec<String>) -> S
 
 pub(super) fn diff_command(git: &Git, path: &Path) -> Command {
     let mut command = git.read_command();
+    // Porcelain diff can write stat-only refreshes even with optional
+    // locks disabled. A review must leave the live index byte-identical.
     command.arg("-C").arg(path).env("LC_ALL", "C").args([
         "--no-lazy-fetch",
         "--no-replace-objects",
         "--literal-pathspecs",
         "-c",
         "core.quotePath=false",
+        "-c",
+        "diff.autoRefreshIndex=false",
         "diff",
         "--no-ext-diff",
         "--no-textconv",

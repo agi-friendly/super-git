@@ -139,6 +139,42 @@ Enable **Committer** to compare the person recording the commit with its
 author. Hiding a column removes it from row copy. The dedicated full SHA,
 subject and path actions still use the original Git data.
 
+## Scroll and jump through history
+
+The first page shows up to 100 commits. Scroll toward the bottom of the
+log to read the next page. Press ↓ on the last loaded row to move to the
+next commit. The app keeps the top visible commit and its position when
+it adds rows. In a combined history, newer rows from the other checkout
+can appear above that commit.
+
+Use **Jump** below the log for a single unfiltered history. Keyboard
+shortcuts for the ends apply when the log table has focus.
+
+| Action | Result |
+|---|---|
+| **Oldest Local Commit** (⌘↓ or End) | Show the last local page and select its final row in Git's topological order. A shallow checkout can end before the original root. |
+| **Previous 100 Commits** | Move toward the beginning from a jump window. Scroll down again for older rows. |
+| **First Commit** (⌘↑ or Home) | Return to the first row of the loaded history. |
+| **Back to Reading Position** | Restore the selection and viewport saved before the last jump to an end, within this open log. |
+| **Stop Reading** | Stop a pending continuation or jump. The last verified rows remain available. |
+
+The oldest local row can have a later date than another row. With multiple
+roots the action follows the same traversal as the displayed graph.
+Use Reload (⌘R) after a checkout, shallow boundary or selected ref changes.
+For a temporary failure, retry the page with ⌘L or repeat the jump. No
+failed read silently advances the cursor.
+
+A jump or distant bookmark scans commit IDs and parents on demand, then
+reads details for up to 100 rows. The scan stops at 200,000 commits, 256
+pending graph lanes, 32 MiB of graph records or 32 KiB for one record.
+If a jump exceeds the limit, choose a narrower history. Sequential
+reading uses a separate cursor. After 10,000 loaded commits per source,
+choose **Jump → Next History Window** (⌘L) to continue one unfiltered
+history. Filtered and combined views stop at that limit. Their searches
+start at the beginning of the loaded history. Clear the search to return
+to the single-history reading position. A restart restores one saved full
+commit ID. It does not persist temporary return positions or ranges.
+
 ## Select and copy log rows
 
 Choose **Open Example Space** and focus the log in **Work**. Drag a column
@@ -152,7 +188,11 @@ header to move it. The order survives reopening this profile. Try moving **Autho
 3. Press ⌘C with the table focused, use the **Copy** menu, or right-click
    a selected row. Right-clicking an unselected row selects it alone.
    When a text field has focus, ⌘C and ⌘A apply to the text being edited.
-4. **Load More** (⌘L) keeps the selected commits as older rows arrive.
+4. If the checkout, branch or local history boundary changes while
+   paging, reload before continuing. A stale page cannot extend the
+   existing graph. A local parent override prevents verified history
+   reads. The app does not change the repository to repair it.
+5. Scrolling keeps the selected commits as older rows arrive.
    If a selected source or commit disappears, the app clears the batch.
    Changing the search, toggling the combined log, switching references
    or opening a different checkout also resets it. On restart the app
@@ -720,7 +760,7 @@ commits. The latter is a merge. No server is needed for this example.
 
 1. Choose **All Commits** to see the union of HEAD, local branches,
    remote-tracking refs and tags pointing to commits. The example shows
-   129 commits after **Load More**, including a tag-only commit. Stash,
+   129 commits after scrolling, including a tag-only commit. Stash,
    other private refs and reflog-only commits are excluded as roots.
 2. Choose **View origin/main** to read the cached remote history. When
    available, the shortcut uses the local symbolic `origin/HEAD` target
@@ -1105,6 +1145,11 @@ or push.
    directly to the group when two or more commits have been verified.
 
 The work button reopens the current run after closing or restarting.
+If the exact saved draft is still present but its tab was closed, choose
+**Open Original Tab**. Opening the verified checkout neither moves the
+work target nor runs the review. Reopen Work Commit and review that
+target again. Changed, missing or unverified drafts stay blocked.
+Checking a receipt alone leaves the current tabs and log selection intact.
 The run freezes the initial drafts and checkout identities. Closing clears
 approvals. After a failure, review each unfinished target again and click
 **Commit Remaining**. If a draft, parent or branch no longer matches,
@@ -1127,7 +1172,7 @@ is provided.
 ## Link work across repositories
 
 1. On **atlas**, choose a commit and click **Mark for Link** (⌘K).
-   To try an older row, load more and choose row 101. A mark alone creates
+   To try an older row, scroll down and choose row 101. A mark alone creates
    no relationship. **Clear** drops it. It survives a restart.
 2. Switch to **comet**, select a commit, click **Link to Mark** (⌘K),
    inspect the two worktrees and full IDs, then give the work a name.
@@ -1161,7 +1206,7 @@ association. No cross-device sync or automatic matching is provided.
 
 ## Browse and resume a draft
 
-1. On **atlas**, use **Load More** (⌘L) and select row 101. The graph
+1. On **atlas**, scroll down and select row 101. The graph
    continues across the first page. Inspect the two parents of the merge
    at the top of the log.
 2. In **Work Target**, check `draft.txt` and `guide.md`. The first has a
@@ -1178,6 +1223,35 @@ association. No cross-device sync or automatic matching is provided.
    visited folders and linked checkouts. Their order does not assign
    tab numbers. In **My Workspace**, use ⌘O for another folder.
    Use ⌘R to refresh status and history after external changes.
+
+## Keep a draft after an external change
+
+Choose Reload (⌘R) to recheck the work target. With no open tabs this
+refreshes only the pinned editor. When another log is open, the draft
+still belongs to the pinned checkout.
+
+If the branch or HEAD changed, choose **Keep Message & Review New HEAD…**.
+Read the original and current branch, full commit IDs and exact path.
+Cancel to keep the previous choices. Confirm to keep the message and
+clear all file and version choices for this draft. Select the intended
+versions again. This step changes no Git files or approvals. An older
+draft without a checkout generation also requires this review. A known
+replacement cannot take over the original draft.
+
+## When a session save fails
+
+A warning above the log stays visible independently of commit or stage
+status. **Retry Save** retries local session storage only. If a commit
+succeeded, do not run the commit again. Before closing with unsaved
+changes, retry, stay to copy the message or explicitly quit without
+saving. Quitting cannot undo a successful Git operation.
+
+After restart the app can verify the last reviewed commit against a
+completed local receipt. It consumes picks only for the same checkout
+and unchanged draft. If proof is missing or a message or file version
+differs, the draft stays. Inspect the actual HEAD and receipt before
+deciding what to do next. Work Commit also stops its queue when a
+confirmed result cannot be saved to the session.
 
 ## Select versions and complete a local commit
 
@@ -1238,7 +1312,8 @@ The combined view covers the current and target checkouts. It orders loaded
 rows by committer time and collapses shared commits only within the same
 repository family. Search matches case-insensitive text and can scan up to
 ten additional 100-row pages per log at a time, stopping after a page with
-at least 100 total matches. Use **Load More** to continue. Search and combined
+at least 100 total matches. Use **Continue Search** (⌘L) even if the
+first scan produces no rows. Search and combined
 views are temporary. On restart the app restores the last single log, its
 selected SHA and the pinned editor. Filters and temporary row choices expire.
 
@@ -1390,6 +1465,18 @@ python3 -B desktop/tests/verify.py
 python3 -B desktop/tests/verify_drafts.py
 python3 -B desktop/tests/verify_commit.py
 python3 -B desktop/tests/verify_commit_ui.py
+cargo build --offline --locked --workspace --all-targets
+python3 -B desktop/tests/verify_safety_gates.py
+python3 -B desktop/tests/verify_stage_identity.py
+python3 -B desktop/tests/verify_generation_ui.py
+python3 -B desktop/tests/verify_history_boundary.py
+python3 -B desktop/tests/verify_history_boundary_ui.py
+python3 -B desktop/tests/verify_continuation_scope.py
+python3 -B desktop/tests/verify_continuous_log.py
+python3 -B desktop/tests/verify_window_recovery.py
+python3 -B desktop/tests/verify_session_failure.py
+python3 -B desktop/tests/verify_draft_reset.py
+python3 -B desktop/tests/verify_work_resume.py
 python3 -B desktop/tests/verify_selective.py
 python3 -B desktop/tests/verify_selective_ui.py
 python3 -B desktop/tests/verify_locate.py

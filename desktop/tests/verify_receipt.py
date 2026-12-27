@@ -98,7 +98,8 @@ def run(output):
 
     def prepare(tree):
         location = identity(tree)
-        draft = dict(location, message=MESSAGE, selected=PICKS)
+        page = read(dict(path=location["path"], metadata_only=True), "desktop-reader")["data"]
+        draft = dict(location, member_id=page["member_id"], message=MESSAGE, selected=PICKS)
         preview = read({"action": "preview", "input": draft})
         assert preview["ok"] and not preview["data"]["review"]["blockers"]
         plan = preview["data"]["plan_id"]

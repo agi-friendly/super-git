@@ -206,15 +206,105 @@ fn sha256_prefix_is_not_a_full_sha1_id_and_unborn_head_has_no_history() {
 }
 
 #[test]
+fn linked_lookup_rejects_a_graft_outside_the_selected_commit() {
+    let temp = tempfile::tempdir().unwrap();
+    let main = create(&temp.path().join("main"));
+    let linked = temp.path().join("review");
+    git(
+        &main.path,
+        &["worktree", "add", "-qb", "review", linked.to_str().unwrap()],
+    );
+    let selected = git(
+        &linked,
+        &["commit-tree", "HEAD^{tree}", "-m", "Unrelated root"],
+    );
+    let mut request = record(&linked);
+    request.sha = selected.clone();
+    assert_eq!(locate(request.clone()).unwrap().state, OutsideHistory);
+
+    // The selected object's real parents are intact. Only a different
+    // commit makes this unrelated root appear to be an ancestor.
+    git(&linked, &["config", "advice.graftFileDeprecated", "false"]);
+    fs::create_dir_all(main.git_dir.join("info")).unwrap();
+    fs::write(
+        main.git_dir.join("info/grafts"),
+        format!("{} {selected}\n", main.sha),
+    )
+    .unwrap();
+    git(&linked, &["merge-base", "--is-ancestor", &selected, "HEAD"]);
+    let index = fs::read(request.git_dir.join("index")).unwrap();
+    assert!(locate(request.clone()).is_err());
+    assert!(locate_ref(
+        request.clone(),
+        Scope {
+            kind: "all".into(),
+            name: None,
+            snapshot: None,
+        }
+    )
+    .is_err());
+    assert_eq!(fs::read(request.git_dir.join("index")).unwrap(), index);
+    assert_eq!(git(&linked, &["rev-parse", "HEAD"]), main.sha);
+}
+
+#[test]
+fn lookup_never_publishes_a_truncated_or_oversized_subject() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut request = create(temp.path());
+    let message = request.git_dir.join("message");
+    // The record includes the full ID, one NUL and a trailing newline.
+    let limit = 8 * 1024 * 1024 - request.sha.len() - 2;
+    for length in [limit, limit + 1] {
+        fs::write(&message, vec![b'x'; length]).unwrap();
+        git(
+            &request.path,
+            &[
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-F",
+                message.to_str().unwrap(),
+            ],
+        );
+        request.sha = git(&request.path, &["rev-parse", "HEAD"]);
+        let result = locate(request.clone());
+        if length == limit {
+            assert_eq!(result.unwrap().subject.unwrap().len(), limit);
+        } else {
+            assert!(result.is_err());
+        }
+    }
+}
+
+#[test]
 fn final_check_discards_results_if_branch_or_tip_moves() {
     let temp = tempfile::tempdir().unwrap();
     let original = create(temp.path());
     let result = locate(original.clone()).unwrap();
     git(temp.path(), &["switch", "-qc", "same-tip"]);
-    assert!(recheck(&original, result).is_err());
+    assert!(recheck(&original, None, result).is_err());
     let result = locate(original.clone()).unwrap();
     git(temp.path(), &["commit", "--allow-empty", "-qm", "Advance"]);
-    assert!(recheck(&original, result).is_err());
+    assert!(recheck(&original, None, result).is_err());
+}
+
+#[test]
+fn unchanged_tip_cannot_reuse_a_lookup_across_depth_or_graft_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    let request = create(temp.path());
+    git(temp.path(), &["commit", "--allow-empty", "-qm", "Advance"]);
+    let result = locate(request.clone()).unwrap();
+    assert_eq!(result.state, Available);
+    let head = result.head.as_ref().unwrap();
+    fs::write(request.git_dir.join("shallow"), format!("{head}\n")).unwrap();
+    assert!(recheck(&request, None, result).is_err());
+
+    let boundary = refs::graph_boundary(&Git::default(), &request.path).unwrap();
+    let result = locate(request.clone()).unwrap();
+    assert_eq!(result.state, OutsideHistory);
+    fs::create_dir_all(request.git_dir.join("info")).unwrap();
+    fs::write(request.git_dir.join("info/grafts"), "").unwrap();
+    assert!(recheck(&request, boundary, result).is_err());
 }
 
 #[test]

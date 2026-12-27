@@ -7,6 +7,23 @@ extends it to individual file versions.
 
 ## Current Position
 
+The desktop verifies HEAD continuation boundaries and local parent
+overrides. It separates session save failures from Git success, supports
+explicit message retention after HEAD changes and can reopen a closed
+work target for a fresh review. Scrolling now requests bounded pages.
+Direct jumps locate the oldest local row or a saved full ID without
+hydrating all prior commits. Filtered and combined logs use sequential
+reading only.
+
+Direct and registered desktop checkouts share generation checks.
+History edits require exclusive local branch occupancy. Worktree
+creation undo consumes a generation-bound execution record.
+
+Explicit removal binds the same checkout generation to the confirmation
+through the plan ID and checks hidden index flags. Tree-changing history edits
+check actual filesystem collisions, and desktop staging binds the approval
+to the local repository instance. These checks grant no new Git actions.
+
 The project has a working read-side inspection layer, three undoable write-side
 safety flows, and one confirmed destructive flow:
 

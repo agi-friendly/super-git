@@ -130,7 +130,8 @@ def run(output):
     assert git(twin, "rev-parse", "HEAD") == head
     current = discover("after replacement", twin)
     assert previous["instance"] != current["instance"]
-    assert dict(previous, instance=current["instance"]) == current
+    assert previous["member_id"] != current["member_id"]
+    assert dict(previous, instance=current["instance"], member_id=current["member_id"]) == current
 
     # The selected main stays readable when the sibling's pointer breaks.
     admin = Path(rows[1]["git_dir"])

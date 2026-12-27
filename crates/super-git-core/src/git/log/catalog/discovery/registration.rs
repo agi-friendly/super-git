@@ -43,6 +43,7 @@ pub fn register(input: CatalogRequest) -> Check<Catalog> {
             if checked.as_ref().ok() != Some(sibling) {
                 sibling.available = false;
                 sibling.git_dir.clear();
+                sibling.member_id.clear();
             }
         }
     }

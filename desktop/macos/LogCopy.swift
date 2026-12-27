@@ -5,6 +5,7 @@ import AppKit
 final class LogTableView: CommitList {
     var copyRows: () -> Void = {}
     var context: () -> NSMenu? = { nil }
+    weak var history: HistoryTable?
 
     private var rangeAnchor: Int?
 
@@ -36,7 +37,23 @@ final class LogTableView: CommitList {
 
     override func keyDown(with event: NSEvent) {
         rangeAnchor = nil
+        guard acceptsNavigation, window?.firstResponder === self, let history else {
+            super.keyDown(with: event)
+            return
+        }
+        if jump(with: event) { return }
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let down = event.keyCode == 125
+        // A single Down at the boundary means “read the next commit”, even
+        // when the wheel has already started fetching that page.
+        if down, modifiers.isEmpty, numberOfSelectedRows == 1, selectedRow == numberOfRows - 1 {
+            if !history.onNearEnd(true) { super.keyDown(with: event) }
+            return
+        }
         super.keyDown(with: event)
+        if (down || event.keyCode == 121), modifiers.isEmpty || modifiers == .shift {
+            history.pageIfNearEnd()
+        }
     }
 
     override func deselectAll(_ sender: Any?) {
@@ -50,6 +67,7 @@ final class LogTableView: CommitList {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if jump(with: event) { return true }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         guard modifiers == .command, event.charactersIgnoringModifiers == "c" else {
             return super.performKeyEquivalent(with: event)
@@ -81,6 +99,7 @@ final class LogCopy: NSObject, NSMenuDelegate {
     private var sequence = 0
     private var interactive = false
     var settled: () -> Void = {}
+    var catalogState: () -> RepoManagerState? = { nil }
 
     #if UI_TESTS
     // The probe owns a private pasteboard even if a test drives a real menu.
@@ -211,11 +230,12 @@ final class LogCopy: NSObject, NSMenuDelegate {
         let ticket = sequence
         let revision = log.revision
         let changeCount = board.changeCount
+        let catalog = catalogState()
         ui.showStatus("Checking the selected commit message…")
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { () throws -> String in
                 let endpoint = LinkEndpoint(location: entry.source, sha: entry.commit.sha)
-                let detail = try entry.reference?.details() ?? CommitDetail.read(endpoint)
+                let detail = try entry.reference?.details(in: catalog) ?? CommitDetail.read(endpoint, catalog: catalog)
                 guard detail.sha == entry.commit.sha else { throw ReaderError(message: "Commit changed.") }
                 return detail.message
             }

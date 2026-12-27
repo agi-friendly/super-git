@@ -228,12 +228,14 @@ struct CommitDetail: Decodable {
         }
     }
 
-    static func read(_ endpoint: LinkEndpoint, proof: Proof? = nil) throws -> Self {
+    static func read(_ endpoint: LinkEndpoint, proof: Proof? = nil, catalog: RepoManagerState? = nil) throws -> Self {
         try endpoint.validate()
         let place = endpoint.location
         let request = Lookup(path: place.path, gitDir: place.gitDir, family: place.family,
                              instance: place.instance ?? "", sha: endpoint.sha, proof: proof)
-        let result: Self = try Bridge.send(request, to: "desktop-history")
+        let result: Self = try place.readVerified(in: catalog) {
+            try Bridge.send(request, to: "desktop-history")
+        }
         guard result.sha == endpoint.sha, result.verified == (proof != nil) else {
             throw ReaderError(message: "The returned commit does not match the selection.")
         }

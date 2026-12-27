@@ -39,6 +39,7 @@ pub struct Catalog {
 pub struct Entry {
     pub path: PathBuf,
     pub git_dir: PathBuf,
+    pub member_id: String,
     pub family: String,
     pub instance: String,
     pub name: String,
@@ -81,7 +82,16 @@ pub fn read(input: CatalogRequest) -> Result<Catalog> {
             Some(id) if full_id(&id) && tree.detached => format!("Detached HEAD  {}", &id[..10]),
             _ => "Unavailable".to_string(),
         });
+        #[cfg(unix)]
+        let member_id = admin
+            .as_ref()
+            .map(|dir| super::worktree_generation(&tree.path, dir))
+            .transpose()?
+            .unwrap_or_default();
+        #[cfg(not(unix))]
+        let member_id = String::new();
         entries.push(Entry {
+            member_id,
             path: tree.path,
             available: admin.is_some(),
             git_dir: admin.unwrap_or_default(),
@@ -103,7 +113,11 @@ pub fn read(input: CatalogRequest) -> Result<Catalog> {
 
 // A stale Git entry can point at a newly created, unrelated checkout. Check
 // reciprocal pointers before calling it available, without running Git there.
-fn verify_root(tree: &WorktreeInfo, main: bool, common: &Path) -> Option<PathBuf> {
+pub(in crate::git) fn verify_root(
+    tree: &WorktreeInfo,
+    main: bool,
+    common: &Path,
+) -> Option<PathBuf> {
     if tree.prunable || fs::canonicalize(&tree.path).ok()? != tree.path {
         return None;
     }

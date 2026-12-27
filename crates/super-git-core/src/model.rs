@@ -41,7 +41,7 @@ pub const EXECUTE_SCHEMA_VERSION: &str = "super-git.execute.v0.2";
 pub const UNDO_TOKEN_SCHEMA_VERSION: &str = "super-git.undo.v0.1";
 pub const UNDO_REGISTRY_SCHEMA_VERSION: &str = "super-git.undo-registry.v0.1";
 pub const UNDO_RESULT_SCHEMA_VERSION: &str = "super-git.undo-result.v0.1";
-pub const WORKTREE_EXECUTION_RECORD_SCHEMA_VERSION: &str = "super-git.worktree-execution.v0.1";
+pub const WORKTREE_EXECUTION_RECORD_SCHEMA_VERSION: &str = "super-git.worktree-execution.v0.2";
 pub const WORKTREE_REMOVE_EXECUTION_RECORD_SCHEMA_VERSION: &str =
     "super-git.worktree-remove-execution.v0.1";
 pub const CONFLICT_PREDICTION_SCHEMA_VERSION: &str = "super-git.conflict-prediction.v0.1";
@@ -572,6 +572,8 @@ pub struct WorktreeRemoveTarget {
     pub canonical_path: PathBuf,
     pub worktree_list_path: PathBuf,
     pub kind: String,
+    // Blocked previews may lack an identity. Legacy plans parse for refusal only.
+    pub generation: Option<String>,
     pub worktree_git_dir: Option<PathBuf>,
     pub git_common_dir: Option<PathBuf>,
     pub head: Option<String>,
@@ -767,6 +769,11 @@ pub struct HistoryEditOptions {
 #[serde(deny_unknown_fields)]
 pub struct HistoryEditPlanRepository {
     pub family_id: String,
+    // Legacy approvals deserialize only to give a clear refusal and recovery hint.
+    #[serde(default)]
+    pub git_dir: PathBuf,
+    #[serde(default)]
+    pub worktree_generation: String,
     pub git_common_dir: PathBuf,
     pub worktree_root: PathBuf,
 }
@@ -1043,6 +1050,9 @@ pub struct WorktreeUndoToken {
     pub action: String,
     pub plan_id: String,
     pub target_path: PathBuf,
+    // Legacy tokens deserialize for a precise refusal, never for removal.
+    #[serde(default)]
+    pub target_generation: String,
     pub target_head: String,
     pub target_branch: Option<String>,
     pub git_common_dir: PathBuf,
@@ -1068,6 +1078,11 @@ pub struct HistoryEditUndoToken {
     pub branch_ref: String,
     pub previous_tip: String,
     pub new_tip: String,
+    // Legacy approvals deserialize only to give a clear refusal and recovery hint.
+    #[serde(default)]
+    pub git_dir: PathBuf,
+    #[serde(default)]
+    pub worktree_generation: String,
     pub git_common_dir: PathBuf,
     pub family_id: String,
     pub execution_record_path: PathBuf,
@@ -1101,6 +1116,7 @@ pub struct WorktreeExecutionRecord {
     pub plan_id: String,
     pub repository: WorktreeCreateRepository,
     pub target_path: PathBuf,
+    pub target_generation: Option<String>,
     pub source_ref: WorktreeSourceRef,
     pub expected_head: String,
     pub expected_branch: Option<String>,

@@ -39,12 +39,14 @@ final class LinkBrowser: NSObject, NSTableViewDelegate, NSTableViewDataSource, N
         let id: LogEntry.ID
         let root: Data
         let gitDir: Data
+        let memberId: String?
         let scope: RefScope?
 
         init(_ endpoint: LinkEndpoint) {
             id = endpoint.id
             root = Data(endpoint.location.path.utf8)
             gitDir = Data(endpoint.location.gitDir.utf8)
+            memberId = endpoint.location.memberId
             scope = endpoint.scope
         }
     }

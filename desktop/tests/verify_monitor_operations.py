@@ -66,7 +66,7 @@ def run(output):
     admin = Path(page["git_dir"])
     index = admin / "index"
     assert b"UNTR" in index.read_bytes()
-    target = {key: page[key] for key in ("path", "family", "git_dir", "branch", "head")}
+    target = {key: page[key] for key in ("path", "family", "git_dir", "instance", "member_id", "branch", "head")}
     stage = dict(target, selected=["sketch.txt"])
     commit = dict(stage, message=MESSAGE, scope="selected", instance=page["instance"])
     old_git(checks, stage, commit)
@@ -134,7 +134,8 @@ def run(output):
     assert oracle("show", "HEAD:sketch.txt") == (tree / "sketch.txt").read_bytes()
     assert oracle("show", ":guide.md") == guide
     assert oracle("status", "--porcelain=v1", "-z", "-uall") == b"MM guide.md\0"
-    recovered = checks.read("desktop-commit", dict(target, action="reconcile", instance=page["instance"],
+    receipt_target = {key: value for key, value in target.items() if key != "member_id"}
+    recovered = checks.read("desktop-commit", dict(receipt_target, action="reconcile",
                                                    plan_id=receipt["plan_id"]))
     assert recovered == receipt
     assert index.read_bytes() == staged and primary.read_bytes() == original_primary

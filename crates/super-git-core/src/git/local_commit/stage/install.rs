@@ -4,54 +4,124 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use super::{
-    exists, fingerprint, hash, inspect, invalid, prepare, Candidate, Git, Result, StageInput,
-    StageReceipt,
+    exists, fingerprint, hash, inspect, invalid, prepare, verified_target, Candidate, Git, Result,
+    StageInput, StageReceipt,
 };
 
 struct IndexLock {
+    admin: File,
     file: File,
     path: PathBuf,
     installed: bool,
 }
 
 impl IndexLock {
+    #[cfg(unix)]
     fn acquire(dir: &Path) -> Result<Self> {
-        if !cfg!(unix) {
-            return Err(invalid("Selective staging requires Unix file locks.").into());
-        }
-        let path = dir.join("index.lock");
-        let file = File::create_new(&path)
-            .map_err(|_| invalid("The index is busy. Check the other Git operation."))?;
+        use rustix::fs::{openat, Mode, OFlags};
+
+        let admin = File::open(dir)?;
+        let file = openat(
+            &admin,
+            "index.lock",
+            OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )
+        .map_err(|_| invalid("The index is busy. Check the other Git operation."))?;
         Ok(Self {
-            file,
-            path,
+            admin,
+            file: File::from(file),
+            path: dir.to_owned(),
             installed: false,
         })
     }
 
+    #[cfg(not(unix))]
+    fn acquire(_: &Path) -> Result<Self> {
+        Err(invalid("Selective staging requires Unix file locks.").into())
+    }
+
     fn owned(&self) -> bool {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            let (Ok(ours), Ok(now)) = (self.file.metadata(), fs::symlink_metadata(&self.path))
-            else {
-                return false;
-            };
-            (ours.dev(), ours.ino()) == (now.dev(), now.ino())
-        }
-        #[cfg(not(unix))]
-        {
-            false
+        still_ours(&self.admin, &self.path) && still_ours(&self.file, &self.path.join("index.lock"))
+    }
+
+    #[cfg(unix)]
+    fn replace(&mut self, replacement: &mut tempfile::NamedTempFile) -> Result<()> {
+        // Both names must resolve in the directory we locked, even if the
+        // original path is reoccupied between the final check and rename.
+        let name = replacement
+            .path()
+            .file_name()
+            .ok_or_else(|| invalid("The staging file is unavailable."))?;
+        rustix::fs::renameat(&self.admin, name, &self.admin, "index")
+            .map_err(std::io::Error::from)?;
+        replacement.disable_cleanup(true);
+        self.installed = true;
+        self.admin.sync_all()?;
+        Ok(())
+    }
+
+    #[cfg(not(unix))]
+    fn replace(&mut self, _: &mut tempfile::NamedTempFile) -> Result<()> {
+        Err(invalid("Selective staging requires Unix file locks.").into())
+    }
+}
+
+// A directory moved during installation can expose another operation's
+// lock or pending receipt at the same name. Never clean up by name alone.
+fn still_ours(file: &File, path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let (Ok(ours), Ok(now)) = (file.metadata(), fs::symlink_metadata(path)) else {
+            return false;
+        };
+        (ours.dev(), ours.ino()) == (now.dev(), now.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (file, path);
+        false
+    }
+}
+
+#[cfg(unix)]
+impl Drop for IndexLock {
+    fn drop(&mut self) {
+        use rustix::fs::{fstat, statat, unlinkat, AtFlags};
+
+        let (Ok(ours), Ok(now)) = (
+            fstat(&self.file),
+            statat(&self.admin, "index.lock", AtFlags::SYMLINK_NOFOLLOW),
+        ) else {
+            return;
+        };
+        if (ours.st_dev, ours.st_ino) == (now.st_dev, now.st_ino) {
+            let _ = unlinkat(&self.admin, "index.lock", AtFlags::empty());
         }
     }
 }
 
-impl Drop for IndexLock {
-    fn drop(&mut self) {
-        if self.owned() {
-            let _ = fs::remove_file(&self.path);
-        }
-    }
+#[cfg(all(test, unix))]
+#[test]
+fn a_reused_directory_name_never_transfers_lock_or_receipt_ownership() {
+    let temp = tempfile::tempdir().unwrap();
+    let initial = temp.path().join("admin");
+    let moved = temp.path().join("moved");
+    fs::create_dir(&initial).unwrap();
+    let lock = IndexLock::acquire(&initial).unwrap();
+    let pending = initial.join("pending.json");
+    let our_record = File::create_new(&pending).unwrap();
+    assert!(lock.owned() && still_ours(&our_record, &pending));
+    fs::rename(&initial, &moved).unwrap();
+    fs::create_dir(&initial).unwrap();
+    fs::write(initial.join("index.lock"), "busy").unwrap();
+    fs::write(&pending, "other").unwrap();
+    assert!(!lock.owned() && !still_ours(&our_record, &pending));
+    drop(lock);
+    assert_eq!(fs::read(initial.join("index.lock")).unwrap(), b"busy");
+    assert_eq!(fs::read(&pending).unwrap(), b"other");
+    assert!(!moved.join("index.lock").exists());
 }
 
 pub(super) fn execute_locked(input: &StageInput, id: &str) -> Result<StageReceipt> {
@@ -102,6 +172,11 @@ pub(super) fn execute_locked(input: &StageInput, id: &str) -> Result<StageReceip
 }
 
 fn install(input: &StageInput, candidate: Candidate, lock: &mut IndexLock) -> Result<StageReceipt> {
+    // The ref transaction may have waited after the locked plan rebuild.
+    verified_target(input, false)?;
+    if !lock.owned() {
+        return Err(invalid("The index lock changed. Review again.").into());
+    }
     let dir = input.git_dir.join("super-git-stage");
     if !exists(&dir)? {
         fs::create_dir(&dir)?;
@@ -110,6 +185,7 @@ fn install(input: &StageInput, candidate: Candidate, lock: &mut IndexLock) -> Re
         return Err(invalid("Invalid staging receipt directory.").into());
     }
     let index = input.git_dir.join("index");
+    let original = File::open(&index)?;
     let old = fs::read(&index)?;
     let plan = candidate.plan;
     let review = plan.review;
@@ -150,6 +226,7 @@ fn install(input: &StageInput, candidate: Candidate, lock: &mut IndexLock) -> Re
         .as_file()
         .set_modified(candidate.objects.index_time)?;
     replacement.as_file().sync_all()?;
+    verified_target(input, false)?;
     candidate.objects.store_blobs()?;
     let fresh = inspect(input)?;
     if fresh.working_hash != review.working_hash
@@ -166,24 +243,35 @@ fn install(input: &StageInput, candidate: Candidate, lock: &mut IndexLock) -> Re
         }),
     )?;
     record.as_file().sync_all()?;
+    verified_target(input, false)?;
     let (_, backup_path) = backup.keep().map_err(|e| e.error)?;
-    record.persist_noclobber(&pending).map_err(|e| e.error)?;
+    let intent = record.persist_noclobber(&pending).map_err(|e| e.error)?;
     let install_result = (|| -> Result<()> {
         File::open(&dir)?.sync_all()?;
-        if !lock.owned()
-            || !input.git_dir.join("HEAD.lock").is_file()
-            || fs::read(&index)? != old
+        if fs::read(&index)? != old
             || fs::read(replacement.path())? != candidate.index
             || fingerprint(&input.path, &review.paths)? != review.working_hash
         {
             return Err(invalid("Staging cancelled. The reviewed state changed.").into());
         }
-        replacement.persist(&index).map_err(|err| err.error)?;
-        lock.installed = true;
-        File::open(&input.git_dir)?.sync_all()?;
-        if fs::read(&index)? != candidate.index {
+        verified_target(input, false)?;
+        if !lock.owned()
+            || !input.git_dir.join("HEAD.lock").is_file()
+            || !still_ours(&original, &index)
+            || !still_ours(replacement.as_file(), replacement.path())
+            || !still_ours(&intent, &pending)
+        {
+            return Err(invalid("Staging cancelled. The staging locks or receipt changed.").into());
+        }
+        lock.replace(&mut replacement)?;
+        if !lock.owned()
+            || !still_ours(&intent, &pending)
+            || !still_ours(replacement.as_file(), &index)
+            || fs::read(&index)? != candidate.index
+        {
             return Err(invalid("Index verification failed.").into());
         }
+        input.verify_member()?;
         fs::rename(&pending, backup_path.with_extension("json"))?;
         Ok(())
     })();
@@ -191,7 +279,9 @@ fn install(input: &StageInput, candidate: Candidate, lock: &mut IndexLock) -> Re
         if lock.installed {
             return Err(invalid("Staging outcome uncertain. Check the index and super-git-stage/pending.json. Do not retry.").into());
         }
-        fs::remove_file(&pending)?;
+        if still_ours(&intent, &pending) {
+            fs::remove_file(&pending)?;
+        }
     }
     install_result?;
     Ok(receipt)

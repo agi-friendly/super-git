@@ -30,6 +30,7 @@ struct CommitInput: Encodable, Equatable {
     let path: String
     let family: String
     let instance: String
+    let memberId: String
     let workId: UUID?
     let gitDir: String
     let branch: String
@@ -40,7 +41,7 @@ struct CommitInput: Encodable, Equatable {
 
     // Never fall back to a full-index commit when a selection is invalid.
     private enum CodingKeys: String, CodingKey {
-        case path, family, instance, workId, gitDir, branch, head, message, selected, scope
+        case path, family, instance, memberId, workId, gitDir, branch, head, message, selected, scope
     }
     private let scope = "selected"
 
@@ -55,16 +56,23 @@ struct CommitInput: Encodable, Equatable {
         guard let head = page.head, let branch = page.branch else {
             throw ReaderError(message: "Use a local branch with an existing commit.")
         }
+        // A legacy draft can retain its message, but the current checkout
+        // cannot supply a missing generation for earlier file selections.
+        guard !page.memberId.isEmpty, draft.location.memberId == page.memberId,
+              !page.instance.isEmpty, draft.location.instance == page.instance else {
+            throw ReaderError(message: "Worktree identity needs review. Reopen the target and select its files again.")
+        }
         guard page.location.sameWorktree(as: draft.location), page.changes != nil else {
             throw ReaderError(message: "Target status unavailable. Reload the worktree.")
         }
-        guard draft.head == head, draft.location.branch == branch,
+        guard draft.head == head, draft.location.branch.utf8.elementsEqual(branch.utf8),
               draft.files.allSatisfy({ page.changes?.contains($0) == true }) else {
-            throw ReaderError(message: "Draft needs review. Reload, then use Select Staged to update the choices.")
+            throw ReaderError(message: "Draft needs review. Reload and verify the current HEAD before choosing file versions.")
         }
         self.path = page.path
         self.family = page.family
         self.instance = page.instance
+        self.memberId = page.memberId
         self.workId = workId
         self.gitDir = page.gitDir
         self.head = head

@@ -85,7 +85,7 @@ def profile_identity(profile):
 
 def location(page):
     return dict(path=page["path"], gitDir=page["git_dir"], family=page["family"],
-                instance=page["instance"], name=page["name"], branch=page["branch"])
+                instance=page["instance"], memberId=page["member_id"], name=page["name"], branch=page["branch"])
 
 
 def sender(root, name, branches, env):
@@ -164,7 +164,7 @@ def create(profile, helpers):
     sender(root, "comet", {"main": git(comet, "rev-parse", "HEAD").decode().strip()}, env)
     pages = {path: read("desktop-overview", dict(path=str(path))) for path in (atlas, review, comet)}
     for group in ((atlas, review), (comet,)):
-        targets = [{key: pages[path][key] for key in CHECKOUT + ("upstream", "upstream_tip")} for path in group]
+        targets = [{key: pages[path][key] for key in CHECKOUT + ("member_id", "upstream", "upstream_tip")} for path in group]
         plan = read("desktop-fetch", dict(action="preview", targets=targets))
         if plan["state"] != "ready" or plan["source"] != str(root / "remotes" / (group[0].name + ".git")):
             raise ValueError("The example local origin could not be verified.")

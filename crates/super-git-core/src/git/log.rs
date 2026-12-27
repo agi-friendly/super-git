@@ -44,16 +44,22 @@ pub struct LogRequest {
     pub include_changes: bool,
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Cursor {
     pub tip: String,
     pub offset: usize,
+    pub snapshot: String,
+    pub member_id: String,
+    pub next_sha: String,
+    pub next_parents: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct LogPage {
     pub family: String,
     pub instance: String,
+    pub member_id: String,
     pub name: String,
     pub path: PathBuf,
     pub git_dir: PathBuf,
@@ -61,6 +67,9 @@ pub struct LogPage {
     pub head: Option<String>,
     pub worktrees: Vec<WorktreeInfo>,
     pub commits: Vec<LogCommit>,
+    pub snapshot: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shallow: Option<bool>,
     pub next: Option<Cursor>,
     pub selection_available: bool,
     pub changes: Option<Vec<FileChange>>,
@@ -115,6 +124,29 @@ fn repository_instance(common: &std::path::Path) -> io::Result<String> {
 #[cfg(not(unix))]
 fn repository_instance(_common: &std::path::Path) -> io::Result<String> {
     Ok(String::new())
+}
+
+/// A common repository can outlive a linked checkout. Bind both the
+/// working directory and its own Git directory, using the same identity
+/// that the first family catalog used for existing profiles.
+pub fn worktree_generation(path: &Path, git_dir: &Path) -> io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(b"super-git.family.member.v1");
+    for dir in [path, git_dir] {
+        if !dir.is_absolute() || !fs::symlink_metadata(dir)?.is_dir() {
+            return Err(invalid("Expected a local checkout and Git directory."));
+        }
+        let generation = repository_instance(dir)?;
+        if generation.is_empty() {
+            return Err(invalid("Cannot verify local directory generation."));
+        }
+        for field in [dir.as_os_str().as_encoded_bytes(), generation.as_bytes()] {
+            digest.update((field.len() as u64).to_be_bytes());
+            digest.update(field);
+        }
+    }
+    Ok(format!("sha256:{:x}", digest.finalize()))
 }
 
 pub fn read_log(request: LogRequest) -> Result<LogPage> {
@@ -193,9 +225,27 @@ fn checkout(
     if head.is_none() && current.branch.is_none() {
         return Err(invalid("Cannot resolve this worktree's HEAD.").into());
     }
+    if !request.metadata_only {
+        // Worktree labels are decoded for display. A lossy or indirect
+        // branch label must never become the identity of a history walk.
+        if let Some(branch) = &current.branch {
+            let direct = bounded_read(git, &path, &["symbolic-ref", "--no-recurse", "HEAD"])?;
+            if direct != format!("refs/heads/{branch}\n").as_bytes() {
+                return Err(
+                    invalid("Cannot verify the checked-out branch. Reload the log.").into(),
+                );
+            }
+        } else if !current.detached {
+            return Err(invalid("Cannot verify detached HEAD. Reload the log.").into());
+        }
+    }
     let page = LogPage {
         family,
         instance: repository_instance(&common)?,
+        #[cfg(unix)]
+        member_id: worktree_generation(&path, &git_dir)?,
+        #[cfg(not(unix))]
+        member_id: String::new(),
         name,
         path,
         git_dir,
@@ -203,6 +253,8 @@ fn checkout(
         head,
         worktrees,
         commits: Vec::new(),
+        snapshot: None,
+        shallow: None,
         next: None,
         selection_available: request.selection.is_none(),
         changes: None,
@@ -217,10 +269,28 @@ fn read_page(
     expected_root: Option<&Path>,
 ) -> Result<LogPage> {
     let git = Git::default();
-    let (mut page, _) = checkout(&git, &request, expected_root)?;
+    let (mut page, common) = checkout(&git, &request, expected_root)?;
     if let Some(cursor) = &request.cursor {
         if page.head.as_ref() != Some(&cursor.tip) {
             return Err(invalid("HEAD changed while browsing. Reload the log.").into());
+        }
+        if request.metadata_only
+            || cursor.offset == 0
+            || !cursor.offset.is_multiple_of(PAGE_SIZE)
+            || cursor.offset > i32::MAX as usize
+            || cursor.member_id != page.member_id
+        {
+            return Err(invalid("Invalid checkout or page boundary. Reload the log.").into());
+        }
+    }
+    if !request.metadata_only {
+        let (snapshot, shallow) = refs::head_snapshot(&page, &common)?;
+        page.snapshot = Some(snapshot);
+        page.shallow = Some(shallow);
+        if let Some(cursor) = &request.cursor {
+            if Some(&cursor.snapshot) != page.snapshot.as_ref() {
+                return Err(invalid("Checkout or history changed. Reload the log.").into());
+            }
         }
     }
     // The pinned target can be unborn or different from the displayed log.
@@ -231,23 +301,76 @@ fn read_page(
             Err(error) => page.changes_error = Some(error.to_string()),
         }
     }
-    let Some(tip) = &page.head else {
+    let Some(snapshot) = &page.snapshot else {
         return Ok(page);
     };
+    if let Some(tip) = &page.head {
+        let offset = request.cursor.as_ref().map_or(0, |cursor| cursor.offset);
+        page.commits = read_head_commits(&git, &page.path, tip, offset)?;
+        let first = page
+            .commits
+            .first()
+            .ok_or_else(|| invalid("Missing history page. Reload the log."))?;
+        // The extra row witnessed by the previous walk must still begin
+        // this page, including the actual graph edges across the seam.
+        let matches = match &request.cursor {
+            Some(cursor) => first.sha == cursor.next_sha && first.parents == cursor.next_parents,
+            None => &first.sha == tip,
+        };
+        if !matches {
+            return Err(invalid("History order changed. Reload the log.").into());
+        }
+        if page.commits.len() > PAGE_SIZE {
+            let witness = page.commits.remove(PAGE_SIZE);
+            page.next = Some(Cursor {
+                tip: tip.clone(),
+                offset: offset + PAGE_SIZE,
+                snapshot: snapshot.clone(),
+                member_id: page.member_id.clone(),
+                next_sha: witness.sha,
+                next_parents: witness.parents,
+            });
+        }
+        if let Some(sha) = &request.selection {
+            // Avoid walking every page for a saved commit lost to a rewrite.
+            page.selection_available = page.commits.iter().any(|row| row.sha == *sha)
+                || (page.next.is_some()
+                    && full_id(sha)
+                    && sha.len() == tip.len()
+                    && git
+                        .try_run_in(
+                            &page.path,
+                            [
+                                "--no-lazy-fetch",
+                                "--no-replace-objects",
+                                "merge-base",
+                                "--is-ancestor",
+                                sha,
+                                tip,
+                            ],
+                        )?
+                        .success);
+        }
+    }
+    // Never publish rows for a checkout replaced during this walk, even
+    // if the new folder or branch points to exactly the same object.
+    let (after, common) = checkout(&git, &request, expected_root)?;
+    if after.member_id != page.member_id || refs::head_snapshot(&after, &common)?.0 != *snapshot {
+        return Err(invalid("Checkout or history changed while reading. Reload the log.").into());
+    }
+    Ok(page)
+}
+
+fn read_head_commits(git: &Git, path: &Path, tip: &str, offset: usize) -> Result<Vec<LogCommit>> {
     if !full_id(tip) {
         return Err(invalid("Invalid HEAD in worktree list.").into());
     }
-    if request.metadata_only {
-        return Ok(page);
-    }
-    let offset = request.cursor.map_or(0, |cursor| cursor.offset);
     // One extra row distinguishes an exact page boundary from a continuation.
     // NUL framing keeps tabs, quotes and graph-like text out of the parser.
-    let output = git.run_bytes_in(
-        &page.path,
-        [
-            "--no-lazy-fetch",
-            "--no-replace-objects",
+    let output = bounded_read(
+        git,
+        path,
+        &[
             "log",
             "--topo-order",
             "--no-show-signature",
@@ -255,6 +378,8 @@ fn read_page(
             "--no-color",
             "--no-decorate",
             "--no-patch",
+            "--no-ext-diff",
+            "--no-textconv",
             "--encoding=UTF-8",
             "-z",
             LOG_FORMAT,
@@ -264,37 +389,16 @@ fn read_page(
             "--",
         ],
     )?;
-    page.commits = parse_log(&output.stdout)?;
-    if page.commits.len() > PAGE_SIZE {
-        page.commits.truncate(PAGE_SIZE);
-        page.next = Some(Cursor {
-            tip: tip.clone(),
-            offset: offset
-                .checked_add(PAGE_SIZE)
-                .ok_or_else(|| invalid("Invalid log offset."))?,
-        });
+    let commits = parse_log(&output)?;
+    let mut seen = std::collections::HashSet::new();
+    if commits.len() > PAGE_SIZE + 1
+        || commits
+            .iter()
+            .any(|row| row.sha.len() != tip.len() || !seen.insert(&row.sha))
+    {
+        return Err(invalid("Inconsistent history page. Reload the log.").into());
     }
-    if let Some(sha) = request.selection {
-        // Avoid walking every page for a saved commit lost to a rewrite.
-        page.selection_available = page.commits.iter().any(|row| row.sha == sha)
-            || (page.next.is_some()
-                && full_id(&sha)
-                && sha.len() == tip.len()
-                && git
-                    .try_run_in(
-                        &page.path,
-                        [
-                            "--no-lazy-fetch",
-                            "--no-replace-objects",
-                            "merge-base",
-                            "--is-ancestor",
-                            &sha,
-                            tip,
-                        ],
-                    )?
-                    .success);
-    }
-    Ok(page)
+    Ok(commits)
 }
 
 fn parse_log(output: &[u8]) -> io::Result<Vec<LogCommit>> {

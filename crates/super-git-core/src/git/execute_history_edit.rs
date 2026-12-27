@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::fs::OpenOptions;
 use std::io::ErrorKind;
@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::git::command::Git;
 use crate::git::execute;
+use crate::git::history_edit::target::{BranchTarget, MoveFailure};
 use crate::git::preview_history_edit;
 use crate::git::preview_history_edit::{compute_history_edit_plan_id, preview_history_edit};
 use crate::model::{
@@ -21,6 +22,11 @@ use crate::model::{
     HISTORY_EDIT_UNDO_TOKEN_SCHEMA_VERSION,
 };
 use crate::{Result, SuperGitError};
+
+#[cfg(unix)]
+mod collisions;
+#[cfg(unix)]
+pub(crate) use collisions::ignored_path_collisions;
 
 const ACTION_HISTORY_EDIT: &str = "history_edit";
 
@@ -70,6 +76,10 @@ pub fn execute_history_edit_plan(
         .expect("executable plan has a branch (validated above)");
     let branch_ref = branch.ref_name.clone();
     let previous_tip = branch.tip_commit.clone();
+    let target = BranchTarget {
+        repository: &fresh.repository,
+        branch: &branch_ref,
+    };
 
     // 실행 의미론 분류는 fresh 기준이다(static contract가 plan과의 동치를
     // 검증했고, plan_id 일치가 둘이 같음을 증명한다).
@@ -146,8 +156,13 @@ pub fn execute_history_edit_plan(
     // new_tip이 정해진 지금, ref가 움직이기 전에 막는다.
     if has_drop {
         ensure_no_ignored_path_collisions(&git, &worktree_root, &new_tip)?;
+        // Replaying commits can outlast an editor save or a new staging action.
+        ensure_sync_source_clean(&git, &worktree_root, &previous_tip)?;
     }
 
+    if !target.verified(&git, &previous_tip)? {
+        return Err(MoveFailure::Refused.error(false));
+    }
     let record_path = execution_record_path(&fresh, &branch_ref);
     let commits_after = groups.len() as u32;
     let intent = HistoryEditExecutionRecord {
@@ -166,17 +181,22 @@ pub fn execute_history_edit_plan(
     };
     write_record_create_new(&record_path, &intent)?;
 
-    // Compare-and-swap: only move the branch if it still points at previous_tip.
-    // A lost race fails cleanly with no state change, so the intent record is
-    // removed to avoid an orphan.
-    if let Err(err) =
-        compare_and_swap_ref(&git, &worktree_root, &branch_ref, &new_tip, &previous_tip)
-    {
-        return Err(remove_intent_record_or_cleanup_failure(
-            &record_path,
-            "ref_move_rejected",
-            err,
-        ));
+    // A rejected update can release its replay guard only in the original
+    // checkout. Never clean up through a replaced path or after lost acknowledgement.
+    match target.move_ref(&git, &previous_tip, &new_tip) {
+        Ok(()) => {}
+        Err(failure @ MoveFailure::Uncertain) => return Err(failure.error(false)),
+        Err(failure) => {
+            if crate::git::history_edit::target::capture(&git, &worktree_root)? != fresh.repository
+            {
+                return Err(failure.error(false));
+            }
+            return Err(remove_intent_record_or_cleanup_failure(
+                &record_path,
+                "ref_move_rejected",
+                failure.error(false),
+            ));
+        }
     }
 
     if let Err(err) = post_verify(
@@ -191,8 +211,7 @@ pub fn execute_history_edit_plan(
         // 정직하게 pre-execute 상태를 복원한다(drop 포함).
         return Err(rollback(
             &git,
-            &worktree_root,
-            &branch_ref,
+            &target,
             &previous_tip,
             &new_tip,
             &record_path,
@@ -204,7 +223,7 @@ pub fn execute_history_edit_plan(
     // 올바른 새 tip이므로 여기서부터의 실패는 rollback이 아니라 partial
     // failure다 — record가 intent로 남아 undo와 재실행 모두 fail-closed가 된다.
     if has_drop {
-        if let Err(err) = sync_working_tree(&git, &worktree_root, &new_tip) {
+        if let Err(err) = sync_working_tree(&git, &target, &previous_tip, &new_tip) {
             return Err(sync_partial_failure(
                 &git,
                 &worktree_root,
@@ -246,6 +265,8 @@ pub fn execute_history_edit_plan(
         previous_tip: previous_tip.clone(),
         new_tip: new_tip.clone(),
         git_common_dir: fresh.repository.git_common_dir.clone(),
+        git_dir: fresh.repository.git_dir.clone(),
+        worktree_generation: fresh.repository.worktree_generation.clone(),
         family_id: fresh.repository.family_id.clone(),
         execution_record_path: record_path.clone(),
         deletes_branch: false,
@@ -265,15 +286,7 @@ pub fn execute_history_edit_plan(
         return Err(if has_drop {
             sync_partial_failure(&git, &worktree_root, &branch_ref, &record_path, true, err)
         } else {
-            rollback(
-                &git,
-                &worktree_root,
-                &branch_ref,
-                &previous_tip,
-                &new_tip,
-                &record_path,
-                err,
-            )
+            rollback(&git, &target, &previous_tip, &new_tip, &record_path, err)
         });
     }
 
@@ -313,6 +326,12 @@ fn validate_static_contract(plan: &HistoryEditPlan) -> Result<()> {
         return invalid_plan(
             "unsupported_schema_version",
             "history_edit execute requires super-git.plan.v0.5",
+        );
+    }
+    if !plan.repository.git_dir.is_absolute() || plan.repository.worktree_generation.is_empty() {
+        return invalid_plan(
+            "checkout_identity_required",
+            "Preview again to bind the exact checkout.",
         );
     }
     let expected_plan_id = compute_history_edit_plan_id(plan);
@@ -938,22 +957,6 @@ fn commit_tree(
     Ok(oid)
 }
 
-fn compare_and_swap_ref(
-    git: &Git,
-    worktree_root: &Path,
-    branch_ref: &str,
-    new_oid: &str,
-    old_oid: &str,
-) -> Result<()> {
-    git.run_write_in(worktree_root, ["update-ref", branch_ref, new_oid, old_oid])
-        .map_err(|err| SuperGitError::ExecutePreconditionMismatch {
-            field: "branch_ref_compare_and_swap".to_string(),
-            expected: format!("{branch_ref}=={old_oid}"),
-            actual: format!("update-ref refused: {err}"),
-        })?;
-    Ok(())
-}
-
 fn post_verify(
     git: &Git,
     worktree_root: &Path,
@@ -962,9 +965,16 @@ fn post_verify(
     expected_tree: &str,
     commits_after: u32,
 ) -> Result<()> {
-    let current_tip = read_ref_oid(git, worktree_root, &plan.branch.as_ref().unwrap().ref_name)?;
-    if current_tip != new_tip {
-        return mismatch("post_verify.branch_tip", new_tip, &current_tip);
+    let target = BranchTarget {
+        repository: &plan.repository,
+        branch: &plan.branch.as_ref().unwrap().ref_name,
+    };
+    if !target.verified(git, new_tip)? {
+        return mismatch(
+            "post_verify.branch_tip",
+            new_tip,
+            "checkout or branch changed",
+        );
     }
     let new_tree = read_tree_oid(git, worktree_root, new_tip)?;
     if new_tree != expected_tree {
@@ -990,20 +1000,19 @@ fn post_verify(
 /// errors so the caller knows the ref is still at `new_tip`.
 fn rollback(
     git: &Git,
-    worktree_root: &Path,
-    branch_ref: &str,
+    target: &BranchTarget<'_>,
     previous_tip: &str,
     new_tip: &str,
     record_path: &Path,
     original: SuperGitError,
 ) -> SuperGitError {
-    match compare_and_swap_ref(git, worktree_root, branch_ref, previous_tip, new_tip) {
+    match target.move_ref(git, new_tip, previous_tip) {
         Ok(()) => {
             remove_intent_record_or_cleanup_failure(record_path, "rollback_succeeded", original)
         }
         Err(rollback_err) => SuperGitError::ExecuteRollbackFailed {
             original_error: original.to_string(),
-            rollback_error: rollback_err.to_string(),
+            rollback_error: rollback_err.error(false).to_string(),
         },
     }
 }
@@ -1130,6 +1139,67 @@ fn ensure_clean_working_tree(git: &Git, worktree_root: &Path) -> Result<()> {
     )
 }
 
+/// Before and after the ref move, the index must still match the *source*
+/// commit. Once HEAD moves, ordinary status can show legitimate staged
+/// differences against the destination. Only the worktree column must be
+/// empty, and no untracked, conflicted or unrecognized entry is safe.
+pub(super) fn ensure_sync_source_clean(git: &Git, root: &Path, source_tip: &str) -> Result<()> {
+    let status = git.try_run_in(
+        root,
+        [
+            "--no-lazy-fetch",
+            "--no-replace-objects",
+            "-c",
+            "status.submoduleSummary=false",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--ignore-submodules=none",
+            "--untracked-files=all",
+        ],
+    )?;
+    let only_staged = status.stdout.is_empty()
+        || (status.stdout.ends_with('\0')
+            && status.stdout.split_terminator('\0').all(|record| {
+                matches!(
+                    record.as_bytes(),
+                    [b'A' | b'D' | b'M' | b'T', b' ', b' ', _, ..]
+                )
+            }));
+    if !status.success || !status.stderr.is_empty() || !only_staged {
+        return mismatch(
+            "working_tree_clean",
+            "clean working files without untracked paths",
+            "working files changed or could not be verified before synchronization",
+        );
+    }
+
+    let index = git.try_run_in(
+        root,
+        [
+            "--no-lazy-fetch",
+            "--no-replace-objects",
+            "diff-index",
+            "--cached",
+            "--quiet",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=none",
+            source_tip,
+            "--",
+        ],
+    )?;
+    if !index.success || !index.stdout.is_empty() || !index.stderr.is_empty() {
+        return mismatch(
+            "working_tree_clean",
+            "index matching the tip before the branch move",
+            "staged entries changed or could not be verified before synchronization",
+        );
+    }
+    Ok(())
+}
+
 /// drop sync의 ignored-경로 빈틈을 막는다: `read-tree -u --reset`은 새 tip이
 /// tracked로 부활시키는 경로 위의 ignored untracked 파일을 조용히 덮어쓴다
 /// (예: 한 커밋이 force-add했던 ignored 파일을 지운 커밋을 drop하는 경우 —
@@ -1137,6 +1207,15 @@ fn ensure_clean_working_tree(git: &Git, worktree_root: &Path) -> Result<()> {
 /// 깨지므로, 새 tip의 tracked 경로와 충돌하는 ignored 경로만 hard block한다.
 /// 반드시 CAS ref move 전에 실행되어 실패가 어떤 상태도 바꾸지 않는다.
 fn ensure_no_ignored_path_collisions(git: &Git, worktree_root: &Path, new_tip: &str) -> Result<()> {
+    // Status alone can hide local files behind index flags. An absent
+    // sparse entry is safe but an unverified entry is not.
+    if !crate::git::worktree_remove::index_entries_verified(git, worktree_root)? {
+        return mismatch(
+            "working_tree_clean",
+            "verified index flags and absent sparse files",
+            "working changes may be hidden by index flags",
+        );
+    }
     let collisions = ignored_path_collisions(git, worktree_root, new_tip)?;
     if collisions.is_empty() {
         return Ok(());
@@ -1148,49 +1227,18 @@ fn ensure_no_ignored_path_collisions(git: &Git, worktree_root: &Path, new_tip: &
     )
 }
 
-/// 대상 tip의 tracked 경로와 충돌하는 ignored untracked 경로들(표시용 lossy
-/// 문자열, 정렬). drop execute(새 tip 기준)와 drop undo(pre-execute tip 기준)
-/// 가 같은 검사를 공유한다. 충돌의 세 모양: 경로 일치, ignored 파일이 대상
-/// tracked 디렉터리 자리를 차지, ignored 디렉터리가 대상 tracked 파일 자리를
-/// 차지. **빈** ignored 디렉터리는 의도적으로 잡지 않는다: `ls-files -o`에
-/// 나타나지 않고, 내용물이 없어 잃을 데이터가 없으며, `read-tree -u`가 git의
-/// 일반 checkout 의미론대로 자유로이 제거한다(스파이크 실측) — 내용이 생기는
-/// 순간 그 파일들이 prefix 규칙에 걸린다.
+// A byte comparison cannot prove checkout safety on a case-folding volume.
+#[cfg(not(unix))]
 pub(crate) fn ignored_path_collisions(
-    git: &Git,
-    worktree_root: &Path,
-    target_tip: &str,
+    _git: &Git,
+    _worktree_root: &Path,
+    _target_tip: &str,
 ) -> Result<Vec<String>> {
-    let ignored_raw = git.run_bytes_in(
-        worktree_root,
-        ["ls-files", "-i", "-o", "--exclude-standard", "-z"],
-    )?;
-    let ignored = split_nul(&ignored_raw.stdout);
-    if ignored.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let tracked_raw = git.run_bytes_in(
-        worktree_root,
-        ["ls-tree", "-r", "-z", "--name-only", target_tip],
-    )?;
-    let tracked: HashSet<&[u8]> = split_nul(&tracked_raw.stdout).into_iter().collect();
-    let mut tracked_dirs: HashSet<&[u8]> = HashSet::new();
-    for path in &tracked {
-        tracked_dirs.extend(dir_prefixes(path));
-    }
-
-    let mut collisions: Vec<String> = ignored
-        .into_iter()
-        .filter(|path| {
-            tracked.contains(path)
-                || tracked_dirs.contains(path)
-                || dir_prefixes(path).any(|prefix| tracked.contains(prefix))
-        })
-        .map(|path| String::from_utf8_lossy(path).into_owned())
-        .collect();
-    collisions.sort();
-    Ok(collisions)
+    Err(std::io::Error::new(
+        ErrorKind::Unsupported,
+        "Cannot safely verify drop checkout paths on this platform.",
+    )
+    .into())
 }
 
 pub(crate) fn describe_collisions(collisions: &[String]) -> String {
@@ -1203,26 +1251,27 @@ pub(crate) fn describe_collisions(collisions: &[String]) -> String {
     format!("{} colliding path(s): {shown}", collisions.len())
 }
 
-/// "a/b/c" → "a", "a/b" (경로의 모든 디렉터리 prefix, 바이트 단위 — `-z`
-/// 출력은 인코딩을 보장하지 않으므로 String 변환 없이 비교한다).
-fn dir_prefixes<'a>(path: &'a [u8]) -> impl Iterator<Item = &'a [u8]> + 'a {
-    path.iter()
-        .enumerate()
-        .filter(|(_, byte)| **byte == b'/')
-        .map(move |(index, _)| &path[..index])
-}
-
-fn split_nul(bytes: &[u8]) -> Vec<&[u8]> {
-    bytes
-        .split(|byte| *byte == b'\0')
-        .filter(|path| !path.is_empty())
-        .collect()
-}
-
 /// C8-drop 계약의 sync primitive: `read-tree -u --reset`은 ref를 건드리지
 /// 않고(hook도 없음) index와 워킹트리만 새 tip으로 맞춘다. 끝난 뒤 status가
 /// 비어 있는지까지가 sync다 — 부분 동기화를 성공으로 보고하지 않는다.
-pub(crate) fn sync_working_tree(git: &Git, worktree_root: &Path, new_tip: &str) -> Result<()> {
+pub(crate) fn sync_working_tree(
+    git: &Git,
+    target: &BranchTarget<'_>,
+    source_tip: &str,
+    new_tip: &str,
+) -> Result<()> {
+    let worktree_root = &target.repository.worktree_root;
+    // A file can appear after the pre-CAS check. Both directions use the
+    // same last check and report an interrupted sync if the ref already moved.
+    ensure_no_ignored_path_collisions(git, worktree_root, new_tip)?;
+    ensure_sync_source_clean(git, worktree_root, source_tip)?;
+    if !target.verified(git, new_tip)? {
+        return Err(MoveFailure::Refused.error(false));
+    }
+    read_tree(git, worktree_root, new_tip)
+}
+
+fn read_tree(git: &Git, worktree_root: &Path, new_tip: &str) -> Result<()> {
     git.run_write_in(worktree_root, ["read-tree", "-u", "--reset", new_tip])?;
     let status = read_status_signature(git, worktree_root)?;
     if !status.is_empty() {
@@ -1251,7 +1300,7 @@ fn sync_partial_failure(
     let safe_next = if sync_completed {
         "the branch ref and working tree are already at the new tip; only the execution record is incomplete, so automatic undo is unavailable — inspect the execution record before any manual repair"
     } else {
-        "the branch ref is correctly at the new tip; the index and working tree may be partially synchronized — verify the working-tree state and finish synchronizing to the recorded new_tip (see the execution record); do not re-run execute"
+        "the ref moved but synchronization did not complete. Preserve local edits and staged changes, then compare the observed ref, index and working files with the recorded previous_tip and new_tip before manual recovery. Keep the intent record and do not re-run execute"
     };
     SuperGitError::ExecuteSyncPartialFailure(Box::new(crate::error::SyncPartialFailureError {
         action: ACTION_HISTORY_EDIT.to_string(),
@@ -1416,6 +1465,80 @@ mod tests {
         path
     }
 
+    fn check_sync_source(repo: &Path, source: &str, file: &str, clean: bool) {
+        let head = rev(repo, "HEAD");
+        let index = std::fs::read(repo.join(".git/index")).unwrap();
+        let bytes = std::fs::read(repo.join(file)).unwrap();
+        let result = super::ensure_sync_source_clean(&Git::default(), repo, source);
+        if clean {
+            result.expect("checkout still matches the source tip");
+        } else {
+            assert!(
+                matches!(&result, Err(SuperGitError::ExecutePreconditionMismatch { field, .. })
+                    if field == "working_tree_clean"),
+                "unsafe sync source: {result:?}"
+            );
+        }
+        assert_eq!(rev(repo, "HEAD"), head);
+        assert_eq!(std::fs::read(repo.join(".git/index")).unwrap(), index);
+        assert_eq!(std::fs::read(repo.join(file)).unwrap(), bytes);
+    }
+
+    #[test]
+    fn drop_rechecks_edits_and_staging_after_the_initial_clean_check() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _, _, source) = repo_with_three(tmp.path());
+        super::ensure_clean_working_tree(&Git::default(), &repo).unwrap();
+        check_sync_source(&repo, &source, "c.txt", true);
+        std::fs::write(repo.join("c.txt"), "editor save").unwrap();
+        check_sync_source(&repo, &source, "c.txt", false);
+        git(&repo, &["add", "c.txt"]);
+        check_sync_source(&repo, &source, "c.txt", false);
+    }
+
+    #[test]
+    fn drop_checks_against_the_source_even_when_head_has_a_different_tree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _, _, destination) = repo_with_three(tmp.path());
+        // Model the post-CAS window without moving a ref or running read-tree.
+        // The extra staged path belongs to the original checkout, not HEAD.
+        std::fs::write(repo.join("extra.txt"), "original").unwrap();
+        git(&repo, &["add", "extra.txt"]);
+        let tree = run_git(&repo, &["write-tree"]);
+        assert!(tree.status.success());
+        let tree = String::from_utf8(tree.stdout).unwrap();
+        let source = run_git(
+            &repo,
+            &[
+                "commit-tree",
+                tree.trim(),
+                "-p",
+                &destination,
+                "-m",
+                "source",
+            ],
+        );
+        assert!(source.status.success());
+        let source = String::from_utf8(source.stdout).unwrap();
+        check_sync_source(&repo, source.trim(), "extra.txt", true);
+        check_sync_source(&repo, &destination, "extra.txt", false);
+
+        std::fs::write(repo.join("extra.txt"), "edited after the ref moved").unwrap();
+        check_sync_source(&repo, source.trim(), "extra.txt", false);
+        git(&repo, &["add", "extra.txt"]);
+        check_sync_source(&repo, source.trim(), "extra.txt", false);
+    }
+
+    #[test]
+    fn drop_rejects_late_untracked_paths_and_unverifiable_sources() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _, _, source) = repo_with_three(tmp.path());
+        check_sync_source(&repo, &"0".repeat(source.len()), "a.txt", false);
+        git(&repo, &["config", "status.showUntrackedFiles", "no"]);
+        std::fs::write(repo.join("scratch.txt"), "local notes").unwrap();
+        check_sync_source(&repo, &source, "scratch.txt", false);
+    }
+
     #[test]
     fn rollback_restores_branch_and_removes_record_on_success() {
         let tmp = tempfile::tempdir().expect("temp");
@@ -1428,10 +1551,13 @@ mod tests {
             message: "post-write failure".to_string(),
         };
 
+        let repository = crate::git::history_edit::target::capture(&Git::default(), &repo).unwrap();
         let returned = rollback(
             &Git::default(),
-            &repo,
-            "refs/heads/main",
+            &super::BranchTarget {
+                repository: &repository,
+                branch: "refs/heads/main",
+            },
             &c1,
             &c2,
             &record,
@@ -1459,10 +1585,13 @@ mod tests {
             message: "post-write failure".to_string(),
         };
 
+        let repository = crate::git::history_edit::target::capture(&Git::default(), &repo).unwrap();
         let returned = rollback(
             &Git::default(),
-            &repo,
-            "refs/heads/main",
+            &super::BranchTarget {
+                repository: &repository,
+                branch: "refs/heads/main",
+            },
             &c1,
             &c2,
             &record,
@@ -1511,6 +1640,142 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    fn check_both_drop_guards(repo: &Path, tip: &str, refusal: Option<&str>) {
+        let head = rev(repo, "HEAD");
+        let index = std::fs::read(repo.join(".git/index")).unwrap();
+        let git = Git::default();
+        let execute = super::ensure_no_ignored_path_collisions(&git, repo, tip);
+        let undo =
+            crate::git::undo_history_edit::ensure_no_ignored_path_collisions(&git, repo, tip);
+        if let Some(reason) = refusal {
+            assert!(
+                matches!(
+                    execute,
+                    Err(SuperGitError::ExecutePreconditionMismatch { ref field, .. }) if field == reason
+                ),
+                "execute: {execute:?}"
+            );
+            assert!(
+                matches!(
+                    undo,
+                    Err(SuperGitError::UndoPreconditionMismatch { ref field, .. }) if field == reason
+                ),
+                "undo: {undo:?}"
+            );
+        } else {
+            execute.expect("safe to execute");
+            undo.expect("safe to undo");
+        }
+        assert_eq!(rev(repo, "HEAD"), head);
+        assert_eq!(std::fs::read(repo.join(".git/index")).unwrap(), index);
+    }
+
+    #[cfg(unix)]
+    fn revival_target(repo: &Path, path: &str) -> String {
+        git(repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join(".gitignore"), "*\n").unwrap();
+        std::fs::create_dir_all(repo.join(path).parent().unwrap()).unwrap();
+        std::fs::write(repo.join(path), "old").unwrap();
+        git(repo, &["add", "-f", ".gitignore", path]);
+        git(repo, &["commit", "-qm", "track the original file"]);
+        let target = rev(repo, "HEAD");
+        git(repo, &["rm", "-q", path]);
+        git(repo, &["commit", "-qm", "remove it"]);
+        target
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drop_guards_use_actual_volume_case_and_normalization_for_files_and_parents() {
+        for (target, local, probe) in [
+            ("Report.txt", "report.txt", "Report.txt"),
+            ("Report.txt/child", "report.txt", "Report.txt"),
+            ("Report.txt", "report.txt/child", "Report.txt"),
+            ("café.txt", "cafe\u{301}.txt", "café.txt"),
+            (
+                "한글",
+                "\u{1112}\u{1161}\u{11ab}\u{1100}\u{1173}\u{11af}",
+                "한글",
+            ),
+            ("out/Report.txt", "out/report.txt", "out/Report.txt"),
+            ("out/Report.txt", "out/unrelated", "out/Report.txt"),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let repo = tmp.path();
+            let tip = revival_target(repo, target);
+            let file = repo.join(local);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, "local contents").unwrap();
+            assert!(super::read_status_signature(&Git::default(), repo)
+                .unwrap()
+                .is_empty());
+            // The same spelling may or may not alias here. Decide from the
+            // actual volume, never the platform name or core.ignoreCase.
+            let collision = repo.join(probe).try_exists().unwrap();
+            check_both_drop_guards(repo, &tip, collision.then_some("ignored_path_collision"));
+            assert_eq!(std::fs::read(&file).unwrap(), b"local contents");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drop_guards_refuse_unexpected_links_without_following_them() {
+        for target in ["cache", "cache/absent"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let tip = revival_target(tmp.path(), target);
+            let cache = tmp.path().join("cache");
+            std::os::unix::fs::symlink("missing", &cache).unwrap();
+            check_both_drop_guards(tmp.path(), &tip, Some("ignored_path_collision"));
+            assert_eq!(std::fs::read_link(cache).unwrap(), Path::new("missing"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drop_guards_preserve_tracked_transitions_links_and_unrelated_ignored_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        git(repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join(".gitignore"), "*.tmp\n").unwrap();
+        std::os::unix::fs::symlink("missing", repo.join("link")).unwrap();
+        std::fs::write(repo.join("one"), "tracked").unwrap();
+        std::fs::create_dir(repo.join("two")).unwrap();
+        std::fs::write(repo.join("two/file"), "tracked").unwrap();
+        git(repo, &["add", "."]);
+        git(repo, &["commit", "-qm", "before"]);
+        let target = rev(repo, "HEAD");
+
+        std::fs::rename(repo.join("one"), repo.join("swap")).unwrap();
+        std::fs::rename(repo.join("two"), repo.join("one")).unwrap();
+        std::fs::rename(repo.join("swap"), repo.join("two")).unwrap();
+        git(repo, &["add", "-A"]);
+        git(repo, &["commit", "-qm", "after"]);
+        std::fs::write(repo.join("unrelated.tmp"), "ignored").unwrap();
+        check_both_drop_guards(repo, &target, None);
+
+        let hidden = repo.join("one/extra.tmp");
+        std::fs::write(&hidden, "ignored child").unwrap();
+        check_both_drop_guards(repo, &target, Some("ignored_path_collision"));
+        assert_eq!(std::fs::read(hidden).unwrap(), b"ignored child");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn drop_guards_refuse_hidden_index_entries() {
+        for flag in ["--assume-unchanged", "--skip-worktree"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (repo, target, _, _) = repo_with_three(tmp.path());
+            git(&repo, &["update-index", flag, "b.txt"]);
+            std::fs::write(repo.join("b.txt"), "local contents").unwrap();
+            check_both_drop_guards(&repo, &target, Some("working_tree_clean"));
+            assert_eq!(
+                std::fs::read(repo.join("b.txt")).unwrap(),
+                b"local contents"
+            );
+        }
+    }
+
     #[test]
     fn sync_working_tree_fails_before_changing_anything_on_index_lock() {
         let tmp = tempfile::tempdir().expect("temp");
@@ -1519,7 +1784,7 @@ mod tests {
         // index/워킹트리는 그대로여야 한다(계약 문서의 스파이크 실측 모드).
         std::fs::write(repo.join(".git/index.lock"), "").expect("lock");
 
-        let err = super::sync_working_tree(&Git::default(), &repo, &c1).expect_err("must refuse");
+        let err = super::read_tree(&Git::default(), &repo, &c1).expect_err("must refuse");
 
         assert!(matches!(err, SuperGitError::GitCommandFailed { .. }));
         let status = run_git(
@@ -1563,6 +1828,7 @@ mod tests {
                 );
                 assert!(!details.sync_completed);
                 assert_eq!(details.execution_record_path, record);
+                assert!(details.safe_next.contains("Preserve local edits"));
                 assert!(details.safe_next.contains("do not re-run execute"));
             }
             other => panic!("expected ExecuteSyncPartialFailure, got {other:?}"),
@@ -1586,10 +1852,13 @@ mod tests {
             message: "post-write failure".to_string(),
         };
 
+        let repository = crate::git::history_edit::target::capture(&Git::default(), &repo).unwrap();
         let returned = rollback(
             &Git::default(),
-            &repo,
-            "refs/heads/main",
+            &super::BranchTarget {
+                repository: &repository,
+                branch: "refs/heads/main",
+            },
             &c1,
             &c2,
             &record,

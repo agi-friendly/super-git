@@ -63,7 +63,6 @@ struct Member {
     entry: Entry,
     #[serde(skip)]
     layout: Option<Layout>,
-    member_id: String,
     locked: bool,
     detached: bool,
     prunable: bool,
@@ -194,28 +193,16 @@ fn authorized(roots: &[Parent], path: &Path) -> Check<()> {
     }
 }
 
-fn member_id(entry: &Entry) -> Check<String> {
-    let mut digest = Sha256::new();
-    digest.update(b"super-git.family.member.v1");
-    for dir in [&entry.path, &entry.git_dir] {
-        evidence(&mut digest, dir.as_os_str().as_encoded_bytes());
-        evidence(&mut digest, identity(dir)?.as_bytes());
-    }
-    Ok(format!("sha256:{:x}", digest.finalize()))
-}
-
 impl Member {
     fn ready(layout: Layout, path: &Path, hash: &mut Sha256) -> Check<Self> {
         if layout.review {
             return Err(SETTINGS);
         }
         let entry = layout.entry(path)?;
-        let id = member_id(&entry)?;
         evidence(hash, layout.proof.as_bytes());
-        evidence(hash, id.as_bytes());
+        evidence(hash, entry.member_id.as_bytes());
         Ok(Self {
             layout: Some(layout),
-            member_id: id,
             detached: entry.branch.starts_with("Detached HEAD  "),
             locked: false,
             prunable: false,
@@ -332,6 +319,7 @@ impl Family<'_> {
         evidence(hash, status.as_bytes());
         Ok(Member {
             entry: Entry {
+                member_id: String::new(),
                 path: path.into(),
                 git_dir: admin.into(),
                 family: self.primary.family.clone(),
@@ -342,7 +330,6 @@ impl Family<'_> {
                 available: false,
             },
             layout: None,
-            member_id: String::new(),
             detached: branch.starts_with("Detached HEAD  "),
             locked,
             prunable: false,

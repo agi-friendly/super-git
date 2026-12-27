@@ -79,6 +79,28 @@ fn structured_error_details(err: &anyhow::Error) -> Option<serde_json::Value> {
     err.chain().find_map(|cause| {
         let error = cause.downcast_ref::<SuperGitError>()?;
         match error {
+            SuperGitError::UndoWorktreePartialFailure {
+                message,
+                execution_record_path,
+                target_path,
+                target_path_exists,
+                worktree_list_entry_present,
+            } => Some(json!({
+                "status": "failed_partial",
+                "action": "worktree_create",
+                "message": message,
+                "execution_record_path": execution_record_path,
+                "observed": {
+                    "target_path": target_path,
+                    "target_path_exists": target_path_exists,
+                    "worktree_list_entry_present": worktree_list_entry_present,
+                },
+                "cleanup": {
+                    "automatic_undo_available": false,
+                    "safe_next": "inspect_cleanup_record",
+                    "reason": "Inspect the worktree and its execution record. Do not retry the undo token."
+                }
+            })),
             SuperGitError::ExecutePartialFailure {
                 action,
                 message,
@@ -795,6 +817,27 @@ mod tests {
     use super::{structured_error_code, structured_error_details};
     use std::path::PathBuf;
     use super_git_core::SuperGitError;
+
+    #[test]
+    fn interrupted_worktree_undo_reports_unknown_observations_without_suggesting_retry() {
+        let err = anyhow::Error::new(SuperGitError::UndoWorktreePartialFailure {
+            message: "Cannot save completion.".to_string(),
+            execution_record_path: PathBuf::from("/repo/.git/super-git/executions/x.json"),
+            target_path: PathBuf::from("/repo.worktrees/topic"),
+            target_path_exists: Some(false),
+            worktree_list_entry_present: None,
+        });
+        assert_eq!(
+            structured_error_code(&err).as_deref(),
+            Some("undo_partial_failure")
+        );
+        let details = structured_error_details(&err).unwrap();
+        assert_eq!(details["action"], "worktree_create");
+        assert_eq!(details["observed"]["target_path_exists"], false);
+        assert!(details["observed"]["worktree_list_entry_present"].is_null());
+        assert_eq!(details["cleanup"]["automatic_undo_available"], false);
+        assert_eq!(details["cleanup"]["safe_next"], "inspect_cleanup_record");
+    }
 
     /// ExecutePartialFailure is the agent's recovery contract: the envelope must
     /// expose machine-readable details (observed state + safe next step), not

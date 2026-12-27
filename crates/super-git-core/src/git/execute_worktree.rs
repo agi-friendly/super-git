@@ -1,6 +1,5 @@
 use std::ffi::OsString;
 use std::fs;
-use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
@@ -21,6 +20,12 @@ const UNDO_REMOVE_CREATED_WORKTREE: &str = "remove_created_worktree_if_clean";
 
 pub fn execute_worktree_create_plan(plan: WorktreeCreatePlan) -> Result<ExecuteResult> {
     validate_static_contract(&plan)?;
+    if cfg!(not(unix)) {
+        return invalid_plan(
+            "worktree_generation_unsupported",
+            "Creating a worktree requires local directory identity support for safe undo.",
+        );
+    }
 
     let git = Git::default();
     validate_repository_identity(&plan)?;
@@ -52,6 +57,7 @@ pub fn execute_worktree_create_plan(plan: WorktreeCreatePlan) -> Result<ExecuteR
         plan_id: plan.plan_id.clone(),
         repository: plan.repository.clone(),
         target_path: plan.target.path.clone(),
+        target_generation: None,
         source_ref: plan.source_ref.clone(),
         expected_head: expected_head.clone(),
         expected_branch: expected_branch.clone(),
@@ -80,14 +86,15 @@ pub fn execute_worktree_create_plan(plan: WorktreeCreatePlan) -> Result<ExecuteR
         ));
     }
 
-    post_verify(&git, &plan, &expected_head, expected_branch.as_deref()).map_err(|err| {
-        partial_failure(
-            err,
-            &execution_record_path,
-            &plan.repository.selected_from,
-            &plan.target.path,
-        )
-    })?;
+    let generation =
+        post_verify(&git, &plan, &expected_head, expected_branch.as_deref()).map_err(|err| {
+            partial_failure(
+                err,
+                &execution_record_path,
+                &plan.repository.selected_from,
+                &plan.target.path,
+            )
+        })?;
 
     let undo_token = WorktreeUndoToken {
         schema_version: UNDO_TOKEN_SCHEMA_VERSION.to_string(),
@@ -96,6 +103,7 @@ pub fn execute_worktree_create_plan(plan: WorktreeCreatePlan) -> Result<ExecuteR
         action: ACTION_WORKTREE_CREATE.to_string(),
         plan_id: plan.plan_id.clone(),
         target_path: plan.target.path.clone(),
+        target_generation: generation.clone(),
         target_head: expected_head,
         target_branch: expected_branch,
         git_common_dir: plan.repository.git_common_dir.clone(),
@@ -109,6 +117,7 @@ pub fn execute_worktree_create_plan(plan: WorktreeCreatePlan) -> Result<ExecuteR
     };
     let completed = WorktreeExecutionRecord {
         status: "completed".to_string(),
+        target_generation: Some(generation),
         undo_token: Some(undo_token.clone()),
         ..intent
     };
@@ -527,17 +536,19 @@ fn post_verify(
     plan: &WorktreeCreatePlan,
     expected_head: &str,
     expected_branch: Option<&str>,
-) -> Result<()> {
+) -> Result<String> {
     if !plan.target.path.is_dir() {
         return mismatch("target.path", "directory", "missing");
     }
     let worktrees = worktree::list_worktrees(&plan.repository.selected_from)?;
-    if !worktrees
+    let Some(target) = worktrees
         .iter()
-        .any(|worktree| same_path(&worktree.path, &plan.target.path))
-    {
+        .skip(1)
+        .find(|worktree| worktree.path == plan.target.path && !worktree.bare)
+    else {
         return mismatch("worktree_list.target", "present", "absent");
-    }
+    };
+    let generation = worktree::linked_generation(target, &plan.repository.git_common_dir)?;
     let current_head = git
         .run_in(
             &plan.target.path,
@@ -557,7 +568,13 @@ fn post_verify(
         (None, None) => Ok(()),
         (Some(expected), None) => mismatch("target.branch", expected, "detached"),
         (None, Some(actual)) => mismatch("target.branch", "detached", actual),
-    }
+    }?;
+    ensure_match(
+        "target_generation",
+        &generation,
+        &worktree::linked_generation(target, &plan.repository.git_common_dir)?,
+    )?;
+    Ok(generation)
 }
 
 fn expected_branch(plan: &WorktreeCreatePlan) -> Option<String> {
@@ -591,24 +608,13 @@ fn write_record_create_new(path: &Path, record: &WorktreeExecutionRecord) -> Res
     Ok(())
 }
 
-fn write_record_replace(path: &Path, record: &WorktreeExecutionRecord) -> Result<()> {
-    let bytes = serde_json::to_vec_pretty(record)?;
-    let tmp_path = path.with_extension("json.tmp");
-    let write_result = (|| -> Result<()> {
-        let mut tmp = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_path)?;
-        tmp.write_all(&bytes)?;
-        tmp.sync_all()?;
-        drop(tmp);
-        fs::rename(&tmp_path, path)?;
-        Ok(())
-    })();
-    if let Err(err) = write_result {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(err);
-    }
+pub(super) fn write_record_replace(path: &Path, record: &WorktreeExecutionRecord) -> Result<()> {
+    let directory = path.parent().expect("validated execution record path");
+    let mut tmp = tempfile::NamedTempFile::new_in(directory)?;
+    serde_json::to_writer_pretty(&mut tmp, record)?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(path).map_err(|err| err.error)?;
+    fs::File::open(directory)?.sync_all()?;
     Ok(())
 }
 

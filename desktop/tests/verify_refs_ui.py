@@ -10,7 +10,9 @@ from fixture import git
 from ref_fixture import REMOTE, TABS, create
 from verify import PROBE, launch, read
 from verify_fetch_ui import MESSAGE
+import verify_generation_ui as generation
 from verify_locate import snapshot
+from verify_overview_ui import wait_for_selection
 from verify_refs import ASSET, RELEASE, TAG, catalog, rev, walk
 
 
@@ -144,6 +146,43 @@ def check_links_and_paging(output):
     assert screen("valid")["sha"] == screen("head")["sha"]
 
 
+def check_generation(output):
+    # Each replacement preserves the branch, SHA, Git directory name and
+    # common repo. The previous selection grants no access to its successor.
+    for view, opening, following in (
+        ("head", "", "ref-all"),
+        ("all", "ref-all|all|", "ref-quick"),
+        ("named", "ref-quick|remote|", "ref-all"),
+    ):
+        folder = output / view
+        root, screens = folder / "repos", folder / "screens"
+        screens.mkdir(parents=True)
+        original, tip = generation.create(root)
+        git(root / "atlas", "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/review")
+        before = snapshot(root)
+        actions = (f"start|type {MESSAGE}|draft|{opening}cue-pick 0|selected|details|valid|close-detail|"
+                   f"ready|ref-drift-details|refused|{following}|blocked")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            task = pool.submit(launch, PROBE, root, screens, folder / "state",
+                               folder=generation.LINK, actions=actions)
+            wait_for_selection(screens, task)
+            assert snapshot(root) == before
+            valid = read(screens / "valid.json")
+            assert valid["patch"] and valid["commitID"] == (original["head"] if view == "head" else tip)
+            assert valid["refScope"] == ("refs/remotes/origin/review" if view == "named" else view)
+            generation.replace(root, original)
+            changed = snapshot(root)
+            (screens / "continue").touch()
+            task.result()
+        assert snapshot(root) == changed
+        refused = read(screens / "refused.json")
+        assert "patch" not in refused and "Cannot inspect" in refused["status"]
+        blocked = read(screens / "blocked.json")
+        assert blocked["refError"] and not blocked["rows"] and not blocked["sha"]
+        assert blocked["refScope"] == ("refs/remotes/origin/review" if view == "all" else "all")
+        assert read(folder / "state/session.json")["drafts"][0]["message"] == MESSAGE
+
+
 def run(output):
     output.mkdir(parents=True, exist_ok=False)
     root, screens = output / "repos", output / "screens"
@@ -228,7 +267,9 @@ def run(output):
 
     check_drift(output / "drift")
     check_links_and_paging(output / "links")
-    report = {"all": len(all_rows), "remote": len(remote), "restoredRow": 101, "snapshotsMatch": True}
+    check_generation(output / "generation")
+    report = {"all": len(all_rows), "remote": len(remote), "restoredRow": 101,
+              "generationChecks": ["head", "all", "named"], "snapshotsMatch": True}
     (output / "results.json").write_text(json.dumps(report, indent=2) + "\n")
     print("Verified ref browsing, graph continuity, exact patches, draft and cursor restoration, and ref drift.")
 

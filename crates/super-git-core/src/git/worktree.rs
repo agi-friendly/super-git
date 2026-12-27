@@ -1,8 +1,21 @@
 use std::path::Path;
 
 use crate::git::command::{self, Git};
+use crate::git::log;
 use crate::model::WorktreeInfo;
 use crate::Result;
+
+pub(super) fn linked_generation(target: &WorktreeInfo, common: &Path) -> Result<String> {
+    // A path and HEAD can both be reused. Both kinds of removal require
+    // reciprocal pointers and the identity of the checkout and private admin.
+    let admin = log::catalog::verify_root(target, false, common).ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "Cannot verify linked worktree metadata.",
+        )
+    })?;
+    Ok(log::worktree_generation(&target.path, &admin)?)
+}
 
 pub fn list_worktrees(path: &Path) -> Result<Vec<WorktreeInfo>> {
     // -z so a worktree path containing a newline parses as one record; the

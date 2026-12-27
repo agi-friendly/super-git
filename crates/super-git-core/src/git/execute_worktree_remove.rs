@@ -10,8 +10,8 @@ use crate::git::command::Git;
 use crate::git::{execute, worktree, worktree_remove};
 use crate::model::{
     ExecuteResult, UnavailableUndoStrategy, WorktreeRemoveExecutionRecord, WorktreeRemovePlan,
-    WorktreeRemoveRepository, WorktreeRemoveTarget, WorktreeRemoveTargetState,
-    EXECUTE_SCHEMA_VERSION, WORKTREE_REMOVE_EXECUTION_RECORD_SCHEMA_VERSION,
+    WorktreeRemoveRepository, WorktreeRemoveTargetState, EXECUTE_SCHEMA_VERSION,
+    WORKTREE_REMOVE_EXECUTION_RECORD_SCHEMA_VERSION,
 };
 use crate::{Result, SuperGitError};
 
@@ -25,11 +25,14 @@ pub fn execute_worktree_remove_plan(
 
     let git = Git::default();
     let execution_context = execution_context(&plan);
-    let fresh = worktree_remove::scan_worktree_remove_target(
-        current_path,
-        &plan.target.worktree_list_path,
-    )?;
-    validate_fresh_scan(&plan, &fresh)?;
+    let revalidate = || {
+        let fresh = worktree_remove::scan_worktree_remove_target(
+            current_path,
+            &plan.target.worktree_list_path,
+        )?;
+        validate_fresh_scan(&plan, &fresh)
+    };
+    revalidate()?;
 
     let execution_record_path = execution_record_path(&plan);
     let trusted_args = trusted_git_args(&plan.target.worktree_list_path);
@@ -54,7 +57,10 @@ pub fn execute_worktree_remove_plan(
     );
     write_record_create_new(&execution_record_path, &intent)?;
 
-    if let Err(err) = git.run_write_in(execution_context, trusted_args) {
+    // Recording intent is not a lock. Recheck even hidden and ignored files
+    // after that I/O and report the pending record if authorization went stale.
+    if let Err(err) = revalidate().and_then(|()| git.run_write_in(execution_context, trusted_args))
+    {
         return Err(partial_failure(
             err,
             &execution_record_path,
@@ -196,7 +202,7 @@ fn validate_execution_contract(plan: &WorktreeRemovePlan) -> Result<()> {
     Ok(())
 }
 
-fn validate_fresh_scan(
+pub(super) fn validate_fresh_scan(
     plan: &WorktreeRemovePlan,
     fresh: &worktree_remove::WorktreeRemoveScan,
 ) -> Result<()> {
@@ -243,6 +249,11 @@ fn validate_fresh_scan(
         &fresh.target.canonical_path,
     )?;
     ensure_match("target.kind", &plan.target.kind, &fresh.target.kind)?;
+    ensure_option_match(
+        "target.generation",
+        &plan.target.generation,
+        &fresh.target.generation,
+    )?;
     ensure_path_option_match(
         "target.git_common_dir",
         &plan.target.git_common_dir,
@@ -334,21 +345,7 @@ fn record_for(
             main_worktree: plan.repository.main_worktree.clone(),
             selected_from: plan.repository.selected_from.clone(),
         },
-        target: WorktreeRemoveTarget {
-            input_path: plan.target.input_path.clone(),
-            canonical_path: plan.target.canonical_path.clone(),
-            worktree_list_path: plan.target.worktree_list_path.clone(),
-            kind: plan.target.kind.clone(),
-            worktree_git_dir: plan.target.worktree_git_dir.clone(),
-            git_common_dir: plan.target.git_common_dir.clone(),
-            head: plan.target.head.clone(),
-            branch: plan.target.branch.clone(),
-            detached: plan.target.detached,
-            locked: plan.target.locked,
-            prunable: plan.target.prunable,
-            is_current_worktree: plan.target.is_current_worktree,
-            has_submodules: plan.target.has_submodules,
-        },
+        target: plan.target.clone(),
         target_state: WorktreeRemoveTargetState {
             operation: plan.target_state.operation,
             working_tree: plan.target_state.working_tree.clone(),

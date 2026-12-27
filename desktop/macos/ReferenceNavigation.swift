@@ -9,6 +9,7 @@ final class ReferenceNavigation: NSObject {
     private(set) var catalogPending = false
     private(set) var headLabels = [String: [String]]()
     var refreshed: () -> Void = {}
+    var catalogState: () -> RepoManagerState? = { nil }
     var displayName: (Location) -> String = { $0.folder }
     private(set) var picker: ReferencePicker?
     private(set) var log: ReferenceLog?
@@ -70,8 +71,9 @@ final class ReferenceNavigation: NSObject {
         var request = RefQuery(page: checkout, scope: .head)
         request.catalogOnly = true
         let query = request
+        let state = catalogState()
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try query.read() }
+            let result = Result { try query.read(in: state) }
             DispatchQueue.main.async {
                 guard self.catalogTicket == ticket else { return }
                 self.catalogPending = false
@@ -144,24 +146,26 @@ final class ReferenceNavigation: NSObject {
         ui.window.title = ui.title + "  ·  " + ui.viewing.stringValue
     }
 
-    func select(_ sha: String) { log?.selected = sha }
+    func select(_ sha: String?) { log?.selected = sha }
 
     func failed(_ error: Error) {
         guard log != nil else { return }
-        log?.next = nil
+        // A failed page can retry only against the original snapshot.
         log?.error = "Cannot read this history. " + error.localizedDescription
         display()
         if ui.refs.refs.isEmpty { catalog() }
     }
 
-    func readPage(first: Bool, expected: Reference? = nil,
+    func readPage(first: Bool, expected: Reference? = nil, control: ScanControl? = nil,
                   then complete: @escaping (Result<RefPage, Error>) -> Void) {
         guard let log, let offset = first ? 0 : log.next else { return }
         let query = RefQuery(page: log.checkout, scope: first ? log.scope.live : log.scope,
                              offset: offset, selection: first ? log.selected : nil)
+        let state = catalogState()
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { () -> RefPage in
-                let page = try query.read()
+                let page = try query.read(in: state, control: control)
+                if control?.stopped == true { throw ReaderError(message: "Page read stopped. Retry with ⌘L.") }
                 if let expected, !page.refs.contains(where: { $0.identifies(expected) }) {
                     throw ReaderError(message: "The reference moved after it was listed. Choose it again.")
                 }
@@ -171,8 +175,19 @@ final class ReferenceNavigation: NSObject {
         }
     }
 
-    func append(_ page: RefPage) {
-        log?.append(page)
+    func acceptLabels(_ refs: [Reference]) {
+        guard let checkout else { return }
+        // A delayed launch-time catalog must not replace this newer result.
+        catalogTicket += 1
+        catalogPending = false
+        ui.refs.catalog(refs)
+        headLabels = Reference.labels(for: checkout, scope: .head, refs: refs)
+        log?.refreshLabels(refs)
+        if log != nil { display() } else { ui.refs.select(nil, moved: false, unavailable: false) }
+    }
+
+    func append(_ page: RefPage) throws {
+        try log?.append(page)
         ui.refs.catalog(page.refs)
         display()
     }

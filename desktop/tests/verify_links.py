@@ -215,10 +215,37 @@ def stale(output):
     return {"original": base, "same_subject_different_id": replacement}
 
 
+def legacy(output):
+    run = Run(output, ("city", "other"))
+    (run.root / ".home").mkdir(parents=True)
+    for name in run.tabs:
+        verify_locate.create(run.root / name)
+    run.probe("first|mark|marked|tab 1|other|mark|review|name Old link|saved")
+
+    # Model an older private profile. The selected tab acquires a live
+    # identity on launch. The other must be reopened before using its link.
+    links = read(run.store)
+    session = read(run.state / "session.json")
+    for record in links["groups"][0]["commits"] + session["visits"]:
+        del record["location"]["memberId"]
+    del session["target"]["memberId"]
+    run.store.write_text(json.dumps(links))
+    (run.state / "session.json").write_text(json.dumps(session))
+    original = run.store.read_bytes()
+    run.probe("restart|related|legacy|member 0|unverified|close-links|back|"
+              "tab 0|reopened|related|checked|close-links|return|jump|partner")
+    assert run.screen("legacy")["memberStates"] == ["Check failed", "Available"]
+    assert not run.screen("unverified")["openMember"]
+    assert run.screen("checked")["memberStates"] == ["Available", "Available"]
+    assert run.screen("partner")["viewing"] == run.screen("other")["viewing"]
+    assert run.store.read_bytes() == original
+
+
 if __name__ == "__main__":
     output = qa_output()
     output.mkdir(parents=True, exist_ok=False)
     result = {"receipts": separate_commits(output / "receipts"),
               "history": history(output / "history"), "stale": stale(output / "stale")}
+    legacy(output / "legacy")
     (output / "results.json").write_text(json.dumps(result, indent=2) + "\n")
     print("Verified two-way navigation, relaunch, group edits, identity, rewrite, missing paths and explicit checkout repair.")

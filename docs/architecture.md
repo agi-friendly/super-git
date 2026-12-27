@@ -67,8 +67,9 @@ The reader resolves the root, family ID and per-worktree Git directory. It
 walks the current tip in topological order and returns 100 commits plus a
 continuation when another row exists. The next request checks the tip before
 applying an offset. The UI carries pending parent IDs across page boundaries.
-A saved selection outside the first page triggers a reachability check, then
-paging until the full ID is found. The history-edit survey cap is independent.
+A saved selection outside the first page triggers a reachability check.
+Nearby rows keep the original list context. Distant selections use the
+same bounded lookup as a jump. The history-edit survey cap is independent.
 
 The optional status request reads NUL-delimited porcelain v1 from the pinned
 worktree, even when the log shows another root. Both status columns and rename
@@ -127,12 +128,20 @@ or snapshot. It checks the catalog twice without walking commits. Named
 history restoration uses checkout metadata and the selected ref walk.
 The checkout remains the source of actual HEAD and status.
 
+The shared worktree generation binds the physical checkout and Git
+administrative directory. The history reader, catalog and Overview
+return it as `member_id`. A family can contain multiple generations
+with one repository instance. Stage, Commit and Fetch plans carry the
+specific generation and reject a replacement at the same path. See
+[checkout approvals](safety-model.md#checkout-generation-and-approvals).
+
 The work target changes only on first open or an explicit pin. Switching
 the tab list can leave the target outside it. The draft remains bound to
 that checkout, and the editor and review identify the target separately.
 
 The flat list and folder tree use the same checkout-scoped draft. A mixed
-file defaults to its staged version. The private `desktop-stage` helper
+file defaults to its staged version. The Stage plan binds the local repository
+instance as well as the checkout path. The private `desktop-stage` helper
 prepares only requested working versions in a temporary Git index and
 object store. It publishes approved changes under the checkout's index
 lock, leaving its branch and working files alone. An approved stage does
@@ -330,6 +339,46 @@ current scope. Neither path accepts a work receipt. A saved HEAD selection
 survives scope changes, and each reference keeps its own bookmark. See
 [ADR 0013](adr/0013-reference-history.md).
 
+### HEAD continuation and draft recovery
+
+The HEAD reader checks the same history boundary as a named ref. A
+cursor binds the checkout generation, branch snapshot, tip and offset
+to the expected next SHA and parents. Each page rechecks the snapshot
+after reading. AppKit checks registered discovery proofs and family grants
+before reading and again before accepting the batch. Direct unregistered
+tabs keep their reader identity checks. AppKit validates both timelines
+before appending either.
+A limited or failed page is never interpreted as a complete history.
+Location and detail requests also reject unsupported parent overrides.
+
+The optional session commit review contains a copy of the exact draft
+and a read-only receipt lookup key. It cannot start a write. On startup,
+match the stored draft byte-for-byte and validate the completed receipt
+before consuming any choices. Recover successful work targets from the
+journal separately. Publish storage failures independently of log status.
+Keep current tabs independent of both recovery and the saved work queue.
+
+### Continuous history and direct jumps
+
+The Work scroll view requests another page on downward user input within
+25 rows of the tail. Layout, restoration and repainting do not request
+pages. Only one continuation runs at a time. Superseding navigation
+invalidates the generation and asks the active reader to stop. Returning
+results cannot move a newer selection. Before publishing rows, capture
+the visible source and full ID, the partly clipped row height and the
+horizontal scroll position. Match them after rebuilding the table.
+
+The private `desktop-refs` window request walks the same verified roots
+in Git topological order. Validate the child-to-parent order, unique IDs,
+remaining lanes and complete termination. Keep the lane frontier for
+the chosen page. Hydrate only that page by its exact IDs and compare all
+parents with the compact walk. Recheck the checkout generation and
+snapshot before accepting the result. Ordinary scrolling out of a window
+uses the next SHA and parents, without requiring a new compact walk.
+The original prefix and one temporary return position remain separate
+from the jump window. Absolute offsets keep path cues and patch inspection
+on the correct source page. This cache never supplies a write target.
+
 ### Review checkpoints
 
 A private `desktop-checkpoint` helper uses the reference catalog, graph
@@ -491,6 +540,15 @@ to that tip. A successful undo consumes the execution record so the same plan
 can be executed again; local undo cannot un-publish history that was already
 pushed.
 
+Two independent guards protect local files that a clean Git status can
+miss. Removing a checkout checks the index flags against the physical
+paths. A tree-changing history edit checks for filesystem aliases of the
+destination paths, including during undo. Keep each guard close to the
+operation that can remove or replace a file. Before moving a branch
+and before synchronizing files, a tree-changing edit and its undo compare
+the index with the original tip and require clean working files. Keep
+the partial result for inspection if the second check fails.
+
 Not every Git write can honestly offer automatic undo. Destructive actions such
 as removing an existing linked worktree must say so in their preview contract,
 require separate confirmation plus fresh revalidation, and provide recovery
@@ -630,7 +688,8 @@ human confirmation. The detailed checkpoint is recorded in
 The execute-side confirmation model is recorded separately in
 `docs/internal/plans/2026-06-07-c7-c-worktree-remove-confirmation-contract.md`:
 `execute` parses typed `super-git.confirmation.v0.1` artifacts for
-`worktree_remove`, revalidates the full target state, writes a local execution
+`worktree_remove`, binds the checkout generation to the confirmed plan,
+revalidates the full target state, writes a local execution
 record, and then removes only the linked worktree without deleting refs or
 history.
 

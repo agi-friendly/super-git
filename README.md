@@ -21,6 +21,15 @@ beside the subject. Check the actual HEAD while viewing a cached remote
 history. Choose **Columns** to compare author and committer timestamps
 and keep the layout across restarts.
 
+[Recover a draft](docs/desktop.md#keep-a-draft-after-an-external-change)
+after a branch change or [retry a failed session save](docs/desktop.md#when-a-session-save-fails)
+without repeating Git operations.
+
+[Scroll through history](docs/desktop.md#scroll-and-jump-through-history).
+Move down the log to read older rows. With the table focused, use ⌘↓
+to reach the oldest local row and **Jump → Back to Reading Position**
+to return to the same commits and scroll position.
+
 [Select and copy log rows](docs/desktop.md#select-and-copy-log-rows).
 In **Work**, use ⌘-click for individual commits or Shift-click for a range.
 Drag column headers into the order you want and press ⌘C in the log for
@@ -120,6 +129,12 @@ inspect -> preview -> execute -> undo
 Undo is action-specific, not promised for every write. Destructive flows must
 use explicit confirmation and recovery contracts when automatic undo cannot be
 honestly proven.
+
+Recreate plans after upgrading. Explicit worktree removal requires the
+checkout generation in the confirmed plan. Worktree creation undo
+requires its original checkout and an unused execution record.
+The create preview still identifies its source by paths and ref.
+Creation execution requires Unix checkout identity support.
 
 The desktop uses the same Rust library. Its local session records the viewed
 worktree and selected commit separately from the intended work target.
@@ -222,7 +237,8 @@ Implemented in the CLI:
     index checksum, and local registry provenance before restoring the
     pre-execute index
   - for `worktree_create`, validates local execution-record provenance, target
-    worktree identity, clean state, lock state, and HEAD/ref drift before
+    worktree identity, clean state including hidden index flags, lock state,
+    and HEAD/ref drift before
     removing the linked worktree
   - for `history_edit`, validates local execution-record provenance and that
     the branch still points at the post-execute tip, then restores the

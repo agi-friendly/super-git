@@ -19,6 +19,9 @@ struct WorkTarget: Codable {
     var paths: [String] { draft.files.map(\.path) }
 
     init(draft: Draft, shared: String) throws {
+        guard draft.location.memberId?.isEmpty == false else {
+            throw ReaderError(message: "Reopen the worktree and select its staged files again.")
+        }
         guard let head = draft.head, !draft.files.isEmpty, draft.workingPaths.isEmpty,
               draft.files.allSatisfy(\.staged), draft.location.instance?.isEmpty == false else {
             throw ReaderError(message: "Prepare the staged versions in each worktree first.")
@@ -32,6 +35,11 @@ struct WorkTarget: Codable {
     }
 
     func preview(workId: UUID, trace: CommandTrace) throws -> (CommitInput, CommitPreview) {
+        // Old journals must remain readable for receipt recovery, even
+        // though an unbound draft can no longer start a new approval.
+        guard location.memberId?.isEmpty == false else {
+            throw ReaderError(message: "End this work and reselect the staged files in the original worktree.")
+        }
         var request = Request(path: location.path, visit: Visit(location: location))
         request.metadataOnly = true
         request.includeChanges = true

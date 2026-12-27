@@ -91,6 +91,13 @@ recovery. An abbreviated name, another checkout or an equal subject never
 substitutes for the requested scope. Ref browsing cannot fetch or switch
 a branch. The separate pinned editor keeps its own verification contract.
 
+A jump cannot change the approved root set. Read only full IDs obtained
+from the verified traversal. Reject an incomplete walk, a changed
+checkout, unknown page boundary, graph limit or mismatched parent.
+An end marker refers to local history only. Keep a shallow boundary
+visible and invalidate its cursor if the repository deepens. A cancelled
+request cannot publish a page into another tab or scope.
+
 ### Desktop trial profiles
 
 Keep [example and workspace state](adr/0015-unified-trial.md) separate.
@@ -248,12 +255,53 @@ It contains no patches or commit messages. An unreadable or unsupported
 link store disables link editing without replacing the file. Concurrent
 instances use the same session lock.
 
+### Checkout generation and approvals
+
+A repository instance distinguishes a different common Git directory at
+the same path. A checkout generation additionally identifies the working
+folder and its own Git directory. The same local branch and commit can
+reappear at an old path after a linked worktree has been recreated.
+
+- Require both the repository instance and the generation for new
+  desktop stage, commit and Fetch approvals. Recheck them on the actual
+  operation. Preserve the narrower checks of tracked and discovered
+  folders. A catalog entry is never a write approval.
+- Bind direct visits, individual registrations and scoped checkouts to
+  the same generation used by family tracking. Revalidate later reads
+  including Overview, history details and reference navigation. For HEAD
+  paging, search and restoration, verify each registered source before
+  reading and again after the batch. A matching Git cursor alone cannot
+  reauthorize a discovery root or reviewed configuration. If an
+  older draft lacks the generation, retain its message but require a new
+  review of the files and target. Existing receipt verification does not
+  authorize a new write.
+- The local identity uses exact path bytes, filesystem device and inode
+  and, when available, creation time. It cannot follow a move, prove
+  ownership on another machine or lock out arbitrary external changes.
+
+### Session storage and observed Git results
+
+A failed session write cannot change the result of a Git operation.
+Show the storage error until a successful save. Retry only storage and
+guard exit while changes are pending. A recorded review is never approval.
+Only a verified completed receipt and a matching original draft can
+reconcile consumed choices. Preserve a newer message or selection.
+
+After HEAD or branch drift, keep the original draft until an explicit
+review. Recheck the same checkout generation and the proposed new HEAD
+before writing a replacement draft. This clears file choices locally.
+It does not stage, commit or move a reference.
+
 ### Desktop Selective Staging
 
 Selecting draft paths, changing their version or opening a folder never
 updates the index. **Review Stage** previews only paths set to Working.
 [ADR 0004](adr/0004-selective-staging.md) describes the operation.
 
+- Bind the private Stage request to the pinned repository instance. The
+  common directory can be recreated at the same path with identical Git
+  content. Reject missing or different instances, including during the
+  locked plan rebuild. A previous Stage plan needs a fresh review.
 - Inspect the exact pinned checkout, HEAD, branch, Git directory, working
   bytes and modes, current index and operation markers. Require distinct
   literal paths from Git status and a supported checkout.
@@ -523,6 +571,25 @@ For the current `stage_changes` action, undo is index-only:
 
 `undo` does not edit working-tree files.
 
+The CLI create preview identifies the source by repository paths and
+resolved ref. It does not bind the source directory's filesystem instance.
+Creation execution is intentionally disabled on non-Unix platforms until
+the new checkout generation can be verified there.
+
+For new worktree creation, record the actual checkout generation in
+both the result token and the local execution record. Reject old proofs
+without this binding. Claim a completed record exclusively, persist
+`undo_intent` before removal and mark the record `undone` without a
+reusable token on success. An interrupted claim or a partial failure
+requires inspection of the recorded path, Git list and branch before
+any further action. Never repeat the removal automatically.
+
+Worktree removal and undo of creation require an independent index
+flag check. A clean status can hide local edits. Reject assume-unchanged
+entries, skip-worktree entries present on disk and indeterminate flags
+or paths. A provably absent sparse path is allowed. Recheck before
+removing the checkout. A competing external writer can still race Git.
+
 For the current `worktree_create` action, undo is removal-only for the linked
 worktree created by `super-git`:
 
@@ -604,14 +671,36 @@ state: the preview embeds a kept-commit replay prediction that is plan_id-bound,
 a predicted conflict blocks the plan, and a clean prediction still always
 requires the confirmation artifact with the typed phrase
 `drop <N> commit(s) from <branch_ref> at <tip> for plan <short-plan-id>`.
+History editing and its undo require the exact local worktree, Git
+directory and generation, a direct HEAD pointing to the approved
+`refs/heads/` branch, and a direct branch with a single checkout.
+Reject missing legacy identity fields, symbolic chains, tags and
+ambiguous occupancy before moving a ref. Recheck the target under
+the prepared ref transaction. This cannot lock every external worktree
+against concurrent changes.
+
 Drop execute requires a clean
 working tree (untracked counts as dirty), and because
 ignored files are invisible to that status-based gate while
 `read-tree -u --reset` would silently overwrite an ignored file on a path
 the new tip tracks, it additionally hard-blocks ignored-path collisions
 (exact match or file/directory squatting, field `ignored_path_collision`)
-before the ref moves — non-colliding ignored files such as build output stay
-allowed. It verifies the rebuilt tip's tree against the prediction's
+before the ref moves. Compare the materialized paths on the actual
+filesystem too. Case or Unicode aliases can refer to the same ignored
+file even when the Git path bytes differ. Refuse ambiguous paths and
+unsupported filesystem checks. Non-colliding ignored files such as
+build output stay allowed. On non-Unix platforms, refuse drop and
+its worktree-restoring undo until equivalent checks are available.
+For both drop and its undo, recheck collisions, ordinary edits and
+untracked paths after replay or preparation and again before file
+synchronization. Compare the index with the **source** commit even after
+the branch moves. The destination can legitimately differ from the
+original index. A late change can still race the last check. If the ref
+has moved, preserve any local work and compare both recorded tips with
+the actual ref, index and files before attempting manual recovery.
+A failed replay may leave unreferenced objects.
+
+Execution verifies the rebuilt tip's tree against the prediction's
 `final_tree` oracle before the ref moves, and after the CAS ref move
 synchronizes the index and working tree to the new tip with
 `git read-tree -u --reset` (no hooks, no ref writes, sparse cones
@@ -701,6 +790,12 @@ The first `worktree_remove` slice established the preview boundary:
 - `reference_commands` stay documentation-only
 - `undo_strategy.kind` is `not_available`
 - `recovery_hints` are advisory, not a reversibility guarantee
+
+The removal plan includes `target.generation` in the plan ID. Verify the
+reciprocal Git pointers and the working and private Git directories before
+and after inspecting state. Check that generation on both sides of the
+intent record. Require a fresh preview and confirmation for older plans
+without this evidence. A process can still race the final Git command.
 
 Worktree removal execute requires a separate `super-git.confirmation.v0.1`
 artifact. That artifact is explicit authorization, not execution permission by

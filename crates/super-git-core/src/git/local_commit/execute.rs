@@ -148,6 +148,7 @@ fn complete_tree(input: &CommitInput, index: &[u8]) -> Result<String> {
 }
 
 fn prepare_objects(input: &CommitInput, review: &Review, plan_id: &str) -> Result<Receipt> {
+    input.verify_member()?;
     let index = fs::read(input.git_dir.join("index"))?;
     if hash(&index) != review.index_hash {
         return Err(invalid("Index changed since review.").into());
@@ -157,6 +158,7 @@ fn prepare_objects(input: &CommitInput, review: &Review, plan_id: &str) -> Resul
     } else {
         super::subset::selected_tree(input, review)?
     };
+    input.verify_member()?;
     let (mut child, timer) = command(input)
         .args(["commit-tree", &tree, "-p", &input.head, "-F", "-"])
         .stdin(Stdio::piped())
@@ -226,6 +228,7 @@ fn verify_head(input: &CommitInput, expected: &str) -> Result<()> {
 // The transaction locks the named branch and its HEAD reflog. Check the
 // symbolic target while prepared: two branches may have the same old tip.
 fn advance(input: &CommitInput, receipt: &Receipt, progress: &mut Progress) -> Result<()> {
+    input.verify_member()?;
     let reference = format!("refs/heads/{}", input.branch);
     if !command(input)
         .args(["check-ref-format", &reference])
@@ -272,6 +275,7 @@ fn advance(input: &CommitInput, receipt: &Receipt, progress: &mut Progress) -> R
         *progress = Progress::BeforeUpdate;
         verify_head(input, &receipt.parent)?;
         revalidate(build_plan(input)?, &receipt.plan_id)?;
+        input.verify_member()?;
         *progress = Progress::Sent;
         writeln!(request, "commit")?;
         request.flush()?;
@@ -290,7 +294,8 @@ fn advance(input: &CommitInput, receipt: &Receipt, progress: &mut Progress) -> R
     if !status.success() {
         return Err(invalid("Git did not confirm the transaction.").into());
     }
-    verify_head(input, &receipt.commit)
+    verify_head(input, &receipt.commit)?;
+    input.verify_member()
 }
 
 fn write_record(path: &Path, data: &impl Serialize) -> Result<()> {
@@ -333,11 +338,13 @@ fn execute_inner(
     }
     // Validate even the administrative directory before creating any files.
     revalidate(preview(input)?, plan_id)?;
+    input.verify_member()?;
     *progress = Progress::LockOrReceipt;
     let _lock = IndexLock::acquire(input)?;
     *progress = Progress::BeforeUpdate;
     let review = revalidate(preview(input)?, plan_id)?;
     verify_head(input, &input.head)?;
+    input.verify_member()?;
     *progress = Progress::LockOrReceipt;
     let dir = input.git_dir.join("super-git-commits");
     if !exists(&dir)? {
@@ -362,6 +369,7 @@ fn execute_inner(
         *progress = Progress::BeforeUpdate;
         let receipt = prepare_objects(input, &review, plan_id)?;
         *progress = Progress::LockOrReceipt;
+        input.verify_member()?;
         // After a crash the candidate must be identifiable even if Git
         // advanced the branch before sending its acknowledgement.
         let mut prepared = tempfile::NamedTempFile::new_in(&dir)?;
@@ -375,26 +383,29 @@ fn execute_inner(
         }
         // A recoverable completion binds the exact checkout to the receipt.
         // Keep the original JSON shape for single-commit consumers.
-        if let Some(instance) = &input.instance {
-            let digest = binding(
-                &input.path,
-                &input.git_dir,
-                &input.family,
-                instance,
-                input.work_id.as_deref(),
-                &receipt,
-            )?;
-            let mut file = File::create_new(&binding_path)?;
-            file.write_all(digest.as_bytes())?;
-            file.sync_all()?;
-        }
+        let digest = binding(
+            &input.path,
+            &input.git_dir,
+            &input.family,
+            &input.instance,
+            &input.member_id,
+            input.work_id.as_deref(),
+            &receipt,
+        )?;
+        input.verify_member()?;
+        let mut file = File::create_new(&binding_path)?;
+        file.write_all(digest.as_bytes())?;
+        file.sync_all()?;
         write_record(&completed, &receipt)?;
         File::open(&dir)?.sync_all()?;
         Ok(receipt)
     })();
-    if *progress == Progress::Sent && result.is_err() {
+    // Never clear a different checkout's pending record after a path change.
+    let identity = input.verify_member();
+    if *progress == Progress::Sent && (result.is_err() || identity.is_err()) {
         return Err(invalid("Commit outcome uncertain. Do not retry. Check HEAD, reflog and super-git-commits/pending.json in this worktree's Git directory.").into());
     }
+    identity?;
     fs::remove_file(pending).map_err(|_| {
         *progress = Progress::LockOrReceipt;
         invalid("Receipt cleanup failed. Do not retry. Inspect HEAD and pending.json.")

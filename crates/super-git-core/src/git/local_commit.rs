@@ -33,10 +33,8 @@ pub enum CommitScope {
 pub struct CommitInput {
     pub path: PathBuf,
     pub family: String,
-    // Keep older plans byte-compatible. A coordinator can bind its plan
-    // to the specific local repository incarnation, even at a reused path.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instance: Option<String>,
+    pub instance: String,
+    pub member_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work_id: Option<String>,
     pub git_dir: PathBuf,
@@ -46,6 +44,12 @@ pub struct CommitInput {
     pub selected: Vec<String>,
     #[serde(default)]
     pub scope: CommitScope,
+}
+
+impl CommitInput {
+    fn verify_member(&self) -> Result<()> {
+        verify_member(&self.path, &self.git_dir, &self.member_id)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -60,7 +64,7 @@ fn invalid(message: impl Into<String>) -> io::Error {
 
 // A work run may share every Git input with another run. Its UUID must
 // survive preview, confirmation and recovery without becoming a path.
-fn validate_work_id(work_id: Option<&str>, instance: Option<&str>) -> Result<()> {
+fn validate_work_id(work_id: Option<&str>) -> Result<()> {
     let Some(id) = work_id else {
         return Ok(());
     };
@@ -72,8 +76,18 @@ fn validate_work_id(work_id: Option<&str>, instance: Option<&str>) -> Result<()>
                 byte.is_ascii_hexdigit()
             }
         });
-    if !uuid || instance.is_none_or(str::is_empty) {
-        return Err(invalid("A work commit requires a UUID and repository instance.").into());
+    if !uuid {
+        return Err(invalid("A work commit requires a UUID.").into());
+    }
+    Ok(())
+}
+
+// Linked checkouts can be re-created under the same family, path and
+// administrative name. Reject stale selections before running Git and
+// recheck after the slower approval work, including under the write locks.
+fn verify_member(path: &Path, git_dir: &Path, member_id: &str) -> Result<()> {
+    if member_id.is_empty() || crate::git::log::worktree_generation(path, git_dir)? != member_id {
+        return Err(invalid("Repository identity changed. Reopen the work target.").into());
     }
     Ok(())
 }
@@ -247,8 +261,9 @@ fn build_plan(input: &CommitInput) -> Result<CommitPreview> {
             .blockers
             .push("Enter a non-empty message up to 64 KiB without NUL characters.".into());
     }
+    input.verify_member()?;
     let plan_id = hash(&serde_json::to_vec(&(
-        "super-git.commit.v1",
+        "super-git.commit.v2",
         input,
         &review,
     ))?);

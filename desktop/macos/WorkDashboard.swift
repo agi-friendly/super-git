@@ -9,6 +9,7 @@ final class WorkDashboard: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     let table = NSTableView()
     let start = NSButton(title: "Prepare Reviews", target: nil, action: nil)
     let review = NSButton(title: "Review Selected…", target: nil, action: nil)
+    let openTab = NSButton(title: "Open Original Tab", target: nil, action: nil)
     let execute = NSButton(title: "Commit Locally", target: nil, action: nil)
     let verify = NSButton(title: "Check Receipt", target: nil, action: nil)
     let openLinks = NSButton(title: "Open Linked Work", target: nil, action: nil)
@@ -19,6 +20,7 @@ final class WorkDashboard: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     let keep = NSButton(title: "Keep Working", target: nil, action: nil)
     let close = NSButton(title: "Close", target: nil, action: nil)
     let status = label("", weight: .medium)
+    let sessionWarning = label("", weight: .medium, color: .systemOrange)
     let parent = label("")
     let commit = label("")
     let detail = NSTextField(wrappingLabelWithString: "")
@@ -32,11 +34,14 @@ final class WorkDashboard: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     private var drafts = [Draft]()
     private var picks = IndexSet()
     private var run: WorkRun?
+    private var states = [WorkDraftState]()
+    private var sessionFailed = false
     private var busy = false
     private var linkStatus = ""
     private let onClose: () -> Void
     private let onStart: (String, [Int], String) -> Void
     private let onReview: (Int) -> Void
+    private let onOpenTab: (Int) -> Void
     private let onExecute: () -> Void
     private let onVerify: (Int) -> Void
     private let onLink: () -> Void
@@ -48,11 +53,12 @@ final class WorkDashboard: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     }
 
     init(onClose: @escaping () -> Void, onStart: @escaping (String, [Int], String) -> Void,
-         onReview: @escaping (Int) -> Void, onExecute: @escaping () -> Void,
+         onReview: @escaping (Int) -> Void, onOpenTab: @escaping (Int) -> Void, onExecute: @escaping () -> Void,
          onVerify: @escaping (Int) -> Void, onLink: @escaping () -> Void, onNew: @escaping () -> Void) {
         self.onClose = onClose
         self.onStart = onStart
         self.onReview = onReview
+        self.onOpenTab = onOpenTab
         self.onExecute = onExecute
         self.onVerify = onVerify
         self.onLink = onLink
@@ -77,7 +83,7 @@ final class WorkDashboard: NSObject, NSTableViewDataSource, NSTableViewDelegate,
             fields.addArrangedSubview(line)
             line.widthAnchor.constraint(equalTo: fields.widthAnchor).isActive = true
         }
-        for button in [start, review, execute, verify, link, openLinks, newWork, close, confirmEnd, keep] {
+        for button in [start, review, openTab, execute, verify, link, openLinks, newWork, close, confirmEnd, keep] {
             button.target = self
             button.action = #selector(performAction(_:))
         }
@@ -110,7 +116,7 @@ final class WorkDashboard: NSObject, NSTableViewDataSource, NSTableViewDelegate,
         title.setContentHuggingPriority(.defaultLow, for: .horizontal)
         progress.setContentCompressionResistancePriority(.required, for: .horizontal)
         let header = NSStackView(views: [title, progress])
-        let actions = NSStackView(views: [close, NSView(), openLinks, link, verify, review, execute, start, newWork])
+        let actions = NSStackView(views: [close, NSView(), openLinks, link, verify, openTab, review, execute, start, newWork])
         header.distribution = .fill
         actions.distribution = .fill
         let hint = label("Each repository commits separately. The first failure stops the run. No automatic rollback, retry or push.",
@@ -125,7 +131,7 @@ final class WorkDashboard: NSObject, NSTableViewDataSource, NSTableViewDelegate,
         content.distribution = .fill
         content.spacing = 10
         content.edgeInsets = NSEdgeInsets(top: 18, left: 20, bottom: 16, right: 20)
-        for item in [header, hint, fields, list, location, parent, commit, detail, status, confirmation, actions] {
+        for item in [header, hint, sessionWarning, fields, list, location, parent, commit, detail, status, confirmation, actions] {
             content.addArrangedSubview(item)
             item.widthAnchor.constraint(equalTo: content.widthAnchor, constant: -40).isActive = true
         }
@@ -133,7 +139,8 @@ final class WorkDashboard: NSObject, NSTableViewDataSource, NSTableViewDelegate,
         window.setContentSize(NSSize(width: 890, height: 600))
     }
 
-    func configure(drafts: [Draft], run: WorkRun?, linkStatus: String, busy: Bool) {
+    func configure(drafts: [Draft], run: WorkRun?, states: [WorkDraftState], linkStatus: String,
+                   busy: Bool, sessionFailed: Bool) {
         let previous = selected
         let changed = self.run?.id != run?.id
         // Indices refer only to the exact list shown when the boxes were checked.
@@ -144,6 +151,15 @@ final class WorkDashboard: NSObject, NSTableViewDataSource, NSTableViewDelegate,
         }
         self.drafts = drafts
         self.run = run
+        self.states = states
+        self.sessionFailed = sessionFailed
+        // A failure on an earlier row must stay visible when focus moves
+        // to the next repository, even if the sheet is later reopened.
+        sessionWarning.isHidden = !sessionFailed && run?.events?.contains { $0.kind == .sessionError } != true
+        sessionWarning.stringValue = sessionFailed
+            ? "Commit verified. Could not save the session. Close and retry saving the session. Do not retry the commit."
+            : "A session save failed after a verified commit. Check saved drafts. Do not retry that commit."
+        sessionWarning.toolTip = sessionWarning.stringValue
         self.linkStatus = linkStatus
         self.busy = busy
         ending = false
@@ -173,7 +189,7 @@ final class WorkDashboard: NSObject, NSTableViewDataSource, NSTableViewDelegate,
     }
 
     private func eligible(_ draft: Draft) -> Bool {
-        draft.head != nil && draft.location.instance?.isEmpty == false &&
+        draft.head != nil && draft.location.instance?.isEmpty == false && draft.location.memberId?.isEmpty == false &&
             !draft.files.isEmpty && draft.workingPaths.isEmpty && draft.files.allSatisfy(\.staged)
     }
 
@@ -202,6 +218,8 @@ final class WorkDashboard: NSObject, NSTableViewDataSource, NSTableViewDelegate,
         confirmation.isHidden = !ending
         start.isHidden = run != nil
         review.isHidden = run == nil || run?.complete == true
+        openTab.isHidden = true
+        openTab.isEnabled = false
         execute.isHidden = review.isHidden
         verify.isHidden = selectedTarget?.status != .uncertain
         newWork.isHidden = run == nil
@@ -214,12 +232,19 @@ final class WorkDashboard: NSObject, NSTableViewDataSource, NSTableViewDelegate,
             let remaining = run.targets.count - done
             title.stringValue = run.name
             progress.stringValue = "\(done) committed    ·    \(approved) approved    ·    \(remaining) remaining"
-            let interactive = !busy && !ending
+            let interactive = !busy && !ending && !sessionFailed
             openLinks.isHidden = run.linkedCount < 2 || run.needsLink || run.unresolved
             openLinks.isEnabled = interactive && approved == 0
             // A missing receipt blocks the whole queue, even on other rows.
             let resolved = interactive && !run.targets.contains { $0.status == .uncertain || $0.status == .executing }
-            review.isEnabled = resolved && (selectedTarget?.status == .pending || selectedTarget?.status == .failed)
+            let needsReview = selectedTarget?.status == .pending || selectedTarget?.status == .failed
+            let state = needsReview ? selected.map { states[$0] } : nil
+            review.isEnabled = resolved && state == .open
+            if state == .closed {
+                review.isHidden = true
+                openTab.isHidden = false
+                openTab.isEnabled = resolved
+            }
             verify.isEnabled = interactive && !verify.isHidden
             link.isHidden = !run.needsLink
             link.isEnabled = resolved && run.needsLink
@@ -246,6 +271,14 @@ final class WorkDashboard: NSObject, NSTableViewDataSource, NSTableViewDelegate,
             if run.targets.contains(where: { $0.status == .uncertain }) {
                 status.stringValue = "Select the uncertain repository and use Check Receipt. Do not retry the commit."
                 status.textColor = .systemOrange
+            } else if state == .closed {
+                status.stringValue = "Tab closed. Opening it clears approvals. Return to Work Commit for a fresh review."
+            } else if state == .changed {
+                showError("The original draft or checkout changed. End this work and prepare a new review.")
+            } else if state == .missing {
+                showError("The original draft is missing. End this work and prepare a new review.")
+            } else if state == .unverified {
+                showError("Cannot verify the original draft identity. End this work and reselect files in the original checkout.")
             } else if !linkStatus.isEmpty {
                 status.stringValue = linkStatus
             } else if run.needsLink {
@@ -304,6 +337,7 @@ final class WorkDashboard: NSObject, NSTableViewDataSource, NSTableViewDelegate,
         case close: onClose()
         case start: onStart(workName, Array(picks), message)
         case review: if let selected { onReview(selected) }
+        case openTab: if let selected { onOpenTab(selected) }
         case verify: if let selected { onVerify(selected) }
         case execute:
             execute.isEnabled = false
@@ -360,6 +394,15 @@ final class WorkDashboard: NSObject, NSTableViewDataSource, NSTableViewDelegate,
                 state = "Uncertain  ·  Verify"
                 tint = .systemOrange
             }
+            if target.status == .pending || target.status == .failed {
+                switch states[row] {
+                case .open: break
+                case .closed: state = "Tab closed"
+                case .missing: state = "Draft missing"
+                case .changed: state = "Draft changed"
+                case .unverified: state = "Check identity"
+                }
+            }
         } else if let draft {
             let box = NSButton(checkboxWithTitle: "", target: self, action: #selector(toggle(_:)))
             box.widthAnchor.constraint(equalToConstant: 18).isActive = true
@@ -369,7 +412,8 @@ final class WorkDashboard: NSObject, NSTableViewDataSource, NSTableViewDelegate,
             box.setAccessibilityLabel("Include draft for \(place.title)")
             controls.addArrangedSubview(box)
             if !draft.workingPaths.isEmpty { state = "Needs staging  ·  \(draft.workingPaths.count)" }
-            else if draft.head == nil || draft.location.instance?.isEmpty != false { state = "Refresh checkout" }
+            else if draft.head == nil || draft.location.instance?.isEmpty != false ||
+                draft.location.memberId?.isEmpty != false { state = "Refresh checkout" }
             else if !eligible(draft) { state = "Select staged files" }
             else if !selectable(row) { state = picks.count == 4 ? "Limit reached" : "Same repository" }
             else { state = "Ready to review" }

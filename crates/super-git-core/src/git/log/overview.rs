@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::refs::graph_boundary;
 use super::{
-    bounded_read, changes, full_id, invalid, parse_log, read_log, LogCommit, LogPage, LogRequest,
-    LOG_FORMAT,
+    bounded_read, changes, full_id, invalid, parse_log, read_log, worktree_generation, LogCommit,
+    LogPage, LogRequest, LOG_FORMAT,
 };
 use crate::git::command::Git;
 use crate::git::{state, status};
@@ -23,6 +24,7 @@ pub struct OverviewRequest {
     pub family: Option<String>,
     pub git_dir: Option<PathBuf>,
     pub instance: Option<String>,
+    pub member_id: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -31,6 +33,7 @@ pub struct Overview {
     pub git_dir: PathBuf,
     pub family: String,
     pub instance: String,
+    pub member_id: String,
     pub name: String,
     pub branch: Option<String>,
     pub head: Option<String>,
@@ -81,6 +84,20 @@ fn checkout(input: &OverviewRequest) -> Result<LogPage> {
     if !input.path.is_absolute() {
         return Err(invalid("Expected an absolute worktree root.").into());
     }
+    // An explicit, first lookup can start with a path. Never downgrade a
+    // saved checkout to that lookup or inspect a replacement's working files.
+    const CHANGED: &str = "Worktree identity changed. Reopen the exact root.";
+    match (
+        &input.git_dir,
+        &input.family,
+        &input.instance,
+        &input.member_id,
+    ) {
+        (None, None, None, None) => {}
+        (Some(dir), Some(_), Some(_), Some(id))
+            if worktree_generation(&input.path, dir).is_ok_and(|actual| actual == *id) => {}
+        _ => return Err(invalid(CHANGED).into()),
+    }
     let page = read_log(LogRequest {
         path: input.path.clone(),
         family: input.family.clone(),
@@ -92,12 +109,17 @@ fn checkout(input: &OverviewRequest) -> Result<LogPage> {
     })?;
     if page.path.as_os_str() != input.path.as_os_str()
         || page.instance.is_empty()
+        || page.member_id.is_empty()
+        || input
+            .member_id
+            .as_ref()
+            .is_some_and(|id| id != &page.member_id)
         || input
             .instance
             .as_ref()
             .is_some_and(|id| id != &page.instance)
     {
-        return Err(invalid("Worktree identity changed. Reopen the exact root.").into());
+        return Err(invalid(CHANGED).into());
     }
     Ok(page)
 }
@@ -124,6 +146,7 @@ fn snapshot(input: OverviewRequest, include_status: bool) -> Result<Overview> {
         git_dir: page.git_dir.clone(),
         family: page.family.clone(),
         instance: page.instance.clone(),
+        member_id: page.member_id.clone(),
         name: page.name,
         branch: page.branch,
         head: page.head,
@@ -143,8 +166,20 @@ fn snapshot(input: OverviewRequest, include_status: bool) -> Result<Overview> {
         incoming: Vec::new(),
         recent: Vec::new(),
     };
-    if let Err(message) = histories(&git, &mut output) {
-        output.comparison_error = Some(message.into());
+    // Parent overrides invalidate both local and incoming rows. Keep
+    // independently verified working status and tracking information.
+    match graph_boundary(&git, &output.path) {
+        Ok(boundary) => {
+            if let Err(message) = histories(&git, &mut output) {
+                output.comparison_error = Some(message.into());
+            }
+            if graph_boundary(&git, &output.path)? != boundary {
+                return Err(invalid("History changed while reading. Reload the overview.").into());
+            }
+        }
+        Err(_) => {
+            output.comparison_error = Some("Cannot verify the local history boundary.".into())
+        }
     }
 
     ensure_current(&git, &input, &output, &before)?;
@@ -162,6 +197,7 @@ fn ensure_current(
     let after = checkout(input)?;
     if output.family != after.family
         || output.instance != after.instance
+        || output.member_id != after.member_id
         || output.git_dir != after.git_dir
         || output.head != after.head
         || output.branch != after.branch

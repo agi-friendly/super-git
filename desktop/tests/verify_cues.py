@@ -13,7 +13,7 @@ from verify_locate import snapshot
 
 
 CUES = "desktop-cues"
-IDENTITY = ("path", "git_dir", "family", "instance", "head")
+IDENTITY = ("path", "git_dir", "family", "instance", "member_id", "head")
 
 
 def rev(tree, name):
@@ -151,6 +151,7 @@ def check_local(qa, atlas, linked, other):
         ("uppercase ID", {"shas": [merge.upper()]}),
         ("foreign ID", {"shas": [rev(other, "HEAD")]}),
         ("wrong admin", {"git_dir": peer["git_dir"]}),
+        ("sibling generation", {"member_id": peer["member_id"]}),
         ("wrong instance", {"instance": foreign["instance"]}),
         ("wrong family", {"family": foreign["family"]}),
     ):
@@ -183,7 +184,7 @@ def check_incoming(qa, atlas, comet, beacon):
               shas=[rev(beacon, "HEAD")], prefixes=prefixes))
     qa.reject("local ID in incoming", dict(request, shas=[source["head"]]))
     qa.reject("incoming offset", dict(request, offset=100))
-    for key in ("head", "instance", "upstream", "upstream_tip"):
+    for key in ("head", "instance", "member_id", "upstream", "upstream_tip"):
         qa.reject("missing " + key, {k: v for k, v in request.items() if k != key})
 
     # Move only the local tracking ref. The same old SHA remains reachable

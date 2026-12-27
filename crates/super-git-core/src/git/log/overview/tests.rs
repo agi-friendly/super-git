@@ -40,6 +40,7 @@ fn request(path: &Path) -> OverviewRequest {
         family: None,
         git_dir: None,
         instance: None,
+        member_id: None,
     }
 }
 
@@ -142,6 +143,26 @@ fn missing_unborn_detached_and_unconfigured_are_not_synchronized() {
     assert!(check("unknown").comparison_error.is_some());
     git(path, &["switch", "--detach", "-q"]);
     assert!(check("detached").branch.is_none());
+}
+
+#[test]
+fn a_graft_blocks_history_but_keeps_local_working_status() {
+    let repo = init();
+    let path = repo.path();
+    let head = commit(path, "base");
+    let tip = git(path, &["commit-tree", "HEAD^{tree}", "-m", "Other"]);
+    remote(path);
+    git(path, &["update-ref", UPSTREAM, &tip]);
+    git(path, &["config", "advice.graftFileDeprecated", "false"]);
+    fs::create_dir_all(path.join(".git/info")).unwrap();
+    fs::write(path.join(".git/info/grafts"), format!("{head} {tip}\n")).unwrap();
+    fs::write(path.join("route"), "local edit").unwrap();
+    let view = inspect(request(path)).unwrap();
+    assert_eq!(view.unstaged, Some(1));
+    assert_eq!(view.upstream_tip, Some(tip));
+    assert!(view.comparison_error.is_some());
+    assert_eq!((view.ahead, view.behind), (None, None));
+    assert!(view.incoming.is_empty() && view.recent.is_empty());
 }
 
 #[test]

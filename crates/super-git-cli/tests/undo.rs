@@ -784,6 +784,18 @@ fn undo_worktree_create_removes_clean_linked_worktree_and_preserves_branch() {
     assert_eq!(json["ok"], true);
     assert_eq!(json["data"]["action"], "worktree_create");
     assert_eq!(json["data"]["undone"], true);
+    let issued = &execute_output["data"]["undo_token"];
+    let receipt: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(issued["execution_record_path"].as_str().unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(receipt["status"], "undone");
+    assert!(receipt["undo_token"].is_null());
+    assert!(issued["target_generation"]
+        .as_str()
+        .unwrap()
+        .starts_with("sha256:"));
+    assert_eq!(receipt["target_generation"], issued["target_generation"]);
     assert!(
         !worktree_list(&repo).contains(&path_string(&target)),
         "target must no longer be an active worktree"

@@ -31,11 +31,23 @@ struct LinkEndpoint: Codable, Equatable {
         let scope: RefScope?
     }
 
-    func locate() throws -> EndpointStatus {
+    func locate(in catalog: RepoManagerState?) throws -> EndpointStatus {
         try validate()
         let lookup = Lookup(path: location.path, gitDir: location.gitDir, family: location.family,
                             instance: location.instance ?? "", sha: sha, scope: scope)
-        return try Bridge.send(lookup, to: scope == nil ? "desktop-locate" : "desktop-ref-locate")
+        do {
+            return try location.readVerified(in: catalog) {
+                try Bridge.send(lookup, to: scope == nil ? "desktop-locate" : "desktop-ref-locate")
+            }
+        } catch {
+            // Do not probe a failed path outside the checked reader, even
+            // to label a missing checkout in an isolated example profile.
+            if let state = (error as? ReaderError)?.outcome,
+               state == "missing_checkout" || state == "identity_changed" {
+                return EndpointStatus(state: state, subject: nil, head: nil, branch: nil)
+            }
+            throw error
+        }
     }
 }
 

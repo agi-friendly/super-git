@@ -2,8 +2,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
-use crate::config::store::repository_id;
 use crate::git::command::Git;
+use crate::git::history_edit::target::{capture, BranchTarget, MoveFailure};
 use crate::git::{execute_history_edit, state, undo_registry};
 use crate::model::{
     HistoryEditExecutionRecord, HistoryEditUndoToken, Operation, UndoResult,
@@ -29,7 +29,11 @@ pub fn undo_history_edit_token(
 ) -> Result<UndoResult> {
     validate_static_token(&token)?;
     let worktree_root = validate_current_repository(current_path, &token)?;
-    validate_execution_record(&token)?;
+    let repository = validate_execution_record(&token)?;
+    let target = BranchTarget {
+        repository: &repository,
+        branch: &token.branch_ref,
+    };
 
     let git = Git::default();
     let restores_worktree = token.kind == UNDO_RESTORE_BRANCH_TIP_AND_WORKTREE;
@@ -43,6 +47,9 @@ pub fn undo_history_edit_token(
             &token.new_tip,
             &current_tip,
         );
+    }
+    if !target.verified(&git, &token.new_tip)? {
+        return Err(MoveFailure::Refused.error(true));
     }
     // The pre-execute tip must still exist locally (reflog/gc window).
     if !commit_exists(&git, &worktree_root, &token.previous_tip)? {
@@ -61,35 +68,38 @@ pub fn undo_history_edit_token(
     if restores_worktree {
         ensure_clean_working_tree(&git, &worktree_root)?;
         ensure_no_ignored_path_collisions(&git, &worktree_root, &token.previous_tip)?;
+        execute_history_edit::ensure_sync_source_clean(&git, &worktree_root, &token.new_tip)
+            .map_err(|error| match error {
+                SuperGitError::ExecutePreconditionMismatch {
+                    field,
+                    expected,
+                    actual,
+                } => SuperGitError::UndoPreconditionMismatch {
+                    field,
+                    expected,
+                    actual,
+                },
+                other => other,
+            })?;
     }
 
-    // Compare-and-swap from new_tip back to previous_tip: a concurrent move
-    // makes update-ref refuse, so undo never clobbers an unexpected tip. Because
-    // the call names exactly one ref, no other ref can change by our hand.
-    git.run_write_in(
-        &worktree_root,
-        [
-            "update-ref",
-            &token.branch_ref,
-            &token.previous_tip,
-            &token.new_tip,
-        ],
-    )
-    .map_err(|err| SuperGitError::UndoPreconditionMismatch {
-        field: "branch_ref_compare_and_swap".to_string(),
-        expected: format!("{}=={}", token.branch_ref, token.new_tip),
-        actual: format!("update-ref refused: {err}"),
-    })?;
-
-    post_verify(&git, &worktree_root, &token)?;
+    target
+        .move_ref(&git, &token.new_tip, &token.previous_tip)
+        .map_err(|failure| failure.error(true))?;
+    if !matches!(target.verified(&git, &token.previous_tip), Ok(true)) {
+        return Err(MoveFailure::Uncertain.error(true));
+    }
 
     // drop undo: index/워킹트리를 pre-execute tip으로 동기화한다. ref는 이미
     // 올바르게 복원됐으므로 여기서부터의 실패는 rollback이 아니라 partial
     // failure다(execute와 같은 철학) — record는 provenance로 남는다.
     if restores_worktree {
-        if let Err(err) =
-            execute_history_edit::sync_working_tree(&git, &worktree_root, &token.previous_tip)
-        {
+        if let Err(err) = execute_history_edit::sync_working_tree(
+            &git,
+            &target,
+            &token.new_tip,
+            &token.previous_tip,
+        ) {
             return Err(sync_partial_failure(&git, &worktree_root, &token, err));
         }
     }
@@ -154,11 +164,20 @@ fn ensure_clean_working_tree(git: &Git, worktree_root: &Path) -> Result<()> {
     )
 }
 
-fn ensure_no_ignored_path_collisions(
+pub(super) fn ensure_no_ignored_path_collisions(
     git: &Git,
     worktree_root: &Path,
     previous_tip: &str,
 ) -> Result<()> {
+    // Status alone can hide local files behind index flags. An absent
+    // sparse entry is safe but an unverified entry is not.
+    if !crate::git::worktree_remove::index_entries_verified(git, worktree_root)? {
+        return mismatch(
+            "working_tree_clean",
+            "verified index flags and absent sparse files",
+            "working changes may be hidden by index flags",
+        );
+    }
     let collisions =
         execute_history_edit::ignored_path_collisions(git, worktree_root, previous_tip)?;
     if collisions.is_empty() {
@@ -214,7 +233,7 @@ fn sync_partial_failure(
         observed_tip,
         sync_completed: false,
         execution_record_path: token.execution_record_path.clone(),
-        safe_next: "the branch ref is correctly restored to the pre-execute tip; the index and working tree may be partially synchronized — verify the working-tree state and finish synchronizing to the recorded previous_tip; re-running undo will refuse because the branch no longer points at the post-execute tip".to_string(),
+        safe_next: "the ref moved back but synchronization did not complete. Preserve local edits and staged changes, then compare the observed ref, index and working files with the recorded new_tip and previous_tip before manual recovery. Keep the execution record and do not re-run undo".to_string(),
     }))
 }
 
@@ -250,11 +269,18 @@ fn validate_static_token(token: &HistoryEditUndoToken) -> Result<()> {
             "history_edit undo only restores local branch refs under refs/heads/",
         );
     }
+    if token.worktree_generation.is_empty() || !token.git_dir.is_absolute() {
+        return invalid_token(
+            "checkout_identity_required",
+            "This token cannot prove the original checkout. Inspect the recorded tips manually.",
+        );
+    }
     validate_oid("previous_tip", &token.previous_tip)?;
     validate_oid("new_tip", &token.new_tip)?;
 
     for (field, path) in [
         ("repository", &token.repository),
+        ("git_dir", &token.git_dir),
         ("git_common_dir", &token.git_common_dir),
         ("execution_record_path", &token.execution_record_path),
     ] {
@@ -268,28 +294,28 @@ fn validate_current_repository(
     current_path: &Path,
     token: &HistoryEditUndoToken,
 ) -> Result<PathBuf> {
-    let git = Git::default();
-    let worktree_root = read_path(&git, current_path, ["rev-parse", "--show-toplevel"])?;
-    let git_common_dir = read_path(
-        &git,
-        &worktree_root,
-        ["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?;
-    ensure_match(
-        "repository.family_id",
-        &token.family_id,
-        &repository_id(&git_common_dir),
-    )?;
+    // Validate the checkout before consulting any approval record at a
+    // reused path, even if the new repository is an exact copy of the old.
+    let current = capture(&Git::default(), current_path)?;
+    ensure_match("repository.family_id", &token.family_id, &current.family_id)?;
     ensure_path_match(
         "repository.git_common_dir",
         &token.git_common_dir,
-        &git_common_dir,
+        &current.git_common_dir,
     )?;
-    ensure_path_match("repository", &token.repository, &worktree_root)?;
-    Ok(worktree_root)
+    ensure_path_match("repository", &token.repository, &current.worktree_root)?;
+    ensure_path_match("repository.git_dir", &token.git_dir, &current.git_dir)?;
+    ensure_match(
+        "repository.worktree_generation",
+        &token.worktree_generation,
+        &current.worktree_generation,
+    )?;
+    Ok(current.worktree_root)
 }
 
-fn validate_execution_record(token: &HistoryEditUndoToken) -> Result<()> {
+fn validate_execution_record(
+    token: &HistoryEditUndoToken,
+) -> Result<crate::model::HistoryEditPlanRepository> {
     let metadata = fs::symlink_metadata(&token.execution_record_path).map_err(|err| {
         if err.kind() == ErrorKind::NotFound {
             SuperGitError::UndoTokenInvalid {
@@ -366,7 +392,18 @@ fn validate_execution_record(token: &HistoryEditUndoToken) -> Result<()> {
         "execution_record.family_id",
         &token.family_id,
         &record.repository.family_id,
-    )
+    )?;
+    ensure_path_match(
+        "execution_record.git_dir",
+        &token.git_dir,
+        &record.repository.git_dir,
+    )?;
+    ensure_match(
+        "execution_record.worktree_generation",
+        &token.worktree_generation,
+        &record.repository.worktree_generation,
+    )?;
+    Ok(record.repository)
 }
 
 fn validate_execution_record_path(token: &HistoryEditUndoToken) -> Result<()> {
@@ -374,19 +411,6 @@ fn validate_execution_record_path(token: &HistoryEditUndoToken) -> Result<()> {
         &token.git_common_dir,
         &token.execution_record_path,
     )
-}
-
-fn post_verify(git: &Git, worktree_root: &Path, token: &HistoryEditUndoToken) -> Result<()> {
-    // The compare-and-swap update-ref names exactly one ref, so the only thing
-    // worth confirming is that the branch landed on previous_tip. Diffing the
-    // whole ref set would add no safety (we cannot move another ref) while
-    // turning an unrelated concurrent ref change, such as a background fetch
-    // updating a remote-tracking ref, into a spurious undo failure.
-    let tip = read_ref_oid(git, worktree_root, &token.branch_ref)?;
-    if tip != token.previous_tip {
-        return mismatch("post_verify.branch_tip", &token.previous_tip, &tip);
-    }
-    Ok(())
 }
 
 fn read_ref_oid(git: &Git, worktree_root: &Path, reference: &str) -> Result<String> {
@@ -410,12 +434,8 @@ fn commit_exists(git: &Git, worktree_root: &Path, oid: &str) -> Result<bool> {
     Ok(result.success)
 }
 
-fn read_path<const N: usize>(git: &Git, path: &Path, args: [&str; N]) -> Result<PathBuf> {
-    git.run_path_in(path, args)
-}
-
 fn validate_oid(field: &str, oid: &str) -> Result<()> {
-    if oid.len() < 4 || oid.len() > 64 || !oid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return invalid_token(
             "unsafe_commit_id",
             &format!("{field} must be a hex object id"),
@@ -534,6 +554,8 @@ mod tests {
             new_tip,
             git_common_dir: repo.join(".git"),
             family_id: "family".to_string(),
+            git_dir: repo.join(".git"),
+            worktree_generation: "test".to_string(),
             execution_record_path: record_path.clone(),
             deletes_branch: false,
             deletes_history: false,
@@ -555,6 +577,8 @@ mod tests {
                 );
                 assert!(!details.sync_completed);
                 assert_eq!(details.execution_record_path, PathBuf::from(&record_path));
+                assert!(details.safe_next.contains("Preserve local edits"));
+                assert!(details.safe_next.contains("do not re-run undo"));
                 assert!(details.safe_next.contains("previous_tip"));
             }
             other => panic!("expected UndoSyncPartialFailure, got {other:?}"),
