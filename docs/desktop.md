@@ -69,13 +69,21 @@ Switching spaces without updating discards the temporary order.
 | Action in Work | macOS control |
 |---|---|
 | Switch logs | Control-Tab goes forward and Control-Shift-Tab goes back in tab order, wrapping at the ends. ⇧⌘[ and ⇧⌘] also work. |
+| Jump to an open tab | ⌘1 through ⌘9 choose positions 1 through 9 from the left. |
 | Close a particular tab | Use its ×, middle-click it or right-click and choose **Close Tab**. |
 | Close the viewed tab | ⌘W or **Close Tab** |
 | Reopen the most recently closed tab | ⇧⌘T or **Reopen Closed Tab** in the tab menu |
 | Visit the pinned worktree's HEAD | **Show Log** or ⌥⌘T |
 
-The Control-Tab shortcuts apply inside Work. Text editors, active
-input composition and sheets keep their normal focus behavior.
+In Work, numbered shortcuts follow the current tab order after a drag,
+close or reopen. ⌘9 always means the ninth tab. If a position is empty,
+the shortcut does nothing. It never opens a new tab. Pressing the number
+of the selected tab keeps the current search and selection. A later
+valid tab choice supersedes an earlier log request.
+
+Control-Tab and the number shortcuts leave text editors, active input
+composition and sheets alone. On the welcome screen ⌘1 and ⌘2 still
+choose the example space and personal workspace.
 
 Closing an inactive tab leaves the current search and selected commits
 alone. Closing the viewed tab selects the next tab, falling back to the
@@ -211,7 +219,8 @@ Manager shows the saved catalog immediately. **Cached** means its
 branches and availability may be stale. You can search, change the sort
 order, arrange spaces or return to Work while checks run. **Stop** leaves
 the cached list in place. **Refresh** checks known locations again.
-Use **Rescan** for an explicit folder search. Neither command fetches.
+Use **Rescan** for an explicit folder search. Tracked families can
+add newly verified siblings during Manager entry or **Refresh**. Neither command fetches.
 If a checkout is missing, reconnect it and refresh. Opening a new log
 still verifies the checkout independently.
 
@@ -220,7 +229,9 @@ still verifies the checkout independently.
 1. Choose **Open My Workspace**, then **Manager**. Use **Add Folders…**
    to select one or more trusted main or linked worktrees. The app checks
    each checkout immediately. Git can report other worktrees in that
-   family, so selecting a second sibling may show **Already registered**.
+   family. Check the proposed paths and click **Register Folders** to
+   register this snapshot. Selecting a second sibling may show **Already
+   registered**. For ongoing updates, see [family tracking](#track-a-worktree-family).
 2. Review the result for each selection. **Details** shows paths and
    reasons. Successful registrations remain available even when another
    selection fails. Use **Choose Again…** to select a corrected folder.
@@ -267,17 +278,19 @@ Workspace** for discovery. **Example Space** only opens bundled checkouts.
    attached to their exact paths even when the table changes order.
    New candidates start unchecked.
 4. Leave every candidate unchecked and use **Remember Roots** to save
-   just the search locations. To add worktrees, check specific rows
-   or use **Select verified worktrees**. With more than 100 candidates the
-   bulk control fills the remaining places up to 100, keeping prior
-   choices. Check the paths and count, then click **Register Selected**.
-   This also remembers verified roots with no checked rows. Checking a
-   main worktree here leaves its linked siblings unchecked.
-5. Return to **All Repositories** to open a log or arrange tabs. For
-   another search, choose a remembered folder or **All search roots**
-   and click **Rescan**. Use this after registering a first group if
-   you want to add more than 100 worktrees. Review the new results and
-   choose again. No search changes the open tabs, spaces, pin or draft.
+   only the search locations. Check a row to register one checkout.
+   Highlight a row and choose **Select Family** for its verified siblings
+   in these results. **Select Verified** selects eligible rows. A forgotten
+   checkout requires its own **Restore** checkbox.
+5. For more than 100 eligible worktrees, choose **Select First Batch**
+   or **Select All**. Check the **Next** and **Later** rows. **Register
+   Next** verifies and saves at most 100 together. A family crossing the
+   cutoff can move to the next batch. **Register Selected** saves the last
+   batch. There is no automatic continuation or retry.
+6. If a path or branch changes, that batch stays unsaved. Uncheck the
+   affected rows and retry the remaining choices without rescanning.
+   Use **Restart Search** to review changed candidates from scratch.
+   Earlier batches stay registered. **Back** abandons pending choices only.
 
 The app accepts up to 32 search roots at a time and remembers up to
 32 roots per profile. It never watches or scans them at startup. A
@@ -339,14 +352,50 @@ family. The normal reader can check linked worktrees that Git lists in
 other directories. Discovery has a stricter boundary. It checks a single
 candidate within one search root and adds only the rows you approve.
 Both routes verify the same selected folder's identity and settings.
-Search still skips a linked checkout if its metadata is outside the
-selected root. Choose a parent containing both worktrees to verify it.
-A direct selection can register other verified members of that family.
+An unapproved linked checkout with metadata outside the selected
+root stays skipped. Select a common parent or explicitly review the
+family from an already verified checkout. Direct registration can read
+other folders listed by Git before you confirm the proposed additions.
 
 A worktree registered through discovery retains that root constraint.
 Selecting it again in **Add Folders…** rechecks its identity within the
 same root. This keeps an unchecked sibling out of the catalog. To add
-the sibling, use **Rescan** and select it explicitly.
+the sibling, use **Rescan** and select it explicitly or track the family.
+
+### Track a worktree family
+
+1. In **All Repositories**, highlight one checkout and choose **Track
+   Family…**. You can also highlight a verified row in **Find Repositories**
+   without checking any boxes and start the same review there.
+2. Check the direct parent folders. If the linked worktrees are in
+   another directory, choose **Add Linked Folder…** and select the
+   directory containing them. The app does not walk its subfolders.
+3. Choose **Preview Family**. The default requires every member to be
+   inside the listed folders. If other locations must remain outside,
+   enable **Exclude worktrees outside these folders** and preview again.
+   The catalog shows only the excluded count and verifies the included
+   checkouts individually. This choice does not change how Git reads a
+   checkout you explicitly open in Work.
+4. Review the main checkout, linked paths, branches and status. Confirm
+   **Track Family** to save the rule. Up to 32 parent folders and 100
+   worktrees including the main and any exclusions are supported per
+   family. For larger groups, use one-time registration in batches.
+5. Reopen Manager or click **Refresh**. New verified siblings appear in
+   the catalog only. A search in an approved linked-only parent can now
+   recognize those tracked members. Other families still require their
+   own approval. **Family Settings…** lets you change the scope or
+   **Pause Updates**. To resume, review and confirm again.
+
+A lock and a detached HEAD are independent of availability. **Prunable**
+reports Git's observation on a complete family. A limited check cannot
+infer it for a missing checkout. **Changed** means the saved identity no
+longer matches. **Unverified** can mean the whole family needs review.
+Check the status and tooltip, restore the original checkout or review the
+scope. The app does not prune, repair or delete folders.
+
+Keep your previous profile closed and intact when trying a copy. Return to
+that original for rollback. An older build cannot enforce new tracking
+rules or preserve them when saving.
 
 #### Review a single checkout
 
@@ -384,7 +433,7 @@ the new results. No part of a stale batch is registered.
 | 20,000 directory entries, including files | Each root |
 | 100 Git marker checks, including registered and rejected entries | Each search step across all roots |
 | 15 seconds | Each initial search, continuation or save verification |
-| 100 selected worktrees | Each registration, across all batches in the review |
+| 100 selected worktrees | Each separate registration approval within a review |
 | 64 KiB | Each Git metadata text file read by discovery, including configuration and pointer files |
 
 **Partial** means a permission failure, interrupted read or search limit
@@ -1125,8 +1174,9 @@ association. No cross-device sync or automatic matching is provided.
    choices. Quit with ⌘Q and run the same command again.
 5. Choose **Atlas Review**, then **Set as Work Target** to start a separate
    draft in a linked checkout. Pin **atlas** again to recover its draft.
-   **Switch Log** and the **History** menu (⌘1 through ⌘9) also reach
-   recently viewed trees. In **My Workspace**, use ⌘O for another folder.
+   **Switch Log** and the **History** menu can still open recently
+   visited folders and linked checkouts. Their order does not assign
+   tab numbers. In **My Workspace**, use ⌘O for another folder.
    Use ⌘R to refresh status and history after external changes.
 
 ## Select versions and complete a local commit
@@ -1308,11 +1358,17 @@ python3 -B desktop/tests/verify_discovery_upgrade.py
 python3 -B desktop/tests/selection_fixture.py
 python3 -B desktop/tests/verify_selection_ui.py
 python3 -B desktop/tests/verify_work_tabs.py
+python3 -B desktop/tests/verify_numbered_tabs.py
 python3 -B desktop/tests/verify_work_log.py
 python3 -B desktop/tests/measure_work_navigation.py
 python3 -B desktop/tests/verify_manager_editing.py
 python3 -B desktop/tests/verify_open_folder.py
 python3 -B desktop/tests/measure_manager.py
+python3 -B desktop/tests/verify_discovery_batches.py
+python3 -B desktop/tests/verify_family_safety.py
+python3 -B desktop/tests/verify_family_ui.py
+python3 -B desktop/tests/verify_family_scope.py
+python3 -B desktop/tests/measure_family.py
 cargo test --locked -p super-git-core --example desktop-refs
 python3 -B desktop/tests/verify_selection_upgrade.py
 python3 -B desktop/tests/verify_selection_fetch.py
@@ -1582,6 +1638,12 @@ A simulated prior-week timestamp is used only in a separate test copy. The
 walkthrough keeps the actual event times.
 
 ## Interpreting timings
+
+The family benchmark registers five individual main checkouts, tracks
+25 linked folders per family and times the resulting 130-entry catalog.
+A separate audit counts one family result per group and one individual
+verification per scoped main. It checks that the live tabs and Git
+fingerprints stay unchanged. Run timing checks separately from other QA.
 
 The Manager benchmark includes independent repositories, a missing
 checkout and five families with 25 linked worktrees each. It times the

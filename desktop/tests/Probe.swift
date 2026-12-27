@@ -33,6 +33,9 @@ enum Probe {
         view.layoutSubtreeIfNeeded()
         precondition(welcome.example.isEnabled && welcome.workspace.isEnabled)
         precondition(welcome.example.keyEquivalent == "1" && welcome.workspace.keyEquivalent == "2")
+        precondition(welcome.example.keyEquivalentModifierMask == .command &&
+                     welcome.workspace.keyEquivalentModifierMask == .command)
+        WorkNavigationProbe.checkWelcome(welcome)
         let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
         view.cacheDisplay(in: view.bounds, to: bitmap)
         try! bitmap.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent("welcome.png"))
@@ -42,6 +45,14 @@ enum Probe {
         guard !ManagerTimingProbe.holding else { return }
         if app.spacePicker?.checking == true && !ManagerTimingProbe.allowChecking { return }
         guard !app.readingMore, app.spacePicker?.loading != true else { return }
+        if FamilyProbe.confirmSnapshot {
+            FamilyProbe.confirmSnapshot = false
+            if let review = app.spacePicker?.review {
+                precondition(review.confirm.isEnabled)
+                review.confirm.performClick(nil)
+                return
+            }
+        }
         if app.checkpoints.pending || app.references.catalogPending || app.ui.history.cues.pending > 0 || (app.overview.panel?.cues.pending ?? 0) > 0 {
             let turn = sequence
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) {
@@ -153,6 +164,8 @@ enum Probe {
         WorkNavigationProbe.record(app, into: &info)
         SelectionProbe.record(app, into: &info)
         ManagerProbe.record(app, into: &info)
+        DiscoveryBatchProbe.record(app, into: &info)
+        FamilyProbe.record(app, into: &info)
         FetchProbe.record(app, into: &info)
         CheckpointProbe.record(app, into: &info)
         ReferenceProbe.record(app, into: &info)
@@ -183,6 +196,8 @@ enum Probe {
         if OpenFolderProbe.handle(action, app, root: root, next: next) { return }
         if WorkNavigationProbe.handle(action, app, root: root, next: next) { return }
         if SelectionProbe.handle(action, in: app, next: next) { return }
+        if DiscoveryBatchProbe.handle(action, in: app, root: root, next: next) { return }
+        if FamilyProbe.handle(action, in: app, root: root, next: next) { return }
         if ManagerProbe.handle(action, in: app, root: root, next: next) { return }
         if FetchProbe.handle(action, in: app, next: next) { return }
         if CheckpointProbe.handle(action, in: app, output: output, next: next) { return }
@@ -230,6 +245,7 @@ enum Probe {
             ui.panel.review.performClick(nil)
         } else if action == "add-folder", let picker = app.spacePicker {
             // The legacy synthetic profile can only add its own empty worktree.
+            FamilyProbe.confirmSnapshot = true
             picker.addFolders([root.appendingPathComponent("empty").path])
         } else if let sheet = app.commitSheet {
             switch action {

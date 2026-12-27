@@ -26,9 +26,12 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
     let remember = NSButton(title: "Remember Roots", target: nil, action: nil)
     let register = NSButton(title: "Register Selected", target: nil, action: nil)
     let selectAll = NSButton(checkboxWithTitle: "Select verified worktrees", target: nil, action: nil)
+    let selectEvery = NSButton(title: "Select All", target: nil, action: nil)
+    let selectFamily = NSButton(title: "Select Family", target: nil, action: nil)
+    let trackFamily = NSButton(title: "Track Family…", target: nil, action: nil)
     private let window: NSWindow
     private let manager: NSView
-    private let initial: RepoManagerState
+    private var catalog: RepoManagerState
     private let known: [Location]
     private let progress = NSProgressIndicator()
     private let detail = label("", size: 13, weight: .medium)
@@ -36,6 +39,12 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
     private var job: ScanControl?
     private(set) var result: DiscoveryScan?
     private(set) var selected = IndexSet()
+    private(set) var nextBatch = IndexSet()
+    private(set) var completed = 0
+    private var bulk = IndexSet()
+    private var singleBatch = false
+    var onBatch: ((RepoManagerState) throws -> Void)?
+    var onFamily: ((RepoEntry) -> Void)?
     var onFinish: (RepoManagerState?, String?) throws -> Void = { _, _ in }
     var settled: () -> Void = {}
 
@@ -43,7 +52,7 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         self.window = window
         self.manager = window.contentView!
         self.roots = roots
-        self.initial = state
+        self.catalog = state
         self.known = known
         super.init()
         configure()
@@ -64,10 +73,13 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
                                  (remember, #selector(save)), (register, #selector(save)),
                                  (continueScan, #selector(more)), (restart, #selector(startOver)),
                                  (review, #selector(reviewSelected)),
-                                 (selectAll, #selector(toggleAll))] {
+                                 (selectEvery, #selector(toggleEvery)), (selectFamily, #selector(toggleFamily)),
+                                 (trackFamily, #selector(track)), (selectAll, #selector(toggleAll))] {
             button.target = self
             button.action = action
         }
+        selectFamily.toolTip = "Check or clear verified worktrees in this result that share the selected local Git family."
+        selectEvery.toolTip = "Queue all verified results. Each batch requires a separate check and approval."
         review.bezelColor = .controlAccentColor
         review.toolTip = "Inspect only the highlighted checkout. Verification does not register or open it."
         review.isHidden = true
@@ -129,11 +141,11 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         for field in [detail, fullPath, note, summary] { field.isSelectable = true }
         fullPath.lineBreakMode = .byTruncatingHead
         selectAll.allowsMixedState = true
-        let footer = row([selectAll, NSView(), remember, register])
+        let footer = row([selectAll, selectEvery, NSView(), remember, register])
         detail.lineBreakMode = .byTruncatingTail
         detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         review.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let decision = row([detail, NSView(), review])
+        let decision = row([detail, NSView(), review, selectFamily, trackFamily])
         let body = Surface(views: [title, scope, limits, indicators, scroll, decision, fullPath, note, footer])
         body.orientation = .vertical
         body.alignment = .leading
@@ -161,27 +173,35 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         stop.isHidden = !running
         stop.isEnabled = running
         table.isEnabled = !running
-        table.reloadData()
         back.keyEquivalent = running ? "" : "\u{1b}"
         stop.keyEquivalent = running ? "\u{1b}" : ""
         controls()
+        table.reloadData()
     }
 
     private func controls() {
-        let candidates = result?.rows.filter(\.selectable).count ?? 0
         let ready = job == nil && result?.cancelled == false && result?.stale == false
         let limit = DiscoveryScan.markerLimit
-        let full = selected.count == min(candidates, limit)
-        selectAll.isEnabled = ready && candidates > 0
-        if candidates > limit {
-            selectAll.title = full ? "Clear \(selected.count) choices" : "Select up to \(limit) of \(candidates) verified worktrees"
+        let first = result?.firstBatch(in: bulk) ?? []
+        nextBatch = result?.firstBatch(in: selected) ?? []
+        let full = includesBatch(first)
+        selectAll.isEnabled = ready && (!bulk.isEmpty || !selected.isEmpty)
+        if full {
+            selectAll.title = "Clear \(selected.count) choices"
+        } else if bulk.count > limit {
+            selectAll.title = "Select First Batch (\(first.count))"
         } else {
-            selectAll.title = candidates == 0 ? "Select verified worktrees" : "Select verified worktrees (\(selected.count) of \(candidates))"
+            selectAll.title = "Select Verified (\(bulk.count))"
         }
         selectAll.state = selected.isEmpty ? .off : full ? .on : .mixed
-        register.title = selected.isEmpty ? "Register Selected" : "Register Selected (\(selected.count))"
-        register.isEnabled = ready && !selected.isEmpty
-        let previous = initial.scanRoots ?? []
+        selectEvery.isHidden = bulk.count <= limit
+        selectEvery.isEnabled = ready && !bulk.isSubset(of: selected)
+        selectEvery.title = "Select All (\(bulk.count))"
+        register.title = selected.isEmpty ? "Register Selected" :
+            nextBatch == selected ? "Register Selected (\(selected.count))" :
+            "Register Next (\(nextBatch.count) of \(selected.count))"
+        register.isEnabled = ready && !selected.isEmpty && (nextBatch == selected || onBatch != nil)
+        let previous = catalog.scanRoots ?? []
         remember.isEnabled = ready && selected.isEmpty && result?.roots.contains(where: { !previous.contains($0) }) == true
         continueScan.isEnabled = ready && result?.canContinue == true
         continueScan.isHidden = !continueScan.isEnabled
@@ -196,6 +216,9 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
     @objc private func startOver() {
         guard job == nil else { return }
         selected.removeAll()
+        bulk.removeAll()
+        completed = 0
+        singleBatch = false
         result = nil
         run(nil)
     }
@@ -215,7 +238,7 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         fullPath.stringValue = ""
         message("Each step checks up to 100 Git markers. Registered worktrees and rejected markers also count.")
         let roots = self.roots
-        let initial = self.initial
+        let initial = catalog
         let known = self.known
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             func update(_ status: String, _ path: String) {
@@ -244,6 +267,13 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     private func present(_ scan: DiscoveryScan, choices: Set<Data>, prior: DiscoveryScan?) {
         result = scan
+        // A group shortcut must never undo an explicit Forget. The user
+        // can still check such a row individually to register it again.
+        let forgotten = Set((catalog.forgotten ?? []).map { Data($0.path.utf8) })
+        bulk = IndexSet(scan.rows.indices.filter { index in
+            let row = scan.rows[index]
+            return row.selectable && !forgotten.contains(Data(row.path.utf8))
+        })
         // New rows can sort above old ones. A checked index would approve a
         // different checkout after continuing, so restore exact paths only.
         selected = IndexSet(scan.rows.indices.filter { i in
@@ -256,7 +286,12 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         let partial = scan.partial == nil ? "" : "Partial  ·  "
         let pending = scan.remaining == 0 ? "" : "  ·  \(scan.remaining) pending"
         let extra = scan.rows.filter(\.needsReview).count
-        var counts = ["\(added) new", "\(existing) registered"]
+        let families = Set(scan.rows.compactMap { row -> [String]? in
+            guard let place = row.entry?.location, let instance = place.instance else { return nil }
+            return [place.family, instance]
+        })
+        let grouped = families.count == 1 ? "1 family" : "\(families.count) families"
+        var counts = ["\(added) new", "\(existing) registered", grouped]
         if extra > 0 { counts.append(extra == 1 ? "1 needs review" : "\(extra) need review") }
         if renewing > 0 { counts.append("\(renewing) to reconfirm") }
         counts.append("\(scan.issues) skipped")
@@ -265,10 +300,11 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         summary.toolTip = "\(scan.directories) folders searched. \(scan.lastBatch) Git checks this step. " + summary.stringValue
         summary.textColor = scan.partial == nil ? .labelColor : .systemOrange
         fullPath.stringValue = ""
+        let saved = completed > 0 ? "Earlier batches remain saved." : "Nothing was saved."
         if scan.cancelled {
-            message("Search stopped. Nothing was saved. Restart to search again.", warning: true)
+            message("Search stopped. " + saved + " Restart to search again.", warning: true)
         } else if scan.stale {
-            message("Search folders or Git markers changed. Nothing was saved. Restart Search to review them again.", warning: true)
+            message("Search folders or Git markers changed. " + saved + " Restart Search to review them again.", warning: true)
         } else if scan.canContinue {
             message("Continue to check the next Git markers. Registered and rejected markers count toward 100. Your choices stay checked.")
         } else if let partial = scan.partial {
@@ -276,16 +312,20 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         } else if extra > 0 {
             message("Choose a Needs Review row to inspect it. Select All includes only verified checkouts.")
         } else if added + renewing > DiscoveryScan.markerLimit {
-            message("Register up to 100 worktrees at a time. Rescan to register more. No unchecked worktrees will be added.")
+            message("Select All to queue verified worktrees. Review each batch of up to 100 without searching again.")
         } else {
             message("Only checked worktrees will be registered. Roots are kept for manual rescans. Open Tabs and Work Target stay unchanged.")
+        }
+        if !scan.cancelled && !scan.stale && scan.rows.filter(\.selectable).count > bulk.count {
+            message("Previously forgotten worktrees require individual selection. " + note.stringValue)
         }
         if scan.issues > 100 && !scan.cancelled && !scan.stale {
             message(note.stringValue + " Showing the first 100 issues.", warning: true)
         }
         if !scan.rows.isEmpty {
             let previous = Set((prior?.rows ?? []).filter(\.selectable).map { Data($0.path.utf8) })
-            let row = scan.rows.firstIndex { $0.selectable && !previous.contains(Data($0.path.utf8)) } ?? 0
+            let row = scan.rows.firstIndex { $0.selectable && !previous.contains(Data($0.path.utf8)) }
+                ?? nextBatch.first ?? 0
             table.selectRowIndexes([row], byExtendingSelection: false)
             table.scrollRowToVisible(row)
             tableViewSelectionDidChange(Notification(name: NSTableView.selectionDidChangeNotification))
@@ -301,6 +341,52 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
             result?.rows.indices.contains(i) == true && result?.rows[i].needsReview == true
         review.isHidden = !show
         review.isEnabled = show
+        let ready = job == nil && result?.cancelled == false && result?.stale == false
+        let entry = highlighted
+        let group = highlightedFamily
+        selectFamily.isHidden = entry == nil || group.isEmpty
+        selectFamily.isEnabled = ready && !selectFamily.isHidden
+        let verb = group.isSubset(of: selected) ? "Clear" : "Select"
+        selectFamily.title = "\(verb) Family (\(group.count))"
+        let forgotten = entry.map { catalog.isForgotten($0.location.path) } ?? false
+        trackFamily.isHidden = entry == nil || onFamily == nil
+        trackFamily.isEnabled = ready && !trackFamily.isHidden && selected.isEmpty && !forgotten
+        trackFamily.toolTip = forgotten ? "Register this forgotten checkout again before tracking its family." :
+            "Review this family's scope separately. Clear any pending choices first."
+    }
+
+    private var highlighted: RepoEntry? {
+        guard let result, result.rows.indices.contains(table.selectedRow),
+              let entry = result.rows[table.selectedRow].entry, entry.available,
+              !entry.location.family.isEmpty, entry.location.instance?.isEmpty == false else { return nil }
+        return entry
+    }
+
+    private var highlightedFamily: IndexSet {
+        guard let entry = highlighted, let result else { return [] }
+        return result.members(of: entry, in: bulk)
+    }
+
+    @objc private func track() {
+        guard trackFamily.isEnabled, job == nil, selected.isEmpty, let entry = highlighted else { return }
+        onFamily?(entry)
+    }
+
+    // Capture the reviewed row before leaving this screen. Only the exact
+    // anchor is covered here. Sibling trust is decided by family review.
+    func preparingFamily(_ entry: RepoEntry) -> ((ScanControl) throws -> RepoManagerState)? {
+        let index = table.selectedRow
+        guard trackFamily.isEnabled, selected.isEmpty, job == nil, let result,
+              let current = highlighted, current.location.sameWorktree(as: entry.location),
+              current == entry else { return nil }
+        let state = catalog
+        if result.rows[index].selectable {
+            return { try result.applying([index], to: state, control: $0) }
+        }
+        guard let saved = state.entry(entry.location.path), saved.location.sameWorktree(as: entry.location) else {
+            return nil
+        }
+        return { _ in state }
     }
 
     @objc private func reviewRow(_ sender: NSButton) {
@@ -336,7 +422,7 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         let control = ScanControl()
         let path = prior.rows[index].path
         let choices = Set(selected.map { Data(prior.rows[$0].path.utf8) })
-        let initial = self.initial
+        let initial = catalog
         let known = self.known
         busy(control)
         summary.stringValue = "Verifying one checkout…"
@@ -381,32 +467,71 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         summary.stringValue = "Stopping…"
     }
 
+    private func includesBatch(_ first: IndexSet) -> Bool {
+        !selected.isEmpty && (first.isSubset(of: selected) || selected.count >= DiscoveryScan.markerLimit)
+    }
+
     @objc private func toggleAll() {
         guard let result, selectAll.isEnabled else { return }
-        let all = IndexSet(result.rows.indices.filter { result.rows[$0].selectable })
-        if selected.count == min(all.count, DiscoveryScan.markerLimit) {
+        let first = result.firstBatch(in: bulk)
+        if includesBatch(first) {
             selected.removeAll()
+            singleBatch = false
         } else {
-            for i in all {
-                if selected.count == DiscoveryScan.markerLimit { break }
-                selected.insert(i)
-            }
+            selected.formUnion(first)
+            singleBatch = selected.count <= DiscoveryScan.markerLimit
         }
-        table.reloadData()
-        controls()
+        selectionChanged()
+    }
+
+    @objc private func toggleEvery() {
+        guard selectEvery.isEnabled else { return }
+        singleBatch = false
+        selected.formUnion(bulk)
+        selectionChanged()
+        // Continue focuses newly checked markers, often in a later batch.
+        // Show exactly where the next approval starts instead.
+        if let row = nextBatch.first {
+            table.selectRowIndexes([row], byExtendingSelection: false)
+            table.scrollRowToVisible(row)
+        }
+    }
+
+    @objc private func toggleFamily() {
+        guard selectFamily.isEnabled else { return }
+        let group = highlightedFamily
+        singleBatch = false
+        if group.isSubset(of: selected) { selected.subtract(group) }
+        else { selected.formUnion(group) }
+        selectionChanged()
     }
 
     @objc private func toggle(_ sender: NSButton) {
         guard let result, job == nil, result.rows.indices.contains(sender.tag),
               result.rows[sender.tag].selectable, !result.cancelled, !result.stale else { return }
-        if sender.state == .on && selected.count >= DiscoveryScan.markerLimit {
+        if sender.state == .on && singleBatch && selected.count >= DiscoveryScan.markerLimit {
             sender.state = .off
-            message("Register up to 100 worktrees at once. Uncheck another row or register these and rescan.", warning: true)
+            message("First batch full. Use Select All or Select Family to queue more worktrees.", warning: true)
             return
         }
         if sender.state == .on { selected.insert(sender.tag) } else { selected.remove(sender.tag) }
+        if selected.isEmpty { singleBatch = false }
         table.selectRowIndexes([sender.tag], byExtendingSelection: false)
+        selectionChanged()
+    }
+
+    private func selectionChanged() {
         controls()
+        table.reloadData()
+        if selected.count > nextBatch.count {
+            message("Rows marked Next will be rechecked and saved together. Later rows need a separate approval.")
+        } else if singleBatch && bulk.count > DiscoveryScan.markerLimit {
+            message("Register only these choices or use Select All to continue here with the remaining batches.")
+        } else if !selected.isEmpty {
+            message("Registration covers only checked worktrees. Tracking new siblings requires a separate family review.")
+        } else {
+            message("Select verified worktrees to register or highlight one checkout to review family tracking.")
+        }
     }
 
     @objc private func closePanel() {
@@ -421,9 +546,10 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     @objc private func save(_ sender: NSButton) {
         guard job == nil, sender.isEnabled, let result else { return }
-        let picks = selected
+        let picks = nextBatch
+        let remaining = selected.subtracting(picks)
         let control = ScanControl()
-        let state = initial
+        let state = catalog
         busy(control)
         summary.stringValue = "Rechecking folders before saving…"
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -434,10 +560,26 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
                 do {
                     let next = try outcome.get()
                     guard !control.stopped else { throw ReaderError(message: "Verification stopped.") }
-                    try self.onFinish(next, picks.first.map { result.rows[$0].path })
+                    if remaining.isEmpty {
+                        try self.onFinish(next, picks.first.map { result.rows[$0].path })
+                    } else if let save = self.onBatch {
+                        // Advance the review only after the profile write.
+                        // Already published choices must never be retried.
+                        try save(next)
+                        self.catalog = next
+                        self.completed += picks.count
+                        let paths = Set(remaining.map { Data(result.rows[$0].path.utf8) })
+                        var updated = result
+                        updated.registered(picks)
+                        self.present(updated, choices: paths, prior: result)
+                        self.message("Saved \(self.completed) so far. \(remaining.count) still selected. Review the next batch or go back to keep only the saved worktrees.")
+                        self.settled()
+                    }
                 } catch {
-                    self.summary.stringValue = "Nothing saved"
-                    self.message(error.localizedDescription, warning: true)
+                    self.summary.stringValue = self.completed == 0 ? "Nothing saved" :
+                        "\(self.completed) saved earlier  ·  Current batch not saved"
+                    let retry = picks.isEmpty ? "" : " Uncheck changed rows to retry the rest."
+                    self.message(error.localizedDescription + retry, warning: true)
                     self.settled()
                 }
             }
@@ -462,11 +604,19 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         switch column?.identifier.rawValue {
         case "State":
             if item.selectable {
-                let box = NSButton(checkboxWithTitle: item.status == "Reconfirm" ? "Reconfirm" : "Register", target: self, action: #selector(toggle(_:)))
+                var title = item.status == "Reconfirm" ? "Reconfirm" : "Register"
+                if !bulk.contains(row) { title = "Restore" }
+                if selected.count > nextBatch.count && selected.contains(row) {
+                    title += nextBatch.contains(row) ? " · Next" : " · Later"
+                }
+                let box = NSButton(checkboxWithTitle: title, target: self, action: #selector(toggle(_:)))
                 box.tag = row
                 box.state = selected.contains(row) ? .on : .off
                 box.isEnabled = job == nil && result?.cancelled == false && result?.stale == false
-                box.setAccessibilityLabel("Register " + item.path)
+                box.setAccessibilityLabel(title + " " + item.path)
+                if !bulk.contains(row) {
+                    box.toolTip = "Previously forgotten. Check this row to register it again."
+                }
                 return box
             }
             if item.needsReview {
@@ -480,7 +630,11 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
                               color: item.status == "Registered" ? .secondaryLabelColor : .systemOrange)
             return badge
         case "Folder":
-            let title = label(URL(fileURLWithPath: item.path).lastPathComponent, size: 14, weight: .semibold)
+            var caption = (item.path as NSString).lastPathComponent
+            if let entry = item.entry, !entry.main {
+                caption = "↳ " + entry.location.name + " / " + caption
+            }
+            let title = label(caption, size: 14, weight: .semibold)
             let path = label(item.path, size: 11, color: .secondaryLabelColor)
             path.lineBreakMode = .byTruncatingHead
             let cell = NSStackView(views: [title, path])
@@ -496,5 +650,30 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
             text.lineBreakMode = .byTruncatingTail
             return text
         }
+    }
+}
+
+private extension DiscoveryScan {
+    // A display name, parent folder or matching SHA cannot establish a
+    // family. Include only exact members of this verified local instance.
+    func members(of entry: RepoEntry, in candidates: IndexSet) -> IndexSet {
+        let family = entry.location.family
+        guard !family.isEmpty, let instance = entry.location.instance, !instance.isEmpty else { return [] }
+        return IndexSet(candidates.filter { i in
+            guard let other = rows[i].entry?.location else { return false }
+            return other.family == family && other.instance == instance
+        })
+    }
+
+    func firstBatch(in choices: IndexSet) -> IndexSet {
+        guard choices.count > Self.markerLimit else { return choices }
+        // Discovery orders a family's eligible rows together. Move a family
+        // crossing the cutoff into the next approval unless it exceeds the
+        // limit on its own, when a split is the only way to make progress.
+        let first = IndexSet(choices.prefix(Self.markerLimit))
+        guard let last = first.last, let boundary = rows[last].entry else { return first }
+        let group = members(of: boundary, in: choices)
+        if group.isSubset(of: first) || first.isSubset(of: group) { return first }
+        return first.subtracting(group)
     }
 }

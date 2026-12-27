@@ -33,8 +33,9 @@ This directory contains the current product documentation for `super-git`.
 27. [ADR 0022: Checkout verification](adr/0022-checkout-verification.md)
 28. [ADR 0023: Work navigation](adr/0023-work-navigation.md)
 29. [ADR 0024: Responsive Manager](adr/0024-responsive-manager.md)
-30. [Desktop setup, tabs, log selection, discovery, Repo Manager and verification](desktop.md)
-31. [Commit messages](contributing/commit-messages.md)
+30. [ADR 0025: Family catalog](adr/0025-family-catalog.md)
+31. [Desktop setup, tabs, log selection, discovery, Repo Manager and verification](desktop.md)
+32. [Commit messages](contributing/commit-messages.md)
 
 ## Current Source Of Truth
 
@@ -76,7 +77,7 @@ Original research and dual-brain notes moved to:
 
 - [archive/original-notes](archive/original-notes/README.md)
 
-ADRs 0002 through 0020 record the desktop trials and their boundaries. The
+ADRs 0002 through 0025 record the desktop trials and their boundaries. The
 archived notes remain historical. The CLI still guards supported writes through
 the following lifecycle.
 

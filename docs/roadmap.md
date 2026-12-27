@@ -371,6 +371,9 @@ prediction, and graduated execution, not from generic Git summaries.
   [monitor and cache booleans](adr/0022-checkout-verification.md#built-in-monitor-and-cache-preferences).
   Repair of disconnected worktrees remains outside the trial.
 
+- [Family catalog](adr/0025-family-catalog.md) adds opt-in tracking
+  under verified parent folders, scope-limited checks, member generation
+  safeguards and separate batch approvals within one search.
 - [Responsive Manager](adr/0024-responsive-manager.md) keeps local
   search and space editing available during verification, separates
   saving from opening a space and preserves Work on a failed folder choice.

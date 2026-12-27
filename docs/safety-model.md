@@ -164,7 +164,20 @@ checkout keeps its saved root when rechecked. Skip symbolic links, other
 volumes, bare and administrative directories, and unexpected Git layouts. Stop
 at the first checkout marker in each branch of the walk. Verify a linked
 checkout only when its reciprocal administrative pointers remain inside
-the same root. Never follow an outside sibling during discovery.
+the same root for ordinary discovery. An already tracked member
+can be recognized under its own verified parent using the previously
+approved family. Never follow an unapproved outside pointer during
+discovery.
+
+[Family tracking](adr/0025-family-catalog.md) needs an explicit preview
+and confirmation. Check scope and local generation on each refresh,
+including after restoring a profile. Never infer a family from a name,
+branch, remote or SHA. Refuse out-of-scope worktrees by default. With
+explicit exclusion, check included members individually and return
+only an outside count. Never treat missing or blocked records as
+permission to repair, replace or delete. Keep paused and forgotten
+members out of automatic additions. Recheck the tracked generation
+before a write review and again before invoking the existing executor.
 
 Check up to 100 Git markers per explicit step, including registered
 and rejected markers. Revalidate the original walk before continuing.
@@ -198,7 +211,8 @@ staging, filter and commit guards still apply.
 
 Only verified new candidates start with selectable, unchecked rows.
 Recheck each selected root, folder, Git identity, role and branch before
-publishing up to 100 registrations together. An absent result cannot
+publishing up to 100 registrations together. Retry only remaining rows.
+Keep earlier confirmed batches on cancellation. An absent result cannot
 prove deletion. A search grants no tab, space, pin or Git write permission.
 See [ADR 0018](adr/0018-repository-discovery.md) and
 [ADR 0020](adr/0020-manager-usability.md).

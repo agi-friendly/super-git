@@ -5,6 +5,8 @@ import AppKit
 @MainActor
 final class WorkTabs: NSSegmentedControl {
     var onCycle: ((Int) -> Bool)?
+    var onNumber: ((Int) -> Bool)?
+    var canSelectByNumber = false
     var onClose: ((Int) -> Void)?
     var onReopen: (() -> Void)?
     var onAlias: ((Int) -> Void)?
@@ -361,16 +363,30 @@ final class WorkTabs: NSSegmentedControl {
         NSRect(x: x, y: rect.minY + 1, width: 3, height: rect.height - 2).fill()
     }
 
+    private func numberedSlot(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Int? {
+        guard flags.subtracting(.numericPad) == .command,
+              let key = event.charactersIgnoringModifiers, key.utf8.count == 1,
+              let number = Int(key), (1...9).contains(number) else { return nil }
+        return number - 1
+    }
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         // Ask only the visible Work control. Leave field editors, input
         // methods and sheet focus traversal to AppKit, including Backtab.
-        if event.type == .keyDown && event.keyCode == 48 {
+        if event.type == .keyDown {
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock)
-            guard flags == .control || flags == [.control, .shift],
-                  let window, window.attachedSheet == nil, NSApp.modalWindow == nil,
-                  !(window.firstResponder is NSText), !(window.firstResponder is NSTextField),
-                  source == nil, isEnabled, canReorder, !isHiddenOrHasHiddenAncestor else { return false }
-            return onCycle?(flags.contains(.shift) ? -1 : 1) == true
+            let cycle = event.keyCode == 48 && (flags == .control || flags == [.control, .shift])
+            let slot = numberedSlot(event, flags: flags)
+            if cycle || slot != nil {
+                guard let window, window.attachedSheet == nil, NSApp.modalWindow == nil,
+                      !(window.firstResponder is NSText), !(window.firstResponder is NSTextField),
+                      source == nil, isEnabled, !isHiddenOrHasHiddenAncestor else { return false }
+                if let slot {
+                    guard canSelectByNumber, slot < segmentCount else { return false }
+                    return onNumber?(slot) == true
+                }
+                return canReorder && onCycle?(flags.contains(.shift) ? -1 : 1) == true
+            }
         }
         if source != nil && event.keyCode == 53 {
             clearPress()

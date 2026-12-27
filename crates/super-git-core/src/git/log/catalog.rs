@@ -14,7 +14,9 @@ use crate::Result;
 #[cfg(unix)]
 mod discovery;
 #[cfg(unix)]
-pub use discovery::{assess, discover, register, Assessment};
+pub use discovery::{
+    assess, discover, inspect_family, register, Assessment, FamilyQuery, FamilyResult,
+};
 
 #[cfg(not(unix))]
 pub fn discover(_root: &Path, _path: &Path) -> std::result::Result<Catalog, &'static str> {

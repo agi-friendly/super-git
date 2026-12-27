@@ -533,17 +533,25 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
             cell.count.stringValue = "+\(linked.count)"
         }
         cell.name.stringValue = display
-        cell.branch.stringValue = place.branch
+        var flags = [String]()
+        if let member = entry.member {
+            if member.locked { flags.append("Locked") }
+            if !entry.available { flags.append(member.status.capitalized) }
+        }
+        if entry.main, let grant = manager.tracking(place) {
+            flags.append(grant.paused ? "Paused" : "Tracking")
+        }
+        cell.branch.stringValue = ([place.branch] + flags).joined(separator: "  ·  ")
         cell.path.stringValue = place.path
         cell.open.isEnabled = entry.available && allowsOpening
         cell.open.setAccessibilityLabel("Open log for \(display) · \(place.branch)")
 
         let groups = memberships[key] ?? []
         if !entry.available {
-            cell.spaces.stringValue = "Unavailable"
+            cell.spaces.stringValue = entry.member.map { "Unavailable · " + $0.status.capitalized } ?? "Unavailable"
             cell.spaces.textColor = .systemRed
             if compact {
-                cell.branch.stringValue = "Unavailable · " + place.branch
+                cell.branch.stringValue = "Unavailable · " + cell.branch.stringValue
                 cell.branch.textColor = .systemRed
             }
         } else if !groups.isEmpty {

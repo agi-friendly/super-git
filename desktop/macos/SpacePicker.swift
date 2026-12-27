@@ -8,6 +8,8 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     private(set) var aliasEditor: RepositoryAliasEditor?
     let alias = NSButton(title: "Set Alias…", target: nil, action: nil)
     let order = NSSegmentedControl(labels: ["Manual", "Path"], trackingMode: .selectOne, target: nil, action: nil)
+    private(set) var familyReview: FamilyReview?
+    let track = NSButton(title: "Track Family…", target: nil, action: nil)
     let forget = NSButton(title: "Forget…", target: nil, action: nil)
     let deleteSpace = NSButton(title: "Delete Space…", target: nil, action: nil)
     private let catalogUp = NSButton(title: "↑", target: nil, action: nil)
@@ -237,7 +239,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         checkButton.controlSize = .small
         let actions: [(NSButton, Selector)] = [
             (checkButton, #selector(checkNow)), (resume, #selector(resumeEditing)), (createOnly, #selector(createWithoutOpening)),
-            (alias, #selector(editAlias)), (forget, #selector(reviewForget)), (deleteSpace, #selector(reviewDeletion)),
+            (track, #selector(trackSelected)), (alias, #selector(editAlias)), (forget, #selector(reviewForget)), (deleteSpace, #selector(reviewDeletion)),
             (catalogUp, #selector(arrowFamily)), (catalogDown, #selector(arrowFamily)),
             (tabs, #selector(browse)), (plus, #selector(create)), (add, #selector(chooseFolders)),
              (saveAs, #selector(saveTabs)), (replace, #selector(updateSpace)),
@@ -279,7 +281,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
                            row([groupHeading, NSView(), plus]), list(spaces, "Repo Spaces"),
                            row([spaceUp, spaceDown, NSView()])])
         left.widthAnchor.constraint(equalToConstant: 180).isActive = true
-        catalogBar = row([order, catalogUp, catalogDown, NSView(), alias, forget])
+        catalogBar = row([order, catalogUp, catalogDown, NSView(), track, alias, forget])
         catalog = column([row([scope, NSView(), source, roots, rescan, add]), feedback.view, repositories.view, catalogBar])
         editor = column([row([heading, NSView(), count]), name, list(members, "Ordered worktrees"),
                          row([up, down, NSView(), remove])])
@@ -427,6 +429,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         guard !checking, !closed, !loading else { return }
         let job = ScanControl(seconds: 60)
         validation = job
+        checkStatus.toolTip = nil
         checkStatus.stringValue = "Cached · checking worktrees…"
         checkButton.title = "Stop"
         let snapshot = state
@@ -468,9 +471,14 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             refresh(member: members.selectedRow, preserveSelection: true)
         }
         let missing = next.entries.filter { !$0.available }.count
+        let pausedCount = next.trackedFamilies?.filter(\.paused).count ?? 0
         checkStatus.stringValue = missing > 0 || result.refused > 0 ?
-            "Check incomplete · \(missing) unavailable" : "Checked · \(next.entries.count) worktrees"
-        checkStatus.toolTip = "Opening a log always verifies its checkout again."
+            "Check incomplete · \(missing) unavailable" : (pausedCount > 0 ? "Cached · \(pausedCount) paused" : "Checked · \(next.entries.count) worktrees")
+        checkStatus.toolTip = result.familyWarnings.isEmpty ? "Opening a log always verifies its checkout again." :
+            result.familyWarnings.joined(separator: "\n")
+        if let reason = result.familyWarnings.first, !pending, paused == nil {
+            message(reason, warning: true)
+        }
     }
 
     @objc private func chooseFolders() {
@@ -530,6 +538,19 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         let panel = DiscoveryPanel(window: window, roots: requested, state: state, known: known)
         discovery = panel
         panel.settled = { [weak self] in self?.settled() }
+        panel.onBatch = { [weak self, weak panel] updated in
+            guard let self, let panel, panel === self.discovery else { throw FamilySnapshot.changed }
+            try self.store(updated, self.original)
+            self.state = updated
+            self.rebuildRoots()
+            self.feedback.hide()
+            self.checkStatus.stringValue = "Catalog updated"
+        }
+        panel.onFamily = { [weak self, weak panel] entry in
+            guard let self, let panel, panel === self.discovery,
+                  let prepare = panel.preparingFamily(entry) else { return }
+            self.reviewFamily(entry, prepare: prepare)
+        }
         panel.onFinish = { [weak self, weak panel] updated, reveal in
             guard let self, let panel, panel === self.discovery else { return }
             if let updated {
@@ -550,8 +571,12 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
                 var summary = [String]()
                 if added > 0 { summary.append("Registered \(added) " + (added == 1 ? "worktree." : "worktrees.")) }
                 if renewed > 0 { summary.append("Reconfirmed \(renewed) " + (renewed == 1 ? "worktree." : "worktrees.")) }
+                if panel.completed > 0 { summary.append("Previously saved \(panel.completed) in this review.") }
                 summary.append("Search roots saved. Tabs and work target unchanged.")
                 self.message(summary.joined(separator: " "))
+            }
+            if updated == nil && panel.completed > 0 {
+                self.message("Saved \(panel.completed) worktrees. Remaining choices were not registered.")
             }
             panel.restoreManager()
             self.discovery = nil
@@ -562,7 +587,41 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         panel.start()
     }
 
-    func addFolders(_ roots: [String]) {
+    @objc private func trackSelected() {
+        guard track.isEnabled, let entry = repositories.selected else { return }
+        let current = state
+        reviewFamily(entry) { _ in current }
+    }
+
+    private func reviewFamily(_ entry: RepoEntry, prepare: @escaping FamilyReview.Prepare) {
+        guard !closed, !loading, familyReview == nil, review == nil, Trial.demoRoot == nil else { return }
+        stopChecking()
+        familyReview = FamilyReview(window: window, entry: entry, state: state, known: known,
+                                    prepare: prepare, finish: { [weak self] updated, message in
+            guard let self, let review = self.familyReview else { return }
+            if let updated {
+                try self.store(updated, self.original)
+                self.state = updated
+            }
+            review.restore()
+            self.familyReview = nil
+            if let updated {
+                self.discovery?.restoreManager()
+                self.discovery = nil
+                self.rebuildRoots()
+                self.feedback.hide()
+                self.repositories.browse = .all
+                self.repositories.search.stringValue = ""
+                self.checkStatus.stringValue = "Catalog updated"
+                self.message(message)
+                self.refresh(reveal: updated.tracking(entry.location)?.main.path)
+            }
+            self.settled()
+        }, settled: { [weak self] in self?.settled() })
+        settled()
+    }
+
+    func addFolders(_ roots: [String], approved: [RepoEntry]? = nil) {
         guard !loading, !closed else { return }
         stopChecking()
         loading = true
@@ -576,6 +635,19 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.closed else { return }
                 self.loading = false
+                let additions = catalog.entries.filter { snapshot.entry($0.location.path) == nil }
+                if let approved {
+                    guard approved.count == additions.count,
+                          zip(approved, additions).allSatisfy({ $0 == $1 && $0.location.sameWorktree(as: $1.location) }) else {
+                        self.message("The proposed family changed. Choose the folders again.", warning: true)
+                        self.controls()
+                        self.settled()
+                        return
+                    }
+                } else if !additions.isEmpty {
+                    self.reviewSnapshot(additions, roots: roots)
+                    return
+                }
                 var next = self.state
                 next.entries = catalog.entries
                 for result in catalog.results {
@@ -599,6 +671,29 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
                 self.settled()
             }
         }
+    }
+
+    private func reviewSnapshot(_ additions: [RepoEntry], roots: [String]) {
+        let blocked = additions.count > DiscoveryScan.markerLimit
+        let detail = blocked ? "Choose fewer checkouts or use Find Repositories to review smaller batches." :
+            "Add these verified folders once. Future worktrees stay out until you choose Track Family. Tabs and drafts stay unchanged."
+        let lines = additions.map { entry in
+            (entry.main ? "Main" : "Linked") + "  ·  " + entry.location.branch + "\n" + entry.location.path
+        }
+        let title = additions.count == 1 ? "Register this worktree?" : "Register \(additions.count) worktrees?"
+        review = CatalogReview(window: window, title: title,
+                               action: "Register Folders", description: detail, lines: lines,
+                               blocked: blocked, destructive: false) { [weak self] accepted in
+            guard let self else { return }
+            self.review = nil
+            if accepted && !blocked { self.addFolders(roots, approved: additions) }
+            else {
+                self.message("Nothing registered.")
+                self.controls()
+            }
+        }
+        controls()
+        settled()
     }
 
     private func message(_ text: String, warning: Bool = false) {
@@ -701,6 +796,11 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         alias.isEnabled = unlocked && !compact && !pending && selected.count == 1 &&
             selected[0].available && selected[0].location.canAlias
         alias.title = selected.count == 1 && state.alias(for: selected[0].location) != nil ? "Edit Alias…" : "Set Alias…"
+        let grant = selected.first.flatMap { state.tracking($0.location) }
+        track.isHidden = Trial.demoRoot != nil
+        track.isEnabled = editable && !pending && managing && selected.count == 1 &&
+            selected[0].location.canAlias && (selected[0].available || grant != nil)
+        track.title = grant == nil ? "Track Family…" : (grant?.paused == true ? "Resume Family…" : "Family Settings…")
         forget.isEnabled = editable && managing && !pending && !selected.isEmpty
         forget.title = selected.count > 1 ? "Forget \(selected.count)…" : "Forget…"
         deleteSpace.isHidden = i == nil
@@ -905,6 +1005,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         add("Set Repository Alias…", id: "setAlias", enabled: alias.isEnabled)
         if repositories.browse == .all {
             menu.addItem(.separator())
+            if !track.isHidden { add(track.title, id: "track", enabled: track.isEnabled) }
             add(forget.title, id: "forget", enabled: forget.isEnabled)
         }
         return menu
@@ -919,6 +1020,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         switch item.identifier?.rawValue {
         case "openLog" where selected.count == 1: openEntry(selected[0])
         case "setAlias": editAlias()
+        case "track": trackSelected()
         case "forget": reviewForget()
         default: break
         }
@@ -960,9 +1062,11 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             let status = links.isEmpty ? "No active references" : "In use: " + links.joined(separator: ", ")
             return state.title(for: location) + "    ·    " + status + "\n" + location.path
         }
+        let hidingAnchor = selected.contains { state.tracking($0)?.main.sameWorktree(as: $0) == true }
         let description = blocked ?
             "No items will be forgotten. Close the listed tabs, move the Work Target, resolve drafts, or remove favorites and space references first. You can also select only unused rows." :
-            "Remove only these highlighted checkouts from the catalog. Git files, branches and worktrees stay on disk. Add these folders explicitly to register them again."
+            "Remove only these highlighted checkouts from the catalog. Git files, branches and worktrees stay on disk. Add these folders explicitly to register them again." +
+            (hidingAnchor ? " Forgetting the main checkout also pauses family updates." : "")
         let title = rows.count == 1 ? "Forget this checkout?" : "Forget \(rows.count) selected checkouts?"
         review = CatalogReview(window: window, title: title,
                                action: "Forget from Catalog", description: description, lines: lines,
@@ -975,6 +1079,13 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
             let keys = Set(selected.map { Data($0.path.utf8) })
             next.entries.removeAll { keys.contains(Data($0.location.path.utf8)) }
             next.forgotten = (next.forgotten ?? []) + selected
+            if var grants = next.trackedFamilies {
+                grants.removeAll { grant in !next.entries.contains { grant.matches($0.location) } }
+                for i in grants.indices where keys.contains(Data(grants[i].main.path.utf8)) {
+                    grants[i].paused = true
+                }
+                next.trackedFamilies = grants.isEmpty ? nil : grants
+            }
             guard self.persist(next, tabs: self.original) else { return }
             self.feedback.hide()
             self.checkStatus.stringValue = "Catalog updated"

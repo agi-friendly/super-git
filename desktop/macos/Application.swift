@@ -226,6 +226,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         ui.spaces.action = #selector(switchSpace)
         ui.addTab.target = self
         ui.addTab.action = #selector(chooseTab)
+        ui.tabs.onNumber = { [weak self] index in self?.selectNumberedTab(index) == true }
         ui.tabs.onCycle = { [weak self] step in self?.cycleTab(step) == true }
         ui.tabs.onClose = { [weak self] in self?.closeTab(at: $0) }
         ui.tabs.onReopen = { [weak self] in self?.reopenTab() }
@@ -414,8 +415,9 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         destinations.removeAll()
         func add(_ title: String, _ request: Request) {
             let index = destinations.count
-            let item = NSMenuItem(title: title, action: #selector(switchLog(_:)),
-                                  keyEquivalent: index < 9 ? String(index + 1) : "")
+            // History can include unopened siblings. Number keys belong
+            // exclusively to the current visual tab order.
+            let item = NSMenuItem(title: title, action: #selector(switchLog(_:)), keyEquivalent: "")
             item.tag = index
             item.target = self
             item.toolTip = request.path
@@ -430,6 +432,11 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         if let page {
             for tree in page.worktrees where !tree.bare && session.manager?.isForgotten(tree.path) != true && !destinations.contains(where: { $0.path == tree.path }) {
+                // A tracked family's log picker only suggests members the
+                // catalog can verify, even if a normal Git log lists others.
+                if layoutState.tracking(page.location) != nil {
+                    guard let entry = layoutState.entry(tree.path), entry.member != nil, entry.available else { continue }
+                }
                 let folder = URL(fileURLWithPath: tree.path).lastPathComponent
                 let title = "\(folder)    ·    \(tree.branch ?? "Detached HEAD")    —    \(tree.path)"
                 add(title, Request(path: tree.path, family: page.family))
@@ -562,11 +569,15 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         guard let target = session.target else { finished(); return }
         loading = true
         controls()
+        let catalog = session.manager
         DispatchQueue.global(qos: .userInitiated).async {
             var request = Request(path: target.path, visit: Visit(location: target))
             request.metadataOnly = true
             request.includeChanges = true
-            let verified = try? request.read()
+            let verified = try? { () throws -> Page in
+                try catalog?.verifyStored(target.path)
+                return try request.read()
+            }()
             DispatchQueue.main.async {
                 guard ticket == self.generation else { return }
                 self.loading = false
@@ -840,6 +851,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             references.picker == nil
         ui.spaces.isEnabled = (canChange || switching) && !(session.manager?.spaces.isEmpty ?? true)
         ui.addTab.isEnabled = canChange
+        ui.tabs.canSelectByNumber = canChange || switching
         ui.tabs.canReorder = canChange && tabPaths.count > 1
         ui.tabs.canClose = canChange && !tabPaths.isEmpty
         ui.tabs.canReopen = canChange && !closedTabs.isEmpty && tabPaths.count < RepoManagerState.limit
@@ -906,30 +918,22 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             if origin == .tabPicker { ui.showStatus("Verifying the selected tab…") }
         }
         let target = session.target
-        let registered = session.manager?.entries ?? []
+        let catalog = session.manager
+        let registered = catalog?.entries ?? []
         // A saved named history needs checkout identity, never a speculative
         // page of HEAD commits. A real HEAD request still restores its cursor.
         let savedScope = session.refHistory?.first { $0.location.path.utf8.elementsEqual(source.path.utf8) }?.current
         let scopeOnly = openAllOnLaunch || destination?.scope != nil ||
             (!pinOnSuccess && !forceHead && destination == nil && savedScope != nil && source.gitDir != nil)
         DispatchQueue.global(qos: .userInitiated).async {
-            func checkScope(_ path: String) throws {
-                guard let entry = registered.first(where: { $0.location.path.utf8.elementsEqual(path.utf8) }),
-                      let scope = entry.discoveredIn else { return }
-                // A restored tab must not mark a failed scoped registration
-                // available again just because its Git log still opens.
-                let verified = try DiscoveryScan.verifyKnown(path, root: scope, approved: entry.reviewProof)
-                guard verified.location.sameWorktree(as: entry.location) else {
-                    throw ReaderError(message: "Checkout identity changed. Review the original search root in Manager.")
-                }
-            }
+            func checkScope(_ path: String) throws { try catalog?.verifyStored(path) }
             var request = source
             request.metadataOnly = scopeOnly
             request.includeChanges = target == nil || pinOnSuccess || target?.path == source.path
             let result = Result { () throws -> Page in
                 let picked = origin == .folderPicker ? try FolderIssue.inspect(request) : nil
                 try checkScope(picked?.path ?? request.path)
-                request.expectedCheckout = picked?.path
+                if let picked { request.expectedCheckout = picked.path }
                 let viewed = try request.read()
                 // A broken checkout inside another repository must not
                 // silently open the parent that Git happened to locate.
@@ -1109,7 +1113,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc private func find() {
         guard aliasEditor == nil, tabChooser == nil, !composing else { return }
         if let picker = spacePicker {
-            guard picker.discovery == nil, picker.review == nil, picker.aliasEditor == nil else { return }
+            guard picker.discovery == nil, picker.familyReview == nil, picker.review == nil, picker.aliasEditor == nil else { return }
             ui.window.makeFirstResponder(picker.repositories.search)
             return
         }
@@ -1170,8 +1174,14 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let ticket = generation
         loading = true
         controls()
+        let catalog = session.manager
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try requests.map { try $0.read() } }
+            let result = Result {
+                try requests.map {
+                    if catalog?.entry($0.path)?.member != nil { try catalog?.verifyStored($0.path) }
+                    return try $0.read()
+                }
+            }
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
                 switch result {
@@ -1578,7 +1588,7 @@ extension Application {
         let candidates = tabPaths.compactMap { path in
             session.drafts?.first { $0.location.path.utf8.elementsEqual(path.utf8) }
         }
-        work.show(drafts: candidates)
+        work.show(drafts: candidates, catalog: session.manager)
         controls()
     }
 
@@ -1649,6 +1659,10 @@ extension Application {
         // Editing an unrelated saved layout must not reset the current
         // search, mixed history or multiple selection.
         let sameView = page?.path.utf8.elementsEqual((session.manager?.viewing ?? "").utf8) == true
+        if let pin = session.target, let row = session.manager?.entry(pin.path),
+           row.member != nil && !row.available {
+            displayTarget(nil)
+        }
         if apply && !sameView {
             showLayout()
         } else {
@@ -1691,8 +1705,12 @@ extension Application {
         controls()
         ui.showStatus("Reviewing changes on " + target.location.title)
         let ticket = generation
+        let catalog = session.manager
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try ReviewPlan(input: input, staging: staging) }
+            let result = Result {
+                try catalog?.verifyStored(input.path)
+                return try ReviewPlan(input: input, staging: staging)
+            }
             DispatchQueue.main.async {
                 self.reviewing = false
                 self.controls()
@@ -1740,14 +1758,19 @@ extension Application {
         }
         executing = true
         let includeLog = secondary != nil
+        let catalog = session.manager
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try plan.execute(input, replace: replace) }
+            let result = Result {
+                try catalog?.verifyStored(input.path)
+                return try plan.execute(input, replace: replace)
+            }
             var refresh: Page?
             if case .success = result {
                 var request = Request(path: target.path, visit: Visit(location: target))
                 request.includeChanges = true
                 request.metadataOnly = !includeLog
-                refresh = try? request.read()
+                if let catalog, (try? catalog.verifyStored(target.path)) == nil { refresh = nil }
+                else { refresh = try? request.read() }
             }
             DispatchQueue.main.async { [refresh] in
                 self.executing = false
@@ -1928,6 +1951,18 @@ extension Application {
 
     @objc private func previousTab() { cycleTab(-1) }
     @objc private func nextTab() { cycleTab(1) }
+
+    private func selectNumberedTab(_ index: Int) -> Bool {
+        guard navigationReady, ui.tabs.canSelectByNumber, tabPaths.indices.contains(index) else { return false }
+        if ui.tabs.selectedSegment == index { return true }
+        // A number can select only this existing slot. An unresolved
+        // shortcut must never select an ancestor or append a different tab.
+        let path = tabPaths[index]
+        var request = folderRequest(path)
+        request.expectedCheckout = path
+        open(request)
+        return true
+    }
 
     @discardableResult
     private func cycleTab(_ step: Int) -> Bool {

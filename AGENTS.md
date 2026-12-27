@@ -41,7 +41,8 @@ For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
 [ADR 0021](docs/adr/0021-desktop-filter-safety.md),
 [ADR 0022](docs/adr/0022-checkout-verification.md),
 [ADR 0023](docs/adr/0023-work-navigation.md),
-[ADR 0024](docs/adr/0024-responsive-manager.md) and the
+[ADR 0024](docs/adr/0024-responsive-manager.md),
+[ADR 0025](docs/adr/0025-family-catalog.md) and the
 [demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions
@@ -69,7 +70,11 @@ configuration again when checking the approved batch. Test stale choices,
 overlapping roots, forgotten paths and active drafts on separate profiles.
 Exercise explicit continuation past 100 Git checks. Preserve exact checked
 paths across batches. Reject stale continuations and clear pending choices
-on restart. Keep the separate 100-worktree registration limit.
+on restart. Keep each registration approval within 100 worktrees.
+Test a family crossing the cutoff, partial saves and retry of only
+remaining choices. Check full and limited scopes, per-member identity,
+outside exclusions, pause, disappearance and replacement. Never grant
+ongoing family access through discovery or an existing profile alone.
 Verify manual catalog order, path sorting, tab dragging and saved member
 order independently. Block an entire Forget request if any row is in use.
 Neither forgetting registrations nor deleting a space removes Git data.

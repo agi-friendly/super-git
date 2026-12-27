@@ -8,6 +8,7 @@ final class WorkController {
     private let links: LinkController
     private let offscreen: Bool
     private var drafts = [Draft]()
+    private var catalog: RepoManagerState?
     private var approvals = [Int: (CommitInput, String)]()
     private var storageError: String?
     private(set) var run: WorkRun?
@@ -46,7 +47,7 @@ final class WorkController {
             ($0.status == .uncertain || $0.status == .executing) } == true
     }
 
-    func show(drafts: [Draft]) {
+    func show(drafts: [Draft], catalog: RepoManagerState?) {
         guard dashboard == nil else { return }
         if let storageError {
             ui.showStatus(storageError, warning: true)
@@ -54,6 +55,7 @@ final class WorkController {
             return
         }
         self.drafts = drafts
+        self.catalog = catalog
         let panel = WorkDashboard(
             onClose: { [weak self] in self?.close() },
             onStart: { [weak self] in self?.start(name: $0, indices: $1, shared: $2) },
@@ -131,9 +133,13 @@ final class WorkController {
             return
         }
         display(waiting: true)
+        let catalog = catalog
         DispatchQueue.global(qos: .userInitiated).async {
             let trace = CommandTrace()
-            let result = Result { try target.preview(workId: run.id, trace: trace) }
+            let result = Result {
+                try catalog?.verifyStored(target.location.path)
+                return try target.preview(workId: run.id, trace: trace)
+            }
             DispatchQueue.main.async {
                 guard let panel = self.dashboard else { return }
                 switch result {
@@ -212,9 +218,16 @@ final class WorkController {
         run?.targets[index].detail = "Rechecking the approved plan and committing locally…"
         guard persist() else { return }
         display(waiting: true)
+        let catalog = catalog
         DispatchQueue.global(qos: .userInitiated).async {
             let trace = CommandTrace()
-            let result = Result { try input.executeConfirmed(plan, trace: trace) }
+            let result = Result {
+                // Failure here precedes the existing write helper. It has
+                // no uncertain receipt and cannot be recorded as success.
+                do { try catalog?.verifyStored(input.path) }
+                catch { throw ReaderError(message: error.localizedDescription, outcome: "not_applied") }
+                return try input.executeConfirmed(plan, trace: trace)
+            }
             DispatchQueue.main.async {
                 switch result {
                 case .success(let receipt):
