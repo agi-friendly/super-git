@@ -25,11 +25,14 @@ pub fn execute_worktree_remove_plan(
 
     let git = Git::default();
     let execution_context = execution_context(&plan);
-    let fresh = worktree_remove::scan_worktree_remove_target(
-        current_path,
-        &plan.target.worktree_list_path,
-    )?;
-    validate_fresh_scan(&plan, &fresh)?;
+    let revalidate = || {
+        let fresh = worktree_remove::scan_worktree_remove_target(
+            current_path,
+            &plan.target.worktree_list_path,
+        )?;
+        validate_fresh_scan(&plan, &fresh)
+    };
+    revalidate()?;
 
     let execution_record_path = execution_record_path(&plan);
     let trusted_args = trusted_git_args(&plan.target.worktree_list_path);
@@ -54,7 +57,10 @@ pub fn execute_worktree_remove_plan(
     );
     write_record_create_new(&execution_record_path, &intent)?;
 
-    if let Err(err) = git.run_write_in(execution_context, trusted_args) {
+    // Recording intent is not a lock. Recheck even hidden and ignored files
+    // after that I/O and report the pending record if authorization went stale.
+    if let Err(err) = revalidate().and_then(|()| git.run_write_in(execution_context, trusted_args))
+    {
         return Err(partial_failure(
             err,
             &execution_record_path,
@@ -196,7 +202,7 @@ fn validate_execution_contract(plan: &WorktreeRemovePlan) -> Result<()> {
     Ok(())
 }
 
-fn validate_fresh_scan(
+pub(super) fn validate_fresh_scan(
     plan: &WorktreeRemovePlan,
     fresh: &worktree_remove::WorktreeRemoveScan,
 ) -> Result<()> {

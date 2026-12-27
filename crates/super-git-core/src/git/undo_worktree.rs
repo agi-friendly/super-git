@@ -5,7 +5,7 @@ use std::path::{Component, Path};
 
 use crate::config::store::SavedRepository;
 use crate::git::command::Git;
-use crate::git::{state, undo_registry, worktree};
+use crate::git::{state, undo_registry, worktree, worktree_remove};
 use crate::model::{
     Operation, UndoResult, WorktreeExecutionRecord, WorktreeInfo, WorktreeUndoToken,
     UNDO_RESULT_SCHEMA_VERSION, UNDO_TOKEN_SCHEMA_VERSION,
@@ -27,14 +27,14 @@ pub fn undo_worktree_token(current_path: &Path, token: WorktreeUndoToken) -> Res
     let target = &worktrees[target_index];
     validate_target_worktree(target_index, target, &token)?;
     validate_target_head_and_ref(&git, &token)?;
-    validate_target_is_clean(&token)?;
+    validate_target_is_clean(&token.target_path)?;
 
     let branch_before = read_branch_ref(&git, &token)?;
     // Re-check cleanliness immediately before the destructive remove. `git
     // worktree remove` deletes ignored files without refusing, so this shrinks
     // (but cannot fully close) the window in which an ignored file created after
     // the first scan would be lost.
-    validate_target_is_clean(&token)?;
+    validate_target_is_clean(&token.target_path)?;
     git.run_write_in(&token.repository, trusted_remove_args(&token))?;
     verify_removed(&token)?;
     verify_branch_preserved(&git, &token, branch_before.as_deref())?;
@@ -254,21 +254,17 @@ fn validate_target_head_and_ref(git: &Git, token: &WorktreeUndoToken) -> Result<
     )
 }
 
-fn validate_target_is_clean(token: &WorktreeUndoToken) -> Result<()> {
-    let repo_state = state::read_state(&token.target_path)?;
+pub(super) fn validate_target_is_clean(path: &Path) -> Result<()> {
+    let repo_state = state::read_state(path)?;
     if repo_state.operation != Operation::None {
         return mismatch("target_operation", "none", repo_state.operation.as_str());
     }
-    if repo_state.working_tree.clean {
-        return validate_target_has_no_ignored_files(token);
+    if !repo_state.working_tree.clean {
+        return mismatch("target_working_tree_clean", "true", "false");
     }
-    mismatch("target_working_tree_clean", "true", "false")
-}
-
-fn validate_target_has_no_ignored_files(token: &WorktreeUndoToken) -> Result<()> {
     let git = Git::default();
     let output = git.run_in(
-        &token.target_path,
+        path,
         [
             "status",
             "--porcelain=v1",
@@ -276,14 +272,17 @@ fn validate_target_has_no_ignored_files(token: &WorktreeUndoToken) -> Result<()>
             "--untracked-files=all",
         ],
     )?;
-    if output.stdout.trim().is_empty() {
-        return Ok(());
+    if !output.stdout.is_empty() || !output.stderr.is_empty() {
+        return mismatch(
+            "target_working_tree_clean_including_ignored",
+            "true",
+            "false",
+        );
     }
-    mismatch(
-        "target_working_tree_clean_including_ignored",
-        "true",
-        "false",
-    )
+    if !worktree_remove::index_entries_verified(&git, path)? {
+        return mismatch(worktree_remove::UNVERIFIED_INDEX, "false", "true");
+    }
+    Ok(())
 }
 
 fn read_branch_ref(git: &Git, token: &WorktreeUndoToken) -> Result<Option<String>> {

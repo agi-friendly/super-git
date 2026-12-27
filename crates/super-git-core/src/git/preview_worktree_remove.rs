@@ -167,6 +167,7 @@ fn preconditions(blocked_reasons: &[WorktreeBlockedReason]) -> Vec<WorktreeRemov
                 "target_has_unstaged_changes",
                 "target_has_untracked_files",
                 "target_has_ignored_files",
+                worktree_remove::UNVERIFIED_INDEX,
             ],
         ),
         ("target_has_no_submodules", &["target_has_submodules"]),

@@ -1390,6 +1390,9 @@ python3 -B desktop/tests/verify.py
 python3 -B desktop/tests/verify_drafts.py
 python3 -B desktop/tests/verify_commit.py
 python3 -B desktop/tests/verify_commit_ui.py
+cargo build --offline --locked --workspace --all-targets
+python3 -B desktop/tests/verify_safety_gates.py
+python3 -B desktop/tests/verify_stage_identity.py
 python3 -B desktop/tests/verify_selective.py
 python3 -B desktop/tests/verify_selective_ui.py
 python3 -B desktop/tests/verify_locate.py

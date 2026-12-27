@@ -66,7 +66,7 @@ def run(output):
     admin = Path(page["git_dir"])
     index = admin / "index"
     assert b"UNTR" in index.read_bytes()
-    target = {key: page[key] for key in ("path", "family", "git_dir", "branch", "head")}
+    target = {key: page[key] for key in ("path", "family", "git_dir", "instance", "branch", "head")}
     stage = dict(target, selected=["sketch.txt"])
     commit = dict(stage, message=MESSAGE, scope="selected", instance=page["instance"])
     old_git(checks, stage, commit)

@@ -74,7 +74,7 @@ def invoke(home, binary, payload):
 def commit_input(tree):
     request = {"path": str(tree), "include_changes": True, "metadata_only": True}
     page = invoke(tree.parent / ".home", "desktop-reader", request)["data"]
-    identity = {key: page[key] for key in ("path", "family", "git_dir", "branch", "head")}
+    identity = {key: page[key] for key in ("path", "family", "git_dir", "instance", "branch", "head")}
     return dict(identity, selected=PICKS, message=MESSAGE)
 
 

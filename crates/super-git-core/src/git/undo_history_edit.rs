@@ -154,11 +154,20 @@ fn ensure_clean_working_tree(git: &Git, worktree_root: &Path) -> Result<()> {
     )
 }
 
-fn ensure_no_ignored_path_collisions(
+pub(super) fn ensure_no_ignored_path_collisions(
     git: &Git,
     worktree_root: &Path,
     previous_tip: &str,
 ) -> Result<()> {
+    // Status alone can hide local files behind index flags. An absent
+    // sparse entry is safe but an unverified entry is not.
+    if !crate::git::worktree_remove::index_entries_verified(git, worktree_root)? {
+        return mismatch(
+            "working_tree_clean",
+            "verified index flags and absent sparse files",
+            "working changes may be hidden by index flags",
+        );
+    }
     let collisions =
         execute_history_edit::ignored_path_collisions(git, worktree_root, previous_tip)?;
     if collisions.is_empty() {

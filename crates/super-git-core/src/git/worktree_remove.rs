@@ -3,12 +3,13 @@ use std::path::{Component, Path, PathBuf};
 use serde::Serialize;
 
 use crate::config::store::repository_id;
-use crate::git::command::Git;
+use crate::git::command::{os_path_from_bytes, Git};
 use crate::git::{state, status, worktree};
 use crate::model::Operation;
 use crate::{Result, SuperGitError};
 
 const ACTION_WORKTREE_REMOVE: &str = "worktree_remove";
+pub(super) const UNVERIFIED_INDEX: &str = "target_has_unverified_index_entries";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct WorktreeRemoveScan {
@@ -93,24 +94,18 @@ pub fn scan_worktree_remove_target(
         &target_info.path,
         ["rev-parse", "--path-format=absolute", "--git-common-dir"],
     );
-    let operation = if can_scan_target_details(target_info) {
-        state::detect_operation(&git, &target_info.path).unwrap_or(Operation::None)
+    let (operation, has_submodules, working_tree) = if target_info.bare || target_info.prunable {
+        (Operation::None, false, WorktreeRemoveWorkingTree::clean())
     } else {
-        Operation::None
-    };
-    let working_tree = if can_scan_target_details(target_info) {
-        read_working_tree_with_ignored(&git, &target_info.path)?
-    } else {
-        WorktreeRemoveWorkingTree::clean()
-    };
-    let has_submodules = if can_scan_target_details(target_info) {
-        has_submodules(&git, &target_info.path)?
-    } else {
-        false
+        (
+            state::detect_operation(&git, &target_info.path)?,
+            has_submodules(&git, &target_info.path)?,
+            read_working_tree_with_ignored(&git, &target_info.path)?,
+        )
     };
     let canonical_path = std::fs::canonicalize(exact_target_path)
         .unwrap_or_else(|_| exact_target_path.to_path_buf());
-    let target = WorktreeRemoveTarget {
+    let mut target = WorktreeRemoveTarget {
         input_path: exact_target_path.to_path_buf(),
         canonical_path,
         worktree_list_path: target_info.path.clone(),
@@ -128,7 +123,15 @@ pub fn scan_worktree_remove_target(
         working_tree,
         has_submodules,
     };
-    let blocks = collect_blocks(&target, &repository_git_common_dir);
+    let mut blocks = collect_blocks(&target, &repository_git_common_dir);
+    if !target_info.bare
+        && !target_info.prunable
+        && target.working_tree.clean
+        && !index_entries_verified(&git, &target_info.path)?
+    {
+        target.working_tree.clean = false;
+        push_block(&mut blocks, UNVERIFIED_INDEX);
+    }
     let execution_status = if blocks.is_empty() {
         "preview_only"
     } else {
@@ -205,8 +208,71 @@ fn read_path_from_git<const N: usize>(git: &Git, path: &Path, args: [&str; N]) -
         .map(|output| PathBuf::from(output.stdout.trim()))
 }
 
-fn can_scan_target_details(target: &crate::model::WorktreeInfo) -> bool {
-    !target.bare && !target.prunable && target.path.exists()
+// Status and Git's own removal check can both miss a modified file when the
+// index tells Git to skip it. Inspect the stored flags without sparse checkout
+// clearing skip-worktree in memory for paths that have reappeared on disk.
+pub(super) fn index_entries_verified(git: &Git, root: &Path) -> Result<bool> {
+    let output = git.run_bytes_in(
+        root,
+        [
+            "--no-lazy-fetch",
+            "--no-replace-objects",
+            "-c",
+            "core.sparseCheckout=false",
+            "-c",
+            "advice.sparseIndexExpanded=false",
+            "ls-files",
+            "--cached",
+            "-v",
+            "-z",
+        ],
+    )?;
+    Ok(output.stderr.is_empty() && entries_verified(root, &output.stdout))
+}
+
+fn entries_verified(root: &Path, records: &[u8]) -> bool {
+    if records.is_empty() {
+        return true;
+    }
+    let Some(records) = records.strip_suffix(b"\0") else {
+        return false;
+    };
+    records.split(|&byte| byte == 0).all(|record| {
+        let [tag, b' ', name @ ..] = record else {
+            return false;
+        };
+        if name
+            .split(|&b| b == b'/')
+            .any(|part| matches!(part, b"" | b"." | b"..") || part.eq_ignore_ascii_case(b".git"))
+        {
+            return false;
+        }
+        // Lowercase tags mean assume-unchanged, even on a skipped entry.
+        *tag == b'H' || (*tag == b'S' && skipped_path_absent(root, name))
+    })
+}
+
+fn skipped_path_absent(root: &Path, name: &[u8]) -> bool {
+    let relative = os_path_from_bytes(name);
+    if relative.as_os_str().as_encoded_bytes() != name
+        || !relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return false;
+    }
+    // A missing sparse path has no file to lose. Any other error or a
+    // symlink (even a dangling one) must not count as proof of absence.
+    let mut path = root.to_path_buf();
+    for part in relative.components() {
+        path.push(part);
+        match std::fs::symlink_metadata(&path) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return true,
+            Ok(metadata) if metadata.is_dir() => {}
+            _ => return false,
+        }
+    }
+    false
 }
 
 fn read_working_tree_with_ignored(git: &Git, path: &Path) -> Result<WorktreeRemoveWorkingTree> {
@@ -324,10 +390,15 @@ impl WorktreeRemoveWorkingTree {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::Path;
     use std::process::{Command, Output};
 
+    use crate::git::execute_worktree_remove::validate_fresh_scan;
+    use crate::git::preview_worktree_remove::preview_worktree_remove;
+    use crate::git::undo_worktree::validate_target_is_clean;
     use crate::git::worktree_remove::scan_worktree_remove_target;
+    use crate::SuperGitError;
 
     fn run_git(dir: &Path, args: &[&str]) -> Output {
         Command::new("git")
@@ -365,6 +436,137 @@ mod tests {
             .iter()
             .map(|block| block.code.as_str())
             .collect()
+    }
+
+    #[test]
+    fn hidden_changes_block_preview_execute_and_undo_guards_without_removing_files() {
+        for flag in ["--assume-unchanged", "--skip-worktree"] {
+            let temp = tempfile::tempdir().unwrap();
+            let repo = temp.path().join("repo");
+            init_repo_with_commit(&repo);
+            git(
+                &repo,
+                &["worktree", "add", "-q", "-b", "topic", "../linked"],
+            );
+            let target = temp.path().join("linked").canonicalize().unwrap();
+            let original = preview_worktree_remove(&repo, &target).unwrap();
+            assert_eq!(original.execution.status, "preview_only");
+            validate_target_is_clean(&target).unwrap();
+
+            git(&target, &["update-index", flag, "README.md"]);
+            let file = target.join("README.md");
+            fs::write(&file, "local edits\n").unwrap();
+            let status = run_git(
+                &target,
+                &["--no-optional-locks", "status", "--porcelain", "--ignored"],
+            );
+            assert!(
+                status.status.success() && status.stdout.is_empty(),
+                "{flag}"
+            );
+            let index = super::Git::default()
+                .run_path_in(&target, ["rev-parse", "--absolute-git-dir"])
+                .unwrap()
+                .join("index");
+            let snapshot = || {
+                (
+                    fs::read(&file).unwrap(),
+                    fs::symlink_metadata(&file).unwrap().permissions(),
+                    fs::read(&index).unwrap(),
+                    run_git(&target, &["show-ref", "--head"]).stdout,
+                    run_git(&repo, &["worktree", "list", "--porcelain"]).stdout,
+                )
+            };
+            let before = snapshot();
+
+            let preview = preview_worktree_remove(&repo, &target).unwrap();
+            assert_eq!(preview.execution.status, "blocked");
+            assert!(!preview.target_state.working_tree.clean);
+            assert!(preview
+                .preconditions
+                .iter()
+                .any(|check| check.code == "target_clean_including_ignored"
+                    && check.status == "blocked"));
+            // Exercise the same final guards without ever calling a removal command.
+            let fresh = scan_worktree_remove_target(&repo, &target).unwrap();
+            assert_eq!(block_codes(&fresh), [super::UNVERIFIED_INDEX]);
+            let execute = validate_fresh_scan(&original, &fresh).unwrap_err();
+            assert!(matches!(execute,
+                SuperGitError::ExecutePreconditionMismatch { actual, .. }
+                    if actual == super::UNVERIFIED_INDEX
+            ));
+            let undo = validate_target_is_clean(&target).unwrap_err();
+            assert!(matches!(undo,
+                SuperGitError::UndoPreconditionMismatch { field, .. }
+                    if field == super::UNVERIFIED_INDEX
+            ));
+            assert_eq!(before, snapshot(), "{flag}");
+        }
+    }
+
+    #[test]
+    fn sparse_checkout_only_allows_absent_skipped_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let repo = temp.path().join("repo");
+        init_repo_with_commit(&repo);
+        fs::create_dir(repo.join("outside")).unwrap();
+        fs::write(repo.join("outside/item"), "tracked\n").unwrap();
+        git(&repo, &["add", "outside"]);
+        git(&repo, &["commit", "-qm", "include sparse path"]);
+        git(
+            &repo,
+            &["worktree", "add", "-q", "-b", "topic", "../linked"],
+        );
+        let target = temp.path().join("linked").canonicalize().unwrap();
+        git(
+            &target,
+            &[
+                "sparse-checkout",
+                "set",
+                "--cone",
+                "--sparse-index",
+                "inside",
+            ],
+        );
+        let file = target.join("outside/item");
+        assert!(!file.exists());
+        assert_eq!(
+            scan_worktree_remove_target(&repo, &target)
+                .unwrap()
+                .execution_status,
+            "preview_only"
+        );
+        validate_target_is_clean(&target).unwrap();
+
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "tracked\n").unwrap();
+        assert!(!super::index_entries_verified(&super::Git::default(), &target).unwrap());
+    }
+
+    #[test]
+    fn unrecognized_or_incomplete_index_records_cannot_authorize_removal() {
+        let temp = tempfile::tempdir().unwrap();
+        let verified = |records: &[u8]| super::entries_verified(temp.path(), records);
+        assert!(verified(b"H tracked\nfile\0S missing/path\0"));
+        for record in [
+            b"h x\0".as_slice(),
+            b"s x\0",
+            b"? x\0",
+            b"S ../x\0",
+            b"S .git/file\0",
+            b"H a//file\0",
+            b"S \0",
+            b"H x",
+            b"H x\0\0",
+        ] {
+            assert!(!verified(record));
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("absent", temp.path().join("link")).unwrap();
+            assert!(!verified(b"S link\0"));
+            assert!(!verified(b"S link/child\0"));
+        }
     }
 
     #[test]

@@ -162,7 +162,7 @@ def compare_status(checks, tree, expected):
     assert page["head"] == overview["head"] == page["commits"][0]["sha"]
     assert all(page[key] == overview[key] for key in ("path", "git_dir", "family", "instance", "branch"))
     assert tuple(overview[key] for key in COUNTS) == (1, 1, 1, 0)
-    return {key: page[key] for key in ("path", "git_dir", "family", "branch", "head")}
+    return {key: page[key] for key in ("path", "git_dir", "family", "instance", "branch", "head")}
 
 
 def previews(checks, target, *, blocked=False):

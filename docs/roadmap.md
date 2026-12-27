@@ -7,6 +7,10 @@ extends it to individual file versions.
 
 ## Current Position
 
+Worktree removal checks hidden index flags. Tree-changing history edits
+check actual filesystem collisions, and desktop staging binds the approval
+to the local repository instance. These checks grant no new Git actions.
+
 The project has a working read-side inspection layer, three undoable write-side
 safety flows, and one confirmed destructive flow:
 

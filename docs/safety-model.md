@@ -254,6 +254,10 @@ Selecting draft paths, changing their version or opening a folder never
 updates the index. **Review Stage** previews only paths set to Working.
 [ADR 0004](adr/0004-selective-staging.md) describes the operation.
 
+- Bind the private Stage request to the pinned repository instance. The
+  common directory can be recreated at the same path with identical Git
+  content. Reject missing or different instances, including during the
+  locked plan rebuild. A previous Stage plan needs a fresh review.
 - Inspect the exact pinned checkout, HEAD, branch, Git directory, working
   bytes and modes, current index and operation markers. Require distinct
   literal paths from Git status and a supported checkout.
@@ -523,6 +527,12 @@ For the current `stage_changes` action, undo is index-only:
 
 `undo` does not edit working-tree files.
 
+Worktree removal and undo of creation require an independent index
+flag check. A clean status can hide local edits. Reject assume-unchanged
+entries, skip-worktree entries present on disk and indeterminate flags
+or paths. A provably absent sparse path is allowed. Recheck before
+removing the checkout. A competing external writer can still race Git.
+
 For the current `worktree_create` action, undo is removal-only for the linked
 worktree created by `super-git`:
 
@@ -610,8 +620,15 @@ ignored files are invisible to that status-based gate while
 `read-tree -u --reset` would silently overwrite an ignored file on a path
 the new tip tracks, it additionally hard-blocks ignored-path collisions
 (exact match or file/directory squatting, field `ignored_path_collision`)
-before the ref moves — non-colliding ignored files such as build output stay
-allowed. It verifies the rebuilt tip's tree against the prediction's
+before the ref moves. Compare the materialized paths on the actual
+filesystem too. Case or Unicode aliases can refer to the same ignored
+file even when the Git path bytes differ. Refuse ambiguous paths and
+unsupported filesystem checks. Non-colliding ignored files such as
+build output stay allowed. On non-Unix platforms, refuse drop and
+its worktree-restoring undo until equivalent checks are available.
+Repeat the collision check before file synchronization. A late change
+can still cause a partial failure after the ref moves. A failed replay
+may leave unreferenced objects. It verifies the rebuilt tip's tree against the prediction's
 `final_tree` oracle before the ref moves, and after the CAS ref move
 synchronizes the index and working tree to the new tip with
 `git read-tree -u --reset` (no hooks, no ref writes, sparse cones

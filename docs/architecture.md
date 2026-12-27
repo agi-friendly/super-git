@@ -132,7 +132,8 @@ the tab list can leave the target outside it. The draft remains bound to
 that checkout, and the editor and review identify the target separately.
 
 The flat list and folder tree use the same checkout-scoped draft. A mixed
-file defaults to its staged version. The private `desktop-stage` helper
+file defaults to its staged version. The Stage plan binds the local repository
+instance as well as the checkout path. The private `desktop-stage` helper
 prepares only requested working versions in a temporary Git index and
 object store. It publishes approved changes under the checkout's index
 lock, leaving its branch and working files alone. An approved stage does
@@ -490,6 +491,12 @@ against the pre-execute tip, then synchronizes the index and working tree back
 to that tip. A successful undo consumes the execution record so the same plan
 can be executed again; local undo cannot un-publish history that was already
 pushed.
+
+Two independent guards protect local files that a clean Git status can
+miss. Removing a checkout checks the index flags against the physical
+paths. A tree-changing history edit checks for filesystem aliases of the
+destination paths, including during undo. Keep each guard close to the
+operation that can remove or replace a file.
 
 Not every Git write can honestly offer automatic undo. Destructive actions such
 as removing an existing linked worktree must say so in their preview contract,

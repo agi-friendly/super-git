@@ -222,7 +222,8 @@ Implemented in the CLI:
     index checksum, and local registry provenance before restoring the
     pre-execute index
   - for `worktree_create`, validates local execution-record provenance, target
-    worktree identity, clean state, lock state, and HEAD/ref drift before
+    worktree identity, clean state including hidden index flags, lock state,
+    and HEAD/ref drift before
     removing the linked worktree
   - for `history_edit`, validates local execution-record provenance and that
     the branch still points at the post-execute tip, then restores the
