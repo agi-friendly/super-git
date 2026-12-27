@@ -1,5 +1,37 @@
 import Foundation
 
+extension Location {
+    // A linked checkout can be recreated at exactly the same path and SHA.
+    // Bracket each read with the approved scope and the member generation.
+    // Legacy read-only evidence needs a matching, independently bound row.
+    func readVerified<Value>(in catalog: RepoManagerState?, _ read: () throws -> Value) throws -> Value {
+        let row = catalog?.entry(path)
+        guard row?.location.sameWorktree(as: self) != false else {
+            throw ReaderError(message: "Checkout identity changed. Reopen the log.", outcome: "identity_changed")
+        }
+        guard catalog?.isForgotten(path) != true else {
+            throw ReaderError(message: "Reopen the forgotten checkout explicitly.")
+        }
+        let storedId = row?.location.memberId ?? row?.member?.memberId
+        guard let expected = memberId ?? storedId, !expected.isEmpty else {
+            throw ReaderError(message: "Reopen the checkout to verify this older location.")
+        }
+        guard storedId == nil || storedId == expected else {
+            throw ReaderError(message: "Checkout identity changed. Reopen the log.", outcome: "identity_changed")
+        }
+        func verify() throws {
+            try catalog?.verifyStored(path)
+            // Unregistered tabs and legacy catalog rows have no bound
+            // generation of their own. Verify the exact source of the row.
+            if storedId == nil { try verifyGeneration() }
+        }
+        try verify()
+        let value = try read()
+        try verify()
+        return value
+    }
+}
+
 struct RefScope: Codable, Hashable {
     let kind: String
     var name: String?
@@ -72,6 +104,12 @@ struct RefPage: Decodable {
 }
 
 struct RefQuery: Encodable {
+    // The app checks the generation locally. Only send the fields the
+    // reference helper uses for its own history and snapshot checks.
+    private enum CodingKeys: String, CodingKey {
+        case path, gitDir, family, instance, head, branch, scope, offset, selection, catalogOnly
+    }
+    let checkout: Location
     let path, gitDir, family, instance: String
     let head, branch: String?
     var scope: RefScope
@@ -80,6 +118,7 @@ struct RefQuery: Encodable {
     var catalogOnly: Bool?
 
     init(page: Page, scope: RefScope, offset: Int = 0, selection: String? = nil) {
+        checkout = page.location
         path = page.path
         gitDir = page.gitDir
         family = page.family
@@ -91,8 +130,10 @@ struct RefQuery: Encodable {
         self.selection = selection
     }
 
-    func read() throws -> RefPage {
-        let data: RefPage = try Bridge.send(self, to: "desktop-refs")
+    func read(in catalog: RepoManagerState?) throws -> RefPage {
+        let data: RefPage = try checkout.readVerified(in: catalog) {
+            try Bridge.send(self, to: "desktop-refs")
+        }
         guard !data.snapshot.isEmpty, scope.snapshot == nil || scope.snapshot == data.snapshot,
               data.next == nil || data.next == offset + 100 else {
             throw ReaderError(message: "This history changed. Reload the list before continuing.")
@@ -100,8 +141,10 @@ struct RefQuery: Encodable {
         return data
     }
 
-    func details() throws -> CommitDetail {
-        let data: CommitDetail = try Bridge.send(self, to: "desktop-ref-detail")
+    func details(in catalog: RepoManagerState?) throws -> CommitDetail {
+        let data: CommitDetail = try checkout.readVerified(in: catalog) {
+            try Bridge.send(self, to: "desktop-ref-detail")
+        }
         guard data.sha == selection, !data.verified else {
             throw ReaderError(message: "Cannot confirm this commit in the selected history.")
         }
@@ -121,6 +164,22 @@ struct RefHistory: Codable {
 }
 
 extension Session {
+    // Before Manager registration, explicitly opened tabs have a visit but
+    // no catalog row. Use those generations only for read-only evidence.
+    // Never change a registration, a saved receipt or a write target here.
+    func historyCatalog() -> RepoManagerState {
+        var catalog = manager ?? RepoManagerState()
+        var known = Set(catalog.entries.map { Data($0.location.path.utf8) })
+        for visit in visits {
+            let place = visit.location
+            guard place.instance?.isEmpty == false, place.memberId?.isEmpty == false, !catalog.isForgotten(place.path),
+                  known.insert(Data(place.path.utf8)).inserted else { continue }
+            let main = place.gitDir.utf8.elementsEqual((place.path + "/.git").utf8)
+            catalog.entries.append(RepoEntry(location: place, main: main, available: true))
+        }
+        return catalog
+    }
+
     func currentRef(_ place: Location) -> RefScope? {
         refHistory?.first { $0.location.sameWorktree(as: place) }?.current
     }

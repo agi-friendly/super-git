@@ -8,6 +8,7 @@ fn target() -> Target {
         git_dir: "/fixture/.git".into(),
         family: "family".into(),
         instance: "instance".into(),
+        member_id: "member".into(),
         branch: "main".into(),
         head: "a".repeat(40),
         upstream: "refs/remotes/origin/main".into(),

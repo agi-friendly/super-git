@@ -222,6 +222,54 @@ fn execute_then_undo_restores_exact_pre_edit_tip() {
 }
 
 #[test]
+fn linked_history_requires_checkout_evidence_in_both_plan_and_token() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (main, oids) = feature_repo(tmp.path());
+    let peer = tmp.path().join("linked checkout");
+    git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "peer",
+            peer.to_str().unwrap(),
+        ],
+    );
+    let original = git_stdout(&main, &["rev-parse", "HEAD"]);
+    let plan = preview_plan(&peer, "main", &reword_fixup_items(&oids));
+    let mut legacy = plan.clone();
+    for key in ["git_dir", "worktree_generation"] {
+        legacy["data"]["repository"]
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+    }
+    let refusal = error_json(execute_expect_error(&peer, &legacy));
+    assert!(cause_contains(&refusal, "checkout_identity_required"));
+    assert_eq!(git_stdout(&peer, &["rev-parse", "HEAD"]), original);
+
+    let result = execute(&peer, &plan);
+    let edited = git_stdout(&peer, &["rev-parse", "HEAD"]);
+    assert_ne!(edited, original);
+    assert_eq!(git_stdout(&main, &["rev-parse", "HEAD"]), original);
+    let mut legacy = result.clone();
+    for key in ["git_dir", "worktree_generation"] {
+        let token = &mut legacy["data"]["undo_token"];
+        assert_eq!(token[key], plan["data"]["repository"][key]);
+        token.as_object_mut().unwrap().remove(key);
+    }
+    let refusal = error_json(undo(&peer, &legacy));
+    assert!(cause_contains(&refusal, "checkout_identity_required"));
+    assert_eq!(git_stdout(&peer, &["rev-parse", "HEAD"]), edited);
+
+    json_output(undo(&peer, &result));
+    assert_eq!(git_stdout(&peer, &["rev-parse", "HEAD"]), original);
+    assert_eq!(git_stdout(&main, &["rev-parse", "HEAD"]), original);
+}
+
+#[test]
 fn undo_refuses_when_branch_advanced_after_execute() {
     let tmp = tempfile::tempdir().expect("temp");
     let (repo, oids) = feature_repo(tmp.path());

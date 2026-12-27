@@ -102,6 +102,7 @@ pub(super) fn inspect(target: &Target) -> Check<Client> {
         return Err("Finish the in-progress Git operation before fetching.");
     }
     if current.instance != target.instance
+        || current.member_id != target.member_id
         || current.branch.as_ref() != Some(&target.branch)
         || current.head.as_ref() != Some(&target.head)
         || read_file(&config)? != raw

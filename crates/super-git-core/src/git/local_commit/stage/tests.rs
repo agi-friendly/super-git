@@ -51,6 +51,7 @@ fn request(repo: &Path, paths: &[&str]) -> StageInput {
         git_dir: page.git_dir,
         family: page.family,
         instance: page.instance,
+        member_id: page.member_id,
         head: page.head.unwrap(),
         branch: page.branch.unwrap(),
         selected: paths.iter().map(|path| path.to_string()).collect(),
@@ -80,6 +81,7 @@ fn direct_open_registration_discovery_and_tracking_agree_on_the_stage_target() {
     let tracked = serde_json::to_value(family).unwrap();
     let opened = serde_json::to_value(&input).unwrap();
     let registered = serde_json::to_value(&direct.entries[0]).unwrap();
+    assert_eq!(tracked["entries"][0]["member_id"], opened["member_id"]);
     for key in ["path", "family", "instance", "git_dir", "branch"] {
         assert_eq!(registered[key], opened[key]);
         assert_eq!(tracked["entries"][0][key], opened[key]);
@@ -103,7 +105,7 @@ fn stage_requires_the_original_instance_even_when_every_git_byte_matches() {
     let plan = preview(&input).unwrap();
     assert_eq!(
         plan.plan_id,
-        super::hash(&serde_json::to_vec(&("super-git.stage.v2", &input, &plan.review)).unwrap())
+        super::hash(&serde_json::to_vec(&("super-git.stage.v3", &input, &plan.review)).unwrap())
     );
     // Supply a stale instance without swapping or deleting the live checkout.
     let stale = request(other.path(), &["guide"]).instance;
@@ -124,6 +126,42 @@ fn stage_requires_the_original_instance_even_when_every_git_byte_matches() {
         assert!(!input.git_dir.join("index.lock").exists());
         assert!(!input.git_dir.join("super-git-stage").exists());
     }
+}
+
+#[test]
+fn staging_needs_this_member_even_at_the_same_family_and_tip() {
+    let temp = setup();
+    let owner = tempfile::tempdir().unwrap();
+    let linked = owner.path().join("linked");
+    git(
+        temp.path(),
+        &["worktree", "add", "-qb", "review", linked.to_str().unwrap()],
+    );
+    fs::write(linked.join("guide"), "chosen\n").unwrap();
+    let main = request(temp.path(), &["guide"]);
+    let mut input = request(&linked, &["guide"]);
+    assert_eq!(main.instance, input.instance);
+    assert_eq!(main.head, input.head);
+    assert_ne!(main.member_id, input.member_id);
+    let mut old = serde_json::to_value(&input).unwrap();
+    old.as_object_mut().unwrap().remove("member_id");
+    assert!(serde_json::from_value::<StageInput>(old).is_err());
+    let before = index(&input);
+    let ids = objects(&linked);
+    let refs = git(&linked, &["for-each-ref"]);
+    assert!(preview(&input).unwrap().review.blockers.is_empty());
+    for stale in [String::new(), main.member_id] {
+        input.member_id = stale;
+        for include_changes in [true, false] {
+            assert!(super::verified_target(&input, include_changes).is_err());
+        }
+        assert!(preview(&input).is_err());
+    }
+    assert_eq!(index(&input), before);
+    assert_eq!(objects(&linked), ids);
+    assert_eq!(git(&linked, &["for-each-ref"]), refs);
+    assert_eq!(fs::read(linked.join("guide")).unwrap(), b"chosen\n");
+    assert!(!input.git_dir.join("super-git-stage").exists());
 }
 
 fn index(input: &StageInput) -> Vec<u8> {

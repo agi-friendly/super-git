@@ -13,6 +13,7 @@ final class HistoryController: NSObject {
     private(set) var detail: CommitDetailSheet?
     var active: Bool { busy || browser != nil || detail != nil }
     var update: () -> Void = {}
+    var catalogState: () -> RepoManagerState? = { nil }
     var settled: () -> Void = {}
     var resume: () -> Void = {}
     var openLog: (LinkEndpoint) -> Void = { _ in }
@@ -122,9 +123,10 @@ final class HistoryController: NSObject {
         browser?.setBusy(true)
         browser?.message("Checking the saved receipt against local Git…")
         update()
+        let catalog = catalogState()
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
-                let info = try reference?.details() ?? CommitDetail.read(endpoint, proof: proof)
+                let info = try reference?.details(in: catalog) ?? CommitDetail.read(endpoint, proof: proof, catalog: catalog)
                 if let target { try info.checkSelection(target) }
                 return info
             }

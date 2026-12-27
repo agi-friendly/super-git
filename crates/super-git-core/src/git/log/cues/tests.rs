@@ -62,6 +62,7 @@ fn query(repo: &Path, shas: Vec<String>) -> CuesRequest {
         git_dir: page.git_dir,
         family: page.family,
         instance: page.instance,
+        member_id: Some(page.member_id),
         head: page.head.unwrap(),
         branch: None,
         scope: None,
@@ -185,6 +186,11 @@ fn incoming_requires_the_exact_ref_and_both_tips() {
     assert!(inspect(input.clone()).is_err());
     input.upstream_tip = Some(tip.clone());
     assert_eq!(inspect(input.clone()).unwrap().rows[0].matches, ["app/e"]);
+    assert!(inspect(CuesRequest {
+        member_id: None,
+        ..input.clone()
+    })
+    .is_err());
     assert!(inspect(CuesRequest {
         shas: vec![head],
         ..input.clone()

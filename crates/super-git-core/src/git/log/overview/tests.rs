@@ -40,6 +40,7 @@ fn request(path: &Path) -> OverviewRequest {
         family: None,
         git_dir: None,
         instance: None,
+        member_id: None,
     }
 }
 

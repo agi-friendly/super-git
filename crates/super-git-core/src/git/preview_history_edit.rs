@@ -479,11 +479,7 @@ fn build_plan(
                 base: base.to_string(),
             },
         },
-        repository: HistoryEditPlanRepository {
-            family_id: scan.repository.family_id,
-            git_common_dir: scan.repository.git_common_dir,
-            worktree_root: scan.repository.worktree_root,
-        },
+        repository: scan.repository,
         branch,
         range,
         published_scan: HistoryEditPublishedScan {
@@ -651,7 +647,10 @@ fn preconditions(
     prediction: Option<&HistoryEditPrediction>,
 ) -> Vec<HistoryEditPrecondition> {
     let mut preconditions: Vec<HistoryEditPrecondition> = [
-        ("head_attached_to_local_branch", &["head_detached"][..]),
+        (
+            "head_attached_to_local_branch",
+            &["head_detached", "branch_target_unverified"][..],
+        ),
         ("operation_none", &["operation_in_progress"]),
         ("no_conflicted_paths", &["conflicts_present"]),
         ("base_is_ancestor_of_head", &["base_not_ancestor_of_head"]),

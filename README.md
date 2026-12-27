@@ -121,6 +121,10 @@ Undo is action-specific, not promised for every write. Destructive flows must
 use explicit confirmation and recovery contracts when automatic undo cannot be
 honestly proven.
 
+Recreate plans after upgrading. Checkout-sensitive operations reject
+older proofs without a verified generation. Worktree creation undo
+requires its original checkout and an unused execution record.
+
 The desktop uses the same Rust library. Its local session records the viewed
 worktree and selected commit separately from the intended work target.
 

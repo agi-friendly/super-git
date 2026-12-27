@@ -33,12 +33,25 @@ struct Location: Codable, Equatable {
     let name: String
     let branch: String
     let instance: String?
+    var memberId: String?
 
+    // Legacy read-only locations may lack the generation. A write needs
+    // a verified generation on its own request, independent of this match.
     func sameWorktree(as other: Location) -> Bool {
         family == other.family &&
             instance == other.instance &&
+            (memberId == nil || other.memberId == nil || memberId == other.memberId) &&
             path.utf8.elementsEqual(other.path.utf8) &&
             gitDir.utf8.elementsEqual(other.gitDir.utf8)
+    }
+
+    func verifyGeneration() throws {
+        guard let memberId, !memberId.isEmpty else {
+            throw ReaderError(message: "Older saved location. Reopen the checkout to verify it.")
+        }
+        var lookup = Request(path: path, visit: Visit(location: self))
+        lookup.metadataOnly = true
+        _ = try lookup.read()
     }
 
     var folder: String { (path as NSString).lastPathComponent }
@@ -55,6 +68,7 @@ struct Location: Codable, Equatable {
 }
 
 struct Page: Decodable {
+    let memberId: String
     let instance: String
     let path: String
     let family: String
@@ -71,7 +85,7 @@ struct Page: Decodable {
 
     var location: Location {
         let branchName = branch ?? "Detached HEAD  \(head?.prefix(10) ?? "")"
-        return Location(path: path, family: family, gitDir: gitDir, name: name, branch: branchName, instance: instance)
+        return Location(path: path, family: family, gitDir: gitDir, name: name, branch: branchName, instance: instance, memberId: memberId)
     }
 }
 
@@ -197,6 +211,7 @@ struct Request: Encodable {
     let gitDir: String?
     let selection: String?
     private let expectedInstance: String?
+    private let expectedMemberId: String?
     var expectedCheckout: String?
     var cursor: Cursor?
     var metadataOnly = false
@@ -208,6 +223,7 @@ struct Request: Encodable {
         gitDir = visit?.location.gitDir
         selection = visit?.selection
         expectedInstance = visit?.location.instance
+        expectedMemberId = visit?.location.memberId
     }
 
     func read() throws -> Page {
@@ -217,7 +233,10 @@ struct Request: Encodable {
         let page: Page = try Bridge.send(self, to: "desktop-reader")
         // A different clone can occupy the exact same canonical path.
         if let expectedInstance, page.instance != expectedInstance {
-            throw ReaderError(message: "Repository identity changed. Open the intended folder explicitly.")
+            throw ReaderError(message: "Repository identity changed. Open the intended folder explicitly.", outcome: "identity_changed")
+        }
+        guard !page.memberId.isEmpty, expectedMemberId == nil || expectedMemberId == page.memberId else {
+            throw ReaderError(message: "Checkout identity changed. Reopen the intended worktree explicitly.", outcome: "identity_changed")
         }
         return page
     }

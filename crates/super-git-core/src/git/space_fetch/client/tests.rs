@@ -31,6 +31,7 @@ fn target(path: &Path) -> Target {
         git_dir: None,
         family: None,
         instance: None,
+        member_id: None,
     })
     .unwrap();
     Target {
@@ -38,6 +39,7 @@ fn target(path: &Path) -> Target {
         git_dir: page.git_dir,
         family: page.family,
         instance: page.instance,
+        member_id: page.member_id,
         head: page.head.unwrap(),
         branch: page.branch.unwrap(),
         upstream: page.upstream.unwrap(),
@@ -103,6 +105,69 @@ fn exact_mapping_supports_main_linked_and_missing_tracking_refs() {
 }
 
 #[test]
+fn a_reused_linked_directory_invalidates_even_a_shared_ref_approval() {
+    use crate::git::log::overview::inspect as overview;
+    use crate::git::space_fetch::{plan, review_again};
+
+    let (temp, main) = setup();
+    let linked = temp.path().join("review");
+    git(
+        &main.path,
+        &["worktree", "add", "-qb", "review", linked.to_str().unwrap()],
+    );
+    git(&linked, &["branch", "--set-upstream-to=origin/main"]);
+    let mut group = [main, target(&linked)];
+    let sibling = plan(&group[..1]).unwrap().report.plan_id;
+    let first = plan(&group).unwrap();
+    assert_eq!(first.unique, [0]);
+    let mut approval = first.report.plan_id;
+    let refs = git(&group[0].path, &["for-each-ref"]);
+    let index = fs::read(group[1].git_dir.join("index")).unwrap();
+
+    // Change only the directory generation. Keep both pointers, the
+    // common store, checkout paths, branch, tips and file bytes identical.
+    for (dir, backup) in [
+        (group[1].path.clone(), temp.path().join("old-checkout")),
+        (group[1].git_dir.clone(), temp.path().join("old-admin")),
+    ] {
+        let old = &group[1];
+        let bound = OverviewRequest {
+            path: old.path.clone(),
+            family: Some(old.family.clone()),
+            git_dir: Some(old.git_dir.clone()),
+            instance: Some(old.instance.clone()),
+            member_id: Some(old.member_id.clone()),
+        };
+        fs::rename(&dir, &backup).unwrap();
+        fs::create_dir(&dir).unwrap();
+        for item in fs::read_dir(&backup).unwrap() {
+            let item = item.unwrap();
+            fs::rename(item.path(), dir.join(item.file_name())).unwrap();
+        }
+        assert!(overview(bound).is_err());
+        assert!(plan(&group).is_err());
+        // Exercise the exact pre-transfer and pre-publication gate without
+        // starting transport or mutating refs with a stale approval.
+        assert!(review_again(&group, &approval).is_err());
+        let mut fresh = target(&linked);
+        assert_ne!(fresh.member_id, old.member_id);
+        let new_id = std::mem::replace(&mut fresh.member_id, old.member_id.clone());
+        assert_eq!(
+            serde_json::to_value(&fresh).unwrap(),
+            serde_json::to_value(old).unwrap()
+        );
+        fresh.member_id = new_id;
+        group[1] = fresh;
+        assert!(review_again(&group, &approval).is_err());
+        assert!(review_again(&group[..1], &sibling).is_ok());
+        approval = plan(&group).unwrap().report.plan_id;
+        assert!(review_again(&group, &approval).is_ok());
+    }
+    assert_eq!(refs, git(&group[0].path, &["for-each-ref"]));
+    assert_eq!(index, fs::read(group[1].git_dir.join("index")).unwrap());
+}
+
+#[test]
 fn stale_checkout_branch_and_tips_are_rejected_before_writing() {
     let (_temp, main) = setup();
     let index = fs::read(main.git_dir.join("index")).unwrap();
@@ -112,6 +177,9 @@ fn stale_checkout_branch_and_tips_are_rejected_before_writing() {
     assert!(inspect(&stale).is_err());
     let mut stale = main.clone();
     stale.instance = "wrong".into();
+    assert!(inspect(&stale).is_err());
+    let mut stale = main.clone();
+    stale.member_id = "wrong".into();
     assert!(inspect(&stale).is_err());
     let mut stale = main.clone();
     stale.head = "a".repeat(40);

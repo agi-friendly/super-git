@@ -195,7 +195,7 @@ def run(output):
             cases[label] = "blocked"
         approvals = {}
         if review:
-            target = {key: page[key] for key in ("path", "family", "git_dir", "instance", "branch", "head")}
+            target = {key: page[key] for key in ("path", "family", "git_dir", "instance", "member_id", "branch", "head")}
             for tool, data in ((STAGE, dict(target, selected=["local.txt"])),
                                (COMMIT, dict(target, selected=PICKS, message=MESSAGE))):
                 reply = request(tool, {"action": "preview", "input": data})

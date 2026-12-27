@@ -248,6 +248,27 @@ It contains no patches or commit messages. An unreadable or unsupported
 link store disables link editing without replacing the file. Concurrent
 instances use the same session lock.
 
+### Checkout generation and approvals
+
+A repository instance distinguishes a different common Git directory at
+the same path. A checkout generation additionally identifies the working
+folder and its own Git directory. The same local branch and commit can
+reappear at an old path after a linked worktree has been recreated.
+
+- Require both the repository instance and the generation for new
+  desktop stage, commit and Fetch approvals. Recheck them on the actual
+  operation. Preserve the narrower checks of tracked and discovered
+  folders. A catalog entry is never a write approval.
+- Bind direct visits, individual registrations and scoped checkouts to
+  the same generation used by family tracking. Revalidate later reads
+  including Overview, history details and reference navigation. If an
+  older draft lacks the generation, retain its message but require a new
+  review of the files and target. Existing receipt verification does not
+  authorize a new write.
+- The local identity uses exact path bytes, filesystem device and inode
+  and, when available, creation time. It cannot follow a move, prove
+  ownership on another machine or lock out arbitrary external changes.
+
 ### Desktop Selective Staging
 
 Selecting draft paths, changing their version or opening a folder never
@@ -527,6 +548,14 @@ For the current `stage_changes` action, undo is index-only:
 
 `undo` does not edit working-tree files.
 
+For new worktree creation, record the actual checkout generation in
+both the result token and the local execution record. Reject old proofs
+without this binding. Claim a completed record exclusively, persist
+`undo_intent` before removal and mark the record `undone` without a
+reusable token on success. An interrupted claim or a partial failure
+requires inspection of the recorded path, Git list and branch before
+any further action. Never repeat the removal automatically.
+
 Worktree removal and undo of creation require an independent index
 flag check. A clean status can hide local edits. Reject assume-unchanged
 entries, skip-worktree entries present on disk and indeterminate flags
@@ -614,6 +643,14 @@ state: the preview embeds a kept-commit replay prediction that is plan_id-bound,
 a predicted conflict blocks the plan, and a clean prediction still always
 requires the confirmation artifact with the typed phrase
 `drop <N> commit(s) from <branch_ref> at <tip> for plan <short-plan-id>`.
+History editing and its undo require the exact local worktree, Git
+directory and generation, a direct HEAD pointing to the approved
+`refs/heads/` branch, and a direct branch with a single checkout.
+Reject missing legacy identity fields, symbolic chains, tags and
+ambiguous occupancy before moving a ref. Recheck the target under
+the prepared ref transaction. This cannot lock every external worktree
+against concurrent changes.
+
 Drop execute requires a clean
 working tree (untracked counts as dirty), and because
 ignored files are invisible to that status-based gate while

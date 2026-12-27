@@ -34,6 +34,7 @@ final class CheckpointController: NSObject {
     var count: Int { ids.count }
     var interactive = false { didSet { controls() } }
     var update: () -> Void = {}
+    var catalogState: () -> RepoManagerState? = { nil }
     var settled: () -> Void = {}
     var more: () -> Void = {}
     private var bar: CheckpointBar { ui.history.checks }
@@ -86,6 +87,7 @@ final class CheckpointController: NSObject {
         }
         let query = RefQuery(page: page, scope: scope)
         if let request, CheckIdentity(query) == CheckIdentity(request),
+           request.checkout.memberId == query.checkout.memberId,
            request.scope.snapshot == scope.snapshot && request.head == query.head {
             refreshVisibility()
             return
@@ -121,8 +123,9 @@ final class CheckpointController: NSObject {
         opening = reviewing
         refreshVisibility()
         if reviewing { update() }
+        let catalog = catalogState()
         DispatchQueue.global(qos: .userInitiated).async {
-            let comparison = Result { try CheckResult.compare(query, with: baseline) }
+            let comparison = Result { try CheckResult.compare(query, with: baseline, in: catalog) }
             DispatchQueue.main.async {
                 guard ticket == self.generation else { return }
                 self.pending = false
@@ -282,8 +285,9 @@ final class CheckpointController: NSObject {
         var query = request
         query.scope.snapshot = presented.snapshot
         let checked = query
+        let catalog = catalogState()
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try CheckResult.compare(checked, with: baseline) }
+            let result = Result { try CheckResult.compare(checked, with: baseline, in: catalog) }
             DispatchQueue.main.async {
                 self.saving = false
                 do {

@@ -7,6 +7,10 @@ extends it to individual file versions.
 
 ## Current Position
 
+Direct and registered desktop checkouts share generation checks.
+History edits require exclusive local branch occupancy. Worktree
+creation undo consumes a generation-bound execution record.
+
 Worktree removal checks hidden index flags. Tree-changing history edits
 check actual filesystem collisions, and desktop staging binds the approval
 to the local repository instance. These checks grant no new Git actions.

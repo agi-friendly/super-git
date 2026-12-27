@@ -127,6 +127,13 @@ or snapshot. It checks the catalog twice without walking commits. Named
 history restoration uses checkout metadata and the selected ref walk.
 The checkout remains the source of actual HEAD and status.
 
+The shared worktree generation binds the physical checkout and Git
+administrative directory. The history reader, catalog and Overview
+return it as `member_id`. A family can contain multiple generations
+with one repository instance. Stage, Commit and Fetch plans carry the
+specific generation and reject a replacement at the same path. See
+[checkout approvals](safety-model.md#checkout-generation-and-approvals).
+
 The work target changes only on first open or an explicit pin. Switching
 the tab list can leave the target outside it. The draft remains bound to
 that checkout, and the editor and review identify the target separately.

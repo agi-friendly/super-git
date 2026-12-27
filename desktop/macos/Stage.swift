@@ -25,6 +25,7 @@ private struct StageRequest: Encodable {
         let path: String
         let family: String
         let instance: String
+        let memberId: String
         let gitDir: String
         let branch: String
         let head: String
@@ -40,8 +41,9 @@ private struct StageRequest: Encodable {
     init(_ draft: CommitInput, plan: StagePreview? = nil, replace: Bool = false) {
         action = plan == nil ? "preview" : "execute"
         // Keep the message and picks already staged out of the staging request.
-        input = Selection(path: draft.path, family: draft.family, instance: draft.instance, gitDir: draft.gitDir,
-                          branch: draft.branch, head: draft.head, selected: draft.workingPaths)
+        input = Selection(path: draft.path, family: draft.family, instance: draft.instance,
+                          memberId: draft.memberId, gitDir: draft.gitDir, branch: draft.branch,
+                          head: draft.head, selected: draft.workingPaths)
         planId = plan?.planId
         confirmed = plan == nil ? nil : true
         replaceStaged = plan == nil ? nil : replace

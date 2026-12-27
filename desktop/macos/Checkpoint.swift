@@ -24,9 +24,11 @@ struct CheckResult: Decodable {
         let baseline: Checkpoint?
     }
 
-    static func compare(_ query: RefQuery, with saved: SavedCheck?) throws -> Self {
+    static func compare(_ query: RefQuery, with saved: SavedCheck?, in catalog: RepoManagerState?) throws -> Self {
         let input = Input(request: query, baseline: saved?.checkpoint)
-        let result: Self = try Bridge.send(input, to: "desktop-checkpoint")
+        let result: Self = try query.checkout.readVerified(in: catalog) {
+            try Bridge.send(input, to: "desktop-checkpoint")
+        }
         guard !result.snapshot.isEmpty,
               query.scope.snapshot == nil || result.snapshot == query.scope.snapshot,
               ["unset", "current", "new", "unverified", "empty"].contains(result.state),

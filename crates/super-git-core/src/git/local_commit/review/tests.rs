@@ -1,8 +1,6 @@
-use std::path::PathBuf;
 use std::process::Command;
 
 use super::*;
-use crate::config::store::SavedRepository;
 use crate::git::local_commit::{execute, preview};
 
 fn git(repo: &Path, args: &[&str]) -> String {
@@ -35,18 +33,101 @@ fn setup() -> tempfile::TempDir {
 }
 
 fn request(repo: &Path, files: &[&str]) -> CommitInput {
+    let page = read_log(LogRequest {
+        path: repo.to_owned(),
+        family: None,
+        git_dir: None,
+        cursor: None,
+        selection: None,
+        metadata_only: true,
+        include_changes: false,
+    })
+    .unwrap();
     CommitInput {
-        path: fs::canonicalize(repo).unwrap(),
-        git_dir: PathBuf::from(git(repo, &["rev-parse", "--absolute-git-dir"])),
-        family: SavedRepository::from_path(repo).unwrap().id,
-        instance: None,
+        path: page.path,
+        git_dir: page.git_dir,
+        family: page.family,
+        instance: page.instance,
+        member_id: page.member_id,
         work_id: None,
-        head: git(repo, &["rev-parse", "HEAD"]),
-        branch: git(repo, &["branch", "--show-current"]),
+        head: page.head.unwrap(),
+        branch: page.branch.unwrap_or_default(),
         message: "Update guide".into(),
         scope: CommitScope::All,
         selected: files.iter().map(|s| s.to_string()).collect(),
     }
+}
+
+#[test]
+fn single_and_work_commit_previews_require_the_selected_member() {
+    let temp = setup();
+    let owner = tempfile::tempdir().unwrap();
+    let linked = owner.path().join("linked");
+    git(
+        temp.path(),
+        &["worktree", "add", "-qb", "review", linked.to_str().unwrap()],
+    );
+    fs::write(linked.join("guide"), "selected\n").unwrap();
+    git(&linked, &["add", "guide"]);
+    let main = request(temp.path(), &["guide"]);
+    let mut input = selected(&linked, &["guide"]);
+    assert_eq!(input.instance, main.instance);
+    assert_eq!(input.head, main.head);
+    assert_ne!(input.member_id, main.member_id);
+    for name in ["member_id", "instance"] {
+        let mut old = serde_json::to_value(&input).unwrap();
+        old.as_object_mut().unwrap().remove(name);
+        assert!(serde_json::from_value::<CommitInput>(old).is_err());
+    }
+    let index = fs::read(input.git_dir.join("index")).unwrap();
+    let refs = git(&linked, &["for-each-ref"]);
+    let member_id = input.member_id.clone();
+    for run in [None, Some("735ca080-5936-437c-ada9-8a750204cb18".into())] {
+        input.work_id = run;
+        input.member_id.clone_from(&member_id);
+        let plan = preview(&input).unwrap();
+        assert!(plan.review.blockers.is_empty());
+        assert_eq!(
+            plan.plan_id,
+            hash(&serde_json::to_vec(&("super-git.commit.v2", &input, &plan.review)).unwrap())
+        );
+        for stale in [String::new(), main.member_id.clone()] {
+            input.member_id = stale;
+            assert!(preview(&input).is_err());
+            assert!(super::super::reconcile::can_review_again(&input, &plan.plan_id).is_err());
+        }
+    }
+    assert_eq!(fs::read(input.git_dir.join("index")).unwrap(), index);
+    assert_eq!(git(&linked, &["for-each-ref"]), refs);
+    assert_eq!(fs::read(linked.join("guide")).unwrap(), b"selected\n");
+    assert!(!input.git_dir.join("super-git-commits").exists());
+}
+
+#[test]
+fn a_stat_only_worktree_change_never_refreshes_the_live_index_in_preview() {
+    let temp = setup();
+    let repo = temp.path();
+    let path = repo.join("guide");
+    fs::write(&path, "chosen\n").unwrap();
+    git(repo, &["add", "guide"]);
+    let input = request(repo, &["guide"]);
+    let index = input.git_dir.join("index");
+    let before = fs::read(&index).unwrap();
+    // A copy or editor save can invalidate Git's stat cache with no byte change.
+    fs::File::open(&path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    let review = preview(&input);
+    assert_eq!(
+        fs::read(&index).unwrap(),
+        before,
+        "preview refreshed the live index"
+    );
+    let review = review.unwrap().review;
+    assert!(review.blockers.is_empty());
+    assert!(review.staged_diff.contains("+chosen"));
+    assert!(review.unstaged_diff.is_empty());
 }
 
 #[test]
@@ -421,33 +502,82 @@ mod recovery {
     fn prepare(repo: &Path) -> (CommitInput, ReconcileInput) {
         fs::write(repo.join("guide"), "staged version\n").unwrap();
         git(repo, &["add", "guide"]);
-        let mut input = request(repo, &["guide"]);
-        let old = preview(&input).unwrap();
-        let instance = read_log(LogRequest {
-            path: input.path.clone(),
-            family: None,
-            git_dir: None,
-            cursor: None,
-            selection: None,
-            metadata_only: true,
-            include_changes: false,
-        })
-        .unwrap()
-        .instance;
-        input.instance = Some(instance.clone());
+        let input = request(repo, &["guide"]);
         let plan = preview(&input).unwrap();
-        assert_ne!(old.plan_id, plan.plan_id);
         let query = ReconcileInput {
             path: input.path.clone(),
             git_dir: input.git_dir.clone(),
             family: input.family.clone(),
-            instance,
+            instance: input.instance.clone(),
             work_id: None,
             branch: input.branch.clone(),
             head: input.head.clone(),
             plan_id: plan.plan_id,
         };
         (input, query)
+    }
+
+    #[test]
+    fn recovery_checks_the_member_and_accepts_only_exact_legacy_receipts() {
+        for work_id in [
+            None,
+            Some("20A3FAC0-AE81-433C-B816-7C845C94961A".to_owned()),
+        ] {
+            let temp = setup();
+            let (mut input, mut query) = prepare(temp.path());
+            input.work_id.clone_from(&work_id);
+            query.work_id.clone_from(&work_id);
+            query.plan_id = preview(&input).unwrap().plan_id;
+            let receipt = execute(&input, &query.plan_id, true).unwrap();
+            let path = input
+                .git_dir
+                .join("super-git-commits")
+                .join(format!("{}.binding", query.plan_id));
+            let token = |member: &str| {
+                binding(
+                    &input.path,
+                    &input.git_dir,
+                    &input.family,
+                    &input.instance,
+                    member,
+                    work_id.as_deref(),
+                    &receipt,
+                )
+                .unwrap()
+            };
+            assert_eq!(fs::read_to_string(&path).unwrap(), token(&input.member_id));
+            assert_eq!(reconcile(&query).unwrap(), receipt);
+            fs::write(&path, token("other member")).unwrap();
+            assert!(reconcile(&query).is_err());
+
+            // Reproduce the two original on-disk checksum encodings.
+            let legacy = if let Some(id) = work_id {
+                serde_json::to_vec(&(
+                    "super-git.work-commit-binding.v1",
+                    &input.path,
+                    &input.git_dir,
+                    &input.family,
+                    &input.instance,
+                    id,
+                    &receipt,
+                ))
+                .unwrap()
+            } else {
+                serde_json::to_vec(&(
+                    "super-git.commit-binding.v1",
+                    &input.path,
+                    &input.git_dir,
+                    &input.family,
+                    &input.instance,
+                    &receipt,
+                ))
+                .unwrap()
+            };
+            fs::write(&path, hash(&legacy)).unwrap();
+            assert_eq!(reconcile(&query).unwrap(), receipt);
+            query.instance = "other instance".into();
+            assert!(reconcile(&query).is_err());
+        }
     }
 
     #[test]
@@ -475,10 +605,10 @@ mod recovery {
         input.work_id = Some("not-a-run".into());
         assert!(preview(&input).is_err());
         input.work_id = Some(first.into());
-        input.instance = None;
+        input.instance.clear();
         assert!(preview(&input).is_err());
 
-        input.instance = Some(query.instance.clone());
+        input.instance.clone_from(&query.instance);
         let receipt = execute(&input, &plan.plan_id, true).unwrap();
         query.plan_id = plan.plan_id;
         assert!(reconcile(&query).is_err());
@@ -499,10 +629,10 @@ mod recovery {
                 .outcome
         };
         assert_eq!(outcome(&input, false), Outcome::NotApplied);
-        input.instance = Some("replaced".into());
+        input.instance = "replaced".into();
         assert!(preview(&input).is_err());
         assert_eq!(outcome(&input, true), Outcome::Uncertain);
-        input.instance = Some(query.instance.clone());
+        input.instance.clone_from(&query.instance);
         let lock = input.git_dir.join("index.lock");
         fs::write(&lock, "occupied").unwrap();
         assert_eq!(outcome(&input, true), Outcome::Uncertain);
@@ -587,6 +717,7 @@ mod recovery {
                 &query.git_dir,
                 &query.family,
                 &query.instance,
+                &input.member_id,
                 query.work_id.as_deref(),
                 receipt,
             )

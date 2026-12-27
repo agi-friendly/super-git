@@ -138,7 +138,8 @@ mod tests {
     fn trace_does_not_weaken_field_validation_or_modify_input() {
         let input = json!({
             "path": "/test", "family": "family", "git_dir": "/test/.git",
-            "head": "parent", "branch": "main", "message": "example", "selected": []
+            "head": "parent", "branch": "main", "message": "example", "selected": [],
+            "instance": "instance", "member_id": "member"
         });
         let mut data = json!({"action":"preview", "input":input});
         let parse =

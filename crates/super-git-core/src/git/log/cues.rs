@@ -28,6 +28,7 @@ pub struct CuesRequest {
     pub git_dir: PathBuf,
     pub family: String,
     pub instance: String,
+    pub member_id: Option<String>,
     pub head: String,
     pub branch: Option<String>,
     #[serde(default, deserialize_with = "explicit_scope")]
@@ -177,6 +178,11 @@ struct Window {
 }
 
 fn window(input: &CuesRequest) -> Result<Window> {
+    if let Some(expected) = &input.member_id {
+        if expected != &super::worktree_generation(&input.path, &input.git_dir)? {
+            return Err(invalid("Worktree identity changed. Reopen the saved checkout.").into());
+        }
+    }
     let (branch, commits) = if let Some(scope) = &input.scope {
         let page = refs::read(RefRequest {
             path: input.path.clone(),
@@ -200,6 +206,7 @@ fn window(input: &CuesRequest) -> Result<Window> {
             family: Some(input.family.clone()),
             git_dir: Some(input.git_dir.clone()),
             instance: Some(input.instance.clone()),
+            member_id: input.member_id.clone(),
         })?;
         if page.head.as_ref() != Some(&input.head)
             || page.upstream != input.upstream

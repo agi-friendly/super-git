@@ -149,6 +149,13 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
         ui.window.title = ui.title
         if check && ProcessInfo.processInfo.environment["SUPER_GIT_DEMO_ROOT"] == nil { print("Profile", ui.profile.stringValue) }
+        let catalogState = { [weak self] in self?.session.historyCatalog() }
+        checkpoints.catalogState = catalogState
+        references.catalogState = catalogState
+        past.catalogState = catalogState
+        logCopy.catalogState = catalogState
+        links.catalogState = catalogState
+        ui.history.cues.catalogState = catalogState
         checkpoints.settled = { [weak self] in self?.finished() }
         checkpoints.update = { [weak self] in self?.controls() }
         checkpoints.more = { [weak self] in self?.advance(searchBudget: 0) }
@@ -791,6 +798,12 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     }
 
     private func displayTarget(_ verified: Page?) {
+        // Upgrade the pin only after a fresh read. An old draft keeps its
+        // original evidence and must be reviewed separately before use.
+        if let location = verified?.location, let prior = session.target,
+           prior.memberId == nil, prior.sameWorktree(as: location) {
+            session.target = location
+        }
         verifiedTarget = verified
         links.lastCommit(nil)
         guard let pin = session.target else { return }
@@ -858,7 +871,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         ui.history.columnsButton.isEnabled = canChange
         ui.closeTab.isEnabled = canChange && tabPaths.indices.contains(ui.tabs.selectedSegment)
         let uncertain = verifiedTarget.map { work.unresolved($0.location) } ?? false
-        let ready = available && !uncertain && verifiedTarget?.changes != nil
+        let ready = available && !uncertain && verifiedTarget?.changes != nil && !ui.panel.needsGenerationReview
         let needsStage = ui.panel.draft?.workingPaths.isEmpty == false
         links.enable(available && commitSheet == nil && spacePicker == nil)
         ui.panel.stage.isEnabled = ready && needsStage
@@ -1660,7 +1673,7 @@ extension Application {
         // search, mixed history or multiple selection.
         let sameView = page?.path.utf8.elementsEqual((session.manager?.viewing ?? "").utf8) == true
         if let pin = session.target, let row = session.manager?.entry(pin.path),
-           row.member != nil && !row.available {
+           !row.available {
             displayTarget(nil)
         }
         if apply && !sameView {
@@ -1678,6 +1691,7 @@ extension Application {
 
     private func liveInput() throws -> CommitInput {
         guard let page = verifiedTarget, let draft = ui.panel.draft,
+              session.target?.memberId == page.memberId,
               session.target?.sameWorktree(as: page.location) == true,
               ui.panel.message.string == draft.message, !ui.panel.message.hasMarkedText() else {
             throw ReaderError(message: "Finish editing the message and reload the work target.")

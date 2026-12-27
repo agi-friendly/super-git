@@ -256,7 +256,8 @@ def verify_replacement(checks, scope):
     fresh = checks.read(tree, scope, assess=True)["data"]["proof"]
     current, = checks.read(tree, scope, review_proof=fresh)["data"]["entries"]
     assert prior["instance"] != current["instance"]
-    assert dict(prior, instance=current["instance"]) == current
+    assert prior["member_id"] != current["member_id"]
+    assert dict(prior, instance=current["instance"], member_id=current["member_id"]) == current
 
 
 def verify_missing_admin(checks, scope):

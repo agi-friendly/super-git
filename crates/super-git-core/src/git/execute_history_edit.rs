@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::git::command::Git;
 use crate::git::execute;
+use crate::git::history_edit::target::{BranchTarget, MoveFailure};
 use crate::git::preview_history_edit;
 use crate::git::preview_history_edit::{compute_history_edit_plan_id, preview_history_edit};
 use crate::model::{
@@ -75,6 +76,10 @@ pub fn execute_history_edit_plan(
         .expect("executable plan has a branch (validated above)");
     let branch_ref = branch.ref_name.clone();
     let previous_tip = branch.tip_commit.clone();
+    let target = BranchTarget {
+        repository: &fresh.repository,
+        branch: &branch_ref,
+    };
 
     // 실행 의미론 분류는 fresh 기준이다(static contract가 plan과의 동치를
     // 검증했고, plan_id 일치가 둘이 같음을 증명한다).
@@ -153,6 +158,9 @@ pub fn execute_history_edit_plan(
         ensure_no_ignored_path_collisions(&git, &worktree_root, &new_tip)?;
     }
 
+    if !target.verified(&git, &previous_tip)? {
+        return Err(MoveFailure::Refused.error(false));
+    }
     let record_path = execution_record_path(&fresh, &branch_ref);
     let commits_after = groups.len() as u32;
     let intent = HistoryEditExecutionRecord {
@@ -171,17 +179,22 @@ pub fn execute_history_edit_plan(
     };
     write_record_create_new(&record_path, &intent)?;
 
-    // Compare-and-swap: only move the branch if it still points at previous_tip.
-    // A lost race fails cleanly with no state change, so the intent record is
-    // removed to avoid an orphan.
-    if let Err(err) =
-        compare_and_swap_ref(&git, &worktree_root, &branch_ref, &new_tip, &previous_tip)
-    {
-        return Err(remove_intent_record_or_cleanup_failure(
-            &record_path,
-            "ref_move_rejected",
-            err,
-        ));
+    // A rejected update can release its replay guard only in the original
+    // checkout. Never clean up through a replaced path or after lost acknowledgement.
+    match target.move_ref(&git, &previous_tip, &new_tip) {
+        Ok(()) => {}
+        Err(failure @ MoveFailure::Uncertain) => return Err(failure.error(false)),
+        Err(failure) => {
+            if crate::git::history_edit::target::capture(&git, &worktree_root)? != fresh.repository
+            {
+                return Err(failure.error(false));
+            }
+            return Err(remove_intent_record_or_cleanup_failure(
+                &record_path,
+                "ref_move_rejected",
+                failure.error(false),
+            ));
+        }
     }
 
     if let Err(err) = post_verify(
@@ -196,8 +209,7 @@ pub fn execute_history_edit_plan(
         // 정직하게 pre-execute 상태를 복원한다(drop 포함).
         return Err(rollback(
             &git,
-            &worktree_root,
-            &branch_ref,
+            &target,
             &previous_tip,
             &new_tip,
             &record_path,
@@ -209,7 +221,7 @@ pub fn execute_history_edit_plan(
     // 올바른 새 tip이므로 여기서부터의 실패는 rollback이 아니라 partial
     // failure다 — record가 intent로 남아 undo와 재실행 모두 fail-closed가 된다.
     if has_drop {
-        if let Err(err) = sync_working_tree(&git, &worktree_root, &new_tip) {
+        if let Err(err) = sync_working_tree(&git, &target, &new_tip) {
             return Err(sync_partial_failure(
                 &git,
                 &worktree_root,
@@ -251,6 +263,8 @@ pub fn execute_history_edit_plan(
         previous_tip: previous_tip.clone(),
         new_tip: new_tip.clone(),
         git_common_dir: fresh.repository.git_common_dir.clone(),
+        git_dir: fresh.repository.git_dir.clone(),
+        worktree_generation: fresh.repository.worktree_generation.clone(),
         family_id: fresh.repository.family_id.clone(),
         execution_record_path: record_path.clone(),
         deletes_branch: false,
@@ -270,15 +284,7 @@ pub fn execute_history_edit_plan(
         return Err(if has_drop {
             sync_partial_failure(&git, &worktree_root, &branch_ref, &record_path, true, err)
         } else {
-            rollback(
-                &git,
-                &worktree_root,
-                &branch_ref,
-                &previous_tip,
-                &new_tip,
-                &record_path,
-                err,
-            )
+            rollback(&git, &target, &previous_tip, &new_tip, &record_path, err)
         });
     }
 
@@ -318,6 +324,12 @@ fn validate_static_contract(plan: &HistoryEditPlan) -> Result<()> {
         return invalid_plan(
             "unsupported_schema_version",
             "history_edit execute requires super-git.plan.v0.5",
+        );
+    }
+    if !plan.repository.git_dir.is_absolute() || plan.repository.worktree_generation.is_empty() {
+        return invalid_plan(
+            "checkout_identity_required",
+            "Preview again to bind the exact checkout.",
         );
     }
     let expected_plan_id = compute_history_edit_plan_id(plan);
@@ -943,22 +955,6 @@ fn commit_tree(
     Ok(oid)
 }
 
-fn compare_and_swap_ref(
-    git: &Git,
-    worktree_root: &Path,
-    branch_ref: &str,
-    new_oid: &str,
-    old_oid: &str,
-) -> Result<()> {
-    git.run_write_in(worktree_root, ["update-ref", branch_ref, new_oid, old_oid])
-        .map_err(|err| SuperGitError::ExecutePreconditionMismatch {
-            field: "branch_ref_compare_and_swap".to_string(),
-            expected: format!("{branch_ref}=={old_oid}"),
-            actual: format!("update-ref refused: {err}"),
-        })?;
-    Ok(())
-}
-
 fn post_verify(
     git: &Git,
     worktree_root: &Path,
@@ -967,9 +963,16 @@ fn post_verify(
     expected_tree: &str,
     commits_after: u32,
 ) -> Result<()> {
-    let current_tip = read_ref_oid(git, worktree_root, &plan.branch.as_ref().unwrap().ref_name)?;
-    if current_tip != new_tip {
-        return mismatch("post_verify.branch_tip", new_tip, &current_tip);
+    let target = BranchTarget {
+        repository: &plan.repository,
+        branch: &plan.branch.as_ref().unwrap().ref_name,
+    };
+    if !target.verified(git, new_tip)? {
+        return mismatch(
+            "post_verify.branch_tip",
+            new_tip,
+            "checkout or branch changed",
+        );
     }
     let new_tree = read_tree_oid(git, worktree_root, new_tip)?;
     if new_tree != expected_tree {
@@ -995,20 +998,19 @@ fn post_verify(
 /// errors so the caller knows the ref is still at `new_tip`.
 fn rollback(
     git: &Git,
-    worktree_root: &Path,
-    branch_ref: &str,
+    target: &BranchTarget<'_>,
     previous_tip: &str,
     new_tip: &str,
     record_path: &Path,
     original: SuperGitError,
 ) -> SuperGitError {
-    match compare_and_swap_ref(git, worktree_root, branch_ref, previous_tip, new_tip) {
+    match target.move_ref(git, new_tip, previous_tip) {
         Ok(()) => {
             remove_intent_record_or_cleanup_failure(record_path, "rollback_succeeded", original)
         }
         Err(rollback_err) => SuperGitError::ExecuteRollbackFailed {
             original_error: original.to_string(),
-            rollback_error: rollback_err.to_string(),
+            rollback_error: rollback_err.error(false).to_string(),
         },
     }
 }
@@ -1189,10 +1191,18 @@ pub(crate) fn describe_collisions(collisions: &[String]) -> String {
 /// C8-drop 계약의 sync primitive: `read-tree -u --reset`은 ref를 건드리지
 /// 않고(hook도 없음) index와 워킹트리만 새 tip으로 맞춘다. 끝난 뒤 status가
 /// 비어 있는지까지가 sync다 — 부분 동기화를 성공으로 보고하지 않는다.
-pub(crate) fn sync_working_tree(git: &Git, worktree_root: &Path, new_tip: &str) -> Result<()> {
+pub(crate) fn sync_working_tree(git: &Git, target: &BranchTarget<'_>, new_tip: &str) -> Result<()> {
+    let worktree_root = &target.repository.worktree_root;
     // A file can appear after the pre-CAS check. Both directions use the
     // same last check and report an interrupted sync if the ref already moved.
     ensure_no_ignored_path_collisions(git, worktree_root, new_tip)?;
+    if !target.verified(git, new_tip)? {
+        return Err(MoveFailure::Refused.error(false));
+    }
+    read_tree(git, worktree_root, new_tip)
+}
+
+fn read_tree(git: &Git, worktree_root: &Path, new_tip: &str) -> Result<()> {
     git.run_write_in(worktree_root, ["read-tree", "-u", "--reset", new_tip])?;
     let status = read_status_signature(git, worktree_root)?;
     if !status.is_empty() {
@@ -1398,10 +1408,13 @@ mod tests {
             message: "post-write failure".to_string(),
         };
 
+        let repository = crate::git::history_edit::target::capture(&Git::default(), &repo).unwrap();
         let returned = rollback(
             &Git::default(),
-            &repo,
-            "refs/heads/main",
+            &super::BranchTarget {
+                repository: &repository,
+                branch: "refs/heads/main",
+            },
             &c1,
             &c2,
             &record,
@@ -1429,10 +1442,13 @@ mod tests {
             message: "post-write failure".to_string(),
         };
 
+        let repository = crate::git::history_edit::target::capture(&Git::default(), &repo).unwrap();
         let returned = rollback(
             &Git::default(),
-            &repo,
-            "refs/heads/main",
+            &super::BranchTarget {
+                repository: &repository,
+                branch: "refs/heads/main",
+            },
             &c1,
             &c2,
             &record,
@@ -1625,7 +1641,7 @@ mod tests {
         // index/워킹트리는 그대로여야 한다(계약 문서의 스파이크 실측 모드).
         std::fs::write(repo.join(".git/index.lock"), "").expect("lock");
 
-        let err = super::sync_working_tree(&Git::default(), &repo, &c1).expect_err("must refuse");
+        let err = super::read_tree(&Git::default(), &repo, &c1).expect_err("must refuse");
 
         assert!(matches!(err, SuperGitError::GitCommandFailed { .. }));
         let status = run_git(
@@ -1692,10 +1708,13 @@ mod tests {
             message: "post-write failure".to_string(),
         };
 
+        let repository = crate::git::history_edit::target::capture(&Git::default(), &repo).unwrap();
         let returned = rollback(
             &Git::default(),
-            &repo,
-            "refs/heads/main",
+            &super::BranchTarget {
+                repository: &repository,
+                branch: "refs/heads/main",
+            },
             &c1,
             &c2,
             &record,

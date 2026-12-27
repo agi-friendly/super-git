@@ -129,7 +129,8 @@ fn an_advanced_branch_allows_verified_history_but_never_reconciliation() {
     let input = CommitInput {
         path: target.path.clone(),
         git_dir: target.git_dir.clone(),
-        instance: Some(target.instance.clone()),
+        instance: target.instance.clone(),
+        member_id: crate::git::log::worktree_generation(&target.path, &target.git_dir).unwrap(),
         family: target.family.clone(),
         work_id: Some(work_id.into()),
         head: target.sha.clone(),

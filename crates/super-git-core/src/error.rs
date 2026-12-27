@@ -103,6 +103,17 @@ pub enum SuperGitError {
     #[error("undo {0}")]
     UndoSyncPartialFailure(Box<SyncPartialFailureError>),
 
+    #[error(
+        "worktree undo incomplete: {message}; inspect {execution_record_path} and {target_path} before cleanup; do not retry the token"
+    )]
+    UndoWorktreePartialFailure {
+        message: String,
+        execution_record_path: PathBuf,
+        target_path: PathBuf,
+        target_path_exists: Option<bool>,
+        worktree_list_entry_present: Option<bool>,
+    },
+
     #[error("undo token invalid: {code} ({message})")]
     UndoTokenInvalid { code: String, message: String },
 
@@ -185,7 +196,9 @@ impl SuperGitError {
             // action 필드가 한다.
             Self::ExecuteSyncPartialFailure { .. } => "execute_partial_failure",
             Self::ExecuteRecordCleanupFailure { .. } => "execute_record_cleanup_failed",
-            Self::UndoSyncPartialFailure { .. } => "undo_partial_failure",
+            Self::UndoSyncPartialFailure { .. } | Self::UndoWorktreePartialFailure { .. } => {
+                "undo_partial_failure"
+            }
             Self::UndoTokenInvalid { code, .. } => code,
             Self::UndoPreconditionMismatch { .. } => "undo_precondition_mismatch",
             Self::Io(_) => "io_error",

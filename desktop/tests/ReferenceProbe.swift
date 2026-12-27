@@ -51,7 +51,7 @@ enum ReferenceProbe {
         case "ref-head": click(bar.head)
         case "ref-all": click(bar.all)
         case "ref-quick": click(bar.quick)
-        case "ref-drift-more":
+        case "ref-drift-more", "ref-drift-details":
             let root = URL(fileURLWithPath: ProcessInfo.processInfo.environment["EVIDENCE"]!)
             let gate = root.appendingPathComponent("continue")
             let deadline = Date().addingTimeInterval(10)
@@ -59,7 +59,7 @@ enum ReferenceProbe {
                 precondition(Date() < deadline, "The synthetic ref did not move.")
                 Thread.sleep(forTimeInterval: 0.01)
             }
-            click(app.ui.more)
+            click(action == "ref-drift-more" ? app.ui.more : app.ui.inspect)
         case "ref-reload":
             let command = NSApp.mainMenu!.items.compactMap(\.submenu)
                 .compactMap { $0.item(withTitle: "Reload") }.first!

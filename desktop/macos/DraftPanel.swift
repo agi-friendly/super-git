@@ -162,6 +162,8 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         }
     }
 
+    var needsGenerationReview: Bool { draft != nil && draft?.location.memberId == nil }
+
     func present(_ page: Page?, pinned: Location, existing: Draft?, draftEnabled: Bool) {
         let location = page?.location ?? pinned
         let next = existing ?? Draft(location: location, head: page?.head)
@@ -179,7 +181,7 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         changes = page?.changes
         showLog.isEnabled = page != nil
         useStaged.isEnabled = draftEnabled && changes?.contains(where: { $0.staged }) == true
-        message.isEditable = page != nil && draftEnabled
+        message.isEditable = page != nil && draftEnabled && !needsGenerationReview
         filter.isEnabled = changes != nil
         saved.stringValue = message.isEditable ? "Local only" : "Read only"
         if let changes {
@@ -194,7 +196,9 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         notice.stringValue = ""
         notice.toolTip = nil
         notice.textColor = .systemOrange
-        if existing != nil && page != nil && (next.head != page?.head || next.location.branch != location.branch) {
+        if needsGenerationReview {
+            notice.stringValue = "Older draft · Verify this checkout and select file versions again."
+        } else if existing != nil && page != nil && (next.head != page?.head || next.location.branch != location.branch) {
             notice.stringValue = "HEAD changed since this draft began. Review files."
         }
         refresh()
@@ -250,7 +254,7 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         }
         // A stale or ambiguous pick may only be removed explicitly on its row.
         eligible = matches.filter { !$0.conflict && !ambiguous.contains($0.pathKey) && !stale.contains($0.pathKey) }
-        checkedPaths = Set(draft.files.map(\.pathKey))
+        checkedPaths = needsGenerationReview ? [] : Set(draft.files.map(\.pathKey))
         selectAll.title = query.isEmpty ? "Select All" : "Select Matches"
         selectAll.state = state(for: eligible)
         selectAll.isEnabled = message.isEditable && !eligible.isEmpty

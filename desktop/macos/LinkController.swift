@@ -17,6 +17,7 @@ final class LinkController: NSObject {
     private(set) var naming: NewLinkSheet?
     var sheet: NSWindow? { naming?.window ?? browser?.window }
     var navigate: (LinkEndpoint) -> Void = { _ in }
+    var catalogState: () -> RepoManagerState? = { nil }
     var settled: () -> Void = {}
 
     init(ui: HistoryWindow, offscreen: Bool) {
@@ -168,10 +169,11 @@ final class LinkController: NSObject {
         naming?.save.isEnabled = false
         busy = true
         refresh()
+        let catalog = catalogState()
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result {
                 try endpoints.map { endpoint -> EndpointStatus in
-                    let status = try endpoint.locate()
+                    let status = try endpoint.locate(in: catalog)
                     try status.requireAvailable(endpoint)
                     return status
                 }
@@ -314,8 +316,9 @@ final class LinkController: NSObject {
             return
         }
         let endpoint = endpoints[index]
+        let catalog = catalogState()
         DispatchQueue.global(qos: .userInitiated).async {
-            let status = (try? endpoint.locate()) ?? EndpointStatus(state: "error", subject: nil, head: nil, branch: nil)
+            let status = (try? endpoint.locate(in: catalog)) ?? EndpointStatus(state: "error", subject: nil, head: nil, branch: nil)
             DispatchQueue.main.async {
                 guard self.validation == ticket, let panel = self.browser else { return }
                 panel.update(endpoint, status: status)

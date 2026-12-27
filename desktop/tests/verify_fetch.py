@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 
 from dogfood import qa_output
@@ -239,10 +240,28 @@ def run(output):
         reject(label, dict(action="preview", targets=choices))
 
     foreign = targets(root, (COMET,))[0]
-    for field in ("instance", "family", "git_dir", "head", "upstream_tip"):
+    for field in ("instance", "family", "git_dir", "member_id", "head", "upstream_tip"):
         broken = dict(raw[0], **{field: foreign[field]})
         reject("stale " + field, dict(action="preview", targets=[broken]))
     reject("local branch destination", dict(action="preview", targets=[dict(raw[0], upstream="refs/heads/main")]))
+    legacy = {k: v for k, v in raw[1].items() if k != "member_id"}
+    reject("unbound linked worktree", dict(action="preview", targets=[raw[0], legacy]))
+
+    # Preserve every Git file, pointer, branch, tip and checkout name, but
+    # replace the working directory itself. Exercise only offline reviews.
+    linked, prior = root / REVIEW, output / "original-linked"
+    linked.rename(prior)
+    shutil.copytree(prior, linked)
+    reject("replaced linked worktree", dict(action="preview", targets=raw))
+    fresh = prepared(root, PAIR)
+    replaced = fresh["targets"][1]
+    assert replaced["member_id"] != raw[1]["member_id"]
+    assert dict(replaced, member_id=raw[1]["member_id"]) == raw[1]
+    assert fresh["approval"] != group["approval"]
+    assert fresh["targets"][0] == raw[0]
+    linked.rename(output / "replacement-linked")
+    prior.rename(linked)
+    assert prepared(root, PAIR) == group
     hostile_settings(root, group, reject)
 
     atlas = root / ATLAS

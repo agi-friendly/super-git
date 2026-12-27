@@ -7,12 +7,15 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 use serde_json::json;
-use super_git_core::git::log::{read_desktop_log, read_desktop_log_at, LogRequest};
+use super_git_core::git::log::{
+    read_desktop_log, read_desktop_log_at, worktree_generation, LogRequest,
+};
 use super_git_core::{Result, SuperGitError};
 
 #[derive(Deserialize)]
 struct Request {
     expected_checkout: Option<PathBuf>,
+    expected_member_id: Option<String>,
     #[serde(flatten)]
     query: LogRequest,
 }
@@ -37,12 +40,45 @@ fn diagnostic(error: &SuperGitError) -> Option<String> {
 
 fn main() {
     offline::prepare();
-    let result: Result<_> = serde_json::from_reader::<_, Request>(io::stdin())
-        .map_err(Into::into)
-        .and_then(|request| match request.expected_checkout {
-            Some(root) => read_desktop_log_at(request.query, &root),
-            None => read_desktop_log(request.query),
-        });
+    let request = serde_json::from_reader::<_, Request>(io::stdin());
+    // Refuse a stale visit before asking Git to inspect the new checkout.
+    // Swift also checks the generation returned by the actual read.
+    if let Ok(ref request) = request {
+        if let Some(expected) = &request.expected_member_id {
+            let current = request
+                .query
+                .git_dir
+                .as_deref()
+                .and_then(|dir| worktree_generation(&request.query.path, dir).ok());
+            if current.as_ref() != Some(expected) {
+                let missing = std::fs::symlink_metadata(&request.query.path)
+                    .is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
+                let (outcome, message) = if missing {
+                    (
+                        "missing_checkout",
+                        "Folder missing. Reconnect the original checkout.",
+                    )
+                } else {
+                    (
+                        "identity_changed",
+                        "Checkout identity changed. Reopen the intended worktree explicitly.",
+                    )
+                };
+                println!(
+                    "{}",
+                    json!({"ok":false,"error":{"outcome":outcome,"message":message}})
+                );
+                return;
+            }
+        }
+    }
+    let result: Result<_> =
+        request
+            .map_err(Into::into)
+            .and_then(|request| match request.expected_checkout {
+                Some(root) => read_desktop_log_at(request.query, &root),
+                None => read_desktop_log(request.query),
+            });
     let response = match result.and_then(|page| Ok(serde_json::to_value(page)?)) {
         Ok(page) => json!({"ok": true, "data": page}),
         Err(error) => json!({"ok": false, "error": {

@@ -271,6 +271,7 @@ fn install(input: &StageInput, candidate: Candidate, lock: &mut IndexLock) -> Re
         {
             return Err(invalid("Index verification failed.").into());
         }
+        input.verify_member()?;
         fs::rename(&pending, backup_path.with_extension("json"))?;
         Ok(())
     })();

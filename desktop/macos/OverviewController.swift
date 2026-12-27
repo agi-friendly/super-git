@@ -7,6 +7,7 @@ final class OverviewController: NSObject {
     private(set) lazy var fetch = FetchController(offscreen: offscreen)
     private let reads = OperationQueue()
     private var identities = [Result<Location?, Error>]()
+    private var catalog: RepoManagerState?
     private(set) var panel: OverviewPanel?
     private(set) var detail: CommitDetailSheet?
     var active: Bool { panel != nil }
@@ -33,13 +34,20 @@ final class OverviewController: NSObject {
         }
         // A registered but unopened worktree already has an identity. Never
         // accept a replacement checkout on the strength of a saved path.
+        catalog = session.manager
         var known = session.manager?.locations ?? []
+        if let viewed { known.append(viewed) }
         known += session.visits.map(\.location)
         known += session.drafts?.map(\.location) ?? []
         if let target = session.target { known.append(target) }
         identities = rows.map { row in
             let matches = known.filter { $0.path.utf8.elementsEqual(row.path.utf8) }
-            guard let first = matches.first else { return .success(nil) }
+            guard !matches.isEmpty else { return .success(nil) }
+            // Legacy matches can lack a generation. Always compare against
+            // a bound member so a legacy record cannot mask two distinct IDs.
+            guard let first = matches.first(where: { $0.memberId?.isEmpty == false }) else {
+                return .failure(ReaderError(message: "Older checkout identity. Reopen the folder explicitly."))
+            }
             guard matches.allSatisfy({ first.sameWorktree(as: $0) }) else {
                 return .failure(ReaderError(message: "Saved checkout identities disagree. Check this folder in Repo Manager."))
             }
@@ -51,6 +59,7 @@ final class OverviewController: NSObject {
         // one-shot path as Review Fetch Again, without carrying approvals.
         panel.reviewAfterRefresh = reviewFetch
         panel.cueSettings = session.cues ?? CueSettings()
+        panel.cues.catalogState = { [weak self] in self?.catalog }
         panel.table.openDetails = { [weak self] in self?.inspect() }
         panel.cues.configure.target = self
         panel.cues.configure.action = #selector(openCues)
@@ -79,7 +88,7 @@ final class OverviewController: NSObject {
 
     @objc private func showFetchReview() {
         guard let panel, detail == nil else { return }
-        fetch.review(panel)
+        fetch.review(panel, catalog: catalog)
     }
 
     @objc private func refresh() {
@@ -87,10 +96,11 @@ final class OverviewController: NSObject {
         // Keep positions in tab order even when faster checkouts finish first.
         let pending = panel.rows.map { SpaceRow(path: $0.path, viewed: $0.viewed, pinned: $0.pinned) }
         panel.display(pending, complete: false)
+        let catalog = self.catalog
         for (index, row) in pending.enumerated() {
             let expected = identities[index]
             reads.addOperation { [weak panel] in
-                let result = Result { try SpaceSnapshot.read(path: row.path, expected: expected.get()) }
+                let result = Result { try SpaceSnapshot.read(path: row.path, expected: expected.get(), catalog: catalog) }
                 DispatchQueue.main.async { [weak panel] in
                     guard let panel, panel === self.panel else { return }
                     var rows = panel.rows
@@ -124,10 +134,11 @@ final class OverviewController: NSObject {
     @objc private func inspect() {
         guard !fetch.active, let panel, panel.inspect.isEnabled, detail == nil, let change = panel.change else { return }
         let focus = panel.cues.focused?.paths.first
+        let catalog = self.catalog
         panel.reading = true
         panel.message("Checking this commit against local Git…")
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try change.read() }
+            let result = Result { try change.read(in: catalog) }
             DispatchQueue.main.async {
                 guard panel === self.panel else { return }
                 panel.reading = false
@@ -176,6 +187,7 @@ final class OverviewController: NSObject {
         panel?.cues.invalidate()
         if let panel, !offscreen { ui.window.endSheet(panel.window) }
         panel = nil
+        catalog = nil
         update()
     }
 }

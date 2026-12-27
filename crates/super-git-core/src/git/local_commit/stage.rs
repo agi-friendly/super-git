@@ -26,9 +26,16 @@ pub struct StageInput {
     pub git_dir: PathBuf,
     pub family: String,
     pub instance: String,
+    pub member_id: String,
     pub head: String,
     pub branch: String,
     pub selected: Vec<String>,
+}
+
+impl StageInput {
+    fn verify_member(&self) -> Result<()> {
+        super::verify_member(&self.path, &self.git_dir, &self.member_id)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -69,6 +76,7 @@ struct Candidate {
 // A replacement checkout can have the same path, refs and index bytes.
 // Require the pinned local instance even when no catalog entry exists.
 fn verified_target(input: &StageInput, include_changes: bool) -> Result<LogPage> {
+    input.verify_member()?;
     let page = read_desktop_log(LogRequest {
         path: input.path.clone(),
         family: Some(input.family.clone()),
@@ -78,12 +86,16 @@ fn verified_target(input: &StageInput, include_changes: bool) -> Result<LogPage>
         metadata_only: true,
         include_changes,
     })?;
-    if input.instance.is_empty() || input.instance != page.instance {
+    if input.instance.is_empty()
+        || input.instance != page.instance
+        || input.member_id != page.member_id
+    {
         return Err(invalid("Repository identity changed. Reopen the work target.").into());
     }
     if page.head.as_ref() != Some(&input.head) || page.branch.as_ref() != Some(&input.branch) {
         return Err(invalid("The branch or HEAD changed. Reload the target.").into());
     }
+    input.verify_member()?;
     Ok(page)
 }
 
@@ -179,7 +191,8 @@ fn inspect(input: &StageInput) -> Result<StageReview> {
         &CommitInput {
             path: page.path,
             family: page.family,
-            instance: Some(page.instance),
+            instance: page.instance,
+            member_id: page.member_id,
             work_id: None,
             git_dir: page.git_dir,
             branch: input.branch.clone(),
@@ -268,7 +281,7 @@ fn prepare(input: &StageInput) -> Result<Candidate> {
     }
     verified_target(input, false)?;
     let plan_id = hash(&serde_json::to_vec(&(
-        "super-git.stage.v2",
+        "super-git.stage.v3",
         input,
         &review,
     ))?);
@@ -303,5 +316,6 @@ pub fn execute(
         .into());
     }
     drop(first);
+    input.verify_member()?;
     install::execute_locked(input, plan_id)
 }

@@ -34,6 +34,29 @@ pub(super) fn binding(
     git_dir: &Path,
     family: &str,
     instance: &str,
+    member_id: &str,
+    work_id: Option<&str>,
+    receipt: &Receipt,
+) -> Result<String> {
+    Ok(hash(&serde_json::to_vec(&(
+        "super-git.commit-binding.v2",
+        path,
+        git_dir,
+        family,
+        instance,
+        member_id,
+        work_id,
+        receipt,
+    ))?))
+}
+
+// Older completed work can still be inspected. This digest must never
+// authorize a new execution or be emitted by the current writer.
+fn legacy_binding(
+    path: &Path,
+    git_dir: &Path,
+    family: &str,
+    instance: &str,
     work_id: Option<&str>,
     receipt: &Receipt,
 ) -> Result<String> {
@@ -66,7 +89,7 @@ fn identifier(value: &str, length: usize) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-fn checkout(path: &Path, git_dir: &Path, family: &str, instance: Option<&str>) -> Result<LogPage> {
+fn checkout(path: &Path, git_dir: &Path, family: &str, instance: &str) -> Result<LogPage> {
     let page = read_log(LogRequest {
         path: path.to_owned(),
         git_dir: Some(git_dir.to_owned()),
@@ -76,7 +99,7 @@ fn checkout(path: &Path, git_dir: &Path, family: &str, instance: Option<&str>) -
         metadata_only: true,
         include_changes: false,
     })?;
-    if instance.is_some_and(|id| id.is_empty() || id != page.instance) {
+    if instance.is_empty() || instance != page.instance {
         return Err(invalid("The original repository instance is unavailable.").into());
     }
     for name in ["super-git-commits", "super-git-stage"] {
@@ -98,12 +121,11 @@ fn checkout(path: &Path, git_dir: &Path, family: &str, instance: Option<&str>) -
 pub(super) fn can_review_again(input: &CommitInput, plan_id: &str) -> Result<bool> {
     // A failed revalidation may also be a replay *after* success. Even if
     // HEAD has moved, never report that plan as safe to try again.
-    checkout(
-        &input.path,
-        &input.git_dir,
-        &input.family,
-        input.instance.as_deref(),
-    )?;
+    input.verify_member()?;
+    let page = checkout(&input.path, &input.git_dir, &input.family, &input.instance)?;
+    if page.member_id != input.member_id {
+        return Ok(false);
+    }
     if !identifier(plan_id, 64) {
         return Ok(true);
     }
@@ -136,12 +158,7 @@ fn read_record(path: &Path) -> Result<Vec<u8>> {
 }
 
 fn bound_receipt(input: &ReconcileInput) -> Result<(LogPage, Receipt)> {
-    let page = checkout(
-        &input.path,
-        &input.git_dir,
-        &input.family,
-        Some(&input.instance),
-    )?;
+    let page = checkout(&input.path, &input.git_dir, &input.family, &input.instance)?;
     let dir = page.git_dir.join("super-git-commits");
     let receipt: Receipt =
         serde_json::from_slice(&read_record(&dir.join(format!("{}.json", input.plan_id)))?)?;
@@ -159,12 +176,26 @@ fn bound_receipt(input: &ReconcileInput) -> Result<(LogPage, Receipt)> {
         &page.git_dir,
         &page.family,
         &page.instance,
+        &page.member_id,
         input.work_id.as_deref(),
         &receipt,
     )?;
-    if read_record(&dir.join(format!("{}.binding", input.plan_id)))? != expected.as_bytes() {
+    let stored = read_record(&dir.join(format!("{}.binding", input.plan_id)))?;
+    if stored != expected.as_bytes()
+        && stored
+            != legacy_binding(
+                &page.path,
+                &page.git_dir,
+                &page.family,
+                &page.instance,
+                input.work_id.as_deref(),
+                &receipt,
+            )?
+            .as_bytes()
+    {
         return Err(invalid("Receipt does not belong to this checkout.").into());
     }
+    super::verify_member(&page.path, &page.git_dir, &page.member_id)?;
     Ok((page, receipt))
 }
 
@@ -286,7 +317,7 @@ pub(super) fn verify_contents(path: &Path, commit: &str, raw: &[u8]) -> Result<(
 }
 
 fn validate_input(input: &ReconcileInput) -> Result<()> {
-    super::validate_work_id(input.work_id.as_deref(), Some(&input.instance))?;
+    super::validate_work_id(input.work_id.as_deref())?;
     // Validate before deriving filenames or Git arguments from a saved ID.
     if !identifier(&input.plan_id, 64)
         || !matches!(input.head.len(), 40 | 64)

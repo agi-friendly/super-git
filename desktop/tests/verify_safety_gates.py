@@ -69,7 +69,7 @@ class Checks:
         page = self.read(name, self.root, [BIN / "examples/desktop-reader"],
                          dict(path=str(tree), metadata_only=True, include_changes=True))["data"]
         assert page["instance"] and page["path"] == str(tree)
-        keys = ("path", "git_dir", "family", "branch", "head", "instance")
+        keys = ("path", "git_dir", "family", "branch", "head", "instance", "member_id")
         identity = {key: page[key] for key in keys}
         return dict(identity, selected=["guide.md"])
 
@@ -144,7 +144,8 @@ def verify_instances(checks, main):
     assert (old / "index").read_bytes() == (admin / "index").read_bytes()
     current = checks.request("replacement-reader", main)
     assert current["instance"] != original["instance"]
-    assert current == dict(original, instance=current["instance"])
+    assert current["member_id"] != original["member_id"]
+    assert current == dict(original, instance=current["instance"], member_id=current["member_id"])
     checks.stage("stale-instance", original, IDENTITY_CHANGED)
     second = checks.stage("replacement-review", current)
     assert first["review"] == second["review"]

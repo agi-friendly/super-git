@@ -4,9 +4,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::config::store::repository_id;
+pub(crate) mod target;
+
 use crate::git::command::Git;
 use crate::git::{state, status};
+pub use crate::model::HistoryEditPlanRepository as HistoryEditRepository;
 use crate::model::Operation;
 use crate::{Result, SuperGitError};
 
@@ -36,13 +38,6 @@ pub struct HistoryEditScan {
     pub blocks: Vec<HistoryEditBlock>,
     pub warnings: Vec<HistoryEditWarning>,
     pub execution_status: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct HistoryEditRepository {
-    pub family_id: String,
-    pub git_common_dir: PathBuf,
-    pub worktree_root: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -168,8 +163,8 @@ pub fn scan_history_edit_range(current_path: &Path, base_input: &str) -> Result<
     validate_base_input(base_input)?;
 
     let git = Git::default();
-    let worktree_root = worktree_root(&git, current_path)?;
-    let git_common_dir = git_common_dir(&git, &worktree_root)?;
+    let repository = target::capture(&git, current_path)?;
+    let worktree_root = repository.worktree_root.clone();
     let head_commit = rev_parse_commit(&git, &worktree_root, "HEAD^{commit}").ok_or_else(|| {
         SuperGitError::PreviewPreconditionFailed {
             action: ACTION_HISTORY_EDIT.to_string(),
@@ -214,7 +209,7 @@ pub fn scan_history_edit_range(current_path: &Path, base_input: &str) -> Result<
         commits,
     };
 
-    let blocks = collect_scan_blocks(
+    let mut blocks = collect_scan_blocks(
         &branch,
         operation,
         &working_tree,
@@ -222,6 +217,15 @@ pub fn scan_history_edit_range(current_path: &Path, base_input: &str) -> Result<
         committer_identity_configured,
         &range,
     );
+    if let Some(branch) = &branch {
+        let target = target::BranchTarget {
+            repository: &repository,
+            branch: &branch.ref_name,
+        };
+        if !target.verified(&git, &head_commit)? {
+            push_block(&mut blocks, "branch_target_unverified", None);
+        }
+    }
     let warnings = collect_scan_warnings(&working_tree, &range);
     let execution_status = if blocks.is_empty() {
         "survey"
@@ -231,11 +235,7 @@ pub fn scan_history_edit_range(current_path: &Path, base_input: &str) -> Result<
     .to_string();
 
     Ok(HistoryEditScan {
-        repository: HistoryEditRepository {
-            family_id: repository_id(&git_common_dir),
-            git_common_dir,
-            worktree_root,
-        },
+        repository,
         branch,
         head_commit,
         operation,
@@ -696,7 +696,7 @@ fn rev_parse_commit(git: &Git, path: &Path, spec: &str) -> Option<String> {
 }
 
 fn read_branch(git: &Git, root: &Path, head_commit: &str) -> Result<Option<HistoryEditBranch>> {
-    let symbolic = git.try_run_in(root, ["symbolic-ref", "--quiet", "HEAD"])?;
+    let symbolic = git.try_run_in(root, ["symbolic-ref", "--quiet", "--no-recurse", "HEAD"])?;
     if !symbolic.success {
         return Ok(None);
     }
@@ -940,6 +940,137 @@ mod tests {
             }}"#
         )
         .into_bytes()
+    }
+
+    fn checkout_state(path: &Path) -> Vec<Vec<u8>> {
+        let admin = PathBuf::from(git_stdout(path, &["rev-parse", "--absolute-git-dir"]));
+        vec![
+            std::fs::read(admin.join("HEAD")).unwrap(),
+            std::fs::read(admin.join("index")).unwrap(),
+            git_stdout(path, &["for-each-ref"]).into_bytes(),
+            std::fs::read(path.join("a.txt")).unwrap(),
+            std::fs::read(path.join("b.txt")).unwrap(),
+            std::fs::read(path.join("c.txt")).unwrap(),
+        ]
+    }
+
+    #[test]
+    fn history_target_blocks_tag_heads_and_symbolic_branches_even_at_the_same_oid() {
+        for pointer in ["HEAD", "refs/heads/feature/login"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let (repo, _) = repo_with_feature_range(tmp.path());
+            let original = scan_history_edit_range(&repo, "main").unwrap();
+            let target = super::target::BranchTarget {
+                repository: &original.repository,
+                branch: "refs/heads/feature/login",
+            };
+            git(&repo, &["tag", "snapshot"]);
+            git(&repo, &["symbolic-ref", pointer, "refs/tags/snapshot"]);
+            let before = checkout_state(&repo);
+            let scan = scan_history_edit_range(&repo, "main").unwrap();
+            assert_eq!(scan.head_commit, original.head_commit);
+            assert!(block_codes(&scan).contains(&"branch_target_unverified"));
+            assert!(!target
+                .verified(&super::Git::default(), &original.head_commit)
+                .unwrap());
+            assert_eq!(checkout_state(&repo), before);
+        }
+    }
+
+    #[test]
+    fn history_target_refuses_duplicate_or_transferred_branch_ownership() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _) = repo_with_feature_range(tmp.path());
+        let other = tmp.path().join("other checkout");
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "peer",
+                other.to_str().unwrap(),
+            ],
+        );
+        let original = scan_history_edit_range(&repo, "main").unwrap();
+        let target = super::target::BranchTarget {
+            repository: &original.repository,
+            branch: "refs/heads/feature/login",
+        };
+        let reader = super::Git::default();
+        assert!(target.verified(&reader, &original.head_commit).unwrap());
+
+        // Both branches have the same SHA. Only the identity and occupancy
+        // checks can distinguish who owns the branch after each change.
+        git(&other, &["symbolic-ref", "HEAD", target.branch]);
+        let before = [checkout_state(&repo), checkout_state(&other)];
+        let scan = scan_history_edit_range(&repo, "main").unwrap();
+        assert!(block_codes(&scan).contains(&"branch_target_unverified"));
+        assert!(!target.verified(&reader, &original.head_commit).unwrap());
+        assert_eq!([checkout_state(&repo), checkout_state(&other)], before);
+
+        git(&repo, &["symbolic-ref", "HEAD", "refs/heads/peer"]);
+        let before = [checkout_state(&repo), checkout_state(&other)];
+        assert!(!target.verified(&reader, &original.head_commit).unwrap());
+        let new_owner = scan_history_edit_range(&other, "main").unwrap();
+        assert_eq!(new_owner.head_commit, original.head_commit);
+        assert!(new_owner.blocks.is_empty());
+        assert_eq!([checkout_state(&repo), checkout_state(&other)], before);
+    }
+
+    #[test]
+    fn history_target_binds_new_generations_at_the_same_root_and_admin_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, _) = repo_with_feature_range(tmp.path());
+        let linked = tmp.path().join("linked");
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "peer",
+                linked.to_str().unwrap(),
+            ],
+        );
+        let preview = || {
+            crate::git::preview_history_edit::preview_history_edit(&linked, "main", None).unwrap()
+        };
+        for (i, path) in [linked.clone(), preview().repository.git_dir]
+            .iter()
+            .enumerate()
+        {
+            let old = preview();
+            // Replace only the directory itself. All children, paths, refs
+            // and the other half of the identity stay byte-identical.
+            let saved = tmp.path().join(format!("original-{i}"));
+            std::fs::rename(path, &saved).unwrap();
+            std::fs::create_dir(path).unwrap();
+            for entry in std::fs::read_dir(&saved).unwrap() {
+                let child = entry.unwrap();
+                std::fs::rename(child.path(), path.join(child.file_name())).unwrap();
+            }
+            let before = [checkout_state(&repo), checkout_state(&linked)];
+            let new = preview();
+            assert_eq!(new.repository.git_dir, old.repository.git_dir);
+            assert_eq!(new.branch, old.branch);
+            assert_ne!(
+                new.repository.worktree_generation,
+                old.repository.worktree_generation
+            );
+            assert_ne!(new.plan_id, old.plan_id);
+            let branch = old.branch.unwrap();
+            let target = super::target::BranchTarget {
+                repository: &old.repository,
+                branch: &branch.ref_name,
+            };
+            assert!(!target
+                .verified(&super::Git::default(), &branch.tip_commit)
+                .unwrap());
+            assert_eq!([checkout_state(&repo), checkout_state(&linked)], before);
+        }
     }
 
     #[test]

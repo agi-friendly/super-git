@@ -34,7 +34,7 @@ struct SpaceRow {
 }
 
 struct SpaceSnapshot: Codable {
-    let name, path, gitDir, family, instance, tracking: String
+    let name, path, gitDir, family, instance, memberId, tracking: String
     let branch, head, operation, statusError, upstream, upstreamTip, comparisonError: String?
     let staged, unstaged, untracked, conflicts, ahead, behind: Int?
     let refUpdatedAt: Int64?
@@ -42,7 +42,8 @@ struct SpaceSnapshot: Codable {
 
     var location: Location {
         let branchName = branch ?? "Detached HEAD  \(head?.prefix(10) ?? "")"
-        return Location(path: path, family: family, gitDir: gitDir, name: name, branch: branchName, instance: instance)
+        return Location(path: path, family: family, gitDir: gitDir, name: name, branch: branchName,
+                        instance: instance, memberId: memberId)
     }
 
     var dirty: Bool? {
@@ -52,16 +53,26 @@ struct SpaceSnapshot: Codable {
 
     private struct Lookup: Encodable {
         let path: String
-        let gitDir, family, instance: String?
+        let gitDir, family, instance, memberId: String?
     }
 
-    static func read(path: String, expected: Location?) throws -> SpaceSnapshot {
-        guard expected == nil || expected?.instance != nil else {
+    static func read(path: String, expected: Location?, catalog: RepoManagerState?) throws -> SpaceSnapshot {
+        guard expected == nil || (expected?.instance != nil && expected?.memberId?.isEmpty == false) else {
             throw ReaderError(message: "Older checkout identity. Reopen the folder explicitly.")
         }
-        let request = Lookup(path: path, gitDir: expected?.gitDir, family: expected?.family, instance: expected?.instance)
-        let snapshot: Self = try Bridge.send(request, to: "desktop-overview")
-        guard snapshot.path.utf8.elementsEqual(path.utf8),
+        let request = Lookup(path: path, gitDir: expected?.gitDir, family: expected?.family,
+                             instance: expected?.instance, memberId: expected?.memberId)
+        let snapshot: Self
+        if let expected {
+            snapshot = try expected.readVerified(in: catalog) {
+                try Bridge.send(request, to: "desktop-overview")
+            }
+        } else {
+            // Only a first lookup of an unregistered tab has no saved identity.
+            guard catalog?.entry(path) == nil else { throw FamilySnapshot.changed }
+            snapshot = try Bridge.send(request, to: "desktop-overview")
+        }
+        guard !snapshot.memberId.isEmpty, snapshot.path.utf8.elementsEqual(path.utf8),
               expected?.sameWorktree(as: snapshot.location) != false else {
             throw ReaderError(message: "Checkout changed. Reopen the intended folder explicitly.")
         }
@@ -76,12 +87,12 @@ struct SpaceChange {
     let index: Int
 
     private struct Incoming: Encodable {
-        let path, gitDir, family, instance, branch, head, upstream, upstreamTip, sha: String
+        let path, gitDir, family, instance, memberId, branch, head, upstream, upstreamTip, sha: String
     }
 
-    func read() throws -> CommitDetail {
+    func read(in catalog: RepoManagerState?) throws -> CommitDetail {
         if !incoming {
-            return try CommitDetail.read(LinkEndpoint(location: checkout.location, sha: commit.sha))
+            return try CommitDetail.read(LinkEndpoint(location: checkout.location, sha: commit.sha), catalog: catalog)
         }
         // An upstream-only commit is outside HEAD. It must still belong to
         // this exact pair of tips when the user opens its patch.
@@ -90,9 +101,11 @@ struct SpaceChange {
             throw ReaderError(message: "Upstream unavailable. Refresh the overview.")
         }
         let request = Incoming(path: checkout.path, gitDir: checkout.gitDir, family: checkout.family,
-                               instance: checkout.instance, branch: branch, head: head, upstream: ref,
-                               upstreamTip: tip, sha: commit.sha)
-        let result: CommitDetail = try Bridge.send(request, to: "desktop-incoming")
+                               instance: checkout.instance, memberId: checkout.memberId, branch: branch, head: head,
+                               upstream: ref, upstreamTip: tip, sha: commit.sha)
+        let result: CommitDetail = try checkout.location.readVerified(in: catalog) {
+            try Bridge.send(request, to: "desktop-incoming")
+        }
         guard result.sha == commit.sha, !result.verified else {
             throw ReaderError(message: "Unexpected local commit. Refresh the overview.")
         }

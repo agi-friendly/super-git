@@ -9,6 +9,7 @@ final class ReferenceNavigation: NSObject {
     private(set) var catalogPending = false
     private(set) var headLabels = [String: [String]]()
     var refreshed: () -> Void = {}
+    var catalogState: () -> RepoManagerState? = { nil }
     var displayName: (Location) -> String = { $0.folder }
     private(set) var picker: ReferencePicker?
     private(set) var log: ReferenceLog?
@@ -70,8 +71,9 @@ final class ReferenceNavigation: NSObject {
         var request = RefQuery(page: checkout, scope: .head)
         request.catalogOnly = true
         let query = request
+        let state = catalogState()
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try query.read() }
+            let result = Result { try query.read(in: state) }
             DispatchQueue.main.async {
                 guard self.catalogTicket == ticket else { return }
                 self.catalogPending = false
@@ -159,9 +161,10 @@ final class ReferenceNavigation: NSObject {
         guard let log, let offset = first ? 0 : log.next else { return }
         let query = RefQuery(page: log.checkout, scope: first ? log.scope.live : log.scope,
                              offset: offset, selection: first ? log.selected : nil)
+        let state = catalogState()
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { () -> RefPage in
-                let page = try query.read()
+                let page = try query.read(in: state)
                 if let expected, !page.refs.contains(where: { $0.identifies(expected) }) {
                     throw ReaderError(message: "The reference moved after it was listed. Choose it again.")
                 }

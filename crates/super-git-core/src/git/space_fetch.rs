@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::command::Git;
-use super::log::{overview, LogCommit};
+use super::log::{overview, worktree_generation, LogCommit};
 
 mod client;
 mod https;
@@ -53,6 +53,7 @@ pub struct Target {
     pub git_dir: PathBuf,
     pub family: String,
     pub instance: String,
+    pub member_id: String,
     pub branch: String,
     pub head: String,
     pub upstream: String,
@@ -127,6 +128,19 @@ struct Plan {
     bases: Option<Vec<String>>,
 }
 
+// The common repository, branch and admin name can survive replacement
+// of a linked checkout. Guard every selected member, even when several
+// checkouts share one tracking ref and only one transfer is needed.
+fn verify_members(targets: &[Target]) -> Result<(), &'static str> {
+    for target in targets {
+        let id = worktree_generation(&target.path, &target.git_dir).map_err(|_| STALE)?;
+        if id != target.member_id {
+            return Err(STALE);
+        }
+    }
+    Ok(())
+}
+
 fn plan(targets: &[Target]) -> Result<Plan, &'static str> {
     if !(1..=4).contains(&targets.len()) {
         return Err("Review between one and four worktrees.");
@@ -145,6 +159,7 @@ fn plan(targets: &[Target]) -> Result<Plan, &'static str> {
             }
         }
     }
+    verify_members(targets)?;
     let mut seen = HashSet::new();
     let mut branches = Vec::<String>::new();
     let mut unique = Vec::new();
@@ -211,7 +226,7 @@ fn plan(targets: &[Target]) -> Result<Plan, &'static str> {
         None
     };
     let input = serde_json::to_vec(&(
-        "super-git.space-fetch.v3",
+        "super-git.space-fetch.v4",
         &bases,
         targets,
         &first.config_id,
@@ -222,6 +237,9 @@ fn plan(targets: &[Target]) -> Result<Plan, &'static str> {
         &branches,
     ))
     .map_err(|_| "Cannot prepare a fetch review.")?;
+    // Inspecting later members or loading trust material may take time.
+    // Recheck the whole group before returning a plan or using a review.
+    verify_members(targets)?;
     Ok(Plan {
         report: Report {
             origin_id,
@@ -331,7 +349,10 @@ pub fn execute(
             if current.settings.1 != Binding::Https(trust.id()) {
                 return Err(STALE.into());
             }
+            verify_members(targets)?;
             let connection = https::Connection::new(url, trust, credential)?;
+            // DNS resolution can outlive the checkout the user approved.
+            verify_members(targets)?;
             let cached = current
                 .unique
                 .iter()
@@ -388,6 +409,7 @@ pub fn execute(
         }
         // Verified packs can remain unreachable after a subsequent refusal.
         // Never delete objects that another Git process could now be using.
+        verify_members(targets)?;
         fetched.as_ref().ok_or(STALE)?.import(&current.common)?;
         review_again(targets, approval)?;
         publish(&current, targets)?;

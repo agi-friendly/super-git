@@ -4,6 +4,7 @@ import AppKit
 final class FetchController: NSObject {
     private let offscreen: Bool
     private weak var panel: OverviewPanel?
+    private var catalog: RepoManagerState?
     private(set) var sheet: FetchSheet?
     private(set) var detail: CommitDetailSheet?
     private(set) var rows = [FetchRow]()
@@ -30,9 +31,10 @@ final class FetchController: NSObject {
         self.offscreen = offscreen
     }
 
-    func review(_ panel: OverviewPanel) {
+    func review(_ panel: OverviewPanel, catalog: RepoManagerState?) {
         guard !active, panel.fetch.isEnabled else { return }
         self.panel = panel
+        self.catalog = catalog
         busy = true
         panel.reading = true
         panel.message("Reviewing destinations and upstreams for Open Tabs offline…")
@@ -40,7 +42,7 @@ final class FetchController: NSObject {
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { () -> (FetchJournal, [FetchRow]) in
                 let journal = try FetchJournal.load()
-                return (journal, FetchRow.prepare(input, journal: journal))
+                return (journal, FetchRow.prepare(input, journal: journal, catalog: catalog))
             }
             DispatchQueue.main.async {
                 self.busy = false
@@ -226,7 +228,9 @@ final class FetchController: NSObject {
             return
         }
         selected = index
-        let targets = rows[index].targets
+        let row = rows[index]
+        let targets = row.targets
+        let catalog = self.catalog
         let start = Date()
         do {
             try journal.record(targets, originId: plan.originId, state: "Unconfirmed", at: start)
@@ -245,7 +249,16 @@ final class FetchController: NSObject {
         rows[index].detail = "Receiving and checking Git objects…"
         display()
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try plan.execute(targets, credential: credential) }
+            let result = Result {
+                do { try row.verifyScope(in: catalog) }
+                catch {
+                    // No request or credentials have left the app. Only this
+                    // preflight failure is known to precede the execution.
+                    throw ReaderError(message: "Cannot verify the reviewed worktrees. Refresh Overview and review again.",
+                                      outcome: "failed")
+                }
+                return try plan.execute(targets, credential: credential)
+            }
             DispatchQueue.main.async {
                 #if UI_TESTS
                 if self.loseNextResponse {
@@ -294,11 +307,12 @@ final class FetchController: NSObject {
         guard mode == "results", !busy, detail == nil, let sheet,
               rows.indices.contains(selected), rows[selected].changes.indices.contains(sheet.changes.selectedRow) else { return }
         let change = rows[selected].changes[sheet.changes.selectedRow]
+        let catalog = self.catalog
         busy = true
         sheet.inspect.isEnabled = false
         sheet.note.stringValue = "Checking the selected commit against this worktree…"
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { try change.read() }
+            let result = Result { try change.read(in: catalog) }
             DispatchQueue.main.async {
                 self.busy = false
                 sheet.inspect.isEnabled = sheet.changes.selectedRow >= 0
@@ -332,6 +346,7 @@ final class FetchController: NSObject {
         guard !running, !busy, auth == nil, detail == nil, let sheet, let panel else { return }
         if !offscreen { panel.window.endSheet(sheet.window) }
         self.sheet = nil
+        catalog = nil
         discardCredentials()
         rows = []
         if reviewAgain { panel.reviewAfterRefresh = true }

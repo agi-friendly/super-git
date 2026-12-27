@@ -81,6 +81,7 @@ final class LogCopy: NSObject, NSMenuDelegate {
     private var sequence = 0
     private var interactive = false
     var settled: () -> Void = {}
+    var catalogState: () -> RepoManagerState? = { nil }
 
     #if UI_TESTS
     // The probe owns a private pasteboard even if a test drives a real menu.
@@ -211,11 +212,12 @@ final class LogCopy: NSObject, NSMenuDelegate {
         let ticket = sequence
         let revision = log.revision
         let changeCount = board.changeCount
+        let catalog = catalogState()
         ui.showStatus("Checking the selected commit message…")
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { () throws -> String in
                 let endpoint = LinkEndpoint(location: entry.source, sha: entry.commit.sha)
-                let detail = try entry.reference?.details() ?? CommitDetail.read(endpoint)
+                let detail = try entry.reference?.details(in: catalog) ?? CommitDetail.read(endpoint, catalog: catalog)
                 guard detail.sha == entry.commit.sha else { throw ReaderError(message: "Commit changed.") }
                 return detail.message
             }

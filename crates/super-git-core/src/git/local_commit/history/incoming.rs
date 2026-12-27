@@ -15,6 +15,7 @@ pub struct IncomingRequest {
     pub git_dir: PathBuf,
     pub family: String,
     pub instance: String,
+    pub member_id: String,
     pub branch: String,
     pub head: String,
     pub upstream: String,
@@ -28,6 +29,7 @@ pub fn inspect(request: IncomingRequest) -> Result<CommitDetails> {
         || !request.git_dir.is_absolute()
         || request.family.is_empty()
         || request.instance.is_empty()
+        || request.member_id.is_empty()
         || request.branch.is_empty()
         || !matches!(length, 40 | 64)
         || !oid(&request.head, length)
@@ -60,11 +62,13 @@ fn validate_snapshot(request: &IncomingRequest) -> Result<()> {
         family: Some(request.family.clone()),
         git_dir: Some(request.git_dir.clone()),
         instance: Some(request.instance.clone()),
+        member_id: Some(request.member_id.clone()),
     })?;
     if current.path != request.path
         || current.git_dir != request.git_dir
         || current.family != request.family
         || current.instance != request.instance
+        || current.member_id != request.member_id
         || current.branch.as_ref() != Some(&request.branch)
         || current.head.as_ref() != Some(&request.head)
         || current.tracking != tracking

@@ -54,6 +54,7 @@ pub struct Cursor {
 pub struct LogPage {
     pub family: String,
     pub instance: String,
+    pub member_id: String,
     pub name: String,
     pub path: PathBuf,
     pub git_dir: PathBuf,
@@ -115,6 +116,29 @@ fn repository_instance(common: &std::path::Path) -> io::Result<String> {
 #[cfg(not(unix))]
 fn repository_instance(_common: &std::path::Path) -> io::Result<String> {
     Ok(String::new())
+}
+
+/// A common repository can outlive a linked checkout. Bind both the
+/// working directory and its own Git directory, using the same identity
+/// that the first family catalog used for existing profiles.
+pub fn worktree_generation(path: &Path, git_dir: &Path) -> io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(b"super-git.family.member.v1");
+    for dir in [path, git_dir] {
+        if !dir.is_absolute() || !fs::symlink_metadata(dir)?.is_dir() {
+            return Err(invalid("Expected a local checkout and Git directory."));
+        }
+        let generation = repository_instance(dir)?;
+        if generation.is_empty() {
+            return Err(invalid("Cannot verify local directory generation."));
+        }
+        for field in [dir.as_os_str().as_encoded_bytes(), generation.as_bytes()] {
+            digest.update((field.len() as u64).to_be_bytes());
+            digest.update(field);
+        }
+    }
+    Ok(format!("sha256:{:x}", digest.finalize()))
 }
 
 pub fn read_log(request: LogRequest) -> Result<LogPage> {
@@ -196,6 +220,10 @@ fn checkout(
     let page = LogPage {
         family,
         instance: repository_instance(&common)?,
+        #[cfg(unix)]
+        member_id: worktree_generation(&path, &git_dir)?,
+        #[cfg(not(unix))]
+        member_id: String::new(),
         name,
         path,
         git_dir,

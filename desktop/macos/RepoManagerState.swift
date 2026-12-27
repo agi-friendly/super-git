@@ -225,12 +225,12 @@ struct RepoCatalog {
     private struct Query: Encodable { let path: String }
     struct Response: Decodable {
         struct Row: Decodable {
-            let path, gitDir, family, instance, name, branch: String
+            let path, gitDir, family, instance, name, branch, memberId: String
             let main, available: Bool
 
             var entry: RepoEntry {
                 let place = Location(path: path, family: family, gitDir: gitDir, name: name,
-                                     branch: branch, instance: instance)
+                                     branch: branch, instance: instance, memberId: memberId.isEmpty ? nil : memberId)
                 return RepoEntry(location: place, main: main, available: available)
             }
         }
