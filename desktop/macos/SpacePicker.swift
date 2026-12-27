@@ -5,6 +5,8 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     let window: NSWindow
     private let protection: CatalogProtection
     private(set) var review: CatalogReview?
+    private(set) var aliasEditor: RepositoryAliasEditor?
+    let alias = NSButton(title: "Set Alias…", target: nil, action: nil)
     let order = NSSegmentedControl(labels: ["Manual", "Path"], trackingMode: .selectOne, target: nil, action: nil)
     let forget = NSButton(title: "Forget…", target: nil, action: nil)
     let deleteSpace = NSButton(title: "Delete Space…", target: nil, action: nil)
@@ -50,7 +52,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     let status = label("", size: 13, weight: .medium)
     private let heading = label("", size: 15, weight: .semibold)
     private let count = label("", size: 12, weight: .medium, color: .secondaryLabelColor)
-    private var loading = false
+    private(set) var loading = false
     private var refreshing = false
     private var closed = false
     private(set) var state: RepoManagerState
@@ -106,6 +108,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         repositories.onFavorite = { [weak self] in self?.favorite($0) }
         repositories.onOpen = { [weak self] in self?.openEntry($0) }
         repositories.onSelection = { [weak self] in self?.controls() }
+        repositories.onMenu = { [weak self] in self?.repositoryMenu(forRow: $0) }
         refresh()
     }
 
@@ -170,12 +173,14 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         order.toolTip = "Manual keeps your saved family order. Path sorts by the full working folder path."
         order.target = self
         order.action = #selector(sortCatalog)
+        alias.toolTip = "Set a private display name for this repository and its linked worktrees."
+        alias.setAccessibilityLabel("Set repository alias")
         forget.toolTip = "Highlight one or more rows to forget them. Checkboxes edit tabs and spaces."
         deleteSpace.toolTip = "Review removal of the saved space only"
         catalogUp.setAccessibilityLabel("Move repository family up")
         catalogDown.setAccessibilityLabel("Move repository family down")
         let actions: [(NSButton, Selector)] = [
-            (forget, #selector(reviewForget)), (deleteSpace, #selector(reviewDeletion)),
+            (alias, #selector(editAlias)), (forget, #selector(reviewForget)), (deleteSpace, #selector(reviewDeletion)),
             (catalogUp, #selector(arrowFamily)), (catalogDown, #selector(arrowFamily)),
             (tabs, #selector(browse)), (plus, #selector(create)), (add, #selector(chooseFolders)),
              (saveAs, #selector(saveTabs)), (replace, #selector(updateSpace)),
@@ -217,7 +222,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
                            row([groupHeading, NSView(), plus]), list(spaces, "Repo Spaces"),
                            row([spaceUp, spaceDown, NSView()])])
         left.widthAnchor.constraint(equalToConstant: 180).isActive = true
-        catalogBar = row([order, catalogUp, catalogDown, NSView(), forget])
+        catalogBar = row([order, catalogUp, catalogDown, NSView(), alias, forget])
         catalog = column([row([scope, NSView(), roots, rescan, add]), feedback.view, repositories.view, catalogBar])
         editor = column([row([heading, NSView(), count]), name, list(members, "Ordered worktrees"),
                          row([up, down, NSView(), remove])])
@@ -484,6 +489,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         }
         editorWidth.isActive = !compact && (pending || repositories.browse == .tabs)
         catalogWidth.isActive = compact
+        repositories.manager = state
         repositories.pathOrder = state.pathOrder == true
         repositories.recent.removeAll(where: state.isForgotten)
         repositories.spaces = state.spaces
@@ -498,7 +504,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     private func controls() {
         let i = selectedSpace
         let row = members.selectedRow
-        let unlocked = !loading && !closed && review == nil
+        let unlocked = !loading && !closed && review == nil && aliasEditor == nil
         let browsing = repositories.browse
         let choices: [(NSButton, RepositoryBrowse, String, Int)] = [
             (all, .all, "All Repositories", Set(state.entries.map {
@@ -530,6 +536,9 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         catalogDown.isEnabled = canArrange && (position ?? parents.count) + 1 < parents.count
         order.selectedSegment = state.pathOrder == true ? 1 : 0
         order.isEnabled = unlocked && !pending
+        alias.isEnabled = unlocked && !compact && !pending && selected.count == 1 &&
+            selected[0].available && selected[0].location.canAlias
+        alias.title = selected.count == 1 && state.alias(for: selected[0].location) != nil ? "Edit Alias…" : "Set Alias…"
         forget.isEnabled = unlocked && managing && !pending && !selected.isEmpty
         forget.title = selected.count > 1 ? "Forget \(selected.count)…" : "Forget…"
         deleteSpace.isHidden = i == nil
@@ -704,6 +713,78 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         return true
     }
 
+    // Right-click can target a single new row or the current highlighted
+    // group. Membership checks belong only to the space and tab editors.
+    func repositoryMenu(forRow row: Int) -> NSMenu? {
+        let table = repositories.table
+        guard mode == .tabs, !pending, !loading, !closed, review == nil, discovery == nil,
+              aliasEditor == nil, table.isEnabled, repositories.visible.indices.contains(row),
+              (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return nil }
+        if !table.selectedRowIndexes.contains(row) {
+            table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        }
+        window.makeFirstResponder(table)
+        let selected = repositories.selectedEntries
+        guard !selected.isEmpty else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        func add(_ title: String, id: String, enabled: Bool) {
+            let item = NSMenuItem(title: title, action: #selector(repositoryAction(_:)), keyEquivalent: "")
+            item.identifier = NSUserInterfaceItemIdentifier(id)
+            item.target = self
+            item.isEnabled = enabled
+            item.representedObject = selected
+            menu.addItem(item)
+        }
+        add("Open Log", id: "openLog", enabled: selected.count == 1 && selected[0].available)
+        add("Set Repository Alias…", id: "setAlias", enabled: alias.isEnabled)
+        if repositories.browse == .all {
+            menu.addItem(.separator())
+            add(forget.title, id: "forget", enabled: forget.isEnabled)
+        }
+        return menu
+    }
+
+    @objc private func repositoryAction(_ item: NSMenuItem) {
+        let selected = repositories.selectedEntries
+        guard item.isEnabled, mode == .tabs, !pending, !loading, !closed, review == nil,
+              discovery == nil, aliasEditor == nil, !selected.isEmpty,
+              let highlighted = item.representedObject as? [RepoEntry],
+              highlighted.elementsEqual(selected, by: { $0.location.sameWorktree(as: $1.location) }) else { return }
+        switch item.identifier?.rawValue {
+        case "openLog" where selected.count == 1: openEntry(selected[0])
+        case "setAlias": editAlias()
+        case "forget": reviewForget()
+        default: break
+        }
+    }
+
+    @objc private func editAlias() {
+        guard alias.isEnabled, aliasEditor == nil, review == nil, discovery == nil,
+              let place = repositories.selected?.location,
+              (window.firstResponder as? NSTextView)?.hasMarkedText() != true else { return }
+        aliasEditor = RepositoryAliasEditor(window: window, place: place, current: state.alias(for: place),
+                                           save: { [weak self] text in
+            guard let self else { return }
+            var next = self.state
+            try next.setAlias(text, for: place)
+            try self.store(next, self.original)
+            self.state = next
+        }, finish: { [weak self] saved in
+            guard let self else { return }
+            self.aliasEditor = nil
+            if saved {
+                self.refresh()
+                self.message(self.state.alias(for: place) == nil ? "Repository alias removed." :
+                    "Alias saved for this repository and its linked worktrees.")
+            } else {
+                self.controls()
+            }
+            self.window.makeFirstResponder(self.repositories.table)
+        })
+        controls()
+    }
+
     @objc private func reviewForget() {
         let rows = repositories.selectedEntries
         guard !pending, !rows.isEmpty, forget.isEnabled, review == nil else { return }
@@ -712,7 +793,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         let blocked = reasons.contains { !$0.isEmpty }
         let lines = zip(selected, reasons).map { location, links in
             let status = links.isEmpty ? "No active references" : "In use: " + links.joined(separator: ", ")
-            return location.title + "    ·    " + status + "\n" + location.path
+            return state.title(for: location) + "    ·    " + status + "\n" + location.path
         }
         let description = blocked ?
             "No items will be forgotten. Close the listed tabs, move the Work Target, resolve drafts, or remove favorites and space references first. You can also select only unused rows." :

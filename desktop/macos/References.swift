@@ -77,6 +77,7 @@ struct RefQuery: Encodable {
     var scope: RefScope
     var offset: Int
     var selection: String?
+    var catalogOnly: Bool?
 
     init(page: Page, scope: RefScope, offset: Int = 0, selection: String? = nil) {
         path = page.path
@@ -161,35 +162,55 @@ struct ReferenceLog {
             scope.snapshot = page.snapshot
         }
         // An unrelated name can move while a single selected tip stays fixed.
-        if refs.count != page.refs.count || !zip(refs, page.refs).allSatisfy({ $0.0.identifies($0.1) }) {
+        if commits.isEmpty || refs.count != page.refs.count || !zip(refs, page.refs).allSatisfy({ $0.0.identifies($0.1) }) {
             labels.removeAll(keepingCapacity: true)
             refs = page.refs
-            // Show the actual branch before its symbolic alias. A user
-            // selecting a particular tag or ref should see that name first.
-            let ordered = refs.sorted { left, right in
-                func rank(_ item: Reference) -> Int {
-                    if let name = scope.name, item.name.utf8.elementsEqual(name.utf8) { return 0 }
-                    return item.symbolic == nil ? 1 : 2
-                }
-                return rank(left) < rank(right)
-            }
-            for ref in ordered {
-                if let tip = ref.tip { labels[tip, default: []].append(ref.name) }
-            }
+            labels = Reference.labels(for: checkout, scope: scope, refs: refs)
         }
         commits.append(contentsOf: page.commits)
         next = page.next
     }
 
-    func rows(matching query: String) -> [LogEntry] {
+    func rows(matching query: String, manager: RepoManagerState) -> [LogEntry] {
         let location = checkout.location
         return commits.enumerated().compactMap { index, commit in
             let offset = index / 100 * 100
             let names = labels[commit.sha] ?? []
             let id = RefQuery(page: checkout, scope: scope, offset: offset, selection: commit.sha)
-            let row = LogEntry(commit: commit, source: location, label: location.folder,
+            let row = LogEntry(commit: commit, source: location, label: manager.displayFolder(for: location),
                                head: checkout.head ?? "", offset: offset, reference: id, names: names)
             return row.matches(query) ? row : nil
         }
+    }
+}
+
+extension Reference {
+    // Names are decorations for one verified checkout. The peeled commit
+    // is the join key. A symbolic tracking alias never outranks its target.
+    static func labels(for page: Page, scope: RefScope, refs: [Reference]) -> [String: [String]] {
+        var labels = [String: [String]]()
+        if let head = page.head {
+            labels[head] = [page.branch.map { "HEAD → " + $0 } ?? "HEAD (detached)"]
+        }
+        func rank(_ ref: Reference) -> Int {
+            if ref.symbolic != nil { return 3 }
+            switch ref.kind {
+            case "local": return 0
+            case "remote": return 1
+            default: return 2
+            }
+        }
+        for ref in refs.sorted(by: {
+            let a = rank($0), b = rank($1)
+            return a == b ? $0.name.utf8.lexicographicallyPrecedes($1.name.utf8) : a < b
+        }) {
+            guard let tip = ref.tip else { continue }
+            if let chosen = scope.name, chosen.utf8.elementsEqual(ref.name.utf8) {
+                labels[tip, default: []].insert(ref.name, at: 0)
+            } else {
+                labels[tip, default: []].append(ref.name)
+            }
+        }
+        return labels
     }
 }

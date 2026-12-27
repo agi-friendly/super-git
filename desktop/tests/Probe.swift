@@ -8,6 +8,15 @@ enum Probe {
     private static let root = URL(fileURLWithPath: env["FIXTURE"]!)
     private static let output = URL(fileURLWithPath: env["EVIDENCE"]!)
     private static var started = Double(env["STARTED"]!)!
+    // A single field edit can emit several changes before the run loop
+    // returns. Consume just one capture for the action that requested it.
+    private(set) static var sequence = 0
+    private static var ready: Double?
+    private static var response: Double?
+    static func workReady() {
+        if ready == nil { ready = (Date().timeIntervalSince1970 - started) * 1000 }
+    }
+
     private static var actions = env["ACTIONS"]!.components(separatedBy: "|")
 
     private static func arrow(_ table: NSTableView, down: Bool) {
@@ -30,8 +39,12 @@ enum Probe {
     }
 
     static func step(_ app: Application) {
-        if app.checkpoints.pending || app.ui.history.cues.pending > 0 || (app.overview.panel?.cues.pending ?? 0) > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) { step(app) }
+        guard !app.readingMore, app.spacePicker?.loading != true else { return }
+        if app.checkpoints.pending || app.references.catalogPending || app.ui.history.cues.pending > 0 || (app.overview.panel?.cues.pending ?? 0) > 0 {
+            let turn = sequence
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) {
+                if turn == sequence { step(app) }
+            }
             return
         }
         let ui = app.ui
@@ -46,6 +59,8 @@ enum Probe {
         let window = app.checkpoints.sheet?.window ?? app.references.picker?.window ?? app.cueSheet?.window ?? activityWindow
         let view = window.contentView!
         view.layoutSubtreeIfNeeded()
+        let settled = (Date().timeIntervalSince1970 - started) * 1000
+        sequence += 1
         let name = actions.removeFirst()
         let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
         view.cacheDisplay(in: view.bounds, to: bitmap)
@@ -60,9 +75,11 @@ enum Probe {
         }
         if app.spacePicker == nil && original >= 0 && table.numberOfSelectedRows == 1 {
             let column = table.column(withIdentifier: NSUserInterfaceItemIdentifier("Commit"))
-            let cell = table.view(atColumn: column, row: original, makeIfNecessary: true) as? NSTableCellView
-            require(cell?.textField?.stringValue == String(ui.history.commits[original].sha.prefix(10)),
+            if column >= 0, !table.tableColumns[column].isHidden {
+                let cell = table.view(atColumn: column, row: original, makeIfNecessary: true) as? NSTableCellView
+                require(cell?.textField?.stringValue == String(ui.history.commits[original].sha.prefix(10)),
                     "selected row invisible or stale in \(table.visibleRect): \(cell?.textField?.stringValue ?? "none")")
+            }
         }
         if app.spacePicker == nil && window === ui.window && table.numberOfSelectedRows == 1 &&
             original >= 0 && original + 1 < table.numberOfRows && !SelectionProbe.testing {
@@ -82,7 +99,12 @@ enum Probe {
             let cell = list.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSStackView
             return cell?.arrangedSubviews.first as? NSButton
         }
+        let rowEncoder = JSONEncoder()
+        rowEncoder.keyEncodingStrategy = .convertToSnakeCase
         var info: [String: Any] = [
+            "navReadyMs": ready ?? settled,
+            "navRespondMs": response ?? 0,
+            "navSettledMs": settled,
             "profile": ui.profile.stringValue,
             "canOpenFolder": ui.open.isEnabled,
             "tabs": (0..<ui.tabs.segmentCount).map { ui.tabs.label(forSegment: $0) ?? "" },
@@ -112,7 +134,7 @@ enum Probe {
             "selected": original,
             "sha": ui.sha.stringValue,
             "parents": ui.parents.stringValue,
-            "rows": try! JSONSerialization.jsonObject(with: JSONEncoder().encode(rows)),
+            "rows": try! JSONSerialization.jsonObject(with: rowEncoder.encode(rows)),
             "graph": ui.history.graphs.map { row in
                 ["node": row.node, "parents": row.parents, "links": row.continuing.map { [$0.from, $0.to] }] as [String: Any]
             },
@@ -125,6 +147,7 @@ enum Probe {
             info["staging"] = sheet.tabs.isHidden
             info["acknowledge"] = sheet.acknowledge.isEnabled
         }
+        WorkNavigationProbe.record(app, into: &info)
         SelectionProbe.record(app, into: &info)
         ManagerProbe.record(app, into: &info)
         FetchProbe.record(app, into: &info)
@@ -142,13 +165,18 @@ enum Probe {
             return
         }
         let action = actions.removeFirst()
+        ready = nil
+        response = nil
         started = Date().timeIntervalSince1970
+        let turn = sequence
         func next() {
             DispatchQueue.main.async {
+                guard turn == sequence else { return }
                 view.layoutSubtreeIfNeeded()
                 step(app)
             }
         }
+        if WorkNavigationProbe.handle(action, app, root: root, next: next) { return }
         if SelectionProbe.handle(action, in: app, next: next) { return }
         if ManagerProbe.handle(action, in: app, root: root, next: next) { return }
         if FetchProbe.handle(action, in: app, next: next) { return }
@@ -240,6 +268,7 @@ enum Probe {
             require(!ui.tabs.isHidden && ui.tabs.bounds.width > 0 && ui.tabs.segmentCount > tab, "tab not present")
             ui.tabs.selectedSegment = tab
             ui.tabs.sendAction(ui.tabs.action!, to: ui.tabs.target)
+            response = (Date().timeIntervalSince1970 - started) * 1000
         } else if action.hasPrefix("type ") {
             let editor = ui.panel.message
             require(editor.isEditable && ui.window.makeFirstResponder(editor), "editor disabled")

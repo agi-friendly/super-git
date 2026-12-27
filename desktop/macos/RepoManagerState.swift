@@ -25,6 +25,34 @@ struct RepoEntry: Codable, Equatable {
     var reviewProof: String?
 }
 
+// A replacement clone may occupy the same path and share the same commits.
+// Keep the display preference independent of paths, branches and Git names.
+struct RepositoryAlias: Codable {
+    let family: String
+    let instance: String
+    let name: String
+
+    func matches(_ place: Location) -> Bool {
+        family == place.family && instance == place.instance
+    }
+
+    static func normalized(_ text: String?) throws -> String? {
+        guard let text else { return nil }
+        let value = text.trimmingCharacters(in: .whitespaces)
+        guard value.count <= 64, value.utf8.count <= 512,
+              text.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.newlines)) == nil else {
+            throw ReaderError(message: "Use up to 64 characters on one line.")
+        }
+        return value.isEmpty ? nil : value
+    }
+}
+
+extension Location {
+    var canAlias: Bool {
+        !family.isEmpty && instance?.isEmpty == false && !gitDir.isEmpty
+    }
+}
+
 struct RepoSpace: Codable {
     var id = UUID()
     var name: String
@@ -67,6 +95,7 @@ struct RepoManagerState: Codable {
     var version = 1
     var entries = [RepoEntry]()
     var favorites: [String]?
+    var aliases: [RepositoryAlias]?
     var pathOrder: Bool?
     // A family read can rediscover an intentionally hidden sibling. Keep
     // its identity out of the catalog until an explicit registration.
@@ -105,15 +134,46 @@ struct RepoManagerState: Codable {
         entries.first { $0.location.path.utf8.elementsEqual(path.utf8) }
     }
 
+    func alias(for place: Location) -> String? {
+        guard place.canAlias else { return nil }
+        return aliases?.first { $0.matches(place) }?.name
+    }
+
+    mutating func setAlias(_ text: String?, for place: Location) throws {
+        guard place.canAlias, let instance = place.instance,
+              entry(place.path).map({ $0.available && $0.location.sameWorktree(as: place) }) != false else {
+            throw ReaderError(message: "Verify the original checkout in Repo Manager before changing its alias.")
+        }
+        let name = try RepositoryAlias.normalized(text)
+        var items = aliases ?? []
+        items.removeAll { $0.matches(place) }
+        if let name { items.append(RepositoryAlias(family: place.family, instance: instance, name: name)) }
+        aliases = items.isEmpty ? nil : items
+    }
+
+    func displayFolder(for place: Location) -> String {
+        guard let alias = alias(for: place) else { return place.folder }
+        let folder = distinctFolder(for: place)
+        return alias + "  ·  " + (folder?.name ?? place.folder) + (folder?.suffix ?? "")
+    }
+
     func title(for place: Location) -> String {
+        let prefix = alias(for: place).map { $0 + "    ·    " } ?? ""
+        guard let folder = distinctFolder(for: place) else { return prefix + place.title }
+        return prefix + folder.name + "    ·    " + place.branch + folder.suffix
+    }
+
+    // Even equal aliases must leave the actual checkout distinguishable.
+    // Prefix duplicate folder names with the parent, then use the short ID
+    // if both the folder and its immediate parent match.
+    private func distinctFolder(for place: Location) -> (name: String, suffix: String)? {
         let matches = locations.filter { $0.folder == place.folder }
-        guard matches.count > 1 else { return place.title }
+        guard matches.count > 1 else { return nil }
         let parent = URL(fileURLWithPath: place.path).deletingLastPathComponent().lastPathComponent
         let duplicate = matches.filter {
             URL(fileURLWithPath: $0.path).deletingLastPathComponent().lastPathComponent == parent
         }.count > 1
-        let label = parent + "/" + place.folder
-        return label + "    ·    " + place.branch + (duplicate ? "    " + place.shortIdentity : "")
+        return (parent + "/" + place.folder, duplicate ? "    " + place.shortIdentity : "")
     }
 
     mutating func remember(_ path: String?) {
@@ -128,6 +188,14 @@ struct RepoManagerState: Codable {
         func valid(_ paths: [String]) -> Bool {
             paths.allSatisfy { $0.hasPrefix("/") && !$0.utf8.contains(0) } &&
             Set(paths.map { Data($0.utf8) }).count == paths.count
+        }
+        var seen = Set<[String]>()
+        for alias in aliases ?? [] {
+            guard !alias.family.isEmpty, !alias.instance.isEmpty,
+                  seen.insert([alias.family, alias.instance]).inserted,
+                  try RepositoryAlias.normalized(alias.name) == alias.name else {
+                throw ReaderError(message: "Invalid repository alias. Your existing session was preserved.")
+            }
         }
         let roots = scanRoots ?? []
         let hidden = (forgotten ?? []).map(\.path)

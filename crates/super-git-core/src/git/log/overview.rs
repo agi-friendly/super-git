@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     bounded_read, changes, full_id, invalid, parse_log, read_log, LogCommit, LogPage, LogRequest,
+    LOG_FORMAT,
 };
 use crate::git::command::Git;
 use crate::git::{state, status};
@@ -418,7 +419,7 @@ pub(crate) fn commits(
         "--no-textconv",
         "--encoding=UTF-8",
         "-z",
-        "--format=%H%x00%P%x00%an%x00%cs%x00%ct%x00%s",
+        LOG_FORMAT,
         "--max-count=50",
         tip,
     ];
@@ -427,7 +428,5 @@ pub(crate) fn commits(
     }
     args.push("--");
     let bytes = bounded_read(git, path, &args)?;
-    Ok(parse_log(
-        std::str::from_utf8(&bytes).map_err(|_| invalid("Non-UTF-8 history."))?,
-    )?)
+    Ok(parse_log(&bytes)?)
 }

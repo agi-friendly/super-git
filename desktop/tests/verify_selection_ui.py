@@ -33,10 +33,10 @@ def run(output):
     assert ids == [item["sha"] for item in expected[TABS[1]]["commits"]] and len(ids) > 100
     assert len(expected[TABS[0]]["commits"][1]["parents"]) == 2
 
-    def launch(actions, binary=PROBE, tabs=False):
+    def launch(actions, binary=PROBE, tabs=False, profile=state):
         settings = {
             "PATH": os.environ["PATH"], "HOME": home, "XDG_CONFIG_HOME": home,
-            "SUPER_GIT_HOME": str(output / "cli"), "SUPER_GIT_DESKTOP_HOME": str(state),
+            "SUPER_GIT_HOME": str(output / "cli"), "SUPER_GIT_DESKTOP_HOME": str(profile),
             "SUPER_GIT_DOGFOOD_ROOT": str(output / "examples"),
             "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_ALLOW_PROTOCOL": "",
             "GIT_NO_LAZY_FETCH": "1", "GIT_TERMINAL_PROMPT": "0",
@@ -83,8 +83,9 @@ def run(output):
     selection("copied", 0, 3, 5)
     view = copied("copied")
     assert view["columns"] == ["Commit", "Subject", "Author", "Date"]
-    assert view["visibleText"][0][0] == ids[0][:10] and view["visibleText"][0][1] == SUBJECT
-    assert view["clipboard"].splitlines()[0].split("\t")[1] == SUBJECT.replace("\t", " ")
+    top = "[HEAD → main]  " + SUBJECT
+    assert view["visibleText"][0][0] == ids[0][:10] and view["visibleText"][0][1] == top
+    assert view["clipboard"].splitlines()[0].split("\t")[1] == top.replace("\t", " ")
     multi = selection("context", 0, 3, 5)
     assert not multi["logMenu"]["message"] and "details" not in multi["logMenu"]
     assert screen("ids")["clipboard"] == "\n".join(ids[i] for i in (0, 3, 5))
@@ -94,9 +95,11 @@ def run(output):
     assert selection("outside", 1)["logMenu"]["details"]
     assert screen("detail")["commitID"] == ids[1]
 
-    launch("single|cue-pick 0|top|log-action message|text|log-action sha|one-id|message-move 2|changed|"
+    launch("resumed-layout|nav-reset|single|cue-pick 0|top|log-action message|text|log-action sha|one-id|message-move 2|changed|"
            "message-replaced|replaced|copy-text draft|editor|find photo|filtered|copy-text search|field|"
            "clear|cleared|log-deselect|deselected")
+    assert screen("resumed-layout")["columns"] == screen("reordered")["columns"]
+    assert screen("single")["columns"] == view["columns"]
     text = screen("text")["clipboard"]
     assert text == MESSAGE + "\n" and text.encode() == git(north, "show", "-s", "--format=format:%B", ids[0])
     assert screen("one-id")["clipboard"] == screen("changed")["clipboard"] == ids[0]
@@ -142,10 +145,11 @@ def run(output):
 
     # Switch scope after a batch. The reference snapshot and checkpoint
     # labels must stay aligned with actual rows as new pages arrive.
-    launch("same|multi 0,1|two|ref-all|all-refs|checkpoint|sheet|check-ack|allowed|check-save|saved|"
+    launch("resumed-source|nav-reset|same|multi 0,1|two|ref-all|all-refs|checkpoint|sheet|check-ack|allowed|check-save|saved|"
            "cues|form|cue-enable|enabled|cue-authors Atlas Demo|authors|cue-apply|decorated|"
            "multi 0,1,4|marked|log-move Cues,1|moved-cues|cmd-copy|annotated|more|refs-more|"
            "cmd-copy|loaded-copy|ref-head|head|cue-pick 0|tip|ref-all|back-to-refs")
+    assert screen("resumed-source")["navColumnOrder"] == screen("reordered-source")["navColumnOrder"]
     assert len(screen("all-refs")["selectedRows"]) == 1
     selection("marked", 0, 1, 4)
     annotated = copied("annotated")
@@ -161,6 +165,18 @@ def run(output):
     assert screen("sibling")["rowPaths"][0] == str(linked)
     assert not screen("unborn")["selectedRows"] and not screen("unborn")["logCopy"]
     assert not (state / "fetch.json").exists() and not (state / "work-run.json").exists()
+    # A display name is not proof of a shared history. Two repositories
+    # with identical aliases and object IDs must remain separate sources.
+    launch("duplicate|nav-context-alias 0|name-north|nav-alias Map|north-name|nav-save|north-map|"
+           "tab 1|other-map|nav-context-alias 1|name-south|nav-alias Map|south-name|nav-save|south-map|"
+           "pair|both-maps|multi 0,1|same-id|cmd-copy|mapped|log-action paths|exact",
+           tabs=True, profile=output / "aliases")
+    alias_copy = copied("mapped")
+    assert alias_copy["navAliases"][:2] == ["Map", "Map"]
+    assert alias_copy["sources"][:2] == ["Map · south/atlas", "Map · north/atlas"]
+    assert alias_copy["rowPaths"][:2] == [str(south), str(north)]
+    assert [r["sha"] for r in alias_copy["rows"][:2]] == [ids[0], ids[0]]
+    assert screen("exact")["clipboard"] == paths
     assert snapshot(root) == before
     result = dict(sha=ids[0], combined=len(pair["rows"]), expanded=len(screen("older")["rows"]),
                   filtered_columns=screen("photo")["columns"], cue_columns=annotated["columns"],

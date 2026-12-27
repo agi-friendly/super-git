@@ -41,15 +41,24 @@ def counts(tree):
     return result
 
 
-def history(tree, revision):
-    raw = git(tree, "log", "--topo-order", "-50", "--format=%H%x09%P%x09%an%x09%cs%x09%ct%x09%s",
-              revision, "--")
+def history_rows(tree, *args):
+    # Read all display fields independently from Git, including the original
+    # time zones. NUL framing preserves tabs and commits with empty subjects.
+    fmt = "--format=%H%x00%P%x00%an%x00%aI%x00%cn%x00%cI%x00%cs%x00%ct%x00%s"
+    raw = git(tree, "log", "--topo-order", "-z", fmt, *args, "--")
+    fields = raw.decode().split("\0")
+    assert fields.pop() == "" and len(fields) % 9 == 0
     rows = []
-    for line in raw.decode().splitlines():
-        sha, parents, author, date, stamp, subject = line.split("\t", 5)
-        rows.append(dict(sha=sha, parents=parents.split(), author=author, date=date,
+    for i in range(0, len(fields), 9):
+        sha, parents, author, authored, committer, committed, date, stamp, subject = fields[i:i + 9]
+        rows.append(dict(sha=sha, parents=parents.split(), author=author, authored_at=authored,
+                         committer=committer, committed_at=committed, date=date,
                          timestamp=int(stamp), subject=subject))
     return rows
+
+
+def history(tree, revision):
+    return history_rows(tree, "-50", revision)
 
 
 def compare(tree, page):

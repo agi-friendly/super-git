@@ -68,6 +68,14 @@ paths only in the dedicated path action. Clipboard contents leave the
 private app session. Keep normal text editing shortcuts in the focused
 editor and use an isolated test destination for synthetic copy checks.
 
+[Work navigation](adr/0023-work-navigation.md) stores aliases only for
+display. Never resolve a checkout, commit, reference or write approval
+by alias. Closing the target tab keeps the pinned editor and saved
+membership. Reopening follows the ordinary identity and scope checks.
+Preserve exact paths for dedicated path copying. Keep keyboard commands
+out of an active input composition. The Manager's **Forget** command
+requires its own confirmation and never deletes a folder.
+
 ### Browsing references
 
 Changing the displayed history cannot select a write target. Resolve full

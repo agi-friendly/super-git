@@ -45,8 +45,9 @@ fn request(path: &Path) -> LogRequest {
 fn nul_fields_preserve_tabs_unicode_empty_subject_and_sha256_parents() {
     let id = "a".repeat(64);
     let parent = "b".repeat(64);
-    let data = format!("{id}\0{parent}\0test\0date\0-1\0a\tcafé\0{parent}\0\0test\0date\0-1\0\0");
-    let commits = parse_log(&data).unwrap();
+    let fields = "author\0committer\0authored\0committed\0date\0-1";
+    let data = format!("{id}\0{parent}\0{fields}\0a\tcafé\0{parent}\0\0{fields}\0\0");
+    let commits = parse_log(data.as_bytes()).unwrap();
     assert_eq!(commits[0].subject, "a\tcafé");
     assert_eq!(commits[0].parents, vec![parent]);
     assert!(commits[1].parents.is_empty());
@@ -56,9 +57,14 @@ fn nul_fields_preserve_tabs_unicode_empty_subject_and_sha256_parents() {
 #[test]
 fn malformed_records_do_not_create_graph_edges() {
     let id = "a".repeat(40);
-    assert!(parse_log(&format!("{id}\0HEAD\0test\0date\0-1\0text\0")).is_err());
-    assert!(parse_log(&format!("{id}\0\0test\0")).is_err());
-    assert!(parse_log("1234\0\0test\0date\0-1\0text\0").is_err());
+    let fields = "author\0committer\0authored\0committed\0date\0-1\0text";
+    assert!(parse_log(format!("{id}\0HEAD\0{fields}\0").as_bytes()).is_err());
+    assert!(parse_log(format!("{id}\0\0test\0").as_bytes()).is_err());
+    assert!(parse_log(format!("1234\0\0{fields}\0").as_bytes()).is_err());
+    assert!(parse_log(format!("{id}\0\0{fields}").as_bytes()).is_err());
+    let mut bad_name = format!("{id}\0\0").into_bytes();
+    bad_name.extend_from_slice(b"\xff\0committer\0authored\0committed\0date\0-1\0text\0");
+    assert!(parse_log(&bad_name).is_err());
 }
 
 #[test]

@@ -1,13 +1,18 @@
 """Compare scoped history, detail, cues and link navigation with local Git."""
 
 import json
+import os
 import re
+import shlex
+import shutil
+from unittest.mock import patch
 
 from dogfood import qa_output
 from fixture import git
 from ref_fixture import TABS, create
 from verify_cues import Checks, rev
 from verify_history_reader import check_object
+from verify_overview import history_rows
 
 
 REFS = "desktop-refs"
@@ -52,13 +57,7 @@ def walk(tree, starts):
     tips = list(dict.fromkeys(oid for oid in starts if oid))
     if not tips:
         return []
-    raw = git(tree, "log", "--topo-order", "--format=%H%x09%P%x09%an%x09%cs%x09%ct%x09%s", *tips, "--")
-    result = []
-    for line in raw.decode().splitlines():
-        sha, parents, author, date, stamp, subject = line.split("\t", 5)
-        result.append(dict(sha=sha, parents=parents.split(), author=author, date=date,
-                           timestamp=int(stamp), subject=subject))
-    return result
+    return history_rows(tree, *tips)
 
 
 def cues(page, *shas):
@@ -126,8 +125,39 @@ class Browser:
         self.qa.reject(label, cues(page, sha))
 
 
+def verify_catalog_only(browser):
+    # A catalog refresh must retain the same verified labels without
+    # launching another history walk or looking up a patch.
+    tools = browser.qa.root.parent / "catalog-tools"
+    tools.mkdir()
+    real = shutil.which("git")
+    assert real and os.path.isabs(real)
+    commands = tools / "commands"
+    wrapper = tools / "git"
+    wrapper.write_text(f"""#!/bin/sh
+set -eu
+for arg do
+    case "$arg" in
+        log|rev-list|diff|diff-tree|for-each-ref) echo "$arg" >> {shlex.quote(str(commands))} ;;
+    esac
+done
+exec {shlex.quote(real)} "$@"
+""")
+    wrapper.chmod(0o700)
+    query = dict(browser.context, scope=HEAD, offset=0)
+    with patch.dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"]):
+        page = browser.read(REFS, query)
+        assert page["commits"] and "log" in commands.read_text().splitlines()
+        commands.write_text("")
+        labels = browser.read(REFS, dict(query, catalog_only=True))
+        assert labels == dict(page, commits=[], next=None)
+        assert commands.read_text().splitlines() == ["for-each-ref", "for-each-ref"]
+    browser.qa.cases["catalog without log walk"] = len(labels["refs"])
+
+
 def exercise(qa, atlas, linked, comet):
     browser = Browser(qa, atlas)
+    verify_catalog_only(browser)
     refs = browser.refs
     assert browser.context["branch"] == "develop"
     assert refs["refs/remotes/origin/HEAD"]["symbolic"] == REMOTE

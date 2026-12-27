@@ -26,6 +26,11 @@ pub use changes::FileChange;
 
 const PAGE_SIZE: usize = 100;
 
+// Read both identities and their original offsets in the same walk. A
+// rewritten commit may keep its author and change its committer. Keep
+// the existing committer date and epoch for display and cross-log order.
+const LOG_FORMAT: &str = "--format=%H%x00%P%x00%an%x00%cn%x00%aI%x00%cI%x00%cs%x00%ct%x00%s";
+
 #[derive(Debug, Deserialize)]
 pub struct LogRequest {
     pub path: PathBuf,
@@ -67,6 +72,9 @@ pub struct LogCommit {
     pub sha: String,
     pub parents: Vec<String>,
     pub author: String,
+    pub committer: String,
+    pub authored_at: String,
+    pub committed_at: String,
     pub date: String,
     pub timestamp: i64,
     pub subject: String,
@@ -218,7 +226,7 @@ fn read_page(request: LogRequest, read_only: bool) -> Result<LogPage> {
     let offset = request.cursor.map_or(0, |cursor| cursor.offset);
     // One extra row distinguishes an exact page boundary from a continuation.
     // NUL framing keeps tabs, quotes and graph-like text out of the parser.
-    let output = git.run_in(
+    let output = git.run_bytes_in(
         &page.path,
         [
             "--no-lazy-fetch",
@@ -232,7 +240,7 @@ fn read_page(request: LogRequest, read_only: bool) -> Result<LogPage> {
             "--no-patch",
             "--encoding=UTF-8",
             "-z",
-            "--format=%H%x00%P%x00%an%x00%cs%x00%ct%x00%s",
+            LOG_FORMAT,
             &format!("--skip={offset}"),
             &format!("--max-count={}", PAGE_SIZE + 1),
             tip,
@@ -272,7 +280,11 @@ fn read_page(request: LogRequest, read_only: bool) -> Result<LogPage> {
     Ok(page)
 }
 
-fn parse_log(output: &str) -> io::Result<Vec<LogCommit>> {
+fn parse_log(output: &[u8]) -> io::Result<Vec<LogCommit>> {
+    if !output.is_empty() && !output.ends_with(b"\0") {
+        return Err(invalid("Truncated log record."));
+    }
+    let output = std::str::from_utf8(output).map_err(|_| invalid("Non-UTF-8 commit metadata."))?;
     let mut fields = output.split_terminator('\0');
     let mut rows = Vec::new();
     while let Some(sha) = fields.next() {
@@ -293,6 +305,9 @@ fn parse_log(output: &str) -> io::Result<Vec<LogCommit>> {
             sha: sha.into(),
             parents,
             author: next()?.into(),
+            committer: next()?.into(),
+            authored_at: next()?.into(),
+            committed_at: next()?.into(),
             date: next()?.into(),
             timestamp: next()?
                 .parse()

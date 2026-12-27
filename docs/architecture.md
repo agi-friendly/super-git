@@ -113,6 +113,20 @@ can occupy the graph column when the graph is hidden. Drawing geometry is
 excluded. Explicit full-message copy uses the same checkout and scope
 verification as Details, including its size and patch limits.
 
+The [Work navigation](adr/0023-work-navigation.md) layout is private
+session state. `logColumns` holds stable column IDs, visibility, order
+and explicit widths. `manager.aliases` maps family and local instance to
+display text. Closed-tab shortcuts are bounded in memory. An inactive
+close, alias edit or ref-label update can redraw labels without walking
+Git or disturbing a multi-selection.
+
+HEAD and scoped pages carry both author and committer names and recorded
+ISO timestamps from one Git walk. The private `desktop-refs` helper also
+accepts a catalog-only HEAD request at offset zero, without a selection
+or snapshot. It checks the catalog twice without walking commits. Named
+history restoration uses checkout metadata and the selected ref walk.
+The checkout remains the source of actual HEAD and status.
+
 The work target changes only on first open or an explicit pin. Switching
 the tab list can leave the target outside it. The draft remains bound to
 that checkout, and the editor and review identify the target separately.

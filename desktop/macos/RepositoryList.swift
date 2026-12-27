@@ -104,9 +104,17 @@ private final class RepositoryCell: NSView {
 
 private final class RepositoryTable: NSTableView {
     var openSelection: (() -> Void)?
+    var menuForRow: ((Int) -> NSMenu?)?
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let hit = row(at: convert(event.locationInWindow, from: nil))
+        guard isEnabled, hit >= 0 else { return nil }
+        return menuForRow?(hit)
+    }
 
     override func keyDown(with event: NSEvent) {
-        guard isEnabled, selectedRow >= 0,
+        guard isEnabled, window?.firstResponder === self,
+              event.modifierFlags.intersection([.command, .control, .option]).isEmpty, selectedRow >= 0,
               let cell = view(atColumn: 0, row: selectedRow, makeIfNecessary: true) as? RepositoryCell else {
             super.keyDown(with: event)
             return
@@ -131,6 +139,7 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
     let table: NSTableView
     let search = NSSearchField()
     private(set) var visible = [RepoEntry]()
+    var manager = RepoManagerState()
     var spaces = [RepoSpace]()
     var favorites = [String]()
     var recent = [String]()
@@ -154,6 +163,7 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
     var onOpen: ((RepoEntry) -> Void)?
     var onToggle: ((RepoEntry) -> Void)?
     var onSelection: (() -> Void)?
+    var onMenu: ((Int) -> NSMenu?)?
     var selected: RepoEntry? {
         visible.indices.contains(table.selectedRow) ? visible[table.selectedRow] : nil
     }
@@ -196,7 +206,7 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         table = list
         super.init()
 
-        search.placeholderString = "Find a repository, branch or path"
+        search.placeholderString = "Find a repository, alias, branch or path"
         search.setAccessibilityLabel("Search repositories and worktrees")
         search.sendsSearchStringImmediately = true
         search.delegate = self
@@ -205,6 +215,7 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         search.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         list.openSelection = { [weak self] in self?.openSelected() }
+        list.menuForRow = { [weak self] in self?.onMenu?($0) }
         list.target = self
         list.doubleAction = #selector(openSelected)
         list.headerView = nil
@@ -266,9 +277,10 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
 
     private func matches(_ entry: RepoEntry, _ filter: String) -> Bool {
         let place = entry.location
-        return filter.isEmpty || [place.folder, place.name, place.branch, place.path].contains {
-            $0.localizedCaseInsensitiveContains(filter)
-        }
+        return filter.isEmpty || manager.alias(for: place)?.localizedCaseInsensitiveContains(filter) == true ||
+            [place.folder, place.name, place.branch, place.path].contains {
+                $0.localizedCaseInsensitiveContains(filter)
+            }
     }
 
     private func pathPrecedes(_ left: RepoEntry, _ right: RepoEntry) -> Bool {
@@ -332,7 +344,8 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
-        guard selected != nil, command == #selector(NSResponder.moveDown(_:)) else { return false }
+        guard !textView.hasMarkedText(), selected != nil,
+              command == #selector(NSResponder.moveDown(_:)) else { return false }
         return table.window?.makeFirstResponder(table) == true
     }
 
@@ -463,7 +476,8 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         let key = Data(place.path.utf8)
         cell.check.state = checked.contains(key) ? .on : .off
         cell.check.isEnabled = entry.available || cell.check.state == .on
-        cell.check.setAccessibilityLabel("\(kind), \(place.folder), \(place.branch), \(place.path)")
+        let display = manager.displayFolder(for: place)
+        cell.check.setAccessibilityLabel("\(kind), \(display), \(place.branch), \(place.path)")
         cell.star.isHidden = compact || !entry.main
         let marked = favorites.containsPath(place.path)
         cell.star.state = marked ? .on : .off
@@ -481,11 +495,11 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         } else if !cell.disclosure.isHidden {
             cell.count.stringValue = "+\(linked.count)"
         }
-        cell.name.stringValue = place.folder
+        cell.name.stringValue = display
         cell.branch.stringValue = place.branch
         cell.path.stringValue = place.path
         cell.open.isEnabled = entry.available && allowsOpening
-        cell.open.setAccessibilityLabel("Open log for \(place.folder) · \(place.branch)")
+        cell.open.setAccessibilityLabel("Open log for \(display) · \(place.branch)")
 
         let groups = memberships[key] ?? []
         if !entry.available {
@@ -506,7 +520,7 @@ final class RepositoryList: NSObject, NSTableViewDataSource, NSTableViewDelegate
         }
         cell.spaces.toolTip = groups.isEmpty ? cell.spaces.stringValue : groups.joined(separator: "\n")
         for field in [cell.name, cell.branch, cell.path] { field.toolTip = field.stringValue }
-        cell.toolTip = "\(kind)  ·  \(place.branch)\n\(place.path)"
+        cell.toolTip = "\(kind)  ·  \(display)  ·  \(place.branch)\n\(place.path)"
         return cell
     }
 }
