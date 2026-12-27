@@ -96,6 +96,25 @@ fn root_and_empty_commits_report_full_metadata_and_only_committed_bytes() {
 }
 
 #[test]
+fn unrelated_object_cannot_be_inspected_via_a_grafted_ancestor() {
+    let temp = setup();
+    let path = temp.path();
+    let mut row = request(path);
+    let head = row.sha;
+    row.sha = git(path, &["commit-tree", "HEAD^{tree}", "-m", "Unrelated"]);
+    assert!(inspect(row.clone()).is_err());
+    git(path, &["config", "advice.graftFileDeprecated", "false"]);
+    fs::create_dir_all(row.git_dir.join("info")).unwrap();
+    fs::write(
+        row.git_dir.join("info/grafts"),
+        format!("{head} {}\n", row.sha),
+    )
+    .unwrap();
+    git(path, &["merge-base", "--is-ancestor", &row.sha, &head]);
+    assert!(inspect(row).is_err());
+}
+
+#[test]
 fn merge_uses_first_parent_and_nul_delimited_names() {
     let temp = setup();
     let path = temp.path();

@@ -65,9 +65,9 @@ struct CommitInput: Encodable, Equatable {
         guard page.location.sameWorktree(as: draft.location), page.changes != nil else {
             throw ReaderError(message: "Target status unavailable. Reload the worktree.")
         }
-        guard draft.head == head, draft.location.branch == branch,
+        guard draft.head == head, draft.location.branch.utf8.elementsEqual(branch.utf8),
               draft.files.allSatisfy({ page.changes?.contains($0) == true }) else {
-            throw ReaderError(message: "Draft needs review. Reload, then use Select Staged to update the choices.")
+            throw ReaderError(message: "Draft needs review. Reload and verify the current HEAD before choosing file versions.")
         }
         self.path = page.path
         self.family = page.family

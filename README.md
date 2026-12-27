@@ -21,6 +21,10 @@ beside the subject. Check the actual HEAD while viewing a cached remote
 history. Choose **Columns** to compare author and committer timestamps
 and keep the layout across restarts.
 
+[Recover a draft](docs/desktop.md#keep-a-draft-after-an-external-change)
+after a branch change or [retry a failed session save](docs/desktop.md#when-a-session-save-fails)
+without repeating Git operations.
+
 [Select and copy log rows](docs/desktop.md#select-and-copy-log-rows).
 In **Work**, use ⌘-click for individual commits or Shift-click for a range.
 Drag column headers into the order you want and press ⌘C in the log for

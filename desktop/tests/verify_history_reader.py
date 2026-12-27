@@ -96,7 +96,7 @@ def run(output):
     initial = page(target)
     here = {key: initial[key] for key in CHECKOUT}
     work = str(uuid4())
-    draft = dict(here, branch=initial["branch"], head=initial["head"],
+    draft = dict(here, member_id=initial["member_id"], branch=initial["branch"], head=initial["head"],
                  selected=PICKS, message=MESSAGE, work_id=work)
     preview = {"action": "preview", "input": draft}
     quiet = read(COMMIT, preview)

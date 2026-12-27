@@ -10,6 +10,7 @@ use super::reconcile::{historical_receipt, verify_contents};
 use super::{invalid, ReconcileInput};
 use crate::git::command::Git;
 use crate::git::log::locate::{locate, LocateRequest, LocateState};
+use crate::git::log::refs::graph_boundary;
 use crate::git::log::{read_log, LogRequest};
 use crate::Result;
 
@@ -92,6 +93,10 @@ pub fn inspect(request: HistoryRequest) -> Result<CommitDetails> {
         );
     }
 
+    // An override on another commit can change reachability without
+    // changing any byte of the selected commit or its receipt.
+    let git = Git::default();
+    let boundary = graph_boundary(&git, &page.path)?;
     let mut details = commit_details(&request.path, &request.sha)?;
 
     let evidence = if let Some(proof) = request.proof {
@@ -149,6 +154,9 @@ pub fn inspect(request: HistoryRequest) -> Result<CommitDetails> {
             return Err(invalid("The receipt changed during verification.").into());
         }
         details.verified = true;
+    }
+    if graph_boundary(&git, &page.path)? != boundary {
+        return Err(invalid("History changed during verification. Reload the history.").into());
     }
     Ok(details)
 }

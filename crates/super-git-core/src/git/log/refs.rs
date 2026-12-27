@@ -169,7 +169,7 @@ fn kind(name: &str) -> Option<&'static str> {
 
 // Legacy grafts still affect parent walks with replacement refs disabled.
 // A shallow checkout can deepen without any branch or tag moving.
-fn graph_boundary(git: &Git, path: &Path) -> Result<Option<[u8; 32]>> {
+pub(crate) fn graph_boundary(git: &Git, path: &Path) -> Result<Option<[u8; 32]>> {
     let common = git.run_path_in(
         path,
         [
@@ -180,6 +180,10 @@ fn graph_boundary(git: &Git, path: &Path) -> Result<Option<[u8; 32]>> {
             "--git-common-dir",
         ],
     )?;
+    boundary_at(&common)
+}
+
+fn boundary_at(common: &Path) -> Result<Option<[u8; 32]>> {
     if !matches!(fs::symlink_metadata(common.join("info/grafts")),
         Err(err) if err.kind() == io::ErrorKind::NotFound)
     {
@@ -202,6 +206,28 @@ fn graph_boundary(git: &Git, path: &Path) -> Result<Option<[u8; 32]>> {
         }
         _ => Err(invalid("Cannot verify the current shallow history boundary.").into()),
     }
+}
+
+// The HEAD reader and checkpoints must describe the very same scope.
+// Resolving HEAD has no dependency on unrelated branches or tags.
+pub(super) fn head_snapshot(page: &super::LogPage, common: &Path) -> Result<String> {
+    let input = RefRequest {
+        path: page.path.clone(),
+        git_dir: page.git_dir.clone(),
+        family: page.family.clone(),
+        instance: page.instance.clone(),
+        head: page.head.clone(),
+        branch: page.branch.clone(),
+        scope: Scope {
+            kind: "head".into(),
+            name: None,
+            snapshot: None,
+        },
+        offset: 0,
+        selection: None,
+    };
+    let (snapshot, _) = resolve(&input, &[], boundary_at(common)?)?;
+    Ok(snapshot)
 }
 
 pub(super) fn catalog(input: &RefRequest) -> Result<(Vec<Reference>, Option<[u8; 32]>)> {

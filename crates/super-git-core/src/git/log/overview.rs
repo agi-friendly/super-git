@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::refs::graph_boundary;
 use super::{
     bounded_read, changes, full_id, invalid, parse_log, read_log, worktree_generation, LogCommit,
     LogPage, LogRequest, LOG_FORMAT,
@@ -165,8 +166,20 @@ fn snapshot(input: OverviewRequest, include_status: bool) -> Result<Overview> {
         incoming: Vec::new(),
         recent: Vec::new(),
     };
-    if let Err(message) = histories(&git, &mut output) {
-        output.comparison_error = Some(message.into());
+    // Parent overrides invalidate both local and incoming rows. Keep
+    // independently verified working status and tracking information.
+    match graph_boundary(&git, &output.path) {
+        Ok(boundary) => {
+            if let Err(message) = histories(&git, &mut output) {
+                output.comparison_error = Some(message.into());
+            }
+            if graph_boundary(&git, &output.path)? != boundary {
+                return Err(invalid("History changed while reading. Reload the overview.").into());
+            }
+        }
+        Err(_) => {
+            output.comparison_error = Some("Cannot verify the local history boundary.".into())
+        }
     }
 
     ensure_current(&git, &input, &output, &before)?;

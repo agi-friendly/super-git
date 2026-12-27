@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::overview::{inspect_history, OverviewRequest};
 use super::refs::{self, RefRequest, Scope};
-use super::{full_id, invalid, read_log, Cursor, LogRequest, PAGE_SIZE};
+use super::{full_id, invalid, read_log, LogRequest, PAGE_SIZE};
 use crate::git::command::Git;
 use crate::Result;
 
@@ -75,7 +75,12 @@ impl CueRow {
 pub fn inspect(input: CuesRequest) -> Result<Cues> {
     let prefixes = validate(&input)?;
     let before = window(&input)?;
-    let rows = match diff_tree(&input).and_then(|data| parse(&data, &input.shas, &prefixes)) {
+    let data = if before.is_some() {
+        diff_tree(&input)
+    } else {
+        Err("Local history boundary unavailable. Matches unknown.")
+    };
+    let rows = match data.and_then(|data| parse(&data, &input.shas, &prefixes)) {
         Ok(rows) => rows,
         Err(reason) => input
             .shas
@@ -177,7 +182,7 @@ struct Window {
     commits: Vec<String>,
 }
 
-fn window(input: &CuesRequest) -> Result<Window> {
+fn window(input: &CuesRequest) -> Result<Option<Window>> {
     if let Some(expected) = &input.member_id {
         if expected != &super::worktree_generation(&input.path, &input.git_dir)? {
             return Err(invalid("Worktree identity changed. Reopen the saved checkout.").into());
@@ -225,24 +230,32 @@ fn window(input: &CuesRequest) -> Result<Window> {
             path: input.path.clone(),
             family: Some(input.family.clone()),
             git_dir: Some(input.git_dir.clone()),
-            cursor: Some(Cursor {
-                tip: input.head.clone(),
-                offset: input.offset,
-            }),
+            cursor: None,
             selection: None,
-            metadata_only: false,
+            metadata_only: true,
             include_changes: false,
         })?;
         if input.instance != page.instance || page.path.as_os_str() != input.path.as_os_str() {
             return Err(invalid("Worktree identity changed. Reopen the saved checkout.").into());
         }
-        (page.branch, page.commits)
+        if page.head.as_ref() != Some(&input.head) {
+            return Err(invalid("HEAD changed. Refresh the log.").into());
+        }
+        // Cues recheck a known window rather than appending to the UI.
+        // Never manufacture a continuation or accept its extra witness.
+        let git = Git::default();
+        if refs::graph_boundary(&git, &page.path).is_err() {
+            return Ok(None);
+        }
+        let mut rows = super::read_head_commits(&git, &page.path, &input.head, input.offset)?;
+        rows.truncate(PAGE_SIZE);
+        (page.branch, rows)
     };
     let commits: Vec<_> = commits.into_iter().map(|row| row.sha).collect();
     if !input.shas.iter().all(|sha| commits.contains(sha)) {
         return Err(invalid("Requested commit is outside the displayed history window.").into());
     }
-    Ok(Window { branch, commits })
+    Ok(Some(Window { branch, commits }))
 }
 
 type Scan<T> = std::result::Result<T, &'static str>;

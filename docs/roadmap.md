@@ -7,6 +7,11 @@ extends it to individual file versions.
 
 ## Current Position
 
+The desktop verifies HEAD continuation boundaries and local parent
+overrides. It separates session save failures from Git success, supports
+explicit message retention after HEAD changes and can reopen a closed
+work target for a fresh review. Automatic pagination remains separate.
+
 Direct and registered desktop checkouts share generation checks.
 History edits require exclusive local branch occupancy. Worktree
 creation undo consumes a generation-bound execution record.

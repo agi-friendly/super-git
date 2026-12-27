@@ -37,6 +37,20 @@ struct Draft: Codable, Equatable {
     // Only an explicit change to Working may replace a partially staged file.
     private(set) var workingOverrides: [String]?
 
+    func needsHeadReview(on page: Page) -> Bool {
+        location.memberId == nil || head != page.head ||
+            !location.branch.utf8.elementsEqual(page.location.branch.utf8)
+    }
+
+    // A legacy draft can supply text after confirmation, never evidence
+    // for a file version. A known generation mismatch cannot be overridden.
+    func reviewingNewHead(_ page: Page) -> Draft? {
+        guard needsHeadReview(on: page), location.sameWorktree(as: page.location),
+              !page.instance.isEmpty, !page.memberId.isEmpty, page.branch != nil,
+              page.head != nil, page.changes != nil else { return nil }
+        return Draft(location: page.location, head: page.head, message: message)
+    }
+
     func usesWorking(_ file: Change) -> Bool {
         if file.mixed {
             return workingOverrides?.contains { $0.utf8.elementsEqual(file.path.utf8) } == true

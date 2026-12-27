@@ -21,6 +21,8 @@ enum WorkProbe {
         info["workDetail"] = dashboard.detail.stringValue
         info["workStart"] = dashboard.start.isEnabled
         info["workCanReview"] = dashboard.review.isEnabled
+        info["workCanOpenTab"] = !dashboard.openTab.isHidden && dashboard.openTab.isEnabled
+        info["workSessionWarning"] = dashboard.sessionWarning.isHidden ? "" : dashboard.sessionWarning.stringValue
         info["workExecute"] = dashboard.execute.isEnabled
         info["workVerify"] = dashboard.verify.isEnabled
         info["workRetryLink"] = dashboard.link.isEnabled
@@ -89,6 +91,7 @@ enum WorkProbe {
             switch action {
             case "prepare-work": click(panel.start)
             case "review-target": click(panel.review)
+            case "open-original": click(panel.openTab)
             case "execute-work", "execute-after-change", "crash-work":
                 let root = URL(fileURLWithPath: env["FIXTURE"]!)
                 guard let run = app.work.run, run.targets.allSatisfy({

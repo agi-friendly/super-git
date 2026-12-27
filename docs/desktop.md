@@ -152,7 +152,11 @@ header to move it. The order survives reopening this profile. Try moving **Autho
 3. Press ⌘C with the table focused, use the **Copy** menu, or right-click
    a selected row. Right-clicking an unselected row selects it alone.
    When a text field has focus, ⌘C and ⌘A apply to the text being edited.
-4. **Load More** (⌘L) keeps the selected commits as older rows arrive.
+4. If the checkout, branch or local history boundary changes while
+   paging, reload before continuing. A stale page cannot extend the
+   existing graph. A local parent override prevents verified history
+   reads. The app does not change the repository to repair it.
+5. **Load More** (⌘L) keeps the selected commits as older rows arrive.
    If a selected source or commit disappears, the app clears the batch.
    Changing the search, toggling the combined log, switching references
    or opening a different checkout also resets it. On restart the app
@@ -1105,6 +1109,11 @@ or push.
    directly to the group when two or more commits have been verified.
 
 The work button reopens the current run after closing or restarting.
+If the exact saved draft is still present but its tab was closed, choose
+**Open Original Tab**. Opening the verified checkout neither moves the
+work target nor runs the review. Reopen Work Commit and review that
+target again. Changed, missing or unverified drafts stay blocked.
+Checking a receipt alone leaves the current tabs and log selection intact.
 The run freezes the initial drafts and checkout identities. Closing clears
 approvals. After a failure, review each unfinished target again and click
 **Commit Remaining**. If a draft, parent or branch no longer matches,
@@ -1178,6 +1187,35 @@ association. No cross-device sync or automatic matching is provided.
    visited folders and linked checkouts. Their order does not assign
    tab numbers. In **My Workspace**, use ⌘O for another folder.
    Use ⌘R to refresh status and history after external changes.
+
+## Keep a draft after an external change
+
+Choose Reload (⌘R) to recheck the work target. With no open tabs this
+refreshes only the pinned editor. When another log is open, the draft
+still belongs to the pinned checkout.
+
+If the branch or HEAD changed, choose **Keep Message & Review New HEAD…**.
+Read the original and current branch, full commit IDs and exact path.
+Cancel to keep the previous choices. Confirm to keep the message and
+clear all file and version choices for this draft. Select the intended
+versions again. This step changes no Git files or approvals. An older
+draft without a checkout generation also requires this review. A known
+replacement cannot take over the original draft.
+
+## When a session save fails
+
+A warning above the log stays visible independently of commit or stage
+status. **Retry Save** retries local session storage only. If a commit
+succeeded, do not run the commit again. Before closing with unsaved
+changes, retry, stay to copy the message or explicitly quit without
+saving. Quitting cannot undo a successful Git operation.
+
+After restart the app can verify the last reviewed commit against a
+completed local receipt. It consumes picks only for the same checkout
+and unchanged draft. If proof is missing or a message or file version
+differs, the draft stays. Inspect the actual HEAD and receipt before
+deciding what to do next. Work Commit also stops its queue when a
+confirmed result cannot be saved to the session.
 
 ## Select versions and complete a local commit
 
@@ -1394,6 +1432,11 @@ cargo build --offline --locked --workspace --all-targets
 python3 -B desktop/tests/verify_safety_gates.py
 python3 -B desktop/tests/verify_stage_identity.py
 python3 -B desktop/tests/verify_generation_ui.py
+python3 -B desktop/tests/verify_history_boundary.py
+python3 -B desktop/tests/verify_history_boundary_ui.py
+python3 -B desktop/tests/verify_session_failure.py
+python3 -B desktop/tests/verify_draft_reset.py
+python3 -B desktop/tests/verify_work_resume.py
 python3 -B desktop/tests/verify_selective.py
 python3 -B desktop/tests/verify_selective_ui.py
 python3 -B desktop/tests/verify_locate.py

@@ -269,6 +269,19 @@ reappear at an old path after a linked worktree has been recreated.
   and, when available, creation time. It cannot follow a move, prove
   ownership on another machine or lock out arbitrary external changes.
 
+### Session storage and observed Git results
+
+A failed session write cannot change the result of a Git operation.
+Show the storage error until a successful save. Retry only storage and
+guard exit while changes are pending. A recorded review is never approval.
+Only a verified completed receipt and a matching original draft can
+reconcile consumed choices. Preserve a newer message or selection.
+
+After HEAD or branch drift, keep the original draft until an explicit
+review. Recheck the same checkout generation and the proposed new HEAD
+before writing a replacement draft. This clears file choices locally.
+It does not stage, commit or move a reference.
+
 ### Desktop Selective Staging
 
 Selecting draft paths, changing their version or opening a folder never

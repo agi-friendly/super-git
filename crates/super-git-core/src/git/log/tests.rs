@@ -159,7 +159,7 @@ fn pages_are_anchored_and_match_the_git_walk() {
     assert!(first.selection_available);
     assert_eq!(first.commits.len(), PAGE_SIZE);
     let mut more = request(repo);
-    more.cursor = first.next;
+    more.cursor = first.next.clone();
     let last = read_log(more).unwrap();
     assert!(last.next.is_none());
     let ids: Vec<_> = first
@@ -170,16 +170,94 @@ fn pages_are_anchored_and_match_the_git_walk() {
         .collect();
     assert_eq!(ids, expected.lines().collect::<Vec<_>>());
 
+    let cursor = first.next.as_ref().unwrap();
+    assert_eq!(Some(&cursor.snapshot), first.snapshot.as_ref());
+    assert_eq!(last.snapshot, first.snapshot);
+    assert_eq!(last.commits[0].sha, cursor.next_sha);
+    assert_eq!(last.commits[0].parents, cursor.next_parents);
+    let continue_from = |cursor: &Cursor| {
+        let mut more = request(repo);
+        more.cursor = Some(cursor.clone());
+        read_log(more)
+    };
+    for offset in [0, 1, 200, usize::MAX] {
+        assert!(continue_from(&Cursor {
+            offset,
+            ..cursor.clone()
+        })
+        .is_err());
+    }
+    let mut changed = cursor.clone();
+    changed.next_parents.push(cursor.tip.clone());
+    assert!(continue_from(&changed).is_err());
+    let mut changed = cursor.clone();
+    changed.member_id.push('1');
+    assert!(continue_from(&changed).is_err());
+    let legacy = serde_json::json!({"tip": cursor.tip, "offset": PAGE_SIZE});
+    assert!(serde_json::from_value::<Cursor>(legacy).is_err());
+
+    // Equal tips don't imply equal checkout or graph scope. Unrelated
+    // references must still have no effect on HEAD continuation.
+    git(repo, &["branch", "peer"]);
+    assert_eq!(continue_from(cursor).unwrap().snapshot, first.snapshot);
+    git(repo, &["switch", "-q", "peer"]);
+    assert!(continue_from(cursor).is_err());
+    git(repo, &["switch", "-q", "--detach"]);
+    assert!(continue_from(cursor).is_err());
+    git(repo, &["switch", "-q", "main"]);
+    let shallow = first.git_dir.join("shallow");
+    fs::write(&shallow, format!("{}\n", cursor.next_sha)).unwrap();
+    assert!(continue_from(cursor).is_err());
+    let shortened = read_log(request(repo)).unwrap();
+    assert_ne!(shortened.snapshot, first.snapshot);
+    fs::remove_file(shallow).unwrap();
+    assert!(continue_from(shortened.next.as_ref().unwrap()).is_err());
+
     let mut stale = request(repo);
-    stale.cursor = Some(Cursor {
-        tip: first.head.unwrap(),
-        offset: PAGE_SIZE,
-    });
+    stale.cursor = first.next;
     git(repo, &["commit", "--allow-empty", "-qm", "moved"]);
     assert!(read_log(stale)
         .unwrap_err()
         .to_string()
         .contains("HEAD changed"));
+}
+
+#[test]
+fn head_snapshot_matches_checkpoints_and_refuses_legacy_parent_overrides() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path();
+    git(repo, &["init", "-q", "-b", "main"]);
+    git(repo, &["commit", "--allow-empty", "-qm", "first"]);
+    let page = read_log(request(repo)).unwrap();
+    let catalog = refs::read_catalog(refs::RefRequest {
+        path: page.path,
+        family: page.family,
+        git_dir: page.git_dir.clone(),
+        instance: page.instance,
+        branch: page.branch,
+        head: page.head.clone(),
+        scope: refs::Scope {
+            kind: "head".into(),
+            name: None,
+            snapshot: None,
+        },
+        offset: 0,
+        selection: None,
+    })
+    .unwrap();
+    assert_eq!(page.snapshot, Some(catalog.snapshot));
+    git(repo, &["config", "advice.graftFileDeprecated", "false"]);
+    fs::create_dir_all(page.git_dir.join("info")).unwrap();
+    fs::write(
+        page.git_dir.join("info/grafts"),
+        format!("{}\n", page.head.unwrap()),
+    )
+    .unwrap();
+    assert!(read_desktop_log(request(repo)).is_err());
+    let mut metadata = request(repo);
+    metadata.metadata_only = true;
+    let status = read_desktop_log(metadata).unwrap();
+    assert!(status.commits.is_empty() && status.snapshot.is_none());
 }
 
 #[test]

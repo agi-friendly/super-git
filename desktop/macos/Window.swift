@@ -74,6 +74,9 @@ final class HistoryWindow {
     let open = NSButton(title: "Open Folder…", target: nil, action: nil)
     let switcher = NSPopUpButton(frame: .zero, pullsDown: true)
     let pin = NSButton(title: "Set as Work Target", target: nil, action: nil)
+    let saveWarning = label("", weight: .semibold, color: .systemOrange)
+    let retrySave = NSButton(title: "Retry Save", target: nil, action: nil)
+    private(set) var saveBar: NSStackView!
     let more = NSButton(title: "Load More   ⌘L", target: nil, action: nil)
     let status = label("Choose a folder with ⌘O", weight: .medium)
     let subject = label("No commit selected", size: 15, weight: .semibold)
@@ -182,7 +185,13 @@ final class HistoryWindow {
         checkLine.detachesHiddenViews = true
         let cueLine = history.cues.strip
         cueLine.edgeInsets = NSEdgeInsets(top: 2, left: 18, bottom: 8, right: 18)
+        // Keep storage failures separate from transient log and Git status.
+        saveWarning.lineBreakMode = .byTruncatingTail
+        saveWarning.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        saveBar = bar([saveWarning, NSView(), retrySave], height: 36)
+        saveBar.isHidden = true
         let rows: [NSView] = [
+            saveBar,
             bar([logLabel, viewing, work, switcher, open, modes], height: 50),
             bar([spaces, tabScroll, addTab, closeTab], height: 34),
             bar([profile, NSView(), history.columnsButton, fetch, overview, pin], height: 32),

@@ -338,6 +338,22 @@ current scope. Neither path accepts a work receipt. A saved HEAD selection
 survives scope changes, and each reference keeps its own bookmark. See
 [ADR 0013](adr/0013-reference-history.md).
 
+### HEAD continuation and draft recovery
+
+The HEAD reader checks the same history boundary as a named ref. A
+cursor binds the checkout generation, branch snapshot, tip and offset
+to the expected next SHA and parents. Each page rechecks the snapshot
+after reading. AppKit validates both timelines before appending either.
+A limited or failed page is never interpreted as a complete history.
+Location and detail requests also reject unsupported parent overrides.
+
+The optional session commit review contains a copy of the exact draft
+and a read-only receipt lookup key. It cannot start a write. On startup,
+match the stored draft byte-for-byte and validate the completed receipt
+before consuming any choices. Recover successful work targets from the
+journal separately. Publish storage failures independently of log status.
+Keep current tabs independent of both recovery and the saved work queue.
+
 ### Review checkpoints
 
 A private `desktop-checkpoint` helper uses the reference catalog, graph

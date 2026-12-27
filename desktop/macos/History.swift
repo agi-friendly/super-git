@@ -24,6 +24,10 @@ struct Worktree: Decodable {
 struct Cursor: Codable {
     let tip: String
     let offset: Int
+    let snapshot: String
+    let memberId: String
+    let nextSha: String
+    let nextParents: [String]
 }
 
 struct Location: Codable, Equatable {
@@ -78,6 +82,7 @@ struct Page: Decodable {
     let head: String?
     let worktrees: [Worktree]
     let commits: [Commit]
+    let snapshot: String?
     let next: Cursor?
     let selectionAvailable: Bool
     let changes: [Change]?
@@ -112,12 +117,15 @@ struct Session: Codable {
     var refHistory: [RefHistory]?
     var lastCommit: LocalCommit?
     var lastTarget: Location?
+    var commitReview: CommitReviewRecord?
 
     func draft(for place: Location) -> Draft? {
         drafts?.first { $0.location.sameWorktree(as: place) }
     }
 
     mutating func update(_ draft: Draft) {
+        if let prior = commitReview?.draft, prior.location.sameWorktree(as: draft.location),
+           !prior.matches(draft) { commitReview = nil }
         var others = (drafts ?? []).filter { !$0.location.sameWorktree(as: draft.location) }
         if !draft.message.isEmpty || !draft.files.isEmpty { others.append(draft) }
         drafts = others.isEmpty ? nil : others

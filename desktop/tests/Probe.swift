@@ -161,6 +161,12 @@ enum Probe {
             info["acknowledge"] = sheet.acknowledge.isEnabled
         }
         OpenFolderProbe.record(app, into: &info)
+        info["headCanReview"] = ui.panel.reviewHead.isEnabled && !ui.panel.reviewHead.isHidden
+        info["headQuestion"] = app.headPrompt?.informativeText ?? ""
+        info["saveWarning"] = ui.saveWarning.stringValue
+        info["savePending"] = app.savePending
+        info["canRetrySave"] = !ui.saveBar.isHidden && ui.retrySave.isEnabled
+        info["saveExitPrompt"] = app.exitPrompt != nil
         WorkNavigationProbe.record(app, into: &info)
         SelectionProbe.record(app, into: &info)
         ManagerProbe.record(app, into: &info)
@@ -191,6 +197,28 @@ enum Probe {
                 view.layoutSubtreeIfNeeded()
                 step(app)
             }
+        }
+        if action.hasPrefix("save-wait ") || action == "head-after-drift" {
+            let name = action == "head-after-drift" ? "continue" : String(action.dropFirst(10))
+            precondition(!name.isEmpty && !name.contains("/") && name != "..")
+            let gate = output.appendingPathComponent(name)
+            let deadline = Date().addingTimeInterval(8)
+            while !FileManager.default.fileExists(atPath: gate.path) && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            precondition(FileManager.default.fileExists(atPath: gate.path))
+            if action == "head-after-drift" { app.resolveHead(accept: true) }
+            else { next() }
+            return
+        }
+        switch action {
+        case "head-review": ui.panel.reviewHead.performClick(nil); return
+        case "head-cancel": app.resolveHead(accept: false); return
+        case "head-confirm": app.resolveHead(accept: true); return
+        case "save-retry": ui.retrySave.performClick(nil); next(); return
+        case "save-exit": precondition(!app.confirmExit()); next(); return
+        case "save-stay": precondition(!app.resolveExit(.alertFirstButtonReturn)); next(); return
+        default: break
         }
         if ManagerTimingProbe.handle(action, in: app, output: output, next: next) { return }
         if OpenFolderProbe.handle(action, app, root: root, next: next) { return }

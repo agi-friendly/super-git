@@ -71,6 +71,31 @@ struct Timeline {
         return request
     }
 
+    // Combined views must check both continuations before appending either.
+    func validateContinuation(_ next: Page) throws {
+        guard let cursor = page.next, cursor.offset == commits.count,
+              page.location.sameWorktree(as: next.location),
+              cursor.memberId == page.memberId, cursor.memberId == next.memberId,
+              page.branch.map({ Data($0.utf8) }) == next.branch.map({ Data($0.utf8) }),
+              cursor.tip == page.head, cursor.tip == next.head,
+              !cursor.snapshot.isEmpty, cursor.snapshot == page.snapshot, cursor.snapshot == next.snapshot,
+              let first = next.commits.first, first.sha == cursor.nextSha, first.parents == cursor.nextParents,
+              next.commits.count <= 100 else {
+            throw ReaderError(message: "Checkout or history changed. Reload the log.")
+        }
+        var seen = Set(commits.map(\.sha))
+        guard next.commits.allSatisfy({ seen.insert($0.sha).inserted }) else {
+            throw ReaderError(message: "Repeated history row. Reload the log.")
+        }
+        if let following = next.next {
+            guard next.commits.count == 100, following.offset == cursor.offset + 100,
+                  following.snapshot == cursor.snapshot, following.memberId == cursor.memberId,
+                  following.tip == cursor.tip, !seen.contains(following.nextSha) else {
+                throw ReaderError(message: "History order changed. Reload the log.")
+            }
+        }
+    }
+
     mutating func append(_ next: Page) {
         page = next
         commits.append(contentsOf: next.commits)

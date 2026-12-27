@@ -6,7 +6,7 @@ use std::process::Stdio;
 use serde::{Deserialize, Serialize};
 
 use super::refs::{self, RefRequest, Scope};
-use super::{full_id, invalid, read_log, LogRequest};
+use super::{bounded_read, full_id, invalid, read_log, LogRequest};
 use crate::git::command::Git;
 use crate::{Result, SuperGitError};
 
@@ -115,6 +115,7 @@ pub fn locate(request: LocateRequest) -> Result<LocateResult> {
         Checkout::Ready { head, branch } => (head, branch),
     };
     let git = Git::default();
+    let boundary = refs::graph_boundary(&git, &request.path)?;
     let length = match &head {
         Some(oid) => oid.len(),
         None => match git
@@ -147,6 +148,7 @@ pub fn locate(request: LocateRequest) -> Result<LocateResult> {
     };
     recheck(
         &request,
+        boundary,
         LocateResult {
             state,
             subject,
@@ -157,11 +159,10 @@ pub fn locate(request: LocateRequest) -> Result<LocateResult> {
 }
 
 fn read_subject(git: &Git, path: &Path, sha: &str) -> Result<String> {
-    let log = git.run_in(
+    let log = bounded_read(
+        git,
         path,
-        [
-            "--no-lazy-fetch",
-            "--no-replace-objects",
+        &[
             "log",
             "--no-walk",
             "--no-show-signature",
@@ -175,7 +176,8 @@ fn read_subject(git: &Git, path: &Path, sha: &str) -> Result<String> {
             "--",
         ],
     )?;
-    let line = log.stdout.strip_suffix('\n').unwrap_or(&log.stdout);
+    let log = std::str::from_utf8(&log).map_err(|_| invalid("Non-UTF-8 commit subject."))?;
+    let line = log.strip_suffix('\n').unwrap_or(log);
     let (actual, subject) = line
         .split_once('\0')
         .ok_or_else(|| invalid("Incomplete commit record."))?;
@@ -280,12 +282,18 @@ fn verify_commit(git: &Git, path: &Path, sha: &str, head: Option<&str>) -> Resul
     }
 }
 
-fn recheck(request: &LocateRequest, result: LocateResult) -> Result<LocateResult> {
-    // A branch switch can keep the same tip. Verify both and discard the
-    // subject if the repository or checkout changed during the lookup.
+fn recheck(
+    request: &LocateRequest,
+    boundary: Option<[u8; 32]>,
+    result: LocateResult,
+) -> Result<LocateResult> {
+    // A branch switch or deepening can change membership without moving the tip.
     match checkout(request)? {
         Checkout::Unavailable(state) => Ok(LocateResult::unavailable(state)),
         Checkout::Ready { head, branch } if head == result.head && branch == result.branch => {
+            if refs::graph_boundary(&Git::default(), &request.path)? != boundary {
+                return Err(invalid("History changed during lookup. Reload and retry.").into());
+            }
             Ok(result)
         }
         Checkout::Ready { .. } => {

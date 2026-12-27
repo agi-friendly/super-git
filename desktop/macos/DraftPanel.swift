@@ -36,6 +36,7 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
     let layout = NSSegmentedControl(labels: ["Flat", "Tree"], trackingMode: .selectOne, target: nil, action: nil)
     let selectAll = NSButton(checkboxWithTitle: "Select All", target: nil, action: nil)
     let useStaged = NSButton(title: "Select Staged", target: nil, action: nil)
+    let reviewHead = NSButton(title: "Keep Message & Review New HEAD…", target: nil, action: nil)
     let stage = NSButton(title: "Review Stage…", target: nil, action: nil)
     let review = NSButton(title: "Review Commit…", target: nil, action: nil)
     let table: NSTableView = ChangeList()
@@ -48,6 +49,7 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
     var onUpdate: (Draft) -> Void = { _ in }
 
     private(set) var draft: Draft?
+    private(set) var needsHeadReview = false
     private(set) var changes: [Change]?
     private var rows = [DraftRow]()
     private var eligible = [Change]()
@@ -75,6 +77,9 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         review.toolTip = "Review the staged versions for a local commit."
         useStaged.isEnabled = false
         useStaged.toolTip = "Replace draft choices with the currently staged paths. The index stays unchanged."
+        reviewHead.isHidden = true
+        reviewHead.isEnabled = false
+        reviewHead.toolTip = "Compare the saved draft and current work target before clearing draft file choices."
         target.isSelectable = true
         showLog.isEnabled = false
         filter.placeholderString = "Filter changed files"
@@ -142,8 +147,9 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         subheading.distribution = .fill
         title.setContentHuggingPriority(.defaultLow, for: .horizontal)
         draftTitle.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        let picks = NSStackView(views: [selection, useStaged])
+        let picks = NSStackView(views: [selection, useStaged, reviewHead])
         picks.distribution = .fill
+        picks.detachesHiddenViews = true
         selection.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let options = NSStackView(views: [selectAll, NSView(), layout])
         options.distribution = .fill
@@ -162,13 +168,11 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         }
     }
 
-    var needsGenerationReview: Bool { draft != nil && draft?.location.memberId == nil }
-
     func present(_ page: Page?, pinned: Location, existing: Draft?, draftEnabled: Bool) {
         let location = page?.location ?? pinned
         let next = existing ?? Draft(location: location, head: page?.head)
         let switched = draft?.location.sameWorktree(as: location) != true
-        if switched || message.string != next.message {
+        if switched || !message.string.utf8.elementsEqual(next.message.utf8) {
             message.string = next.message
             message.undoManager?.removeAllActions()
             message.setSelectedRange(NSRange(location: next.message.utf16.count, length: 0))
@@ -180,8 +184,13 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         draft = next
         changes = page?.changes
         showLog.isEnabled = page != nil
-        useStaged.isEnabled = draftEnabled && changes?.contains(where: { $0.staged }) == true
-        message.isEditable = page != nil && draftEnabled && !needsGenerationReview
+        needsHeadReview = page.map { existing?.needsHeadReview(on: $0) == true } ?? false
+        let canReset = needsHeadReview && draftEnabled && page.flatMap { next.reviewingNewHead($0) } != nil
+        reviewHead.isHidden = !canReset
+        selection.isHidden = canReset
+        useStaged.isHidden = canReset
+        message.isEditable = page != nil && draftEnabled && !needsHeadReview
+        useStaged.isEnabled = message.isEditable && changes?.contains(where: { $0.staged }) == true
         filter.isEnabled = changes != nil
         saved.stringValue = message.isEditable ? "Local only" : "Read only"
         if let changes {
@@ -196,16 +205,46 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         notice.stringValue = ""
         notice.toolTip = nil
         notice.textColor = .systemOrange
-        if needsGenerationReview {
-            notice.stringValue = "Older draft · Verify this checkout and select file versions again."
-        } else if existing != nil && page != nil && (next.head != page?.head || next.location.branch != location.branch) {
-            notice.stringValue = "HEAD changed since this draft began. Review files."
+        if needsHeadReview {
+            let reason = next.location.memberId == nil ? "Older draft" : "HEAD changed"
+            if canReset {
+                notice.stringValue = reason + " · Review the work target."
+            } else if changes == nil || !draftEnabled {
+                notice.stringValue = reason + " · Draft review unavailable."
+            } else {
+                notice.stringValue = reason + " · Reload a local branch with a commit."
+            }
+            notice.toolTip = notice.stringValue
         }
         refresh()
     }
 
+    func headReviewAlert(for page: Page) -> NSAlert? {
+        guard let draft, let current = draft.reviewingNewHead(page), let head = current.head else { return nil }
+        let alert = NSAlert()
+        alert.messageText = "Keep this message for the current work target?"
+        let legacy = draft.location.memberId == nil ?
+            "This older draft cannot verify the original checkout generation.\n\n" : ""
+        alert.informativeText = legacy + """
+        Work target
+        \(page.path)
+
+        Saved draft · \(draft.location.branch)
+        \(draft.head ?? "No commit recorded")
+
+        Current HEAD · \(page.location.branch)
+        \(head)
+
+        This clears all draft file and version choices. Review and select files again. Git and other drafts stay unchanged.
+        """
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Keep Message & Review New HEAD")
+        return alert
+    }
+
     func chooseStaged(_ page: Page) {
-        guard let changes, let draft else { return }
+        guard useStaged.isEnabled, let changes, let draft, !draft.needsHeadReview(on: page),
+              draft.location.sameWorktree(as: page.location) else { return }
         let chosen = changes.filter { $0.staged && !ambiguous.contains($0.pathKey) }
         let updated = Draft(location: page.location, head: page.head, message: draft.message, files: chosen)
         filter.stringValue = ""
@@ -254,7 +293,7 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         }
         // A stale or ambiguous pick may only be removed explicitly on its row.
         eligible = matches.filter { !$0.conflict && !ambiguous.contains($0.pathKey) && !stale.contains($0.pathKey) }
-        checkedPaths = needsGenerationReview ? [] : Set(draft.files.map(\.pathKey))
+        checkedPaths = needsHeadReview ? [] : Set(draft.files.map(\.pathKey))
         selectAll.title = query.isEmpty ? "Select All" : "Select Matches"
         selectAll.state = state(for: eligible)
         selectAll.isEnabled = message.isEditable && !eligible.isEmpty
@@ -284,7 +323,8 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
     }
 
     @objc private func toggle(_ button: NSButton) {
-        guard button.isEnabled, rows.indices.contains(button.tag), changes != nil, var current = draft else { return }
+        guard button.isEnabled, message.isEditable, rows.indices.contains(button.tag),
+              changes != nil, var current = draft else { return }
         switch rows[button.tag] {
         case .file(let file, _): current.toggle(file)
         case .folder(_, _, let group): current.toggleGroup(group)
