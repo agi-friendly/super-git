@@ -20,6 +20,9 @@ struct RepoEntry: Codable, Equatable {
     var main: Bool
     var available: Bool
     var discoveredIn: ScanRoot?
+    // Only an explicitly reviewed checkout carries this local snapshot.
+    // Neither the settings themselves nor a family-wide grant are stored.
+    var reviewProof: String?
 }
 
 struct RepoSpace: Codable {
@@ -131,7 +134,8 @@ struct RepoManagerState: Codable {
         guard valid(hidden), !entries.contains(where: { hidden.containsPath($0.location.path) }),
               roots.count <= Self.limit, valid(roots.map(\.path)),
               roots.allSatisfy({ !$0.identity.isEmpty && $0.path != "/" }),
-              entries.allSatisfy({ $0.discoveredIn.map(roots.contains) != false }),
+              entries.allSatisfy({ $0.discoveredIn.map(roots.contains) != false &&
+                  ($0.reviewProof == nil || $0.discoveredIn != nil) }),
               version == 1, valid(entries.map { $0.location.path }),
               valid(tabs), tabs.count <= Self.limit,
               active == nil || current != nil, viewing?.hasPrefix("/") != false,
@@ -160,6 +164,8 @@ struct RepoCatalog {
         }
         let selected: String
         let entries: [Row]
+        let proof: String?
+        let needsReview: Bool?
     }
 
     var entries: [RepoEntry]
@@ -196,7 +202,7 @@ struct RepoCatalog {
             // recheck a previously approved checkout at its original path.
             if let i = entries.firstIndex(where: { $0.location.path.utf8.elementsEqual(path.utf8) }),
                let root = entries[i].discoveredIn {
-                if let row = try? DiscoveryScan.verifyKnown(path, root: root),
+                if let row = try? DiscoveryScan.verifyKnown(path, root: root, approved: entries[i].reviewProof),
                    accepts(row, trusted: trusted) {
                     entries[i] = row
                 } else {
@@ -229,10 +235,10 @@ struct RepoCatalog {
                    let scope = entries[index].discoveredIn {
                     // Re-selecting one discovered checkout cannot silently add
                     // siblings the user previously left unchecked.
-                    guard let row = try? DiscoveryScan.verifyKnown(folder.path, root: scope),
+                    guard let row = try? DiscoveryScan.verifyKnown(folder.path, root: scope, approved: entries[index].reviewProof),
                           accepts(row, trusted: trusted) else {
                         entries[index].available = false
-                        return FolderResult(path: path, selected: nil, reason: "The saved checkout or search root changed.",
+                        return FolderResult(path: path, selected: nil, reason: "Cannot verify this saved checkout. Rescan its original root to review changes.",
                                             existing: false)
                     }
                     entries[index] = row
@@ -303,6 +309,11 @@ struct RepoCatalog {
         for row in group {
             let key = row.location.path
             if Self.administrative(key) { continue }
+            // Unverified siblings are diagnostic rows in the family response.
+            // Only a previously saved path can become a missing registration.
+            if !row.available && !entries.contains(where: { $0.location.path.utf8.elementsEqual(key.utf8) }) {
+                continue
+            }
             if excluded.contains(Data(key.utf8)) && (exact || !key.utf8.elementsEqual(requested.utf8)) { continue }
             if exact {
                 // Reading a registered family must not silently accept new
@@ -325,6 +336,9 @@ struct RepoCatalog {
 
     private static func reason(for error: Error) -> String {
         // Raw Git diagnostics can contain private paths or configuration.
+        if let failure = error as? ReaderError, failure.outcome == "catalog_check" {
+            return failure.localizedDescription
+        }
         let message = (error as? ReaderError)?.message ?? ""
         if message.hasPrefix("path does not exist:") { return "Folder unavailable. Reconnect the original checkout." }
         if message.hasPrefix("path is not a directory:") { return "Choose a folder containing a Git checkout." }
@@ -360,9 +374,9 @@ struct RepoCatalog {
             return false
         }
         if let existing {
-            let scope = entries[existing].discoveredIn
+            // A wider family response must not erase or refresh a scoped decision.
+            if entries[existing].discoveredIn != nil { return false }
             entries[existing] = row
-            entries[existing].discoveredIn = scope
         } else {
             entries.append(row)
         }

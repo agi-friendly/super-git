@@ -17,13 +17,15 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
     let summary = label("Checking the selected folders…", size: 15, weight: .semibold)
     let note = label("", size: 12, weight: .medium, color: .secondaryLabelColor)
     let roots: [ScanRoot]
+    let review = NSButton(title: "Review This Checkout…", target: nil, action: nil)
+    private(set) var confirmation: CatalogReview?
     let continueScan = NSButton(title: "Continue", target: nil, action: nil)
     let restart = NSButton(title: "Restart Search", target: nil, action: nil)
     let stop = NSButton(title: "Stop", target: nil, action: nil)
     let back = NSButton(title: "Back", target: nil, action: nil)
     let remember = NSButton(title: "Remember Roots", target: nil, action: nil)
     let register = NSButton(title: "Register Selected", target: nil, action: nil)
-    let selectAll = NSButton(checkboxWithTitle: "Select new worktrees", target: nil, action: nil)
+    let selectAll = NSButton(checkboxWithTitle: "Select verified worktrees", target: nil, action: nil)
     private let window: NSWindow
     private let manager: NSView
     private let initial: RepoManagerState
@@ -61,10 +63,14 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         for (button, action) in [(back, #selector(closePanel)), (stop, #selector(cancel)),
                                  (remember, #selector(save)), (register, #selector(save)),
                                  (continueScan, #selector(more)), (restart, #selector(startOver)),
+                                 (review, #selector(reviewSelected)),
                                  (selectAll, #selector(toggleAll))] {
             button.target = self
             button.action = action
         }
+        review.bezelColor = .controlAccentColor
+        review.toolTip = "Inspect only the highlighted checkout. Verification does not register or open it."
+        review.isHidden = true
         register.bezelColor = .controlAccentColor
         continueScan.toolTip = "Check up to 100 more Git markers. Existing checks and choices stay visible."
         restart.toolTip = "Discard pending choices and search the same roots again."
@@ -124,7 +130,11 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         fullPath.lineBreakMode = .byTruncatingHead
         selectAll.allowsMixedState = true
         let footer = row([selectAll, NSView(), remember, register])
-        let body = Surface(views: [title, scope, limits, indicators, scroll, detail, fullPath, note, footer])
+        detail.lineBreakMode = .byTruncatingTail
+        detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        review.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let decision = row([detail, NSView(), review])
+        let body = Surface(views: [title, scope, limits, indicators, scroll, decision, fullPath, note, footer])
         body.orientation = .vertical
         body.alignment = .leading
         body.distribution = .fill
@@ -164,9 +174,9 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         let full = selected.count == min(candidates, limit)
         selectAll.isEnabled = ready && candidates > 0
         if candidates > limit {
-            selectAll.title = full ? "Clear \(selected.count) choices" : "Select up to \(limit) of \(candidates) new worktrees"
+            selectAll.title = full ? "Clear \(selected.count) choices" : "Select up to \(limit) of \(candidates) verified worktrees"
         } else {
-            selectAll.title = candidates == 0 ? "Select new worktrees" : "Select new worktrees (\(selected.count) of \(candidates))"
+            selectAll.title = candidates == 0 ? "Select verified worktrees" : "Select verified worktrees (\(selected.count) of \(candidates))"
         }
         selectAll.state = selected.isEmpty ? .off : full ? .on : .mixed
         register.title = selected.isEmpty ? "Register Selected" : "Register Selected (\(selected.count))"
@@ -178,6 +188,7 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         continueScan.title = "Continue (\(min(limit, result?.remaining ?? 0)))"
         restart.isEnabled = job == nil && result != nil
         restart.isHidden = !restart.isEnabled
+        updateReview()
     }
 
     func start() { run(nil) }
@@ -239,11 +250,18 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
             scan.rows[i].selectable && choices.contains(Data(scan.rows[i].path.utf8))
         })
         busy(nil)
-        let added = scan.rows.filter(\.selectable).count
+        let added = scan.rows.filter { $0.status == "New" }.count
+        let renewing = scan.rows.filter { $0.status == "Reconfirm" }.count
         let existing = scan.rows.filter { $0.status == "Registered" }.count
         let partial = scan.partial == nil ? "" : "Partial  ·  "
         let pending = scan.remaining == 0 ? "" : "  ·  \(scan.remaining) pending"
-        summary.stringValue = partial + "\(added) new  ·  \(existing) registered  ·  \(scan.issues) skipped  ·  \(scan.markers) checked" + pending
+        let extra = scan.rows.filter(\.needsReview).count
+        var counts = ["\(added) new", "\(existing) registered"]
+        if extra > 0 { counts.append(extra == 1 ? "1 needs review" : "\(extra) need review") }
+        if renewing > 0 { counts.append("\(renewing) to reconfirm") }
+        counts.append("\(scan.issues) skipped")
+        counts.append("\(scan.markers) checked")
+        summary.stringValue = partial + counts.joined(separator: "  ·  ") + pending
         summary.toolTip = "\(scan.directories) folders searched. \(scan.lastBatch) Git checks this step. " + summary.stringValue
         summary.textColor = scan.partial == nil ? .labelColor : .systemOrange
         fullPath.stringValue = ""
@@ -255,7 +273,9 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
             message("Continue to check the next Git markers. Registered and rejected markers count toward 100. Your choices stay checked.")
         } else if let partial = scan.partial {
             message(partial + ". Registration is limited to verified matches. Try a narrower folder.", warning: true)
-        } else if added > DiscoveryScan.markerLimit {
+        } else if extra > 0 {
+            message("Choose a Needs Review row to inspect it. Select All includes only verified checkouts.")
+        } else if added + renewing > DiscoveryScan.markerLimit {
             message("Register up to 100 worktrees at a time. Rescan to register more. No unchecked worktrees will be added.")
         } else {
             message("Only checked worktrees will be registered. Roots are kept for manual rescans. Open Tabs and Work Target stay unchanged.")
@@ -270,7 +290,88 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
             table.scrollRowToVisible(row)
             tableViewSelectionDidChange(Notification(name: NSTableView.selectionDidChangeNotification))
         } else {
+            updateReview()
             detail.stringValue = "No worktrees found within this search."
+        }
+    }
+
+    private func updateReview() {
+        let i = table.selectedRow
+        let show = job == nil && result?.cancelled == false && result?.stale == false &&
+            result?.rows.indices.contains(i) == true && result?.rows[i].needsReview == true
+        review.isHidden = !show
+        review.isEnabled = show
+    }
+
+    @objc private func reviewRow(_ sender: NSButton) {
+        guard job == nil, let result, result.rows.indices.contains(sender.tag),
+              result.rows[sender.tag].needsReview else { return }
+        table.selectRowIndexes([sender.tag], byExtendingSelection: false)
+        reviewSelected()
+    }
+
+    @objc private func reviewSelected() {
+        let index = table.selectedRow
+        guard job == nil, confirmation == nil, let result, result.rows.indices.contains(index),
+              result.rows[index].needsReview, review.isEnabled else { return }
+        let path = result.rows[index].path
+        confirmation = CatalogReview(
+            window: window, title: "Verify this checkout only?",
+            action: "Verify This Checkout",
+            description: "Unknown local metadata was found. Only continue if you trust this folder and its source.",
+            lines: [path,
+                    "Git reads local settings during verification. A repository from an untrusted source can contain unsafe instructions.",
+                    "Only the selected checkout will be checked. Settings that can run commands or redirect Git remain blocked.",
+                    "This check does not open or register any folder. To register it, check the verified row and choose Register Selected."],
+            destructive: false
+        ) { [weak self] accepted in
+            guard let self else { return }
+            self.confirmation = nil
+            self.window.makeFirstResponder(self.table)
+            if accepted { self.verify(index, in: result) }
+        }
+    }
+
+    private func verify(_ index: Int, in prior: DiscoveryScan) {
+        let control = ScanControl()
+        let path = prior.rows[index].path
+        let choices = Set(selected.map { Data(prior.rows[$0].path.utf8) })
+        let initial = self.initial
+        let known = self.known
+        busy(control)
+        summary.stringValue = "Verifying one checkout…"
+        message("No siblings will be added. Nothing is registered until you confirm your selection.")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let outcome = Result { () -> DiscoveryScan in
+                var copy = prior
+                try copy.review(index, state: initial, known: known, control: control)
+                return copy
+            }
+            DispatchQueue.main.async {
+                guard let self, self.job === control else { return }
+                defer { self.settled() }
+                if control.stopped {
+                    var stopped = prior
+                    stopped.recordStop(control)
+                    self.present(stopped, choices: choices, prior: prior)
+                    return
+                }
+                do {
+                    let scan = try outcome.get()
+                    self.present(scan, choices: choices, prior: prior)
+                    if let i = scan.rows.firstIndex(where: { $0.path.utf8.elementsEqual(path.utf8) }) {
+                        self.table.selectRowIndexes([i], byExtendingSelection: false)
+                        self.table.scrollRowToVisible(i)
+                        self.message(scan.rows[i].selectable ?
+                            "Verified this checkout only. Check its row to include it in Register Selected." :
+                            "This verified checkout is already registered.")
+                    }
+                } catch {
+                    self.busy(nil)
+                    self.summary.stringValue = "Checkout not verified"
+                    self.message(error.localizedDescription, warning: true)
+                }
+            }
         }
     }
 
@@ -346,6 +447,7 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
     func numberOfRows(in tableView: NSTableView) -> Int { result?.rows.count ?? 0 }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
+        updateReview()
         let i = table.selectedRow
         guard let rows = result?.rows, rows.indices.contains(i) else { return }
         let row = rows[i]
@@ -360,12 +462,19 @@ final class DiscoveryPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
         switch column?.identifier.rawValue {
         case "State":
             if item.selectable {
-                let box = NSButton(checkboxWithTitle: "Register", target: self, action: #selector(toggle(_:)))
+                let box = NSButton(checkboxWithTitle: item.status == "Reconfirm" ? "Reconfirm" : "Register", target: self, action: #selector(toggle(_:)))
                 box.tag = row
                 box.state = selected.contains(row) ? .on : .off
                 box.isEnabled = job == nil && result?.cancelled == false && result?.stale == false
                 box.setAccessibilityLabel("Register " + item.path)
                 return box
+            }
+            if item.needsReview {
+                let button = NSButton(title: "Needs Review…", target: self, action: #selector(reviewRow(_:)))
+                button.tag = row
+                button.isEnabled = job == nil && result?.cancelled == false && result?.stale == false
+                button.setAccessibilityLabel("Review " + item.path)
+                return button
             }
             let badge = label(item.status, weight: .medium,
                               color: item.status == "Registered" ? .secondaryLabelColor : .systemOrange)

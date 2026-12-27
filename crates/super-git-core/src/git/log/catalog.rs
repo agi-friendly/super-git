@@ -14,7 +14,7 @@ use crate::Result;
 #[cfg(unix)]
 mod discovery;
 #[cfg(unix)]
-pub use discovery::discover;
+pub use discovery::{assess, discover, register, Assessment};
 
 #[cfg(not(unix))]
 pub fn discover(_root: &Path, _path: &Path) -> std::result::Result<Catalog, &'static str> {
@@ -33,7 +33,7 @@ pub struct Catalog {
     pub entries: Vec<Entry>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 pub struct Entry {
     pub path: PathBuf,
     pub git_dir: PathBuf,

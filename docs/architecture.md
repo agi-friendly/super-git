@@ -146,10 +146,11 @@ recovery limits.
 ### Repo Manager
 
 The private `desktop-catalog` helper in `git::log::catalog` resolves the
-selected folder through the metadata reader. Git supplies its family and
-worktree list. The helper verifies main and linked administrative paths,
-including reciprocal links, and rechecks the local instance. A bare root
-has no main checkout to display. Registration reads no sibling history.
+selected checkout through a common layout and settings check. The direct
+route then reconciles that row with Git's family list. An unchecked or
+unavailable sibling cannot become a new scoped registration. Manager
+expects a standard non-bare primary and reciprocal linked paths. The
+lower-level family reader remains available independently.
 
 The AppKit manager merges these records by canonical path and groups
 verified entries by family and local instance. Branches are display and
@@ -216,6 +217,14 @@ supported settings and linked pointers within that root. It does not ask
 Git to enumerate sibling worktrees. A first direct registration uses
 the normal family reader and may include checkouts elsewhere. Adding
 an already discovered path again retains its original scope.
+
+A scoped assessment returns either one verified row or an empty list
+and a pending review. The latter starts no Git subprocess. The helper
+provides an opaque digest of paths, identities, local settings, HEAD and
+link metadata. A separate request presents that digest for verification.
+Malformed request shapes cannot switch to a wider lookup. Only reviewed
+scoped rows persist a `reviewProof`. Reopening a tab also checks the
+original registration. See [ADR 0022](adr/0022-checkout-verification.md).
 
 `manager.scanRoots` records paths and local directory identities. A
 discovered catalog entry retains its approving root in `discoveredIn`.

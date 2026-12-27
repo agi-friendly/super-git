@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 use serde_json::json;
-use super_git_core::git::log::catalog::{discover, read, Catalog, CatalogRequest};
+#[cfg(unix)]
+use super_git_core::git::log::catalog::{assess, register};
+use super_git_core::git::log::catalog::{discover, CatalogRequest};
 use super_git_core::Result;
 
 #[path = "support/offline.rs"]
@@ -16,6 +18,8 @@ mod offline;
 enum Request {
     Direct(CatalogRequest),
     Discover(DiscoveryRequest),
+    Assess(AssessmentRequest),
+    Verify(ReviewRequest),
 }
 
 #[derive(Deserialize)]
@@ -25,7 +29,29 @@ struct DiscoveryRequest {
     discovery_root: PathBuf,
 }
 
-fn run() -> Result<Catalog> {
+// Separate request shapes prevent null proofs or an unrecognized option
+// from widening a scoped review to the direct family operation.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AssessmentRequest {
+    path: PathBuf,
+    discovery_root: PathBuf,
+    assess: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewRequest {
+    path: PathBuf,
+    discovery_root: PathBuf,
+    review_proof: String,
+}
+
+fn failure(reason: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason)
+}
+
+fn run() -> Result<serde_json::Value> {
     const LIMIT: u64 = 64 * 1024;
     let mut bytes = Vec::new();
     io::stdin().take(LIMIT + 1).read_to_end(&mut bytes)?;
@@ -36,18 +62,38 @@ fn run() -> Result<Catalog> {
         )
         .into());
     }
-    match serde_json::from_slice(&bytes)? {
-        Request::Direct(request) => read(request),
-        Request::Discover(request) => discover(&request.discovery_root, &request.path)
-            .map_err(|reason| io::Error::new(io::ErrorKind::InvalidData, reason).into()),
+    let request: Request =
+        serde_json::from_slice(&bytes).map_err(|_| failure("Invalid catalog request."))?;
+    #[cfg(unix)]
+    match request {
+        Request::Direct(request) => Ok(serde_json::to_value(register(request).map_err(failure)?)?),
+        Request::Discover(request) => Ok(serde_json::to_value(
+            discover(&request.discovery_root, &request.path).map_err(failure)?,
+        )?),
+        Request::Assess(request) if request.assess => Ok(serde_json::to_value(
+            assess(&request.discovery_root, &request.path, None).map_err(failure)?,
+        )?),
+        Request::Verify(request) => Ok(serde_json::to_value(
+            assess(
+                &request.discovery_root,
+                &request.path,
+                Some(&request.review_proof),
+            )
+            .map_err(failure)?,
+        )?),
+        _ => Err(failure("Invalid catalog request.").into()),
     }
+    #[cfg(not(unix))]
+    Err(failure("Catalog verification requires local checkout identity support.").into())
 }
 
 fn main() {
     offline::prepare();
-    let response = match run().and_then(|data| Ok(serde_json::to_value(data)?)) {
+    let response = match run() {
         Ok(data) => json!({"ok": true, "data": data}),
-        Err(error) => json!({"ok": false, "error": {"message": error.to_string()}}),
+        Err(error) => {
+            json!({"ok": false, "error": {"message": error.to_string(), "outcome": "catalog_check"}})
+        }
     };
     println!("{response}");
 }

@@ -25,6 +25,9 @@ register it directly, or select a project folder and click **Find Repositoriesâ€
 When a search has more than 100 Git markers, use **Continue** to check
 the next batch. Review individual paths before registering them. Remember
 the folder to **Rescan** later. Searches run only on request.
+[Review a single checkout](docs/desktop.md#review-a-single-checkout)
+when a row needs a closer look. Verification leaves the row unchecked.
+A broken link or unsafe setting stays blocked.
 
 [Organize worktrees with Repo Manager](docs/desktop.md#organize-worktrees-with-repo-manager).
 Arrange repository families manually or sort by path. Save an ordered list
@@ -291,6 +294,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0019: Work log selection and copying](docs/adr/0019-log-selection.md)
 - [ADR 0020: Manager usability](docs/adr/0020-manager-usability.md)
 - [ADR 0021: Desktop filter safety](docs/adr/0021-desktop-filter-safety.md)
+- [ADR 0022: Checkout verification](docs/adr/0022-checkout-verification.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

@@ -46,7 +46,11 @@ struct DiscoveryRow {
     var checkout: ScanRoot?
     var entry: RepoEntry?
 
-    var selectable: Bool { checkout != nil && entry != nil }
+    var scope: ScanRoot?
+    var proof: String?
+
+    var needsReview: Bool { scope != nil && checkout != nil && entry == nil && proof != nil }
+    var selectable: Bool { checkout != nil && entry != nil && proof != nil }
 
     // The verifier accepts a linked admin only at .git/worktrees/<id>.
     // Keep each family's rows together without grouping by display name.
@@ -59,6 +63,7 @@ struct DiscoveryRow {
 
     static func ordered(_ left: Self, _ right: Self) -> Bool {
         if left.selectable != right.selectable { return left.selectable }
+        if left.needsReview != right.needsReview { return left.needsReview }
         if (left.entry != nil) != (right.entry != nil) { return left.entry != nil }
         let a = left.familyPath.utf8, b = right.familyPath.utf8
         if !a.elementsEqual(b) { return a.lexicographicallyPrecedes(b) }
@@ -71,6 +76,13 @@ struct DiscoveryScan {
     private struct Request: Encodable {
         let path: String
         let discoveryRoot: String
+        let assess: Bool?
+        let reviewProof: String?
+    }
+
+    private enum Inspection {
+        case pending(String)
+        case verified(RepoEntry, String)
     }
 
     private(set) var rows: [DiscoveryRow] = []
@@ -110,33 +122,89 @@ struct DiscoveryScan {
         throw ReaderError(message: "Folder changed. Restore the original folder and search again.")
     }
 
-    static func verifyKnown(_ path: String, root: ScanRoot) throws -> RepoEntry {
+    static func verifyKnown(_ path: String, root: ScanRoot, approved: String?) throws -> RepoEntry {
         try unchanged(root, checkout: false)
         let (node, _) = try DiscoveryWalker.inspect(path)
         guard node.path.utf8.elementsEqual(path.utf8) else {
             throw ReaderError(message: "The saved checkout path changed.")
         }
-        return try verify(node, in: root, control: ScanControl(seconds: 3))
+        let control = ScanControl(seconds: 3)
+        switch try inspect(node, in: root, control: control) {
+        case .verified(let row, _):
+            return row
+        case .pending(let proof):
+            guard approved == proof else {
+                throw ReaderError(message: "Settings changed. Rescan and review this checkout.")
+            }
+            var entry = try verified(node, in: root, proof: proof, control: control)
+            entry.reviewProof = proof
+            return entry
+        }
     }
 
-    private static func verify(_ node: ScanRoot, in root: ScanRoot, control: ScanControl) throws -> RepoEntry {
+    private static func inspect(_ node: ScanRoot, in root: ScanRoot, proof: String? = nil,
+                                control: ScanControl) throws -> Inspection {
         guard node.path.utf8.starts(with: (root.path + "/").utf8), !control.stopped else {
             throw ReaderError(message: "Outside the selected root or search stopped.")
         }
         try unchanged(root, checkout: false)
         try unchanged(node, checkout: true)
-        let request = Request(path: node.path, discoveryRoot: root.path)
+        let request = Request(path: node.path, discoveryRoot: root.path,
+                              assess: proof == nil ? true : nil, reviewProof: proof)
         let reply: RepoCatalog.Response = try Bridge.send(request, to: "desktop-catalog", scan: control)
+        try unchanged(node, checkout: true)
+        try unchanged(root, checkout: false)
         guard !control.stopped, reply.selected.utf8.elementsEqual(node.path.utf8),
-              reply.entries.count == 1, var row = reply.entries.first?.entry, row.available,
+              let verified = reply.proof, !verified.isEmpty, proof == nil || proof == verified,
+              let needsReview = reply.needsReview else {
+            throw ReaderError(message: "Checkout verification changed or was interrupted. Search again.")
+        }
+        if needsReview && proof == nil && reply.entries.isEmpty { return .pending(verified) }
+        guard !needsReview, reply.entries.count == 1, var row = reply.entries.first?.entry, row.available,
               row.location.path.utf8.elementsEqual(node.path.utf8),
               row.location.gitDir.utf8.starts(with: (root.path + "/").utf8) else {
             throw ReaderError(message: "Could not verify this checkout inside the selected root.")
         }
-        try unchanged(node, checkout: true)
-        try unchanged(root, checkout: false)
         row.discoveredIn = root
-        return row
+        return .verified(row, verified)
+    }
+
+    private static func verified(_ node: ScanRoot, in root: ScanRoot, proof: String,
+                                 control: ScanControl) throws -> RepoEntry {
+        guard case .verified(let entry, _) = try inspect(node, in: root, proof: proof, control: control) else {
+            throw ReaderError(message: "Review this checkout again before registering.")
+        }
+        return entry
+    }
+
+    private static func row(_ entry: RepoEntry, node: ScanRoot, state: RepoManagerState,
+                            known: [Location], proof: String) throws -> DiscoveryRow {
+        let place = entry.location
+        let prior = state.entry(node.path)
+        let matches = known.filter { $0.path.utf8.elementsEqual(node.path.utf8) }
+        guard matches.allSatisfy({ place.sameWorktree(as: $0) }),
+              prior.map({ place.sameWorktree(as: $0.location) }) != false else {
+            throw ReaderError(message: "The saved checkout identity changed. No replacement was registered.")
+        }
+        let kind = entry.main ? "Main Worktree" : "Linked Worktree"
+        let renewing = prior?.discoveredIn == entry.discoveredIn && prior != nil &&
+            entry.reviewProof != nil && prior?.reviewProof != entry.reviewProof
+        let status = prior == nil ? "New" : (renewing ? "Reconfirm" : "Registered")
+        return DiscoveryRow(path: node.path, status: status, detail: kind + "  ·  " + place.branch,
+                            checkout: prior == nil || renewing ? node : nil, entry: entry, proof: proof)
+    }
+
+    mutating func review(_ index: Int, state: RepoManagerState, known: [Location],
+                         control: ScanControl) throws {
+        guard !stale, !cancelled, rows.indices.contains(index), rows[index].needsReview,
+              let node = rows[index].checkout, let root = rows[index].scope,
+              let proof = rows[index].proof else {
+            throw ReaderError(message: "This review is no longer available. Search again.")
+        }
+        var entry = try Self.verified(node, in: root, proof: proof, control: control)
+        entry.reviewProof = proof
+        rows[index] = try Self.row(entry, node: node, state: state, known: known, proof: proof)
+        rows.sort(by: DiscoveryRow.ordered)
     }
 
     private mutating func issue(_ path: String, _ reason: String, status: String = "Skipped") {
@@ -155,7 +223,7 @@ struct DiscoveryScan {
         markers += 1
         lastBatch += 1
         do {
-            let entry = try Self.verify(node, in: root, control: control)
+            let inspection = try Self.inspect(node, in: root, control: control)
             // A narrower overlapping root may not contain this worktree's
             // admin directory. Deduplicate only after a full verification.
             seen.insert(key)
@@ -163,22 +231,27 @@ struct DiscoveryScan {
                 rows.remove(at: rejected)
                 issues -= 1
             }
-            let location = entry.location
-            let matches = known.filter { $0.path.utf8.elementsEqual(node.path.utf8) }
-            guard matches.allSatisfy({ location.sameWorktree(as: $0) }),
-                  state.entry(node.path).map({ $0.location.sameWorktree(as: location) }) != false else {
-                issue(node.path, "The saved checkout identity changed. No replacement was registered.", status: "Changed")
-                return
+            switch inspection {
+            case .pending(let proof):
+                if let owner = state.entry(node.path)?.discoveredIn, owner != root {
+                    issue(node.path, "This checkout was registered under a different search root. Rescan the original root to review it.", status: "Other Root")
+                } else if let prior = state.entry(node.path), prior.discoveredIn == root, prior.reviewProof == proof {
+                    // The same reviewed metadata is still present. A rescan
+                    // does not need another Git process for this candidate.
+                    rows.append(try Self.row(prior, node: node, state: state, known: known, proof: proof))
+                } else {
+                    let detail = "Unknown local metadata. Review this checkout before registration."
+                    rows.append(DiscoveryRow(path: node.path, status: "Needs Review", detail: detail,
+                                             checkout: node, scope: root, proof: proof))
+                }
+            case .verified(let entry, let proof):
+                rows.append(try Self.row(entry, node: node, state: state, known: known, proof: proof))
             }
-            let saved = state.entry(node.path) != nil
-            let kind = entry.main ? "Main Worktree" : "Linked Worktree"
-            rows.append(DiscoveryRow(path: node.path, status: saved ? "Registered" : "New",
-                                     detail: kind + "  ·  " + location.branch,
-                                     checkout: saved ? nil : node, entry: entry))
         } catch {
             if control.stopped { return }
             if !rows.contains(where: { $0.path.utf8.elementsEqual(node.path.utf8) }) {
-                issue(node.path, error.localizedDescription)
+                issue(node.path, error.localizedDescription,
+                      status: seen.contains(key) ? "Changed" : "Skipped")
             }
         }
     }
@@ -216,6 +289,22 @@ struct DiscoveryScan {
             // Enumeration order is filesystem-specific. Keep page boundaries
             // stable within each chosen root, without guessing Git families.
             pending += candidates.sorted { $0.node.path.utf8.lexicographicallyPrecedes($1.node.path.utf8) }
+        }
+        // In an overlapping search, prefer the root that owns the saved
+        // decision. A different root cannot renew that checkout's approval.
+        if roots.count > 1 {
+            var original = [Data: ScanRoot]()
+            for item in state.entries {
+                if let scope = item.discoveredIn { original[Data(item.location.path.utf8)] = scope }
+            }
+            let found = Set(pending.compactMap { candidate -> Data? in
+                let key = Data(candidate.node.path.utf8)
+                return original[key] == candidate.root ? key : nil
+            })
+            pending.removeAll { candidate in
+                let key = Data(candidate.node.path.utf8)
+                return found.contains(key) && original[key] != candidate.root
+            }
         }
         coverage = partial
         checkBatch(state: state, known: known, control: control, progress: progress)
@@ -309,18 +398,28 @@ struct DiscoveryScan {
         for i in selected {
             guard rows.indices.contains(i), let entry = rows[i].entry,
                   let node = rows[i].checkout, let root = entry.discoveredIn,
-                  saved.contains(root), next.entry(node.path) == nil else {
+                  saved.contains(root), let proof = rows[i].proof else {
                 throw ReaderError(message: "The selection is stale. Search again.")
             }
             let admin = entry.location.gitDir
             let stamp = try DiscoveryWalker.approvalStamp(node, root: root, admin: admin)
             witnesses.append((node, root, admin, stamp))
-            let fresh = try Self.verify(node, in: root, control: control)
+            var fresh = try Self.verified(node, in: root, proof: proof, control: control)
+            fresh.reviewProof = entry.reviewProof
             guard fresh.location.sameWorktree(as: entry.location), fresh.main == entry.main,
                   fresh.location.branch.utf8.elementsEqual(entry.location.branch.utf8) else {
                 throw ReaderError(message: "Checkout or branch changed after review. Search again.")
             }
-            next.entries.append(fresh)
+            if let slot = next.entries.firstIndex(where: { $0.location.path.utf8.elementsEqual(node.path.utf8) }) {
+                // A renewal cannot move a saved path to a new identity or root.
+                guard rows[i].status == "Reconfirm", next.entries[slot].discoveredIn == root,
+                      next.entries[slot].location.sameWorktree(as: fresh.location) else {
+                    throw ReaderError(message: "The registered checkout changed. Search again.")
+                }
+                next.entries[slot] = fresh
+            } else {
+                next.entries.append(fresh)
+            }
             next.forgotten?.removeAll { $0.path.utf8.elementsEqual(fresh.location.path.utf8) }
         }
         // An earlier selection could move while Git verifies later entries.

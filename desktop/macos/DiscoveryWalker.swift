@@ -220,7 +220,12 @@ enum DiscoveryWalker {
                 if parent != fd { close(parent) }
                 parent = child
                 result.append(revision(item))
-                if name == ".git" { result.append(try metadata(child, "config").map(revision) ?? "") }
+                if name == ".git" {
+                    // Linked worktrees also inherit settings from the common directory.
+                    for file in ["config", "config.worktree"] {
+                        result.append(try metadata(child, file).map(revision) ?? "")
+                    }
+                }
             }
             guard try path(of: parent).utf8.elementsEqual(admin.utf8) else {
                 throw Failure("Git metadata moved during verification.")
