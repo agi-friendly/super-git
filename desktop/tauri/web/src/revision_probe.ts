@@ -1,3 +1,54 @@
+// The standard Manager example has an earlier two-line version beneath
+// the current one-line edit. Reveal it without replacing the native index.
+async function checkHistoryFilter(app: LogApp) {
+  const before = app.evidence();
+  const target = app.workspace?.target;
+  const dialog = ui<HTMLDialogElement>("revision-view");
+  const expect = (ok: unknown, step: string) => {
+    if (!ok) throw Error("Statistics selection history · " + step);
+  };
+  async function click(button: HTMLButtonElement) {
+    expect(button && !button.disabled && !button.closest("[inert],[hidden]"), "enabled");
+    button.click();
+    await app.revision.settled();
+    expect(!ui("revision-alert").textContent, "verified read");
+  }
+  async function open(name: string) {
+    const item = Array.from(ui("revision-list").querySelectorAll<HTMLButtonElement>("button"))
+      .find(row => row.querySelector("bdi")?.textContent === name);
+    await click(item!);
+    await click(ui("revision-preview"));
+  }
+  try {
+    await click(ui("revision-files"));
+    await open("docs");
+    await open("guide.txt");
+    expect(ui("file-lines").textContent === "green\n", "current text");
+    await click(ui("selection-edits"));
+    const rows = Array.from(ui("revision-edges").querySelectorAll<HTMLButtonElement>("button"));
+    expect(rows.length === 2 && !rows[0].hidden && rows[1].hidden, "range filter");
+    const ticket = app.revision["ticket"];
+    rows[1].click();
+    expect(ticket === app.revision["ticket"] && !ui("revision-area").inert, "hidden comparison");
+    const all = ui<HTMLInputElement>("selection-all");
+    all.click();
+    expect(!rows[1].hidden && rows[1].dataset.revisionEdge === "1" &&
+      ticket === app.revision["ticket"], "original edge");
+    await click(rows[1]);
+    const patch = ui("revision-diff").textContent;
+    expect(patch?.includes("+red") && patch.includes("+blue"), "older patch");
+    all.click();
+    expect(rows[1].hidden && !ui("revision-diff").textContent?.includes("+red"), "no stale patch");
+    await click(ui("selection-back"));
+    expect(ui("file-lines").textContent === "green\n" &&
+      dialog.querySelector('[data-file-line="1"]')?.getAttribute("aria-pressed") === "true", "return");
+  } finally {
+    if (dialog.open) app.revision.close();
+  }
+  expect(app.workspace?.target === target && JSON.stringify(app.evidence()) === JSON.stringify(before),
+    "work target and log");
+}
+
 async function checkBlameRoundTrip(app: LogApp, root: string, click: (selector: string) => Promise<void>) {
   const dialog = ui<HTMLDialogElement>("revision-view");
   const before = app.evidence();
@@ -52,6 +103,23 @@ async function checkInvestigation(app: LogApp, root: string) {
     await click("#blame-range");
     await checkBlameRoundTrip(app, root, click);
     await click("#revision-preview");
+    await click("#selection-edits");
+    expect(ui("selection-summary").textContent === "Last edits · Line 1 · 1 commit · 1 comparison");
+    const match = dialog.querySelector<HTMLButtonElement>("button[data-origin-match]");
+    expect(match && match.title === "Empty tree → " + root && match.dataset.revisionEdge === "0" &&
+      !match.hidden && !dialog.querySelector('[data-revision-edge][aria-pressed="true"]'));
+    await click("[data-origin-match]");
+    expect(ui("revision-diff").textContent?.includes("+journey"));
+    await click("#selection-back");
+    expect(document.activeElement === dialog.querySelector('[data-file-line="1"]'));
+    const ticket = app.revision["ticket"];
+    match.click();
+    expect(!ui("revision-area").inert && ticket === app.revision["ticket"]);
+    await click("#trace-range");
+    await click("#selection-compare");
+    expect(ui("selection-summary").textContent === "Trace · Line 1 · 1 commit · 1 comparison" &&
+      ui("selection-scope").textContent?.includes("root commit"));
+    await click("#selection-back");
     expect(ui("file-lines").textContent === "journey\n" &&
       dialog.querySelector('[data-file-line="1"]')?.getAttribute("aria-pressed") === "true");
   } finally {
@@ -181,6 +249,11 @@ async function checkRevision(app: LogApp, restart: boolean): Promise<void> {
       stage = "revision saved work and line history";
       await checkBlameRoundTrip(app, oldest, click);
       attribution("HEAD", oldest, oldest);
+      await click("#selection-compare");
+      expect(ui("selection-summary").textContent?.startsWith("Last edits · Line 1") &&
+        dialog.querySelectorAll("[data-origin-match]").length === 1);
+      await click("#selection-back");
+      expect(ui("file-lines").textContent === "journey\n");
       expect(app.workspace.target === target && app.workspace.viewing === saved.repo &&
         layout === JSON.stringify([app.workspace.tabs, app.workspace.spaces]));
     }
@@ -309,7 +382,8 @@ async function checkRevision(app: LogApp, restart: boolean): Promise<void> {
     stage = "revision trace ancestry limit";
     await click("#trace-range");
     source(remote, tip);
-    expect(!dialog.querySelector("#trace-results") && !dialog.querySelector("#trace-boundary") &&
+    expect(!dialog.querySelector("#selection-compare") &&
+      !dialog.querySelector("#trace-results") && !dialog.querySelector("#trace-boundary") &&
       ui("trace-notice").textContent?.includes("200 commits"));
     await click("#blame-all");
     attribution(remote, tip, oldest);

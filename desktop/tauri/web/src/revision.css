@@ -176,3 +176,18 @@
 #revision-edges button[data-origin-match]:not([aria-pressed="true"]) {
   background: var(--ref); color: var(--ref-text);
 }
+
+#selection-compare { margin-bottom: 8px; }
+#selection-bar {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px;
+  position: sticky; top: -12px; z-index: 1; background: var(--surface);
+  padding-block: 7px; font-size: 12px;
+}
+#selection-bar label { display: flex; align-items: center; gap: 4px; }
+#selection-bar input { margin: 0; }
+#selection-unmatched { margin-bottom: 10px; }
+#selection-unmatched summary { color: var(--blue); cursor: pointer; }
+#selection-unmatched pre { max-height: 110px; overflow: auto; }
+#revision-edges button[data-origin-match] > strong:first-child {
+  max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+}

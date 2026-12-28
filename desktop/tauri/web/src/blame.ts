@@ -80,7 +80,7 @@ function blameMatches(view: BlameView, selection: string, requested: BlameRange 
 // Offer a small range before the first read too. A whole file may exceed
 // the attribution output budget even when its plain text fits in Preview.
 function blameControls(total: number, current: BlameRange | null,
-    chooseRange: (range: BlameRange | null) => void, trace?: TraceAction): HTMLElement {
+    chooseRange: (range: BlameRange | null) => void, trace?: TraceAction, lastEdits?: TraceAction): HTMLElement {
   const controls = revisionNode("div", "", "blame-controls");
   const first = revisionNode("input", "", "blame-first");
   const last = revisionNode("input", "", "blame-last");
@@ -106,6 +106,11 @@ function blameControls(total: number, current: BlameRange | null,
     current ? "blame-all" : "revision-blame");
   all.title = "Show the last change for each committed line";
   controls.append(all, revisionNode("span", "Lines"), first, revisionNode("span", "to"), last, show);
+  if (lastEdits) {
+    const button = revisionButton("Last edits in history", () => request(lastEdits), "selection-edits");
+    button.title = "Find the last change to each selected line in this file’s history. Earlier edits can be missing.";
+    controls.append(button);
+  }
   if (trace) {
     const button = revisionButton("Trace changes", () => request(trace), "trace-range");
     button.title = "Find changes to these lines at the same path in up to 200 single-parent commits";

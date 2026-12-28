@@ -327,3 +327,99 @@ test("changing A to B and back cannot revive detached actions on the same ticket
   panel.chooseBlame()(null);
   assert.deepEqual(sent, ["history", "blame"]);
 });
+
+function review() {
+  const {panel, origin} = investigation();
+  const focus = {index:origin.index, entry:origin.entry, label:payload.label, total:1, range:payload.range, view:null};
+  const calls = [];
+  const request = {kind:"blame", ticket:panel.ticket, range:payload.range};
+  const history = {kind:"files", repo:1, scope:"HEAD", selection:sha, source:"demo",
+    ticket:"history-ticket", action:"history", label:payload.label, history:[], notice:null, partial:true};
+  return {panel, focus, calls, request, history};
+}
+
+test("last edits uses the rotated attribution ticket and the selected index, never IDs or labels", async () => {
+  const {panel, focus, calls, request, history} = review();
+  let shown;
+  panel.showEdges = (files, single, investigation) => { shown = {files, single, investigation}; };
+  sg.revision = async (generation, body) => {
+    calls.push([generation, body]);
+    return body.kind === "blame" ? reply : history;
+  };
+  panel.request(request, focus);
+  await panel.settled();
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [[13, request],
+    [14, {kind:"history", ticket:"new-ticket", index:1}]]);
+  assert.equal(shown.files, history);
+  assert.equal(shown.single, undefined);
+  assert.equal(shown.investigation.view, payload);
+  assert.equal(panel.ticket, history.ticket);
+});
+
+test("a stop notice or mismatched range never starts a file-history read", async () => {
+  for (const change of [{range:null, lines:[], notice:"Shallow history"}, {total_lines:2},
+    {label:"different"}, {selection:"f".repeat(40)}, {range:{first:1,last:2}}]) {
+    const {panel, focus, calls, request} = review();
+    sg.revision = async (_, body) => {
+      calls.push(body.kind);
+      return {...reply, blame:{...payload,...change}};
+    };
+    panel.request(request, focus);
+    await panel.settled();
+    assert.deepEqual(calls, ["blame"]);
+    if (change.notice) {
+      assert.match(JSON.stringify(panel.body), /Shallow history/);
+      assert.equal(panel.ticket, "new-ticket");
+    } else assert.equal(panel.ticket, "");
+  }
+});
+
+test("an incomplete history or changed file cannot attach a comparison to another selection", async () => {
+  for (const wrong of [{action:"tree"}, {label:"different"}, {ticket:"new-ticket"}, {scope:"ALL"},
+    {repo:7}, {selection:"e".repeat(40)}]) {
+    const {panel, focus, request, history} = review();
+    let published = false;
+    panel.showEdges = () => { published = true; };
+    sg.revision = async (_, body) => body.kind === "blame" ? reply : {...history, ...wrong};
+    panel.request(request, focus);
+    await panel.settled();
+    assert(!published && !panel.ticket && !panel.body.children.length);
+  }
+});
+
+test("two windows keep independent range results when one closes during the second read", async () => {
+  const a = review(), b = review(), canceled = [];
+  const visible = [];
+  a.panel.showEdges = () => visible.push("a");
+  b.panel.showEdges = () => visible.push("b");
+  let pending, resume;
+  const reachedHistory = new Promise(resolve => {pending = resolve;});
+  sg.revision = async (_, body) => {
+    if (body.kind === "blame") return body === a.request ? reply : {...reply, ticket:"b-1"};
+    if (body.ticket === "b-1") return {...b.history, ticket:"b-2"};
+    pending();
+    return new Promise(resolve => {resume = resolve;});
+  };
+  sg.cancelRevision = async generation => canceled.push(generation);
+  a.panel.request(a.request, a.focus);
+  await reachedHistory;
+  a.panel.close();
+  b.panel.request(b.request, b.focus);
+  await b.panel.settled();
+  resume(a.history);
+  await a.panel.settled();
+  assert.deepEqual(visible, ["b"]);
+  assert.deepEqual(canceled, [14]);
+  assert.equal(b.panel.ticket, "b-2");
+  assert.equal(a.panel.ticket, "");
+});
+
+test("changing the highlighted file before the first reply revokes the pending review", async () => {
+  const {panel, focus, calls, request} = review();
+  sg.revision = async (_, body) => { calls.push(body.kind); return reply; };
+  panel.request(request, focus);
+  panel.clearFile();
+  await panel.settled();
+  assert.deepEqual(calls, ["blame"]);
+  assert.equal(panel.ticket, "");
+});

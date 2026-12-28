@@ -360,26 +360,32 @@ class RevisionPanel {
     this.request({ kind: "open", mode, offset: absolute - absolute % 100, row: absolute % 100 });
   }
 
-  private request(request: RevisionRequest, origin?: LineOrigin) {
+  private request(request: RevisionRequest, focus?: LineOrigin | SelectionFocus) {
     const generation = ++this.generation;
     this.alert.textContent = "";
     this.status.textContent = "Checking the source and reading local Git objects…";
     this.area.inert = this.path.inert = true;
-    this.pending = this.read(generation, request, origin);
+    this.pending = this.read(generation, request, focus);
   }
 
-  private async read(generation: number, request: RevisionRequest, origin?: LineOrigin): Promise<void> {
+  private async read(generation: number, request: RevisionRequest, focus?: LineOrigin | SelectionFocus): Promise<void> {
+    const origin = focus && "line" in focus ? focus : undefined;
+    const selection = focus && "view" in focus ? focus : undefined;
     const selected = this.selected;
+    const version = this.fileVersion;
     try {
       const result = await window.sg.revision(generation, request);
       if (generation !== this.generation || !this.dialog.open) return;
       if (!this.anchor || result.repo !== this.anchor.repo || result.scope !== this.anchor.scope ||
           result.selection !== this.anchor.sha || !result.ticket) throw Error();
       if (request.kind !== "open" && (request.ticket !== this.ticket || request.ticket === result.ticket)) throw Error();
-      if (origin) {
-        if (selected !== this.selected || selected !== origin.index || this.items[selected] !== origin.entry) throw Error();
+      if (focus) {
+        if (version !== this.fileVersion || selected !== this.selected ||
+            selected !== focus.index || this.items[selected] !== focus.entry) throw Error();
         if (request.kind === "history" && (request.index !== selected || result.kind !== "files" ||
-            result.action !== "history")) throw Error();
+            result.action !== "history" || result.label !== focus.label)) throw Error();
+      }
+      if (origin) {
         if (request.kind === "browse") {
           // History replaced the native blob grant. Back first verifies the
           // same directory entry, then asks for the original range using
@@ -402,6 +408,27 @@ class RevisionPanel {
             request.ticket !== this.ticket || !this.traceSource || result.ticket === request.ticket ||
             !traceMatches(result, result.selection, request.range, this.traceSource)) throw Error();
       }
+      if (selection) {
+        if (request.kind === "blame") {
+          if (selection.view || result.kind !== "blame" || result.blame.label !== selection.label ||
+              !request.range || request.range.first !== selection.range.first ||
+              request.range.last !== selection.range.last) throw Error();
+          // A stop notice (for example shallow history) must remain visible.
+          // Only verified lines may start the second read on the same file.
+          if (result.blame.range) {
+            if (result.blame.total_lines !== selection.total) throw Error();
+            this.ticket = result.ticket;
+            this.status.textContent = "Finding last edits in the selected file’s history…";
+            return this.read(++this.generation,
+              { kind: "history", ticket: result.ticket, index: selected },
+              { ...selection, view: result.blame });
+          }
+        } else if (request.kind === "browse") {
+          if (!selection.view || request.index !== selected || result.kind !== "files" ||
+              result.label !== selection.label || blameLineCount(selection.entry, result) !== selection.total) throw Error();
+          this.lineRange = selection.range;
+        } else if (request.kind !== "history" || !selection.view) throw Error();
+      }
       this.ticket = result.ticket;
       this.status.textContent = "";
       this.area.inert = this.path.inert = false;
@@ -420,9 +447,11 @@ class RevisionPanel {
         if (result.kind === "trace") {
           const rows = this.log.repo?.id === result.repo ? this.log.rows : [];
           renderTrace(container, result, rows, this.chooseBlame(), this.chooseBlame("trace"));
+          if (result.boundary) this.offerComparisons(container, result);
         } else {
           renderBlame(container, result.blame, this.chooseBlame(),
             this.traceSource ? this.chooseBlame("trace") : undefined, this.fromBlame(result.blame));
+          if (result.blame.range) this.offerComparisons(container, result.blame);
         }
         this.body.replaceChildren(container);
         this.focusPreview();
@@ -440,8 +469,11 @@ class RevisionPanel {
           case "blob":
             if (request.kind !== "browse" || this.selected !== request.index) throw Error();
             this.showBlob(result);
+            if (selection) {
+              this.body.querySelector<HTMLButtonElement>('[data-file-line="' + selection.range.last + '"]')?.focus();
+            }
             break;
-          case "history": this.showEdges(result, origin); break;
+          case "history": this.showEdges(result, origin, selection); break;
           case "diff":
             if (request.kind !== "compare" || !this.edges[request.index]) throw Error();
             this.showDiff(result, request.index);
@@ -666,10 +698,17 @@ class RevisionPanel {
       this.body.append(revisionNode("p", "Blame is unavailable for linked worktrees."));
     } else if (total !== null && total > 0 && total <= 2000) {
       if (files.trace_available) this.traceSource = { label: files.label, total };
-      const controls = blameControls(total, null, this.chooseBlame(), this.traceSource ? this.chooseBlame("trace") : undefined);
+      const current = this.fileGuard();
+      const index = this.selected, entry = this.items[index];
+      const controls = blameControls(total, null, this.chooseBlame(),
+        this.traceSource ? this.chooseBlame("trace") : undefined, range => {
+          if (!current() || this.items[index] !== entry) return;
+          this.lineRange = range;
+          this.request({kind: "blame", ticket: this.ticket, range},
+            {index, entry, label: files.label, total, range, view: null});
+        });
       const first = controls.querySelector<HTMLInputElement>("#blame-first")!;
       const last = controls.querySelector<HTMLInputElement>("#blame-last")!;
-      const current = this.fileGuard();
       const fill = (range: BlameRange) => {
         if (!current()) return;
         this.lineRange = range;
@@ -685,7 +724,10 @@ class RevisionPanel {
       };
       first.oninput = last.oninput = sync;
       if (this.lineRange) fill(this.lineRange);
-      this.body.append(controls, revisionNode("p", "Select a line number. Shift-click or use Shift+↑/↓ to extend."), lines);
+      const hint = this.traceSource ? "Trace changes follows earlier edits within Practice limits." :
+        "Last edits shows one origin per line. Full line tracing is unavailable in this workspace.";
+      this.body.append(controls, revisionNode("p",
+        "Select a line number. Shift-click or use Shift+↑/↓ to extend. " + hint), lines);
       this.focusPreview();
       if (this.lineRange) {
         lines.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
@@ -734,7 +776,22 @@ class RevisionPanel {
     };
   }
 
-  private showEdges(files: RevisionFiles, origin?: LineOrigin) {
+  private offerComparisons(container: HTMLElement, view: BlameView | TraceView) {
+    const index = this.selected, entry = this.items?.[index];
+    const {range, label, total_lines: total} = view;
+    if (!entry || !range || !total) return;
+    const current = this.fileGuard();
+    const trace = "kind" in view;
+    const button = revisionButton(trace ? "Compare traced changes" : "Compare last edits", () => {
+      if (!current() || this.items[index] !== entry) return;
+      this.request({kind: "history", ticket: this.ticket, index}, {entry, index, range, label, total, view});
+    }, "selection-compare");
+    // Editing the numeric fields does not change the result already on screen.
+    button.textContent += " · lines " + range.first + "–" + range.last;
+    container.querySelector("table")!.before(button);
+  }
+
+  private showEdges(files: RevisionFiles, origin?: LineOrigin, selection?: SelectionFocus) {
     this.edges = files.history;
     const current = () => this.dialog.open && !this.area.inert && this.edges === files.history;
     const matches = origin ? originMatches(this.edges, origin.revision) : [];
@@ -743,7 +800,7 @@ class RevisionPanel {
       const path = edge.previous_label ? edge.previous_label + " → " + edge.label : edge.label;
       const parent = edge.parent ? "Parent " + edge.parent_number + "/" + edge.parent_count : "Empty tree";
       const row = revisionButton("", () => {
-        if (current()) this.request({ kind: "compare", ticket: this.ticket, index });
+        if (current() && !row.hidden) this.request({ kind: "compare", ticket: this.ticket, index });
       });
       if (origin && matches.includes(index)) {
         row.dataset.originMatch = "true";
@@ -760,7 +817,13 @@ class RevisionPanel {
     this.body.replaceChildren(heading, revisionNode("p", note), edges, revisionNode("pre",
       this.edges.length ? "Choose a parent comparison to see its patch." : "No changes in the examined history.",
       "revision-diff"));
-    if (origin) {
+    if (selection) {
+      showSelectionHistory(this.body, edges, files, selection, current, () => {
+        if (this.selected === selection.index && this.items[selection.index] === selection.entry) {
+          this.request({kind: "browse", ticket: this.ticket, index: selection.index}, selection);
+        }
+      });
+    } else if (origin) {
       const bar = revisionNode("div", "", "revision-origin");
       const back = revisionButton("Back to Blame", () => {
         if (current() && this.selected === origin.index && this.items[origin.index] === origin.entry) {

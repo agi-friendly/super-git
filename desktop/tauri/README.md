@@ -575,6 +575,32 @@ uses local Git objects without checking out the revision or opening a
 working file.
 See the [native verification contract](BLAME-INTEGRATION.md).
 
+### Find last edits for a selection
+
+In the committed text preview, select line numbers or enter inclusive
+bounds and choose **Last edits in history**. This asks Blame for the last
+change to each selected line, then reads the same file’s history. If you
+already have a Blame result, choose **Compare last edits** for the range
+shown on that button. Editing the fields alone never starts a read.
+
+The heading counts distinct origin commits and matching parent comparisons.
+A label such as `2, 4` excludes line 3. For a merge, choose a specific
+parent to see the whole file patch. The labels identify origin commits,
+not which parent changed a line.
+
+Earlier changes and reversions can be absent from the last edits. Check
+**All file comparisons** to browse the rest of the returned file history.
+Changing this filter clears the patch and keeps the native comparison
+order. The walk can stop at 64 commits, 96 parent comparisons, a time or
+output limit, a shallow boundary or an ambiguous earlier path. Unmatched
+IDs are listed separately and cannot open a guessed comparison. **Back
+to lines** reopens the committed preview with the range marked.
+
+Ordinary folders have no full line trace. The range review uses the same
+committed blob, Blame and file history grants as the existing individual
+controls. It cannot read a working file, move the work target or create
+an approval for an earlier revision.
+
 ### Trace selected lines in Practice
 
 In **Manager Practice**, open **Map 1k** and jump to the oldest rows.
@@ -585,6 +611,11 @@ the full ID. The subject is shown when that commit is in the loaded log.
 **Blame** still shows the last change for each line. **Trace changes**
 also works from those line controls and lists Git's changes for the
 inclusive range. Use **Preview** to return to the text.
+
+When the trace has verified steps, **Compare traced changes** looks for
+the exact commit and parent pairs in the same file history. Each row
+requires an explicit choice. The trace can cover more commits than the
+file history, so a step can remain unmatched.
 
 The selected revision must have a complete linear history of at most
 200 commits. At the tip of Map 1k, expect an explicit limit notice.
@@ -757,6 +788,7 @@ python3 -I -B tests/verify_ref_review.py
 python3 -I -B tests/verify_reader.py
 python3 -I -B tests/verify_blame.py
 python3 -I -B tests/verify_file_investigation.py
+python3 -I -B tests/verify_selection_origins.py
 ./ManagerPractice.command --check
 ./Organizer.command --check-changes
 python3 -I -B tests/verify_workspace_changes.py
@@ -774,6 +806,7 @@ py -3 -I -B tests/verify_ref_review.py
 py -3 -I -B tests/verify_reader.py
 py -3 -I -B tests/verify_blame.py
 py -3 -I -B tests/verify_file_investigation.py
+py -3 -I -B tests/verify_selection_origins.py
 .\ManagerPractice.cmd --check
 ```
 

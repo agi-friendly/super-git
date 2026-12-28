@@ -13,6 +13,29 @@ display. The operation shares the window's revision cancellation generation
 and worker deadline. Success and verified stop notices rotate the ticket,
 retaining only the original preview's navigation rights.
 
+## Comparing a selection
+
+In ordinary Files, **Last edits in history** combines a bounded Blame
+read and file history for the exact same child. It groups only the
+current lines by full origin ID. It does not call the trace reader,
+infer intermediate revisions or follow labels to different paths.
+A stop notice never becomes an empty successful trace.
+
+Practice can match an existing trace to the same file history by full
+revision **and** exact parent, including a root's null parent. A trace
+ID alone is never a grant. Both views keep the original comparison
+indexes and ask the host for a patch only after an explicit choice.
+Missing evidence stays visible. Returning to the selection requires
+a fresh browse of that child with the current ticket.
+
+The hidden Practice check covers both routes. The standard macOS Manager
+check also toggles all comparisons and inspects an earlier file patch.
+`tests/verify_selection_origins.py` compares two nonadjacent line groups
+and a reverted edit against independent Git output. It uses an ordinary
+synthetic Folder grant to verify trace refusal and a shallow stop.
+
+## Trace reader
+
 The Rust entry point is
 `git::log::files::blame::range_trace::inspect(TraceRequest { query, member_id, token, range })`.
 The query, member ID and raw token come only from native Files state. Range

@@ -30,6 +30,7 @@ async function checkFileStatistics(app: LogApp) {
   await scope("refs/heads/file-statistics");
   const commit = app.evidence().active;
   expect(commit && app.row(0)?.sha === commit && app.row(1)?.parents.length === 2, "reference");
+  if (!app.following && !app.info.manager_branches) await checkHistoryFilter(app);
   const following = app.following ? await checkLowerStatistics(app) : null;
   ui("row-1").dispatchEvent(new MouseEvent("click", {ctrlKey:true, bubbles:true}));
   expect(app.history.selected.size === 2 && ui<HTMLButtonElement>("revision-details").disabled, "single only");
