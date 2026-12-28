@@ -9,6 +9,7 @@ const id = "12345678-abcd-4234-9234-123456789abc";
 const list = {kind:"list"};
 const save = {kind:"save", revision:0, row:{offset:0, row:99}};
 const visit = {kind:"visit", revision:1, id, row:{offset:100, row:0}};
+const retention = {...visit, kind:"retention", duration:"24h", setDefault:false};
 const remove = {kind:"remove", revision:1, id};
 
 async function setup(bookmarks = true) {
@@ -52,9 +53,46 @@ test("only native row tickets cross the bookmark bridge, including a one-row fin
   }
 });
 
+test("retention sends only an allowed choice and a native ticket for the selected row", async () => {
+  const {calls, send} = await setup();
+  for (const duration of ["24h", "3d", "7d", "30d", "forever"]) {
+    for (const setDefault of [false, true]) {
+      const reply = send({...retention, duration, setDefault});
+      const call = calls.at(-1);
+      assert.equal(call.name, "commit_bookmarks");
+      assert.deepEqual(call.args, {session:"primary", generation:calls.length, request:{
+        kind:"retention", revision:1, id, duration, setDefault, row:{ticket:"tail", row:0}
+      }});
+      call.resolve({revision:2});
+      assert.deepEqual(await reply, {revision:2});
+    }
+  }
+});
+
+test("retention rejects client clocks, implicit defaults, invalid choices and stale rows before IPC", async () => {
+  const {calls, send} = await setup();
+  for (const duration of ["", "1d", "3D", "7d ", "forever\n", 24, null, undefined, ["24h"], {}]) {
+    await assert.rejects(send({...retention, duration}));
+  }
+  for (const setDefault of ["false", 0, 1, null, undefined, [], {}]) {
+    await assert.rejects(send({...retention, setDefault}));
+  }
+  for (const request of [
+    {...visit, kind:"retention", duration:"3d"}, {...visit, kind:"retention", setDefault:true},
+    {...retention, now:10}, {...retention, savedAt:10}, {...retention, expiresAt:null},
+    {...retention, modifiedAt:1}, {...retention, clockFloor:0}, {...retention, revision:null},
+    {...retention, revision:2 ** 53}, {...retention, id:null}, {...retention, id:[id]},
+    {...retention, id:id.toUpperCase()}, {...retention, id:id.replace("-4", "-1")},
+    {...retention, row:null}, {...retention, row:{...visit.row, ticket:"first"}},
+    {...retention, row:{offset:100, row:1}}, {...retention, row:{offset:200, row:0}},
+    {...save, duration:"7d"}, {...visit, setDefault:true}
+  ]) await assert.rejects(send(request));
+  assert.equal(calls.length, 0);
+});
+
 test("ungranted roles and malformed or oversized bookmark requests never dispatch", async () => {
   const disabled = await setup(false);
-  for (const request of [list, save, visit, remove]) await assert.rejects(disabled.send(request), /unavailable/);
+  for (const request of [list, save, visit, retention, remove]) await assert.rejects(disabled.send(request), /unavailable/);
   assert.equal(disabled.calls.length, 0);
   const {calls, send} = await setup();
   for (const request of [
@@ -126,4 +164,34 @@ test("reopening the same offsets or changing windows invalidates pending bookmar
   await sg.info();
   calls[1].resolve("old session");
   await assert.rejects(waiting, /Cancelled/);
+});
+
+test("retention replies cannot outlive their signal, log, generation or window", async () => {
+  const {calls, send, catalog, sg} = await setup();
+  const controller = new AbortController();
+  const cancelled = send(retention, controller);
+  controller.abort();
+  assert.deepEqual(calls[1], {name:"stop_review", args:{session:"primary", generation:1, panel:"bookmarks"}});
+  calls[0].resolve("too late");
+  await assert.rejects(cancelled, /Cancelled/);
+  await assert.rejects(send(retention, controller), /Cancelled/);
+
+  const old = send(retention), current = send(list);
+  calls[3].resolve("newer");
+  assert.equal(await current, "newer");
+  calls[2].resolve("older");
+  await assert.rejects(old, /Cancelled/);
+
+  const previous = send(retention);
+  await sg.read(3, {mode:"page", offset:0});
+  calls[4].resolve("old page");
+  await assert.rejects(previous, /Cancelled/);
+  await assert.rejects(send(retention), /Reopen/);
+
+  const waiting = send({...retention, row:save.row});
+  catalog.key = "replacement";
+  await sg.info();
+  calls[5].resolve("old session");
+  await assert.rejects(waiting, /Cancelled/);
+  assert.equal(calls.length, 6);
 });

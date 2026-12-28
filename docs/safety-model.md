@@ -319,7 +319,7 @@ Preserve exact paths for dedicated path copying. Keep keyboard commands
 out of an active input composition. The Manager's **Forget** command
 requires its own confirmation and never deletes a folder.
 
-### Temporary commit bookmarks
+### Commit bookmarks
 
 Only the primary standard Organizer can persist a [commit bookmark](../desktop/tauri/README.md#commit-bookmarks).
 Use native session and page grants for the exact viewed checkout, scope,
@@ -331,20 +331,27 @@ evidence for named and aggregate histories and detached HEAD. A bookmark
 cannot start a lookup beyond the user's loaded selection or confer write
 permission. A list entry is not a successful live verification.
 
-Apply a fixed 86,400,000 ms lifetime from the original native UTC save.
-Observe UTC and monotonic elapsed time, recheck before publication, and
-persist expiry or detected rollback without renewing any record. With
-bookmarks present, persist the observed UTC floor and all deadline
-transitions before a cancellable row check. A failed or canceled worker
-may never publish. After a storage wait, a new expiry on either the
-requested row or another record cancels dispatch or navigation and
-requires a fresh action. A list may also advance the clock floor.
-Fail closed on malformed
-data, unverified storage, unsafe time or a lost write. The checksum detects
-accidental damage, not a malicious local writer. An offline profile cannot
-prove elapsed time across arbitrary system clock changes or replacement
-with an older copy. Expiry prevents use, not physical retention of the
-entry. Keep old profile copies separate for rollback.
+Require the same fresh row proof for a period edit as for a visit. Accept
+only one, three, seven or thirty elapsed days of 86,400,000 ms each, or
+explicit indefinite retention. Keep the original native UTC save time.
+Reject elapsed choices and settle the old deadline before applying an edit.
+The decision time is the native recheck after row verification. An accepted
+edit may finish syncing after the old deadline. Only an explicit request
+can also set the default for future saves in the same replacement.
+
+Use UTC and monotonic elapsed time. Before dispatching a cancellable row
+check, persist the observed UTC floor and terminal transitions for existing
+marks. A failed or canceled worker may never publish. Recheck after storage.
+A newly observed expiry or clock reversal then requires another save of
+terminal states and cancels dispatch or navigation. A list can advance the
+floor. A higher post-save UTC observation alone remains in memory until
+the next save. Restart can miss a reversal within that gap.
+
+Fail closed on malformed data, unverified storage, unsafe time or a lost
+write. The checksum detects accidental damage. A malicious local writer,
+an older profile copy or arbitrary clock changes while offline are outside
+this guarantee. Expiry blocks use while the entry remains until removal.
+Keep older profile copies separate for rollback.
 
 ### Browsing references
 

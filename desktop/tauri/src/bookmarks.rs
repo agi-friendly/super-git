@@ -1,4 +1,4 @@
-//! Short-lived references to a displayed row, separate from reading hints,
+//! Explicit references to a displayed row, separate from reading hints,
 //! link membership, review checkpoints and the pinned editor.
 mod clock;
 #[cfg(test)]
@@ -18,6 +18,51 @@ const STALE: &str = "Bookmarks or the active checkout changed. Reopen Bookmarks.
 const CLOCK: &str = "Clock changed. Check the system time before saving a bookmark.";
 const FULL: &str = "Remove a bookmark before saving another (128 maximum).";
 
+// Durations are fixed intervals from the original host timestamp. Only
+// these choices cross IPC; the renderer never supplies a deadline.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Period {
+    #[default]
+    #[serde(rename = "24h")]
+    Day,
+    #[serde(rename = "3d")]
+    ThreeDays,
+    #[serde(rename = "7d")]
+    Week,
+    #[serde(rename = "30d")]
+    ThirtyDays,
+    #[serde(rename = "forever")]
+    Forever,
+}
+
+impl Period {
+    // Serde also accepts externally tagged enum objects by default.
+    // IPC and the profile use a single string from this fixed vocabulary.
+    fn parse<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(d)?;
+        Self::deserialize(serde::de::value::StringDeserializer::new(value))
+    }
+
+    fn is_day(&self) -> bool {
+        *self == Self::Day
+    }
+
+    fn deadline(self, created: u64) -> Result<Option<u64>, String> {
+        let days = match self {
+            Self::Day => 1,
+            Self::ThreeDays => 3,
+            Self::Week => 7,
+            Self::ThirtyDays => 30,
+            Self::Forever => return Ok(None),
+        };
+        let end = created
+            .checked_add(days * clock::TTL_MS)
+            .filter(|ms| *ms <= clock::LAST_UTC_MS)
+            .ok_or(CLOCK)?;
+        Ok(Some(end))
+    }
+}
+
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Row {
@@ -29,15 +74,36 @@ pub struct Row {
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Request {
     List {},
-    Save { revision: u64, row: Row },
-    Visit { revision: u64, id: String, row: Row },
-    Remove { revision: u64, id: String },
+    Save {
+        revision: u64,
+        row: Row,
+    },
+    Visit {
+        revision: u64,
+        id: String,
+        row: Row,
+    },
+    Remove {
+        revision: u64,
+        id: String,
+    },
+    Retention {
+        revision: u64,
+        id: String,
+        row: Row,
+        #[serde(deserialize_with = "Period::parse")]
+        duration: Period,
+        #[serde(rename = "setDefault")]
+        set_default: bool,
+    },
 }
 
 impl Request {
     pub fn row(&self) -> Option<&Row> {
         match self {
-            Self::Save { row, .. } | Self::Visit { row, .. } => Some(row),
+            Self::Save { row, .. } | Self::Visit { row, .. } | Self::Retention { row, .. } => {
+                Some(row)
+            }
             _ => None,
         }
     }
@@ -122,7 +188,12 @@ struct Mark {
     id: String,
     key: Key,
     created: u64,
-    expires: u64,
+    // Absent duration is the original 24h format. A missing timestamp
+    // must not be interpreted as an explicit indefinite period.
+    #[serde(default, skip_serializing_if = "Period::is_day")]
+    duration: Period,
+    #[serde(deserialize_with = "Option::deserialize")]
+    expires: Option<u64>,
     status: Status,
 }
 
@@ -132,6 +203,10 @@ pub struct Bookmarks {
     revision: u64,
     high_water_ms: u64,
     marks: Vec<Mark>,
+    // Preserve the exact v1 checksum until the first explicit edit.
+    // v2 always stores an explicit default, even when it is 24 hours.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default_duration: Option<Period>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -153,6 +228,8 @@ pub struct Reply {
     observed: u64,
     result: &'static str,
     marks: Vec<Item>,
+    #[serde(rename = "defaultDuration")]
+    default_duration: Period,
 }
 
 #[derive(Serialize)]
@@ -163,7 +240,8 @@ struct Item {
     branch: Option<String>,
     sha: String,
     created: u64,
-    expires: u64,
+    expires: Option<u64>,
+    duration: Period,
     status: Status,
 }
 
@@ -173,17 +251,30 @@ impl Bookmarks {
             return Ok(Self::default());
         };
         let stored: Stored = serde_json::from_value(value.clone()).map_err(|_| INVALID)?;
-        if stored.version != 1 || stored.checksum != digest(&stored.data)? {
+        if stored.version != stored.data.version()
+            || stored.checksum != digest(&stored.data)?
+            || serde_json::to_value(&stored).map_err(|_| INVALID)? != *value
+        {
+            // In particular a missing expiry must not become a permanent
+            // bookmark, or a malformed default silently become 24 hours.
             return Err(INVALID.into());
         }
         stored.data.validate()?;
         Ok(stored.data)
     }
 
+    fn version(&self) -> u8 {
+        if self.default_duration.is_some() {
+            2
+        } else {
+            1
+        }
+    }
+
     pub fn encode(self) -> Result<Value, String> {
         self.validate()?;
         serde_json::to_value(Stored {
-            version: 1,
+            version: self.version(),
             checksum: digest(&self)?,
             data: self,
         })
@@ -193,7 +284,11 @@ impl Bookmarks {
     fn validate(&self) -> Result<(), String> {
         let mut ids = HashSet::new();
         let mut keys = HashSet::new();
-        if self.revision > 9_007_199_254_740_991 || self.marks.len() > LIMIT {
+        if self.revision > 9_007_199_254_740_991
+            || self.marks.len() > LIMIT
+            || self.high_water_ms > clock::LAST_UTC_MS
+            || (self.revision == 0 && (!self.marks.is_empty() || self.default_duration.is_some()))
+        {
             return Err(INVALID.into());
         }
         for m in &self.marks {
@@ -206,7 +301,9 @@ impl Bookmarks {
                 || !m.key.valid()
                 || m.created == 0
                 || m.created > self.high_water_ms
-                || m.created.checked_add(clock::TTL_MS) != Some(m.expires)
+                || (self.default_duration.is_none() && !m.duration.is_day())
+                || m.duration.deadline(m.created)? != m.expires
+                || (m.expires.is_none() && m.status == Status::Expired)
                 || m.status == Status::Unavailable
             {
                 return Err(INVALID.into());
@@ -220,6 +317,7 @@ impl Bookmarks {
             Request::List {} => return Ok(()),
             Request::Save { revision, .. }
             | Request::Visit { revision, .. }
+            | Request::Retention { revision, .. }
             | Request::Remove { revision, .. } => *revision,
         };
         if revision != self.revision {
@@ -238,9 +336,11 @@ impl Bookmarks {
                 }
                 Ok(())
             }
-            Request::Visit { id, .. } | Request::Remove { id, .. } => {
+            Request::Visit { id, .. }
+            | Request::Retention { id, .. }
+            | Request::Remove { id, .. } => {
                 let mark = self.marks.iter().find(|m| &m.id == id).ok_or(STALE)?;
-                if matches!(request, Request::Visit { .. }) && key != Some(&mark.key) {
+                if !matches!(request, Request::Remove { .. }) && key != Some(&mark.key) {
                     return Err("The loaded row is outside the original bookmark scope.".into());
                 }
                 Ok(())
@@ -253,7 +353,7 @@ impl Bookmarks {
         self.marks
             .iter()
             .filter(|m| m.status != Status::Expired)
-            .map(|m| m.expires)
+            .filter_map(|m| m.expires)
             .min()
     }
 
@@ -261,7 +361,7 @@ impl Bookmarks {
         self.high_water_ms = sample.high_water_ms;
         for mark in &mut self.marks {
             // Expiry and loss of clock evidence survive a later clock reset.
-            if sample.now_ms >= mark.expires {
+            if mark.expires.is_some_and(|end| sample.now_ms >= end) {
                 mark.status = Status::Expired;
             } else if sample.rollback && mark.status == Status::Saved {
                 mark.status = Status::Clock;
@@ -289,8 +389,9 @@ impl Bookmarks {
                     });
                 }
                 let created = sample.high_water_ms;
-                let expires = created.checked_add(clock::TTL_MS).ok_or(CLOCK)?;
-                if sample.rollback || expires <= sample.now_ms {
+                let duration = self.default_duration.unwrap_or_default();
+                let expires = duration.deadline(created)?;
+                if sample.rollback || expires.is_some_and(|end| end <= sample.now_ms) {
                     return Err(CLOCK.into());
                 }
                 if self.marks.len() >= LIMIT {
@@ -302,12 +403,44 @@ impl Bookmarks {
                         id: Uuid::new_v4().to_string(),
                         key,
                         created,
+                        duration,
                         expires,
                         status: Status::Saved,
                     },
                 );
                 self.revision += 1;
                 Ok("saved")
+            }
+            Request::Retention {
+                id,
+                duration,
+                set_default,
+                ..
+            } => {
+                // observe() has already settled the OLD deadline. In
+                // particular changing to Forever cannot revive a record.
+                let mark = self.marks.iter_mut().find(|m| &m.id == id).ok_or(STALE)?;
+                if mark.status != Status::Saved || sample.rollback {
+                    return Ok("listed");
+                }
+                let expires = duration.deadline(mark.created)?;
+                if expires.is_some_and(|end| end <= sample.now_ms) {
+                    return Err(
+                        "That period has already elapsed since this bookmark was saved.".into(),
+                    );
+                }
+                let prior = self.default_duration.unwrap_or_default();
+                let next = if *set_default { *duration } else { prior };
+                if mark.duration == *duration && next == prior {
+                    return Err("Choose a different period or default.".into());
+                }
+                // One profile replacement publishes both decisions. No
+                // other record derives its period from the new default.
+                mark.duration = *duration;
+                mark.expires = expires;
+                self.default_duration = Some(next);
+                self.revision += 1;
+                Ok("updated")
             }
             Request::Visit { id, .. } => {
                 let mark = self.marks.iter().find(|m| &m.id == id).ok_or(STALE)?;
@@ -347,6 +480,7 @@ impl Bookmarks {
                     sha: key.sha.clone(),
                     created: m.created,
                     expires: m.expires,
+                    duration: m.duration,
                     status,
                 }
             })
@@ -355,6 +489,7 @@ impl Bookmarks {
             revision: self.revision,
             observed,
             result,
+            default_duration: self.default_duration.unwrap_or_default(),
             marks,
         }
     }
@@ -382,7 +517,9 @@ pub fn preflight(model: &mut Workspace, request: &Request, key: &Key) -> Result<
             return Err(if after.rollback { CLOCK } else { STALE }.into());
         }
     }
-    if sample.rollback || (terminal && matches!(request, Request::Visit { .. })) {
+    if sample.rollback
+        || (terminal && matches!(request, Request::Visit { .. } | Request::Retention { .. }))
+    {
         return Err(if sample.rollback { CLOCK } else { STALE }.into());
     }
     Ok(())
@@ -409,7 +546,7 @@ pub fn publish(
         model.set_bookmarks(state)?;
     }
     result?;
-    if matches!(request, Request::Visit { .. }) {
+    if matches!(request, Request::Visit { .. } | Request::Retention { .. }) {
         let after = model.bookmark_time(sample.high_water_ms)?;
         if let Some(listed) = crossed_deadline(model, deadline, &after)? {
             return Ok(listed);

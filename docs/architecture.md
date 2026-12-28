@@ -171,22 +171,28 @@ is a mutation approval.
 
 ### Commit bookmarks
 
-The standard primary Organizer exposes a typed, profile-only bookmark
-command. The renderer passes a native page ticket and row for Save and
-Visit, an opaque ID for Visit and Remove, and an independent bookmark
-revision for changes and visits. List and Remove need no repository read.
-The host checks active layout and window generation around the existing
-bounded Linked Work **row** inspection. The saved-location scan is never
-used. Visiting returns a validation result for an already loaded row.
-The renderer can select that row without a new checkout or history grant.
+The standard primary Organizer exposes one typed, profile-only bookmark
+command. Save, Visit and Retention pass a native page ticket and row.
+Visit, Retention and Remove identify the saved record by opaque ID.
+Changes and visits require an independent bookmark revision. The host
+checks active layout and window generation around the existing bounded
+Linked Work **row** inspection. Visiting can move to a verified loaded
+row. Editing the period cannot navigate. List and Remove need no Git read.
 
-An optional versioned section holds a checksum, the observed UTC floor,
-opaque record IDs, exact scope, checkout branch, full SHA, grant binding
-digest and timestamps. The private profile lock and atomic replacement
-also protect these records. A malformed section blocks bookmark operations
-independently of saved messages. Bookmark changes leave the layout revision
-and reading hints alone. An explicit successful visit then uses ordinary
-single-row selection and its usual reading hint.
+The optional section records a checksum, the observed UTC floor, opaque
+IDs, exact scope, checkout branch, full SHA, grant binding digest and
+timestamps. Version 1 retains its original serialization and 24-hour rule
+until an explicit period or preference edit. Version 2 records the default
+and each mark's independent period. An omitted per-record duration means
+24 hours in either version. Only an explicit indefinite period can pair
+with a null expiry. The native host computes every finite deadline.
+
+One locked profile replacement commits an edit and its optional default
+change together. Existing marks never inherit a changed default. A malformed
+section blocks bookmark operations independently of saved messages.
+Bookmark changes leave the layout revision and reading hints alone.
+An explicit successful visit uses ordinary single-row selection and its
+usual reading hint.
 
 ### Reference positions and tab comparisons
 

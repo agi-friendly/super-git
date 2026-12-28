@@ -41,6 +41,9 @@
       case "list": fields(request, "kind"); return {kind};
       case "save": fields(request, "kind", "revision", "row"); break;
       case "visit": fields(request, "kind", "revision", "row", "id"); break;
+      case "retention":
+        fields(request, "kind", "revision", "row", "id", "duration", "setDefault");
+        break;
       case "remove": fields(request, "kind", "revision", "id"); break;
       default: throw Error(invalid);
     }
@@ -48,15 +51,23 @@
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
     if (kind !== "save" && (typeof id !== "string" || !uuid.test(id))) throw Error(invalid);
     if (kind === "remove") return {kind, revision, id};
-    fields(request.row, "offset", "row");
-    const {offset, row} = request.row;
+    const position = request.row;
+    fields(position, "offset", "row");
+    const {offset, row} = position;
     if (!Number.isSafeInteger(offset) || offset < 0 || offset % 100 ||
         !Number.isInteger(row) || row < 0 || row >= 100) throw Error(invalid);
     // A tail page may have fewer than 100 commits. Only a native ticket
-    // paired with an actual row can identify a commit for saving or visiting.
+    // paired with an actual row can identify a commit for a bookmark action.
     const ticket = ticketAt(offset);
     if (typeof ticket !== "string" || row >= pages.get(offset).count) throw Error(invalid);
     const anchor = {ticket, row};
+    if (kind === "retention") {
+      // The native profile owns the clock and expiry, even for explicit edits.
+      const {duration, setDefault} = request;
+      if (!["24h", "3d", "7d", "30d", "forever"].includes(duration) ||
+          typeof setDefault !== "boolean") throw Error(invalid);
+      return {kind, revision, id, row:anchor, duration, setDefault};
+    }
     return kind === "save" ? {kind, revision, row:anchor} : {kind, revision, id, row:anchor};
   }
   function followRequest(request) {

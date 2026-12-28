@@ -2,7 +2,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(super) const TTL_MS: u64 = 86_400_000;
 // Leave room for the full lifetime within a four-digit UTC year, including in the UI.
-const MAX_MS: u64 = 253_402_300_799_999 - TTL_MS;
+pub(super) const LAST_UTC_MS: u64 = 253_402_300_799_999;
+const MAX_MS: u64 = LAST_UTC_MS - TTL_MS;
 const INVALID: &str = "Cannot verify bookmark time. Check the system clock.";
 
 #[derive(Clone, Default)]

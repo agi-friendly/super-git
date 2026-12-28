@@ -7,10 +7,11 @@ extends it to individual file versions.
 
 ## Current Position
 
-The standard primary Organizer offers [24-hour single-commit bookmarks](../desktop/tauri/README.md#commit-bookmarks)
-for the original loaded checkout and history. Duration controls, changing
-the default, file/range bookmarks and **Pin to Draft** references remain
-future work. No bookmark adds text to a commit message.
+The standard primary Organizer offers [single-commit bookmarks](../desktop/tauri/README.md#commit-bookmarks)
+for the original loaded checkout and history. Each starts with a 24-hour
+default until the user chooses a different default for new saves. Individual
+periods can change independently. Custom dates, file and range bookmarks
+and **Pin to Draft** remain future work. No bookmark adds text to a message.
 
 Tauri Organizer supports searchable local refs, per-scope reading hints
 and a macOS local history overview. It can inspect a second HEAD alongside the viewed checkout,

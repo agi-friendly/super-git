@@ -55,8 +55,9 @@ def oracle(profile, home):
     assert read(trees[0], "show", "HEAD:map.txt") == "journey"
     assert read(trees[0], "show", ":map.txt") == "Staged trail"
     assert (trees[0] / "map.txt").read_text(encoding="utf-8").strip() == "Working trail"
-    anchor = read(trees[0], "rev-list", "--topo-order", "--skip=995", "-1", "HEAD")
-    assert len(anchor) == 40 and anchor != heads[0]
+    # Consecutive rows in topological order need not be parent and child.
+    second, anchor = read(trees[0], "rev-list", "--topo-order", "--skip=994", "--max-count=2", "HEAD").splitlines()
+    assert len(anchor) == len(second) == 40 and anchor != heads[0] and second != anchor
     stats = None
     if sys.platform == "darwin":
         tip = read(trees[1], "rev-parse", "refs/heads/file-statistics")
@@ -78,11 +79,11 @@ def oracle(profile, home):
         root, = read(trees[0], "rev-list", "--max-parents=0", "HEAD").splitlines()
         contexts.append(context(trees[0], root, None, "map.txt"))
         if stats:
-            merge, first, second = read(trees[1], "rev-list", "--parents", "-1", tip + "^1").split()
-            assert first != second
+            merge, first, other_parent = read(trees[1], "rev-list", "--parents", "-1", tip + "^1").split()
+            assert first != other_parent
             contexts.append(context(trees[1], tip, merge, "docs/guide.txt", "src/guide.txt", "안내.txt"))
             contexts.append(context(trees[1], merge, first, "east.txt"))
-    return branches, heads, anchor, stats, boundary, contexts
+    return branches, heads, anchor, stats, boundary, contexts, second
 
 
 def check_report(proc, restart, expected):
@@ -108,7 +109,7 @@ def check_report(proc, restart, expected):
     assert report["tabs"] == [atlas, north, south, one, three, two]
     assert report["spaces"] == [[three, one], report["tabs"]]
     assert report["viewing"] == atlas == report["target"]
-    branches, heads, anchor, stats, boundary, contexts = expected
+    branches, heads, anchor, stats, boundary, contexts, _ = expected
     # Restart revisits root Details but does not repeat the statistics tour.
     previews = contexts[:1] if restart else contexts
     assert isinstance(report["contexts"], list) and len(report["contexts"]) == len(previews)
@@ -261,20 +262,28 @@ def verify():
             assert reports[-1]["bookmark"] is None and "bookmarks" not in persisted
         else:
             section = persisted["bookmarks"]
-            assert section["version"] == 1
+            assert section["version"] == 2
             book = section["data"]
-            mark, = book["marks"]
+            assert book["default_duration"] == "7d"
+            permanent, mark = book["marks"]
+            assert permanent["status"] == "saved" and permanent["duration"] == "forever"
+            assert permanent["expires"] is None and permanent["id"] != mark["id"]
+            assert permanent["key"]["sha"] == expected[6] != expected[2]
+            assert permanent["key"]["binding"] == mark["key"]["binding"]
+            assert "duration" not in mark
             assert mark["status"] == "saved" and mark["expires"] - mark["created"] == 86_400_000
             assert mark["created"] <= book["high_water_ms"] < mark["expires"]
             key = mark["key"]
             assert key["sha"] == expected[2] and key["repo"] == reports[-1]["viewing"]
             assert key["scope"] == "HEAD" and key["branch"] == "main"
-            assert reports[-1]["bookmark"] == {"id": mark["id"], "sha": key["sha"]}
+            assert reports[-1]["bookmark"] == {
+                "id": mark["id"], "sha": key["sha"], "permanent": permanent["id"],
+            }
             if restart:
-                assert mark == original_bookmark and book["revision"] == 3
+                assert book["marks"] == original_bookmark and book["revision"] == 8
             else:
-                assert book["revision"] == 1
-                original_bookmark = mark
+                assert book["revision"] == 6
+                original_bookmark = book["marks"]
     first, restored = reports
     for field in ("ids", "tabs", "spaces", "target", "viewing", "reading"):
         assert first[field] == restored[field], field
