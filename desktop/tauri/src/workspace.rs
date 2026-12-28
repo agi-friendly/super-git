@@ -58,6 +58,7 @@ pub struct Entry {
     pub starred: bool,
     pub path: Option<String>,
     pub reading: Option<Reading>,
+    pub other_scopes: Vec<Reading>,
     pub available: bool,
     pub reason: Option<String>,
 }

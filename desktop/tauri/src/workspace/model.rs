@@ -23,6 +23,8 @@ struct Member {
     checkout: Checkout,
     family: usize,
     reading: Option<Reading>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    other_scopes: Vec<Reading>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -121,6 +123,7 @@ impl State {
                 main: row.main,
                 path: row.path.to_str().map(str::to_owned),
                 reading: member.reading.clone(),
+                other_scopes: member.other_scopes.clone(),
                 alias: None,
                 starred: false,
                 available: false,
@@ -273,6 +276,7 @@ impl State {
             checkout,
             family,
             reading: None,
+            other_scopes: Vec::new(),
         }));
         Ok(id)
     }
@@ -327,11 +331,20 @@ impl State {
         if self.viewing != Some(id) || !valid_reading(&reading) {
             return Err(STALE.into());
         }
-        self.members
+        // Keep one latest hint per exact local ref. Neither a branch label
+        // nor an equal tip makes two scopes interchangeable.
+        let row = self
+            .members
             .get_mut(id)
             .and_then(Option::as_mut)
-            .ok_or(MISSING)?
-            .reading = Some(reading);
+            .ok_or(MISSING)?;
+        row.other_scopes.retain(|r| r.scope != reading.scope);
+        if let Some(prior) = row.reading.replace(reading.clone()) {
+            if prior.scope != reading.scope {
+                row.other_scopes.insert(0, prior);
+                row.other_scopes.truncate(31);
+            }
+        }
         Ok(())
     }
 
@@ -593,6 +606,16 @@ impl State {
                 || !simple(&c.name, 1024)
                 || !simple(&c.branch, 4096)
                 || member.reading.as_ref().is_some_and(|r| !valid_reading(r))
+                || member.other_scopes.len() > 31
+                || member.other_scopes.iter().any(|r| !valid_reading(r))
+                || member
+                    .other_scopes
+                    .iter()
+                    .chain(member.reading.iter())
+                    .map(|r| &r.scope)
+                    .collect::<HashSet<_>>()
+                    .len()
+                    != member.other_scopes.len() + usize::from(member.reading.is_some())
             {
                 return Err(INVALID.into());
             }

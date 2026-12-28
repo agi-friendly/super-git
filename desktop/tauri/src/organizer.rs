@@ -337,12 +337,13 @@ impl Organizer {
         row: usize,
         first: usize,
         pixel: f64,
-    ) -> Result<(), String> {
+    ) -> Result<crate::workspace::Reading, String> {
         // Serialize grant resolution with jump publication so that a late
         // scroll event cannot overwrite a newer linked reading position.
         let mut state = self.lock()?;
         let (id, reading) = view.reading(key, ticket, row, first, pixel)?;
-        state.model.remember(id, reading)
+        state.model.remember(id, reading.clone())?;
+        Ok(reading)
     }
 
     pub fn reset(&self) -> Result<(), String> {

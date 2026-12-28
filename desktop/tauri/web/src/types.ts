@@ -76,7 +76,7 @@ interface Window {
     cancel(generation: number): Promise<void>;
     organize(revision: number, request: OrganizerRequest): Promise<{ workspace: WorkspaceSnapshot; proposal: CatalogProposal | null }>;
     dismiss(): Promise<void>;
-    remember(offset: number, first: number, pixel: number): Promise<void>;
+    remember(offset: number, first: number, pixel: number): Promise<WorkspaceReading>;
     revision(generation: number, request: RevisionRequest): Promise<RevisionReply>;
     cancelRevision(generation: number): Promise<void>;
     changes(request: ChangesRequest, signal: AbortSignal): Promise<ChangesReply>;
@@ -84,6 +84,7 @@ interface Window {
     draft(request: DraftRequest): Promise<DraftReply>;
     signals(generation: number, request: SignalRequest): Promise<SignalReply>;
     cancelSignals(generation: number): Promise<void>;
+    overview(request: OverviewRequest, signal: AbortSignal): Promise<OverviewSummary>;
     combined(request: CombinedRequest, signal: AbortSignal): Promise<CombinedReply>;
     links(request: LinkRequest, signal: AbortSignal): Promise<{ reply: LinkReply; workspace: WorkspaceSnapshot | null }>;
     second(): Promise<void>;

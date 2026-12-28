@@ -17,6 +17,7 @@ interface WorkspaceEntry {
   starred: boolean;
   path: string | null;
   reading: WorkspaceReading | null;
+  other_scopes: WorkspaceReading[];
   available: boolean;
   reason: string | null;
 }

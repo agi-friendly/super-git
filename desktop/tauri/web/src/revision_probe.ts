@@ -34,7 +34,9 @@ async function checkRevision(app: LogApp): Promise<void> {
     expect(app.scope.value === name);
     app.scope.dispatchEvent(new Event("change", { bubbles: true }));
     await app.settled();
-    expect(log.scope === name && !app.evidence().error && log.active === 0 && log.offset === 0);
+    expect(log.scope === name && !app.evidence().error);
+    if (name === "HEAD") expect(log.active + log.offset === 999);
+    else expect(log.active === 0 && log.offset === 0);
   }
 
   async function exercise() {

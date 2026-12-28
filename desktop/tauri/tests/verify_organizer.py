@@ -56,6 +56,7 @@ def check_report(proc, restart, expected):
     assert proc.returncode == 0 and data["ok"] is True and report["ok"] is True, report.get("reason")
     assert data["secondary"] is None and report["restart"] is restart
     assert report["roots"] == (0 if practice.WINDOWS else 1)
+    assert report["refs"] and report["overview"]
     assert report["columns"] and report["drafts"]
     assert report["linked"] and report["combined"] and report["signals"]
     assert report["checkpoint"] is (sys.platform == "darwin")
@@ -105,6 +106,8 @@ def check_saved(state, report):
     assert saved["active"] == day["id"] and pair["id"] != day["id"]
     assert pair["lastViewed"] == pair["members"][1] and day["lastViewed"] == saved["viewing"]
     reading = saved["members"][saved["viewing"]]["reading"]
+    positions = saved["members"][saved["viewing"]]["other_scopes"]
+    assert any(p["scope"] == "refs/remotes/origin/main" and p["sha"] != reading["sha"] for p in positions)
     assert reading["offset"] == 995 and reading["sha"] == report["reading"]["sha"]
     assert reading["scope"] == "HEAD" and reading["first"] == report["reading"]["first"]
 

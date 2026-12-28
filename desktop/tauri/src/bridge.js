@@ -5,7 +5,7 @@
   const pages = new Map();
   let session, latest = 0, generation = 0;
   let changesGeneration = 0;
-  const counters = {combined:0, links:0};
+  const counters = {combined:0, links:0, overview:0};
   const stop = (panel, generation) => invoke("stop_review", {session, generation, panel});
   function query(panel, command, request, signal) {
     if (signal.aborted) return Promise.reject("Cancelled.");
@@ -26,6 +26,7 @@
       return invoke("log_signals", {session, generation, request});
     },
     cancelSignals: generation => stop("signals", generation),
+    overview: (request, signal) => query("overview", "overview_tab", request, signal),
     combined: (request, signal) => query("combined", "combined_history", request, signal),
     links(request, signal) {
       if (request.row) {

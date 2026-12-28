@@ -7,7 +7,7 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const ts = require("typescript");
 
-const code = ["history", "columns"].map(file =>
+const code = ["history", "ref_picker", "columns"].map(file =>
   readFileSync(join(__dirname, "../src", file + ".ts"), "utf8")).join("\n");
 const { outputText } = ts.transpileModule(code, {
   compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.None },

@@ -59,6 +59,18 @@ separate one-use review, fresh comparison and acknowledged local save.
 These operations have separate cancellation generations. No selection
 is a mutation approval.
 
+### Reference positions and tab comparisons
+
+The primary Organizer retains at most 32 recent scope hints per granted
+checkout. A renderer can select a loaded full ref name. The host resolves
+the saved offset internally and the viewer accepts only the same commit
+ID. This does not change the work target or another ref position.
+
+The macOS tab comparison reads only current Open Tabs, one local history
+per request. Bind each request to the current profile revision, reject
+unknown extra metadata and recheck the registration before publishing.
+The working reader and network are outside this capability.
+
 ## Trial entry point
 
 The native [profile chooser](adr/0015-unified-trial.md) runs before session

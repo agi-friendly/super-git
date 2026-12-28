@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Panel {
+    Overview,
     Signals,
     Combined,
     Links,
@@ -22,6 +23,7 @@ pub struct LinkReply {
 pub(super) struct Reviews {
     cues: Inspector,
     linked: Inspector,
+    overview: Inspector,
     combined: Inspector,
     comparison: signals::Viewer,
     pair: combined::Pair,
@@ -30,6 +32,7 @@ impl Reviews {
     pub(super) fn invalidate(&mut self) {
         self.cues.stop();
         self.linked.stop();
+        self.overview.stop();
         self.combined.stop();
         self.comparison = Default::default();
         self.pair = Default::default();
@@ -49,11 +52,50 @@ impl View {
     pub fn stop_review(&self, key: &str, generation: u64, panel: Panel) -> Result<(), String> {
         let mut state = self.review_state(key)?;
         match panel {
+            Panel::Overview => state.reviews.overview.cancel(generation),
             Panel::Signals => state.reviews.cues.cancel(generation),
             Panel::Combined => state.reviews.combined.cancel(generation),
             Panel::Links => state.reviews.linked.cancel(generation),
         }
         Ok(())
+    }
+
+    pub fn overview(
+        &self,
+        manager: &Organizer,
+        key: &str,
+        generation: u64,
+        request: crate::overview::Request,
+    ) -> Result<crate::overview::Summary, String> {
+        let state = manager.snapshot()?;
+        if !cfg!(target_os = "macos")
+            || state.revision != request.revision
+            || !state.tabs.contains(&request.repo)
+        {
+            return Err(INVALID.into());
+        }
+        let grant = manager.grant(request.repo)?;
+        let job = self
+            .review_state(key)?
+            .reviews
+            .overview
+            .reserve(generation, &self.pending)?;
+        let result = {
+            let _guard = self.worker.lock().map_err(|_| CANCELED)?;
+            worker::overview(&grant.source, &job.cancel)?
+        };
+        manager.with_layout(request.revision, |model| {
+            let mut w = self.review_state(key)?;
+            w.reviews.overview.complete(&job)?;
+            if result.repo != request.repo
+                || model
+                    .entry(request.repo)
+                    .is_none_or(|entry| entry.identity != grant.repo.identity)
+            {
+                return Err(INVALID.into());
+            }
+            Ok(result)
+        })
     }
 
     pub fn signals(

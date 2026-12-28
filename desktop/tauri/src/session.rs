@@ -127,8 +127,8 @@ impl View {
         {
             return Err(CANCELED.into());
         }
-        window.navigation.saved = saved;
         if matches!(action, Action::Open { .. }) {
+            window.navigation.saved = saved;
             window.reviews.invalidate();
             window.files.stop();
             window.viewer = Default::default();

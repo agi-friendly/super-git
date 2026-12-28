@@ -49,6 +49,7 @@ class LogApp {
   readonly manager: RepoManager | null;
   readonly columns: LogColumns;
   readonly signals: LogSignals;
+  readonly overview: OverviewPane;
   readonly combined: CombinedPane | null;
   readonly links: LinkedWork | null;
   private destination: WorkspaceSnapshot | null = null;
@@ -60,6 +61,7 @@ class LogApp {
   private proposal: CatalogProposal | null = null;
   private managerJob = 0;
   private lastPlace = "";
+  readonly refPicker = new RefPicker(this.history);
   private saving = Promise.resolve();
   private scrollSave?: number;
   private saveError = "";
@@ -90,6 +92,11 @@ class LogApp {
         this.grid.focus({preventScroll: true});
       },
     });
+    this.overview = new OverviewPane(() => this.workspace, window.sg.overview, info.native_signals);
+    ui("show-overview").onclick = () => {
+      if (!this.workspace || this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled) return;
+      this.overview.open();
+    };
     this.combined = this.workspace ? new CombinedPane(() => this.workspace, window.sg.combined) : null;
     ui("show-combined").onclick = () => {
       if (this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled || this.history.busy) return;
@@ -131,6 +138,7 @@ class LogApp {
       ui("repos").inert = true;
       ui<HTMLButtonElement>("manager-toggle").disabled = true;
       ui("show-draft").hidden = true;
+      ui("show-overview").hidden = true;
       ui("show-combined").hidden = true;
       ui("status-scope").textContent = "Sample only · pinned target";
       ui("show-changes").hidden = true;
@@ -151,7 +159,21 @@ class LogApp {
       ui("repos").append(tab);
     }
     this.scope.onchange = () => {
-      if (this.history.repo) this.open(this.history.repo, this.scope.value);
+      const repo = this.history.repo;
+      if (!repo) return;
+      const scope = this.scope.value;
+      if (!this.workspace) {
+        this.open(repo, scope);
+        return;
+      }
+      this.record();
+      this.run(this.saving.then(() => {
+        if (this.history.repo !== repo || this.scope.value !== scope) return;
+        const entry = this.workspace?.entries.find(row => row.id === repo.id);
+        const saved = entry?.reading?.scope === scope ? entry.reading :
+          entry?.other_scopes.find(hint => hint.scope === scope);
+        this.open(repo, scope, saved);
+      }));
     };
     ui("reload").onclick = () => {
       if (this.history.repo) this.open(this.history.repo, this.history.scope);
@@ -218,6 +240,7 @@ class LogApp {
   }
 
   private updateChanges() {
+    ui("show-overview").hidden = !this.workspace?.tabs.length || !!this.manager?.visible || !ui("change-view").hidden;
     const pair = this.workspace && this.workspace.viewing !== null && this.workspace.target !== null &&
       this.workspace.viewing !== this.workspace.target;
     ui("show-combined").hidden = !pair || !!this.manager?.visible || !ui("change-view").hidden;
@@ -279,7 +302,7 @@ class LogApp {
       },
       scanAvailable: this.info.scan_available,
       work: visible => {
-        if (!visible) { ui("show-combined").hidden = true; ui("show-changes").hidden = true; ui("show-draft").hidden = true; }
+        if (!visible) { ui("show-overview").hidden = true; ui("show-combined").hidden = true; ui("show-changes").hidden = true; ui("show-draft").hidden = true; }
         else this.updateChanges();
         if (!visible) this.record();
         else {
@@ -323,7 +346,13 @@ class LogApp {
     this.saving = this.saving.then(async () => {
       if (this.lastPlace !== place || h.revision !== revision) return;
       try {
-        await window.sg.remember(offset, first, pixel);
+        const saved = await window.sg.remember(offset, first, pixel);
+        const entry = this.workspace?.entries.find(row => row.id === h.repo?.id);
+        if (entry && h.revision === revision) {
+          const all = entry.reading ? [entry.reading, ...entry.other_scopes] : entry.other_scopes;
+          entry.other_scopes = all.filter(hint => hint.scope !== saved.scope).slice(0, 31);
+          entry.reading = saved;
+        }
         this.saveError = "";
       } catch {
         this.lastPlace = "";
@@ -424,6 +453,11 @@ class LogApp {
     if (event.isComposing || this.composing() || event.keyCode === 229 || event.altKey) return;
     const h = this.history;
     const shortcut = event.metaKey || event.ctrlKey;
+    if (shortcut && event.shiftKey && event.code === "KeyO" && !ui("show-overview").hidden) {
+      event.preventDefault();
+      ui("show-overview").click();
+      return;
+    }
     if (this.links && shortcut && event.key.toLowerCase() === "k") {
       event.preventDefault();
       if (event.shiftKey) this.links.open();
@@ -566,6 +600,7 @@ class LogApp {
     this.scope.value = h.scope;
     this.scope.title = h.scope;
     this.scope.disabled = !h.repo?.available;
+    this.refPicker.refresh();
   }
 
   private render(scrollTop?: number) {

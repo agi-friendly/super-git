@@ -626,3 +626,27 @@ fn column_changes_only_publish_after_a_valid_save() {
     assert!(reopened.snapshot().columns.is_none());
     assert_eq!(reopened.snapshot().revision, 0);
 }
+
+#[test]
+fn ref_positions_survive_restart_are_case_sensitive_and_bounded() {
+    let (_temp, profile, mut ws) = fixture();
+    let row = checkout(&profile, 1, false);
+    ws.register(0, vec![row]).unwrap();
+    apply(&mut ws, Open { repo: 0 });
+    for n in 0..40 {
+        let mut hint = reading();
+        hint.scope = format!("refs/heads/review-{n}");
+        ws.remember(0, hint).unwrap();
+    }
+    for name in ["Main", "main", "Main"] {
+        let mut hint = reading();
+        hint.scope = format!("refs/heads/{name}");
+        ws.remember(0, hint).unwrap();
+    }
+    drop(ws);
+    let state = Workspace::open(&profile).unwrap().snapshot();
+    let row = &state.entries[0];
+    assert_eq!(row.reading.as_ref().unwrap().scope, "refs/heads/Main");
+    assert_eq!(row.other_scopes[0].scope, "refs/heads/main");
+    assert_eq!(row.other_scopes.len(), 31);
+}

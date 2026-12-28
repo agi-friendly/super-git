@@ -68,3 +68,20 @@ pub fn stop_review(
     host.manager(&window, &session)?;
     host.views[0].stop_review(&session, generation, panel)
 }
+
+#[tauri::command]
+pub async fn overview_tab(
+    window: WebviewWindow,
+    host: State<'_, Host>,
+    session: String,
+    generation: u64,
+    request: crate::overview::Request,
+) -> Result<crate::overview::Summary, String> {
+    let manager = host.manager(&window, &session)?;
+    let view = host.views[0].clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        view.overview(&manager, &session, generation, request)
+    })
+    .await
+    .map_err(|_| DENIED)?
+}

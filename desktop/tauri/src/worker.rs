@@ -47,6 +47,7 @@ enum Operation {
         boundary: Option<PathBuf>,
     },
     ReviewFamily,
+    Overview,
     Signals {
         anchor: Box<crate::signals::Anchor>,
         action: crate::signals::Action,
@@ -71,6 +72,10 @@ enum Operation {
         identity: String,
         request: ReadRequest,
     },
+}
+
+pub fn overview(source: &Source, cancel: &AtomicBool) -> Result<crate::overview::Summary, String> {
+    invoke(source, Operation::Overview, cancel)
 }
 
 pub fn signals(
@@ -561,6 +566,18 @@ pub fn serve() -> Result<(), String> {
             reply(
                 bound(&source, *id, &checkout.identity)
                     .and_then(|lib| crate::links::inspect(&lib, *check)),
+            )
+        }
+        Operation::Overview => {
+            let Source::Member { id, checkout, .. } = &source else {
+                return Err(FAILED.into());
+            };
+            if !cfg!(target_os = "macos") {
+                return Err(FAILED.into());
+            }
+            reply(
+                bound(&source, *id, &checkout.identity)
+                    .and_then(|lib| crate::overview::inspect(&lib, *id)),
             )
         }
         Operation::Changes { request } => reply(compare_sample(&source, request)),

@@ -77,10 +77,9 @@ function logSource(repo: Repository | null, state: WorkspaceSnapshot | null) {
   };
 }
 
-function logBadges(row: Commit, head: string | null, refs: Reference[]) {
-  const tags = refs.map(ref => ({ kind: ref.kind, label: refLabel(ref) }));
-  if (head === row.sha) tags.unshift({ kind: "head", label: "HEAD" });
-  return tags;
+function logBadges(row: Commit, head: string | null, refs: Reference[],
+                   scope = "HEAD", branch: string | null = null) {
+  return referenceBadges(row.sha, head, refs, scope, branch);
 }
 
 function logText(id: LogColumnId, row: Commit, source: string, badges: ReturnType<typeof logBadges>, split: boolean) {
@@ -113,7 +112,7 @@ function logSelection(history: LogHistory) {
       rows.some(row => !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(row.sha))) return;
   return {
     repo: history.repo, revision: history.revision, snapshot: history.snapshot,
-    scope: history.scope, head: history.head, rows,
+    scope: history.scope, head: history.head, branch: history.branch, rows,
   };
 }
 
@@ -138,7 +137,7 @@ function logCopyText(action: LogCopyAction, selection: LogSelection, layout: Log
     let line: string;
     switch (action) {
       case "rows": {
-        const badges = logBadges(row, head, host.refs(row.sha));
+        const badges = logBadges(row, head, host.refs(row.sha), selection.scope, selection.branch);
         line = fields.map(id => logText(id, row, source.label, badges, split)
           .replace(/[\t\r\n\v\f\u0085\u2028\u2029]/g, " ")).join("\t");
         break;
@@ -241,7 +240,7 @@ class LogColumns {
   cells(item: HTMLElement, row: Commit, graph: GraphRow) {
     this.records.set(item, row);
     const refs = this.host.refs(row.sha);
-    const badges = logBadges(row, this.history.head, refs);
+    const badges = logBadges(row, this.history.head, refs, this.history.scope, this.history.branch);
     const split = this.layout.visible.includes("Refs");
     for (const id of visibleLogFields(this.layout)) {
       const cell = document.createElement("span");

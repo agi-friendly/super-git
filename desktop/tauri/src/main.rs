@@ -7,6 +7,7 @@ mod inspection;
 mod links;
 mod navigation;
 mod organizer;
+mod overview;
 mod reader;
 mod research;
 mod revision;
@@ -129,11 +130,22 @@ async fn history(
     let (task, source, repo, display) = if let Some(organizer) = &host.organizer {
         let layout = organizer.snapshot()?;
         let tabs = organizer::Organizer::tabs(&layout);
-        let saved = layout
-            .entries
-            .iter()
-            .find(|e| Some(e.id) == layout.viewing)
-            .and_then(|e| e.reading.clone().map(|r| (e.id, r)));
+        let saved = if let Action::Open { repo, scope } = &action {
+            layout
+                .entries
+                .iter()
+                .find(|entry| entry.id == *repo)
+                .and_then(|entry| {
+                    entry
+                        .reading
+                        .iter()
+                        .chain(entry.other_scopes.iter())
+                        .find(|r| &r.scope == scope)
+                })
+                .map(|saved| (*repo, saved.clone()))
+        } else {
+            None
+        };
         let task = view.schedule_read(&session, generation, &action, &tabs, saved)?;
         let id = task.repo();
         if !layout.tabs.contains(&id) || (i == 0 && layout.viewing != Some(id)) {
@@ -213,7 +225,7 @@ async fn remember(
     row: usize,
     first: usize,
     pixel: f64,
-) -> Result<(), String> {
+) -> Result<workspace::Reading, String> {
     let manager = host.manager(&window, &session)?;
     let view = host.views[0].clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -464,6 +476,7 @@ fn run() -> Result<(), String> {
             save_columns,
             draft,
             research::log_signals,
+            research::overview_tab,
             research::combined_history,
             research::linked_work,
             research::stop_review,

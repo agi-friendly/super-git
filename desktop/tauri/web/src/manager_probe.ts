@@ -246,6 +246,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       Math.abs(restored.pixel - reading.pixel) * devicePixelRatio <= 1);
     stage = "revision window";
     try {
+      await checkRefPicker(app, restart);
       await checkColumns(app);
       await checkRevision(app);
       stage = "pinned changes";
@@ -254,15 +255,17 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       stage = "linked work";
       expect(app.links);
       await checkLinks(app, app.links, restart);
+      stage = "overview";
+      await checkOverview(app);
       stage = "signals";
       await checkSignals(app, restart);
     } catch (error) {
-      if (error instanceof Error && /^(column |revision |Changes check failed|Draft check failed|signals |links )/.test(error.message)) stage = error.message;
+      if (error instanceof Error && /^(overview |refs |column |revision |Changes check failed|Draft check failed|signals |links )/.test(error.message)) stage = error.message;
       throw error;
     }
     const saved = state();
     return {
-      ok: true, linked: true, combined: true, signals: true, checkpoint: app.info.native_signals, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
+      ok: true, overview: true, refs: true, linked: true, combined: true, signals: true, checkpoint: app.info.native_signals, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
       tabs: saved.tabs, spaces: saved.spaces.map(space => space.members),
       viewing: saved.viewing, target: saved.target,
     };

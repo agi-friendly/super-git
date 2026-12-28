@@ -134,6 +134,25 @@ keeps the editor open. Save before quitting. An unsaved edit is not
 recoverable after process termination. No file selection or previous
 execution approval is restored.
 
+## Find a branch or compare local tabs
+
+With the log focused, use **Branches & Tags** or Command/Ctrl+Shift+B.
+Search the loaded local ref catalog by full name, object ID, peeled tip or
+subject. Limit it to refs at the selected row, inspect the symbolic target
+or view a cached origin branch. Opening the exact ref reads its current
+local history. The picker does not fetch or switch the checkout. The
+primary Organizer remembers one reading hint in each of the last 32
+scopes per checkout. An unavailable ref or missing SHA cannot authorize
+a fallback. Reload explicitly when the local evidence changes.
+
+**Overview** or Command/Ctrl+Shift+O compares the open tabs in the
+macOS Organizer. It reads one at a time. Choose a tab, inspect up to
+50 recent or incoming rows, filter that range, or use **Refresh Local**.
+A local tracking ref can exist without an upstream. The server and
+working file status remain unknown. The time of a local reflog update
+is not a server check. Existing mailmaps and unverifiable metadata can
+block the comparison. Windows reports this capability as unavailable.
+
 ## Investigate related work
 
 - In Organizer, open a different checkout while keeping a work target

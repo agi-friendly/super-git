@@ -13,6 +13,7 @@ fn main() {
         "inspect_revision",
         "cancel_panel",
         "log_signals",
+        "overview_tab",
         "combined_history",
         "linked_work",
         "stop_review",
