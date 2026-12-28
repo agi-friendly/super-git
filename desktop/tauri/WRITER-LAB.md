@@ -1,0 +1,127 @@
+# Local Stage and Commit in Writer Lab
+
+The optional macOS build uses the Organizer workspace model, its pinned
+target and its saved draft. Only the two synthetic repositories created
+by the dedicated launcher are eligible for a real local write. The
+regular build, Manager Practice and Windows remain read-only. No local
+session is imported.
+
+## Build and try
+
+Use an external private directory for `SUPER_GIT_DOGFOOD_ROOT` and
+the [locked build prerequisites](README.md#build). Run from
+`desktop/tauri` on macOS.
+
+```sh
+./package-macos.sh --workspace-write-lab
+./WriterLab.command
+```
+
+The new profile is under `writer-lab/organizer/v1/local-writer`.
+Relaunching opens the same profile. Use `--fresh` for a separate pair.
+Damage, a failed initialization or missing data never requests repair
+or resets a previous profile. Use only example text in this build.
+
+1. Use **Add Folder** to register Atlas and Garden separately. Open
+   Atlas and save a draft. Open Garden to inspect its log.
+2. Open **Changes** and check the Work Target path, branch and HEAD.
+   They should identify Atlas. **Stage / Commit…** has independent
+   Working and Staged choices. A selection alone never edits Git.
+3. Under Working choose `extra.txt` and **Preview Staging**. The
+   patch changes `old` to `new`. Request the system confirmation.
+   Cancel leaves Git alone. Approving stages only that change.
+4. Under Staged choose only `map.txt` and **Preview Commit**. Check
+   the saved message and the change from `base` to `staged`.
+   Inspect the excluded working edit to `working`. Request a new
+   system confirmation. A successful local commit leaves `guide.md`
+   and the staged `extra.txt` in the index. The working version of
+   `map.txt`, the untracked note and Garden stay unchanged.
+5. Open **Check Record** and **Verify Result** to inspect the latest
+   eligible attempt. The draft is retained. When HEAD changes, review
+   the saved draft before reusing it. Reopen the log to see a new tip.
+
+Choosing Working for a partially staged file replaces its indexed
+version. The native owner must ask twice for this action. Try it in a
+fresh pair. A canceled commit never rolls back an earlier staging.
+There is no push, hunk selection, unstage, automatic retry or automatic
+undo.
+
+## Boundaries
+
+- Launch and read grants are independent from a write. The native
+  host verifies the profile, lock, pinned checkout, directory generation,
+  branch, direct scope, settings and index again. The first experiment
+  supports only a private local main worktree, a single loose local
+  branch, ordinary files, loose SHA-1 objects, a simple local author
+  configuration and empty effective global and system settings.
+  Linked worktrees, remote configuration, signing, hooks, attributes,
+  redirections, split indexes and unverified settings fail closed.
+- A request carries row numbers and the list snapshot or a one-use
+  token. The native owner resolves paths, user identity, selected bytes
+  and the saved message. A review expires after five minutes. The same
+  primary window must own the system sheet. Neither web code nor a
+  launch argument may answer it. The final plan is rebuilt after the
+  sheet and checked again under the core locks.
+- Each action has a separate UUID. The profile holds local paths,
+  selected names and operation evidence in private files. The saved
+  draft remains in the workspace profile. The intent is synchronized
+  before Git runs. A reported success requires the matching receipt,
+  the expected generation and actual Git state. Verification checks the
+  guarded object store and current index. A later edit, lock or new tip
+  can make old evidence unverifiable. An unresolved attempt blocks new
+  execution in this profile. Verification may complete a missing result
+  record. It cannot apply a change, resubmit a plan or repair Git.
+- Treat Unknown as a stop. Preserve the checkout, the profile journal,
+  the receipt directory and any pending evidence. Inspect HEAD, the
+  index and the receipt before taking further action. A failed stage
+  may have installed an index. A failed commit may have moved the ref.
+  A failure can also leave objects or backup files on disk.
+- Limits include 128 selected paths, 4,096 directory entries, 96 held
+  directories, 64 KiB of native review text, 4,096 attempts and a
+  16 MiB record log. The first experiment requires a trusted local
+  host with cooperating Git writers. Observed filesystem evidence cannot
+  preclude a concurrent uncooperative writer or a complete rollback of
+  the local profile.
+
+## Ordinary Workspace preflight
+
+The feature build also exercises the native comparison adapter in a
+disposable Organizer test profile. No app launch option exposes it for
+an ordinary checkout. The test uses two real repositories and two
+profiles. Both profiles can pin the same checkout while reading the
+other one. A draft or observed file set cannot move between profiles.
+
+The input is a saved pin, version, status snapshot and selected row
+numbers. The adapter compares the working or staged version using the
+core preview and verifies the source index, branch tip, file bytes,
+exclusions and saved draft again. A refusal returns no partial patch.
+Objects and index candidates stay in private temporary storage.
+
+Before offering writes outside this lab, verify the account and effective
+settings in a dedicated native process. Require a one-use prompt on the
+owning window and retest both profiles across a competing index change.
+Bind the intent and receipt to that exact profile and target. Prove that
+an interrupted result can be checked without replaying Git or discarding
+a newer draft. There is no automatic rollback. Keep ordinary writes
+unavailable until those platform checks and physical consent tests pass.
+
+## Verify
+
+Keep `TMPDIR` under the private external test directory. Build both
+packages and use assertions. The hidden app checks refuse every
+confirmation. A test-only native decision exercises the actual Git
+transaction in disposable workspaces and reopens the result.
+
+```sh
+./package-macos.sh
+./package-macos.sh --workspace-write-lab
+python3 -I -B tests/verify_writer_launch.py
+export TAURI_CONFIG="$(cat writer-config.json)"
+cargo test --offline --release --locked --features workspace-write-lab --target-dir ../../target/workspace-writer-build
+```
+
+Set `SG_KEEP_WRITER_TESTS=1` to retain those disposable test repositories
+for independent Git inspection. Automated tests do not certify physical
+sheet interaction. On a visible trial verify focus, cancellation by
+Return and Escape, explicit replacement, window closure, long patches
+and a stale review after an external change before enabling user data.

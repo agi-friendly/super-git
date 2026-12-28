@@ -44,6 +44,52 @@ pub struct Artifact {
     pub sha256: String,
 }
 
+/// Native single-row grant for read-only, committed line statistics.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct StatisticsRequest {
+    pub query: RefRequest,
+    pub member_id: String,
+    pub parent: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Statistics {
+    pub commit: String,
+    pub parent: Option<String>,
+    pub parent_count: usize,
+    pub rows: Vec<Statistic>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Statistic {
+    pub status: String,
+    // Hex-encoded raw path, not a display name or filesystem path.
+    pub token: String,
+    pub label: String,
+    pub original_token: Option<String>,
+    pub original_label: Option<String>,
+    pub added: Option<u64>,
+    pub removed: Option<u64>,
+}
+
+/// Only a native, verified single-commit row may call this operation.
+/// The enclosing desktop worker must enforce a hard process-tree deadline.
+/// Binary and gitlink changes have unknown (null), never inferred zero.
+pub fn statistics(request: StatisticsRequest, cancelled: impl Fn() -> bool) -> Result<Statistics> {
+    #[cfg(unix)]
+    {
+        unix::statistics::read(request, cancelled)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (request, cancelled);
+        Err(super::invalid(UNSUPPORTED).into())
+    }
+}
+
 pub const MAX_PATCH_BYTES: usize = 1024 * 1024;
 
 pub fn create(request: Request) -> Result<Artifact> {
@@ -87,6 +133,8 @@ mod unix {
     use std::thread;
     use std::time::{Duration, Instant};
     use tempfile::TempDir;
+
+    pub(super) mod statistics;
 
     const MAX_ROWS: usize = 4096;
     const MAX_OBJECT_ENTRIES: usize = 65_536;

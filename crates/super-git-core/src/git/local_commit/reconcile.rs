@@ -102,8 +102,13 @@ fn checkout(path: &Path, git_dir: &Path, family: &str, instance: &str) -> Result
     if instance.is_empty() || instance != page.instance {
         return Err(invalid("The original repository instance is unavailable.").into());
     }
+    verify_idle(&page.git_dir)?;
+    Ok(page)
+}
+
+fn verify_idle(git_dir: &Path) -> Result<()> {
     for name in ["super-git-commits", "super-git-stage"] {
-        let dir = page.git_dir.join(name);
+        let dir = git_dir.join(name);
         if exists(&dir)?
             && (!fs::symlink_metadata(&dir)?.is_dir() || exists(&dir.join("pending.json"))?)
         {
@@ -115,7 +120,7 @@ fn checkout(path: &Path, git_dir: &Path, family: &str, instance: &str) -> Result
     if exists(&git_dir.join("index.lock"))? || exists(&git_dir.join("HEAD.lock"))? {
         return Err(invalid("The checkout is busy.").into());
     }
-    Ok(page)
+    Ok(())
 }
 
 pub(super) fn can_review_again(input: &CommitInput, plan_id: &str) -> Result<bool> {
@@ -157,8 +162,17 @@ fn read_record(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn bound_receipt(input: &ReconcileInput) -> Result<(LogPage, Receipt)> {
+fn bound_receipt(
+    input: &ReconcileInput,
+    expected_member: Option<&str>,
+) -> Result<(LogPage, Receipt)> {
+    if let Some(member) = expected_member {
+        super::verify_member(&input.path, &input.git_dir, member)?;
+    }
     let page = checkout(&input.path, &input.git_dir, &input.family, &input.instance)?;
+    if expected_member.is_some_and(|member| member != page.member_id) {
+        return Err(invalid("The original checkout generation is unavailable.").into());
+    }
     let dir = page.git_dir.join("super-git-commits");
     let receipt: Receipt =
         serde_json::from_slice(&read_record(&dir.join(format!("{}.json", input.plan_id)))?)?;
@@ -181,18 +195,22 @@ fn bound_receipt(input: &ReconcileInput) -> Result<(LogPage, Receipt)> {
         &receipt,
     )?;
     let stored = read_record(&dir.join(format!("{}.binding", input.plan_id)))?;
-    if stored != expected.as_bytes()
-        && stored
-            != legacy_binding(
-                &page.path,
-                &page.git_dir,
-                &page.family,
-                &page.instance,
-                input.work_id.as_deref(),
-                &receipt,
-            )?
-            .as_bytes()
-    {
+    let matches = if stored == expected.as_bytes() {
+        true
+    } else if expected_member.is_some() {
+        false
+    } else {
+        let legacy = legacy_binding(
+            &page.path,
+            &page.git_dir,
+            &page.family,
+            &page.instance,
+            input.work_id.as_deref(),
+            &receipt,
+        )?;
+        stored == legacy.as_bytes()
+    };
+    if !matches {
         return Err(invalid("Receipt does not belong to this checkout.").into());
     }
     super::verify_member(&page.path, &page.git_dir, &page.member_id)?;
@@ -203,12 +221,12 @@ fn bound_receipt(input: &ReconcileInput) -> Result<(LogPage, Receipt)> {
 // check the object and current ancestry. It cannot resolve a pending write.
 pub(super) fn historical_receipt(input: &ReconcileInput) -> Result<Receipt> {
     validate_input(input)?;
-    let (_, receipt) = bound_receipt(input)?;
+    let (_, receipt) = bound_receipt(input, None)?;
     Ok(receipt)
 }
 
-fn completed(input: &ReconcileInput) -> Result<Receipt> {
-    let (page, receipt) = bound_receipt(input)?;
+fn completed(input: &ReconcileInput, expected_member: Option<&str>) -> Result<Receipt> {
+    let (page, receipt) = bound_receipt(input, expected_member)?;
     if page.head.as_ref() != Some(&receipt.commit) || page.branch.as_ref() != Some(&receipt.branch)
     {
         return Err(invalid("Receipt, branch or current HEAD differs from this plan.").into());
@@ -233,6 +251,10 @@ fn completed(input: &ReconcileInput) -> Result<Receipt> {
         || tip.stdout != format!("{}\n", receipt.commit).as_bytes()
     {
         return Err(invalid("The checked-out branch no longer names the recorded commit.").into());
+    }
+    if let Some(member) = expected_member {
+        super::verify_member(&input.path, &input.git_dir, member)?;
+        verify_idle(&input.git_dir)?;
     }
     Ok(receipt)
 }
@@ -333,10 +355,29 @@ fn validate_input(input: &ReconcileInput) -> Result<()> {
 }
 
 pub fn reconcile(input: &ReconcileInput) -> Result<Receipt> {
+    verify_completion(input, None)
+}
+
+/// Check a recorded write attempt without issuing a new approval. Only a
+/// v2 binding proves the member and the exact UUID generated for this attempt.
+pub fn reconcile_attempt(input: &ReconcileInput, member_id: &str) -> Result<Receipt> {
+    // Native attempt IDs are canonical lowercase UUIDv4. Older callers
+    // can also have unscoped or non-v4 records.
+    if !input.work_id.as_deref().is_some_and(|id| {
+        id.as_bytes().get(14) == Some(&b'4')
+            && matches!(id.as_bytes().get(19), Some(b'8' | b'9' | b'a' | b'b'))
+            && !id.bytes().any(|b| b.is_ascii_uppercase())
+    }) {
+        return Err(invalid("The approved attempt UUID is required.").into());
+    }
+    verify_completion(input, Some(member_id))
+}
+
+fn verify_completion(input: &ReconcileInput, expected_member: Option<&str>) -> Result<Receipt> {
     validate_input(input)?;
-    let receipt = completed(input)?;
+    let receipt = completed(input, expected_member)?;
     verify_object(&input.path, &receipt)?;
-    if completed(input)? != receipt {
+    if completed(input, expected_member)? != receipt {
         return Err(invalid("Receipt changed during verification.").into());
     }
     Ok(receipt)

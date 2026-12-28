@@ -3,6 +3,8 @@
 mod changes;
 mod combined;
 mod discovery;
+#[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
+mod fetch;
 mod inspection;
 mod links;
 mod navigation;
@@ -19,6 +21,8 @@ mod signals;
 mod tracking;
 mod worker;
 mod workspace;
+#[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+mod writer;
 
 use navigation::{Action, Reply};
 use reader::Repository;
@@ -40,7 +44,13 @@ use tauri::{
 };
 use worker::Source;
 
+const SELECTION_TRIAL: bool = cfg!(feature = "selected-files-lab");
+const ISOLATED_LAB: bool = cfg!(any(
+    feature = "fetch-practice",
+    feature = "workspace-write-lab"
+));
 const DENIED: &str = "This request is unavailable.";
+#[cfg(not(all(target_os = "macos", feature = "fetch-practice")))]
 const START: &str = "Use Practice or launch with --folder and an exact standalone checkout.";
 
 struct Host {
@@ -50,8 +60,13 @@ struct Host {
     display: Vec<Repository>,
     views: [Arc<session::View>; 2],
     check: bool,
+    selected_example: bool,
     reports: Mutex<[Option<Value>; 2]>,
     opening: AtomicBool,
+    #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
+    fetch: Arc<fetch::Service>,
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    writer: Arc<writer::Writer>,
 }
 impl Host {
     fn practice(&self) -> bool {
@@ -91,13 +106,27 @@ struct AppInfo {
     direct_finder: bool,
     sample_changes: bool,
     workspace_changes: bool,
+    workspace_writer: bool,
     native_signals: bool,
     patch_export: bool,
+    selected_files: bool,
+    selected_example: bool,
+    file_statistics: bool,
+    fetch_review: bool,
+    fetch_example: bool,
 }
 
 #[tauri::command]
 fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, String> {
     let i = index(window.label())?;
+    #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
+    if i == 0 {
+        host.fetch.revoke();
+    }
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    if i == 0 {
+        host.writer.revoke();
+    }
     let key = host.views[i].begin()?;
     if i == 0 {
         if let Some(o) = &host.organizer {
@@ -111,13 +140,28 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
     };
     // The new native dialogs are being exercised only with Manager Practice.
     // A standalone Practice log or secondary window has no organizer grant.
-    let example = i == 0 && host.organizer.as_ref().is_some_and(|m| m.practice());
+    let example = !ISOLATED_LAB && i == 0 && host.organizer.as_ref().is_some_and(|m| m.practice());
     Ok(AppInfo {
         workspace: if i == 0 { workspace } else { None },
-        scan_available: cfg!(target_os = "macos"),
+        scan_available: !ISOLATED_LAB && cfg!(target_os = "macos"),
+        fetch_review: cfg!(target_os = "macos")
+            && !cfg!(feature = "workspace-write-lab")
+            && !example
+            && i == 0
+            && host.organizer.is_some(),
+        fetch_example: cfg!(feature = "fetch-practice") && i == 0,
+        workspace_writer: cfg!(feature = "workspace-write-lab") && i == 0,
         direct_finder: example && cfg!(windows),
-        native_signals: i == 0 && host.organizer.is_some() && cfg!(target_os = "macos"),
+        native_signals: !cfg!(feature = "fetch-practice")
+            && i == 0
+            && host.organizer.is_some()
+            && cfg!(target_os = "macos"),
+        selected_example: host.selected_example && i == 0,
+        selected_files: i == 0
+            && host.practice()
+            && cfg!(all(target_os = "macos", feature = "selected-files-lab")),
         patch_export: example && cfg!(target_os = "macos"),
+        file_statistics: example && cfg!(target_os = "macos"),
         workspace_changes: i == 0
             && host.organizer.as_ref().is_some_and(|m| !m.practice())
             && cfg!(target_os = "macos")
@@ -214,6 +258,13 @@ async fn organize(
     generation: u64,
     request: organizer::Request,
 ) -> Result<organizer::Response, String> {
+    #[cfg(all(target_os = "macos", feature = "fetch-practice"))]
+    if !matches!(
+        &request,
+        organizer::Request::Layout { .. } | organizer::Request::Verify {}
+    ) {
+        return Err(DENIED.into());
+    }
     let manager = host.manager(&window, &session)?;
     let view = host.views[0].clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -300,7 +351,11 @@ fn internal_url(url: &tauri::Url) -> bool {
 fn create_view(app: &AppHandle, secondary: bool) -> tauri::Result<()> {
     let host = app.state::<Host>();
     let label = if secondary { "secondary" } else { "primary" };
-    let title = if host.practice() {
+    let title = if cfg!(all(target_os = "macos", feature = "fetch-practice")) {
+        "Super Git · Fetch Practice · Isolated examples"
+    } else if !secondary && cfg!(feature = "workspace-write-lab") {
+        "Super Git · Writer Lab · Local examples only"
+    } else if host.practice() {
         "Super Git · Practice · Read Only"
     } else {
         "Super Git · Log · Read Only"
@@ -328,10 +383,26 @@ fn create_view(app: &AppHandle, secondary: bool) -> tauri::Result<()> {
     let window = builder.build()?;
     let view = host.views[usize::from(secondary)].clone();
     let manager = host.organizer.clone();
+    let is_primary = !secondary;
+    #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
+    let owner = host.fetch.clone();
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    let owner = host.writer.clone();
     window.on_window_event(move |event| {
+        #[cfg(target_os = "macos")]
+        if is_primary {
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } if owner.busy() => {
+                    owner.revoke();
+                    api.prevent_close();
+                }
+                tauri::WindowEvent::Destroyed => owner.revoke(),
+                _ => {}
+            }
+        }
         if let tauri::WindowEvent::Destroyed = event {
             view.close();
-            if !secondary {
+            if is_primary {
                 if let Some(manager) = &manager {
                     let _ = manager.reset();
                 }
@@ -418,24 +489,90 @@ fn probe(source: &Source) -> Result<Value, String> {
     }
 }
 
+// Validate the launcher before opening any profile, including the copy tools.
+// Each lab owns a different stdin protocol and cannot use the other broker.
+fn allowed_entry(mode: Option<&str>) -> bool {
+    match mode {
+        Some("--worker") => true,
+        Some("--selected-practice") => SELECTION_TRIAL,
+        Some("--family-observer" | "--manager-practice") => !ISOLATED_LAB,
+        Some("--worktree-reader") => !SELECTION_TRIAL && !cfg!(feature = "fetch-practice"),
+        Some("--fetch-practice") => cfg!(feature = "fetch-practice"),
+        Some("--workspace-writer") => cfg!(feature = "workspace-write-lab"),
+        _ => !ISOLATED_LAB && !SELECTION_TRIAL,
+    }
+}
+
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1).peekable();
-    if let Some(mode) =
-        args.next_if(|s| s == "--worker" || s == "--family-observer" || s == "--worktree-reader")
-    {
-        return if args.next().is_none() {
-            worker::serve(mode == "--family-observer", mode == "--worktree-reader")
+    let check = args.next_if(|s| s == "--check").is_some();
+    let test = !check && args.next_if(|s| s == "--probe").is_some();
+    let mode = args.next();
+    let mode = mode.as_deref().and_then(|s| s.to_str());
+    if !allowed_entry(mode) {
+        return Err(DENIED.into());
+    }
+    if let Some(worker @ ("--worker" | "--family-observer" | "--worktree-reader")) = mode {
+        return if !check && !test && args.next().is_none() {
+            worker::serve(worker == "--family-observer", worker == "--worktree-reader")
         } else {
             Err(DENIED.into())
         };
     }
-    let check = args.next_if(|s| s == "--check").is_some();
-    let test = !check && args.next_if(|s| s == "--probe").is_some();
-    let (source, organizer) = match (
-        args.next().as_deref().and_then(|s| s.to_str()),
-        args.next(),
-        args.next(),
-    ) {
+    let selected_example = mode == Some("--selected-practice");
+    #[cfg(target_os = "macos")]
+    if !check && !test && mode == Some("--copy-appkit") {
+        return match (args.next(), args.next(), args.next()) {
+            (Some(source), Some(base), None) => {
+                workspace::handoff::copy(source.as_ref(), base.as_ref())
+            }
+            _ => Err(DENIED.into()),
+        };
+    }
+    #[cfg(target_os = "macos")]
+    if !check && !test && mode == Some("--verify-copy") {
+        let (Some(path), None) = (args.next(), args.next()) else {
+            return Err(DENIED.into());
+        };
+        let dir = std::path::Path::new(&path);
+        if !dir
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.starts_with("local-copy-"))
+        {
+            return Err(DENIED.into());
+        }
+        // A setup-only request must validate the same locked bytes as a
+        // normal launch, without granting the webview or starting Git.
+        return organizer::Organizer::open(dir, false, false).map(drop);
+    }
+    #[cfg(all(target_os = "macos", feature = "fetch-practice"))]
+    let (service, trial_manager) = {
+        if mode != Some("--fetch-practice") || test {
+            return Err(DENIED.into());
+        }
+        let path = args.next().ok_or(DENIED)?;
+        if args.next().is_some() {
+            return Err(DENIED.into());
+        }
+        fetch::Service::open(std::path::Path::new(&path), check)?
+    };
+    #[cfg(all(target_os = "macos", feature = "fetch-practice"))]
+    let (source, organizer) = (None::<Source>, Some(Arc::new(trial_manager)));
+    #[cfg(not(all(target_os = "macos", feature = "fetch-practice")))]
+    let (source, organizer) = match (mode, args.next(), args.next()) {
+        #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+        (Some("--selected-practice"), Some(path), None) if !test => {
+            (Some(Source::Practice(path.into())), None)
+        }
+        #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+        (Some("--workspace-writer"), Some(path), None) if !test => {
+            let profile = std::path::Path::new(&path);
+            writer::prepare(profile, check)?;
+            let manager = organizer::Organizer::open(profile, false, check)?;
+            (None, Some(Arc::new(manager)))
+        }
         (Some("--practice"), Some(path), None) => (Some(Source::Practice(path.into())), None),
         (Some("--folder"), Some(path), None) if !check => (Some(Source::Folder(path.into())), None),
         (Some(mode @ ("--organizer" | "--manager-practice")), Some(path), None)
@@ -476,6 +613,16 @@ fn run() -> Result<(), String> {
             std::process::exit(1);
         });
     }
+    #[cfg(all(
+        target_os = "macos",
+        not(any(feature = "fetch-practice", feature = "workspace-write-lab"))
+    ))]
+    let service = fetch::Service::default();
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    let writer = Arc::new(writer::Writer::open(
+        organizer.as_ref().ok_or(DENIED)?,
+        check,
+    )?);
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.activate_ignoring_other_apps(!check);
@@ -487,10 +634,19 @@ fn run() -> Result<(), String> {
             display,
             views: Default::default(),
             check,
+            selected_example,
             reports: Default::default(),
             opening: AtomicBool::new(false),
+            #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
+            fetch: Arc::new(service),
+            #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+            writer,
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
+            fetch::fetch_review,
+            #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+            writer::write_review,
             catalog,
             history,
             cancel,
@@ -500,8 +656,12 @@ fn run() -> Result<(), String> {
             dismiss,
             remember,
             inspection::inspect_revision,
+            #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+            session::selected::selected_files,
             #[cfg(target_os = "macos")]
             session::patch::committed_patch,
+            #[cfg(target_os = "macos")]
+            inspection::file_statistics,
             inspection::cancel_panel,
             save_columns,
             draft,
@@ -528,6 +688,21 @@ fn run() -> Result<(), String> {
         }
         app
     };
+    #[cfg(any(feature = "fetch-practice", feature = "workspace-write-lab"))]
+    app.run(|app, event| {
+        if let tauri::RunEvent::ExitRequested { api, .. } = event {
+            let host = app.state::<Host>();
+            #[cfg(feature = "fetch-practice")]
+            let owner = &host.fetch;
+            #[cfg(feature = "workspace-write-lab")]
+            let owner = &host.writer;
+            if owner.busy() {
+                owner.revoke();
+                api.prevent_exit();
+            }
+        }
+    });
+    #[cfg(not(any(feature = "fetch-practice", feature = "workspace-write-lab")))]
     app.run(|_, _| {});
     Ok(())
 }
@@ -542,6 +717,40 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_owns_only_its_launch_and_broker_protocols() {
+        for mode in [
+            "--organizer",
+            "--folder",
+            "--practice",
+            "--copy-appkit",
+            "--verify-copy",
+        ] {
+            assert_eq!(
+                allowed_entry(Some(mode)),
+                !ISOLATED_LAB && !SELECTION_TRIAL,
+                "{mode}"
+            );
+        }
+        assert_eq!(allowed_entry(Some("--selected-practice")), SELECTION_TRIAL);
+        for mode in ["--manager-practice", "--family-observer"] {
+            assert_eq!(allowed_entry(Some(mode)), !ISOLATED_LAB, "{mode}");
+        }
+        assert!(allowed_entry(Some("--worker")));
+        assert_eq!(
+            allowed_entry(Some("--worktree-reader")),
+            !SELECTION_TRIAL && !cfg!(feature = "fetch-practice")
+        );
+        assert_eq!(
+            allowed_entry(Some("--fetch-practice")),
+            cfg!(feature = "fetch-practice")
+        );
+        assert_eq!(
+            allowed_entry(Some("--workspace-writer")),
+            cfg!(feature = "workspace-write-lab")
+        );
+    }
 
     #[test]
     fn embedded_entrypoint_only() {

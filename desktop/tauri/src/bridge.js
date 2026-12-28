@@ -4,9 +4,12 @@
   const invoke = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);
   const pages = new Map();
   let session, latest = 0, generation = 0;
-  let changesGeneration = 0;
+  let changesGeneration = 0, fetchGeneration = 0, writerGeneration = 0;
   let patchGeneration = 0;
-  const counters = {tracking:0, combined:0, links:0, overview:0, preview:0};
+  let selectedGeneration = 0;
+  let followGeneration = 0, followTicket, followSingle = false;
+  let followReads = 0, followStats = 0;
+  const counters = {tracking:0, combined:0, statistics:0, links:0, overview:0, preview:0};
   const stop = (panel, generation) => invoke("stop_review", {session, generation, panel});
   function query(panel, command, request, signal) {
     if (signal.aborted) return Promise.reject("Cancelled.");
@@ -24,12 +27,41 @@
     if (!ticket) throw Error("Reopen the current log.");
     return ticket;
   }
+  function followRequest(request) {
+    const invalid = "Choose 1–32 different rows in the current log.";
+    if (request?.kind === "follow") {
+      if (!Array.isArray(request.rows) || !request.rows.length || request.rows.length > 32) throw Error(invalid);
+      const rows = [], seen = new Set();
+      for (const position of request.rows) {
+        const {offset, row} = position ?? {};
+        if (!Number.isSafeInteger(offset) || offset < 0 || offset % 100 ||
+            !Number.isInteger(row) || row < 0 || row >= 100) throw Error(invalid);
+        const key = offset + ":" + row;
+        if (seen.has(key)) throw Error(invalid);
+        seen.add(key);
+        rows.push({ticket:ticketAt(offset), row});
+      }
+      return {kind:"follow", rows};
+    }
+    // A floating viewer has its own ticket, even for the same selection.
+    const {kind, ticket, row, parent} = request ?? {};
+    if (!followTicket || ticket !== followTicket) throw Error(invalid);
+    if (kind === "followdiff" && Number.isInteger(row) && row >= 0 && row < 4096) {
+      return {kind, ticket, row};
+    }
+    if (kind === "followstats" && followSingle && (parent === null || parent === 1)) {
+      return {kind, ticket, parent};
+    }
+    throw Error(invalid);
+  }
   const api = {
     signals(generation, {offset, ...rest}) {
       const request = {...rest, ticket:ticketAt(offset)};
       return invoke("log_signals", {session, generation, request});
     },
     cancelSignals: generation => stop("signals", generation),
+    fetchReview: request => invoke("fetch_review", {session, generation: ++fetchGeneration, request}),
+    writer: request => invoke("write_review", {session, generation: ++writerGeneration, request}),
     preview: (request, signal) => query("preview", "sample_preview", request, signal),
     track: (request, signal) => query("tracking", "track_family", request, signal),
     overview: (request, signal) => query("overview", "overview_tab", request, signal),
@@ -41,6 +73,52 @@
       }
       return query("links", "linked_work", request, signal);
     },
+    selectedFiles(request, signal) {
+      if (signal.aborted) return Promise.reject("Cancelled.");
+      const generation = ++selectedGeneration;
+      const send = request => invoke("selected_files", {session, generation, request});
+      const cancel = () => void send({kind:"cancel", dismiss:false}).catch(() => {});
+      if (request.kind === "inspect") {
+        const rows = request.rows.map(({offset, row}) => ({ticket:ticketAt(offset), row}));
+        request = {kind:"inspect", rows};
+      } else if (request.kind === "diff") {
+        request = {kind:"diff", ticket:request.ticket, row:request.row};
+      } else return Promise.reject("Unknown selection request.");
+      signal.addEventListener("abort", cancel, {once:true});
+      return send(request).finally(() => signal.removeEventListener("abort", cancel));
+    },
+    closeSelected: () => invoke("selected_files", {session, generation: ++selectedGeneration,
+      request:{kind:"cancel", dismiss:true}}),
+    async followFiles(request, signal) {
+      if (signal.aborted) throw Error("Cancelled.");
+      const mapped = followRequest(request);
+      const generation = ++followGeneration, owner = session;
+      const send = request => invoke("selected_files", {session:owner, generation, request});
+      const cancel = () => void send({kind:"followcancel", dismiss:false}).catch(() => {});
+      if (mapped.kind === "follow") {
+        followReads++;
+        followTicket = undefined;
+      } else if (mapped.kind === "followstats") followStats++;
+      signal.addEventListener("abort", cancel, {once:true});
+      try {
+        const reply = await send(mapped);
+        if (signal.aborted || generation !== followGeneration || session !== owner) throw Error("Cancelled.");
+        if (mapped.kind === "follow" && reply?.kind === "files" && typeof reply.ticket === "string") {
+          followTicket = reply.ticket;
+          followSingle = mapped.rows.length === 1;
+        }
+        return reply;
+      } finally {
+        signal.removeEventListener("abort", cancel);
+      }
+    },
+    async closeFollow() {
+      followTicket = undefined;
+      await invoke("selected_files", {session, generation: ++followGeneration,
+        request:{kind:"followcancel", dismiss:true}});
+    },
+    followRequests: () => followReads,
+    followStatsRequests: () => followStats,
     revision(generation, request) {
       if (request.kind === "open") {
         const {offset, ...rest} = request;
@@ -52,6 +130,9 @@
     },
     cancelRevision: generation => invoke("cancel_panel", {session, generation, changes:false}),
     patch: request => invoke("committed_patch", {session, generation: ++patchGeneration, request}),
+    // Read-only diagnostic for the hidden launch check, scoped to this webview.
+    statisticsRequests: () => counters.statistics,
+    statistics: (request, signal) => query("statistics", "file_statistics", request, signal),
     changes(request, signal) {
       if (signal.aborted) return Promise.reject("Canceled");
       const generation = ++changesGeneration;

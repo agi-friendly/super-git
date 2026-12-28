@@ -252,9 +252,17 @@ AppKit fallback while the original remains closed.
 
 An interruption before publication and a real temporary-file creation
 failure exercise the last good bytes. Retry saves the same prepared state
-with a Git sentinel on PATH. This covers native persistence only. User
-import controls, WebView recovery, abrupt termination during replacement,
-other profile shapes and Windows remain separate retirement checks.
+with a Git sentinel on PATH. This covers native persistence only.
+
+The same script also invokes the [macOS copy command](../desktop/tauri/README.md#copy-a-closed-appkit-profile-on-this-mac)
+using a private pseudo-terminal. It answers the two one-time prompts
+in the packaged application, checks refusal and cancellation, then
+opens the published ID through the native Organizer model in a separate
+test process. It compares verified grants, reading positions and layout
+against the independently prepared proposal. The terminal driver does
+not use the system keyboard. Manual input, visual recovery in the copied
+webview, abrupt termination during replacement, other profile shapes
+and Windows remain separate retirement checks.
 
 ## Tauri follow-up through 337c0ba
 

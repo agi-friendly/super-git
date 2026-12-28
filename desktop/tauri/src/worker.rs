@@ -15,6 +15,8 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use crate::discovery::windows::{DirectGrant, FinderBatch, FinderCursor};
 use crate::discovery::{self, Batch, Cursor};
 use crate::reader::{Checkout, Library, Page, ReadRequest, Repository};
+#[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+use crate::session::selected::{self, Action, Feed};
 
 const INPUT: usize = 64 * 1024;
 // Only the family observer can carry a full batch of 100 registrations.
@@ -53,6 +55,10 @@ enum Operation {
     },
     ReviewFamily,
     Overview,
+    #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
+    FetchReview {
+        others: Vec<crate::fetch::Member>,
+    },
     Track(Box<crate::tracking::Request>),
     Preview {
         request: crate::preview::Request,
@@ -65,6 +71,18 @@ enum Operation {
     Link(Box<crate::links::Check>),
     #[cfg(target_os = "macos")]
     Patch(Box<crate::patch_export::Plan>),
+    #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+    Selected {
+        rows: Vec<crate::revision::Anchor>,
+        comparison: Option<crate::session::selected::Comparison>,
+    },
+    #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+    Follow {
+        rows: Vec<crate::revision::Anchor>,
+        action: Action,
+    },
+    #[cfg(target_os = "macos")]
+    Statistics(Box<crate::revision::statistics::Plan>),
     Revision {
         anchor: Box<crate::revision::Anchor>,
         action: crate::revision::Action,
@@ -102,6 +120,32 @@ pub fn track(
     cancel: &AtomicBool,
 ) -> Result<crate::tracking::Report, String> {
     invoke(source, Operation::Track(Box::new(query)), cancel)
+}
+
+#[cfg(all(
+    target_os = "macos",
+    not(any(feature = "fetch-practice", feature = "workspace-write-lab"))
+))]
+pub fn fetch_review(
+    group: &[crate::fetch::Member],
+    cancel: &AtomicBool,
+) -> Result<crate::fetch::Group, String> {
+    let (first, others) = group.split_first().ok_or(FAILED)?;
+    if others.len() >= 4 {
+        return Err(FAILED.into());
+    }
+    let source = Source::Member {
+        id: first.repo,
+        checkout: Box::new(first.checkout.clone()),
+        boundary: None,
+    };
+    invoke(
+        &source,
+        Operation::FetchReview {
+            others: others.to_vec(),
+        },
+        cancel,
+    )
 }
 
 pub fn overview(source: &Source, cancel: &AtomicBool) -> Result<crate::overview::Summary, String> {
@@ -146,6 +190,41 @@ pub fn patch(
     invoke(source, Operation::Patch(Box::new(plan.clone())), cancel)
 }
 
+#[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+pub fn selected(
+    source: &Source,
+    rows: Vec<crate::revision::Anchor>,
+    feed: Feed,
+    action: Action,
+    cancel: &AtomicBool,
+) -> Result<selected::Output, String> {
+    let operation = match feed {
+        Feed::Pinned => {
+            let comparison = match action {
+                Action::Files => None,
+                Action::Diff(comparison) => Some(comparison),
+                Action::Stats { .. } => return Err(FAILED.into()),
+            };
+            Operation::Selected { rows, comparison }
+        }
+        Feed::Follow => Operation::Follow { rows, action },
+    };
+    invoke(source, operation, cancel)
+}
+
+#[cfg(target_os = "macos")]
+pub fn statistics(
+    source: &Source,
+    plan: &crate::revision::statistics::Plan,
+    cancel: &AtomicBool,
+) -> Result<crate::revision::statistics::Output, String> {
+    invoke(
+        source,
+        Operation::Statistics(Box::new(plan.clone())),
+        cancel,
+    )
+}
+
 pub fn revision(
     source: &Source,
     plan: &crate::revision::Plan,
@@ -188,6 +267,36 @@ pub(crate) fn practice_boundary(root: &Path) -> bool {
                     .iter()
                     .any(|p| name == *p || name.starts_with(&format!("{p}-")))
             })
+}
+
+#[cfg(target_os = "macos")]
+fn check_committed_example(
+    source: &Source,
+    anchor: &crate::revision::Anchor,
+) -> Result<(), String> {
+    let Source::Member {
+        id,
+        checkout,
+        boundary: Some(root),
+    } = source
+    else {
+        return Err(FAILED.into());
+    };
+    if !practice_boundary(root)
+        || !checkout.path.starts_with(root)
+        || !checkout.git_dir.starts_with(root)
+        || checkout
+            .scope
+            .as_ref()
+            .is_some_and(|scope| !scope.root.starts_with(root))
+        || *id != anchor.repo
+        || checkout.identity != anchor.identity
+    {
+        return Err(FAILED.into());
+    }
+    crate::changes::settings::require_local(&checkout.path).map_err(|_| FAILED)?;
+    crate::changes::settings::require_local(&checkout.git_dir).map_err(|_| FAILED)?;
+    Ok(())
 }
 
 fn sample_library(source: &Source) -> Result<(Library, Repository), String> {
@@ -413,7 +522,7 @@ fn verify_entries(root: &Path, root_id: Option<&str>, entries: &[Checkout]) -> R
     Ok(())
 }
 
-const OFFLINE: &[(&str, &str)] = &[
+pub(crate) const OFFLINE: &[(&str, &str)] = &[
     ("GIT_CONFIG_NOSYSTEM", "1"),
     ("GIT_ATTR_NOSYSTEM", "1"),
     ("GIT_TERMINAL_PROMPT", "0"),
@@ -484,7 +593,7 @@ fn bytes(input: impl Read, limit: usize) -> Result<Vec<u8>, String> {
 
 // A caller may set TMPDIR to a subdirectory of the very checkout we are
 // about to read. Refuse before creating even a transient worker home there.
-fn check_scratch(path: &Path) -> Result<(), String> {
+pub(crate) fn check_scratch(path: &Path) -> Result<(), String> {
     for parent in path.ancestors() {
         if parent
             .file_name()
@@ -519,9 +628,22 @@ fn invoke_checked<T: DeserializeOwned>(
     }
     let tracking = matches!(operation, Operation::Track(_));
     let workspace = matches!(operation, Operation::Changes { .. })
-        && matches!(source, Source::Member { boundary: None, .. });
+        && (matches!(source, Source::Member { boundary: None, .. })
+            || cfg!(all(target_os = "macos", feature = "workspace-write-lab")));
     #[cfg(target_os = "macos")]
-    let local_scratch = workspace || matches!(operation, Operation::Patch(_));
+    let local_scratch =
+        workspace || matches!(operation, Operation::Patch(_) | Operation::Statistics(_));
+    #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
+    let local_scratch = local_scratch || matches!(operation, Operation::FetchReview { .. });
+    #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+    let local_scratch = local_scratch
+        || matches!(
+            operation,
+            Operation::Follow {
+                action: Action::Stats { .. },
+                ..
+            }
+        );
     let data = serde_json::to_vec(&(source, operation)).map_err(|_| FAILED)?;
     if data.len() > if tracking { FAMILY_INPUT } else { INPUT } {
         return Err(LIMIT.into());
@@ -566,6 +688,41 @@ fn reap_stopped(mut child: Child) -> Result<(), String> {
         .spawn(move || child.wait())
         .map(|_| ())
         .map_err(|_| FAILED.into())
+}
+
+#[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+pub(crate) fn check_objects(mut command: Command, cancel: &AtomicBool) -> Result<bool, String> {
+    // Only the read-only integrity scan is interruptible. Never send a
+    // timeout signal to a process holding an index or ref transaction.
+    if cancel.load(Ordering::Acquire) {
+        return Err(CANCELLED.into());
+    }
+    platform::configure(&mut command, Path::new("/usr/bin"))?;
+    let mut child = command.spawn().map_err(|_| FAILED)?;
+    let tree = platform::Tree::attach(&child)?;
+    let start = Instant::now();
+    loop {
+        let exited = match tree.exited(&mut child) {
+            Ok(done) => done,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => false,
+            Err(_) => return Err(FAILED.into()),
+        };
+        let stop = cancel.load(Ordering::Acquire) || start.elapsed() >= TIMEOUT;
+        if stop || exited {
+            let stopped = tree.stop(exited);
+            if !exited {
+                if stopped.is_err() {
+                    let _ = child.kill();
+                }
+                reap_stopped(child)?;
+                return Err(FAILED.into());
+            }
+            let done = child.wait().map_err(|_| FAILED)?;
+            stopped?;
+            return Ok(!stop && done.success());
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn exchange<T: DeserializeOwned>(
@@ -669,9 +826,7 @@ fn reply(value: Result<impl Serialize, String>) -> Result<(), String> {
         .map_err(|_| FAILED.into())
 }
 
-/// Private child path, before GUI initialization. Only reader-owned display
-/// errors cross the pipe. Never serialize process diagnostics or OS errors.
-pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
+pub(crate) fn verify_environment(workspace: bool) -> Result<(), String> {
     let system = workspace && env::var_os("SG_CHANGES_MODE").as_deref() == Some("native".as_ref());
     if OFFLINE.iter().any(|(k, v)| {
         let expected = if system && matches!(*k, "GIT_CONFIG_NOSYSTEM" | "GIT_ATTR_NOSYSTEM") {
@@ -689,12 +844,64 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
     {
         return Err(FAILED.into());
     }
+    Ok(())
+}
+
+// The labs share a reader executable with their GUI, but never accept
+// standalone folders, Manager Practice probes or the other lab's grants.
+#[cfg(any(feature = "fetch-practice", feature = "workspace-write-lab"))]
+fn lab_source(source: &Source, operation: &Operation) -> bool {
+    let (path, root) = match (source, operation) {
+        (
+            Source::Member {
+                checkout,
+                boundary: Some(root),
+                ..
+            },
+            _,
+        ) => (&checkout.path, root),
+        (
+            Source::Folder(path),
+            Operation::Family {
+                boundary: Some(root),
+            },
+        ) if cfg!(feature = "workspace-write-lab") => (path, root),
+        _ => return false,
+    };
+    let Some(base) = root.parent().and_then(Path::parent) else {
+        return false;
+    };
+    if !root.is_absolute() || root.file_name() != Some("repos".as_ref()) {
+        return false;
+    }
+    let (prefix, names): (&str, &[&str]) = if cfg!(feature = "fetch-practice") {
+        (
+            "fetch-lab/organizer/v1",
+            &["atlas", "comet", "beacon", "Atlas Review"],
+        )
+    } else {
+        ("writer-lab/organizer/v1", &["Atlas", "Garden"])
+    };
+    base.ends_with(prefix)
+        && names
+            .iter()
+            .any(|name| root.join(name).as_os_str() == path.as_os_str())
+}
+
+/// Private child path, before GUI initialization. Only reader-owned display
+/// errors cross the pipe. Never serialize process diagnostics or OS errors.
+pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
+    verify_environment(workspace)?;
     let input = bytes(
         io::stdin().lock(),
         if tracking { FAMILY_INPUT } else { INPUT },
     )?;
     let (source, operation): (Source, Operation) =
         serde_json::from_slice(&input).map_err(|_| FAILED)?;
+    #[cfg(any(feature = "fetch-practice", feature = "workspace-write-lab"))]
+    if !lab_source(&source, &operation) {
+        return Err(FAILED.into());
+    }
     if workspace {
         // Keep global Git settings out of every other request, especially
         // the isolated index preview. A path from a folder probe is no grant.
@@ -703,48 +910,75 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
             Source::Member {
                 id,
                 checkout,
-                boundary: None,
+                boundary,
             },
             Operation::Changes { request },
         ) = (&source, operation)
         {
-            return reply(crate::changes::workspace(checkout, *id, request));
+            if cfg!(feature = "workspace-write-lab") != boundary.is_some() {
+                return Err(FAILED.into());
+            }
+            #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+            {
+                let root = boundary.as_ref().ok_or(FAILED)?;
+                let profile = root.parent().ok_or(FAILED)?.join("profile");
+                crate::writer::validate_location(&profile, checkout)?;
+                if root.file_name() != Some("repos".as_ref()) {
+                    return Err(FAILED.into());
+                }
+            }
+            return reply(crate::changes::workspace(
+                checkout,
+                *id,
+                request,
+                boundary.as_deref(),
+            ));
         }
         return Err(FAILED.into());
     }
     if tracking != matches!(operation, Operation::Track(_)) {
         return Err(FAILED.into());
     }
+    // Ordinary Organizer probes cannot borrow an experimental worker.
+    #[cfg(target_os = "macos")]
+    if crate::ISOLATED_LAB
+        && matches!(
+            operation,
+            Operation::Patch(_)
+                | Operation::Statistics(_)
+                | Operation::Preview { .. }
+                | Operation::Changes { .. }
+                | Operation::Scan { .. }
+        )
+    {
+        return Err(FAILED.into());
+    }
     match operation {
         #[cfg(target_os = "macos")]
         Operation::Patch(plan) => {
-            let Source::Member {
-                id,
-                checkout,
-                boundary: Some(root),
-            } = &source
-            else {
-                return Err(FAILED.into());
-            };
-            if !practice_boundary(root)
-                || !checkout.path.starts_with(root)
-                || !checkout.git_dir.starts_with(root)
-                || checkout
-                    .scope
-                    .as_ref()
-                    .is_some_and(|scope| !scope.root.starts_with(root))
-                || *id != plan.anchor().repo
-                || checkout.identity != plan.anchor().identity
-            {
-                return Err(FAILED.into());
-            }
-            crate::changes::settings::require_local(&checkout.path).map_err(|_| FAILED)?;
-            crate::changes::settings::require_local(&checkout.git_dir).map_err(|_| FAILED)?;
+            let anchor = plan.anchor();
+            check_committed_example(&source, anchor)?;
             reply(
-                bound(&source, *id, &checkout.identity)
-                    .and_then(|lib| crate::patch_export::inspect(&lib, *plan)),
+                bound(&source, anchor.repo, &anchor.identity)
+                    .and_then(|library| crate::patch_export::inspect(&library, *plan)),
             )
         }
+        #[cfg(target_os = "macos")]
+        Operation::Statistics(plan) => {
+            let anchor = &plan.anchor;
+            check_committed_example(&source, anchor)?;
+            reply(
+                bound(&source, anchor.repo, &anchor.identity)
+                    .and_then(|library| crate::revision::statistics::inspect(&library, *plan)),
+            )
+        }
+        #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+        Operation::Selected { rows, comparison } => {
+            let action = comparison.map_or(Action::Files, Action::Diff);
+            inspect_rows(&source, Feed::Pinned, &rows, action)
+        }
+        #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+        Operation::Follow { rows, action } => inspect_rows(&source, Feed::Follow, &rows, action),
         Operation::Revision { anchor, action } => reply(
             bound(&source, anchor.repo, &anchor.identity).and_then(|lib| {
                 let identity = anchor.identity.clone();
@@ -787,6 +1021,29 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
                 *query,
                 boundary.as_deref(),
             ))
+        }
+        #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
+        Operation::FetchReview { others } => {
+            if crate::ISOLATED_LAB {
+                return Err(FAILED.into());
+            }
+            let Source::Member {
+                id,
+                checkout,
+                boundary: None,
+            } = source
+            else {
+                return Err(FAILED.into());
+            };
+            if others.len() >= 4 {
+                return Err(FAILED.into());
+            }
+            let mut members = vec![crate::fetch::Member {
+                repo: id,
+                checkout: *checkout,
+            }];
+            members.extend(others);
+            reply(Ok(crate::fetch::offline(&members)))
         }
         Operation::Overview => {
             let Source::Member { id, checkout, .. } = &source else {
@@ -872,6 +1129,45 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
             &entries,
         )),
     }
+}
+
+#[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+fn inspect_rows(
+    source: &Source,
+    feed: Feed,
+    rows: &[crate::revision::Anchor],
+    action: Action,
+) -> Result<(), String> {
+    feed.validate(rows.len())?;
+    let first = rows.first().ok_or(FAILED)?;
+    if let Action::Stats { parent, .. } = &action {
+        if crate::ISOLATED_LAB
+            || feed != Feed::Follow
+            || rows.len() != 1
+            || !matches!(parent, None | Some(1))
+        {
+            return Err(FAILED.into());
+        }
+        check_committed_example(source, first)?;
+    } else {
+        match source {
+            Source::Practice(_) => {}
+            Source::Member {
+                checkout,
+                boundary: Some(root),
+                ..
+            } if practice_boundary(root)
+                && checkout.path.starts_with(root)
+                && checkout.git_dir.starts_with(root)
+                && checkout
+                    .scope
+                    .as_ref()
+                    .is_none_or(|s| s.root.starts_with(root)) => {}
+            _ => return Err(FAILED.into()),
+        }
+    }
+    let library = bound(source, first.repo, &first.identity)?;
+    reply(selected::inspect(&library, rows, feed, action))
 }
 
 fn selected_path(source: &Source) -> Result<&Path, String> {

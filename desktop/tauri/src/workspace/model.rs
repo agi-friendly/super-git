@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+pub(crate) mod handoff;
+
 use super::drafts::Drafts;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -49,6 +52,10 @@ struct Root {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct State {
+    // Never expose copy identity as a mutable layout action or renderer field.
+    #[cfg(target_os = "macos")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) copy_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) columns: Option<super::ColumnLayout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

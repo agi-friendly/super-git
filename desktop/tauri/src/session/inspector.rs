@@ -10,7 +10,7 @@ use crate::{
 
 #[derive(Default)]
 pub(super) struct Inspector {
-    generation: u64,
+    pub(super) generation: u64,
     request: Option<Arc<AtomicBool>>,
 }
 
@@ -114,6 +114,7 @@ impl View {
             // Do not let a still-visible old ticket initiate another export
             // while the replacement Details or Files read is in flight.
             state.viewer.revoke_details();
+            state.reviews.statistics.stop();
             state.patch.reset();
         }
         Ok(Inspection { job, plan })
@@ -205,7 +206,10 @@ impl View {
             if generation >= state.files.generation {
                 state.viewer = revision::Viewer::default();
                 #[cfg(target_os = "macos")]
-                state.patch.reset();
+                {
+                    state.patch.reset();
+                    state.reviews.statistics.stop();
+                }
             }
             state.files.cancel(generation);
         }

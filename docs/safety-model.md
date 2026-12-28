@@ -27,6 +27,22 @@ a checkout. It grants no Git operation. Workspace files never import
 the AppKit registry or approvals. Reject stale, locked and malformed
 state without replacing it.
 
+Only the separate macOS [profile copy command](../desktop/tauri/README.md#copy-a-closed-appkit-profile-on-this-mac)
+can read a chosen closed AppKit session. Require a private local directory
+and an exclusive lock on the existing AppKit lock file. Fail on additional
+sidecars, unknown fields, missing identities and stale selections.
+Review the exact paths before offline family reads. Recreate only direct
+grants after comparing the authoritative checkout, admin directory,
+member generation, family, instance and branch. Leave picks, operations
+and approvals in AppKit. The only publication is a fresh sibling under
+the Organizer data root, with no overwrite or automatic retry.
+Match the host-issued copy ID inside the saved state against its directory
+before showing a workspace or saving an edit. Never adopt an unbound
+profile as a copy. This detects mixed-up copies but does not authenticate
+files edited by another process with the same access.
+These checks detect changes at their boundaries. They cannot freeze a
+checkout or protect against a malicious process with the same user rights.
+
 For Tauri revision inspection the host resolves a window-local page ticket
 and row, then verifies the exact source and scope. The native viewer retains
 path tokens and parent choices. Manager Practice limits direct selection,
@@ -34,12 +50,31 @@ family approval and subsequent linked metadata to its example root before
 following a pointer. Only the fixed Map checkout in that example profile
 supports working comparisons and disposable review.
 
+The optional [Selected Files check](../desktop/tauri/README.md#selected-files-in-macos-practice)
+accepts only page tickets and row numbers from a primary macOS Practice
+log. A bounded worker rechecks the checkout, scoped snapshot and selected
+commits. A new private ticket binds the positions and digest of the complete
+file union. A comparison rederives the exact raw path for the requested
+row only after the digest matches. A cancelled, stale, shallow or partial
+read cannot publish. This ticket grants no target, export or Git action.
+
 [Line attribution](../desktop/tauri/BLAME-INTEGRATION.md) requires a
 current regular text blob in Files. The webview can supply only the
 viewer ticket and optional bounds. The host holds the original path
 token and validates the anchor, scope, range and committed text again
 before rotating the ticket. A displayed origin ID never grants permission
 to browse a different object or change a checkout.
+
+Only the primary macOS Manager Practice window can request line counts.
+Use a live Details ticket with an explicit merge parent or a single-row
+live-list ticket bound to the current first-parent report. In the latter
+case a merge requires an explicit choice of parent 1. Neither tickets for
+multiple commits nor standalone Practice can authorize counts. Verify the exact example
+grant, original page and ordered parents before enumerating object stores.
+Recheck the example, layout, session and row before publication. The
+worker uses the committed tree, isolated Git metadata and the same process
+deadline and cancellation as patch inspection. Never match decoded labels
+to assign counts or grant save permission from a statistics request.
 
 Only the primary macOS Manager Practice window can prepare an export
 preview or save a patch from an example checkout. **Create Patch** requires a
@@ -138,6 +173,48 @@ Only direct registrations can contribute parent folders. Enforce the
 verified parent boundary before any endpoint inspection. Stop on a
 changed approval or missing registration and keep outside locations
 private. Tracking cannot authorize registration or mutation.
+
+### Space preview
+
+The selection trial keeps the live list and floating viewer separate.
+Each uses its own cancellation generation and native tickets under the
+same window budget. The existing selection command accepts 1–32 positions
+for the live list. The pinned union still requires 2–32 positions and
+a single pinned revision uses Details. Neither can borrow a live-list ticket. Only log focus
+can start a press. A release, lost focus, session or scope switch and
+a cancelled generation cannot authorize a late held result. A published
+pin retains its original snapshot. The momentary view is inert and
+cannot request copy or export. Neither presentation changes the checkout,
+working target, draft or saved membership.
+
+### Workspace writer experiment
+
+The [Writer Lab](../desktop/tauri/WRITER-LAB.md) has separate packaging,
+a separate private catalog and a primary-window-only command. A fresh
+checkout grant, the native worktree generation, a verified profile lock,
+a bounded preview and an independent system confirmation are all
+required. Only its generated local examples are eligible. The standard
+product has no execution handler for this operation.
+
+The internal preflight checks an ordinary Organizer model in isolated
+tests. It rejects a different profile even with identical tabs, target,
+draft and layout revision. Hold the checkout directories, compare the
+loose branch tip and index, and verify the object store before and after
+the comparison. Check the exact source index used by the temporary
+stage calculation. Re-read the full list and tracked changes, including
+exclusions. Bind the saved draft again before returning a result.
+These checks cannot detect every transient replacement. An observation
+does not authorize a write or stand in for the locked plan rebuild.
+
+A stage plan identifies content. Use the attempt-specific macOS API
+for installation and recovery. Require a one-use ID, a receipt bound to
+the target, the previous index backup and the actual installed index.
+The commit attempt requires a matching UUID, current branch and tip,
+and the current worktree-generation binding. Only a conclusive outcome
+may finish a recorded intent. An interrupted profile write grants no
+new attempt. Verification is independent of Git execution. Close and
+retry controls may cancel reads but must never terminate a live Git
+write or issue it a second time.
 
 ## Principles
 
@@ -603,6 +680,24 @@ Cues do not hide rows, assert issue membership, assign importance or
 publish links. Pressing Return still uses the ordinary verified detail
 reader. Opening the patch can focus a matched file without excluding
 other changes. See [the decision](adr/0012-interest-cues.md).
+
+### Tauri Fetch review
+
+A standard macOS Organizer checks HTTPS readiness through the isolated
+reader. Resolve all Open Tabs from native workspace IDs and approved
+checkout generations. Reject an outside local sender before a probe.
+The webview gets group members, validated host names and local ref
+observations. The standard binary cannot deserialize an execution request.
+
+[Fetch Practice](../desktop/tauri/FETCH.md) has its own launcher, identity
+and fresh private workspace. Bind the exact local bare path or the
+disposable loopback endpoint, certificate and approved family to a
+one-use review. Only a decision from the native primary owner can
+authorize one group. Check the same inputs again, synchronize private
+intent before dispatch and report only verified tracking updates. An
+unconfirmed operation blocks additional transfers. A generated login
+belongs only to the designated loopback test group. Never transfer a
+login or approval to another group, profile or process invocation.
 
 ### Reviewed local fetch
 

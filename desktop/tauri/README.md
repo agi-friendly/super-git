@@ -3,7 +3,13 @@
 A read-only Tauri application for macOS and Windows. Practice uses real
 local Git repositories. The [AppKit trial](../../docs/desktop.md) remains
 available with its own profiles, Manager, Files, pinned drafts and commits.
-This application has no Git write or network controls.
+The standard build has no Git write or network controls. On macOS
+[Review Fetch](FETCH.md) can check Open Tabs offline. A separate
+Fetch Practice app can transfer only its generated examples.
+[Writer Lab](WRITER-LAB.md) is an optional macOS build with its own
+disposable workspaces and a separate native confirmation step.
+Build each app separately. Each lab requires its own launcher and
+will reject imports, other workspaces and the other lab’s requests.
 
 ## Build
 
@@ -73,6 +79,115 @@ require separate verification.
   to 100 rows, offsets below 200,000, 4,096 refs, 256 graph lanes and a
   4 MiB serialized page. Core limits can reject smaller histories.
 
+## Selected Files in macOS Practice
+
+This opt-in build supports the primary Practice and Manager Practice logs.
+The default build, Workspace, secondary windows, Combined HEADs and
+Windows do not offer this action. Build just one trial at a time. Each
+has a separate app identifier, release directory and launcher. With the
+same locked dependencies as above, run
+
+```sh
+./package-macos.sh --selected-files-lab
+./SelectedPractice.command
+./SpaceManager.command
+```
+
+The launcher creates disposable local histories under the external test
+root. It adds seven commits to Map 1k in its own temporary folder. The
+ordinary Practice data and Organizer profile stay intact.
+**SpaceManager.command** launches Manager Practice with that same opt-in
+app and its own persistent example profile. The ordinary ManagerPractice
+launcher still uses the default build. Neither launch enables a transfer
+or Git write. Build the other trials independently as described in their
+guides. Combining features is rejected. After packaging all four apps,
+run `python3 -IB tests/verify_trial_roles.py` to check that the wrong
+launcher is refused before any profile is opened.
+
+### Follow the current selection
+
+The bottom **Changed files** list refreshes when you select one to 32
+rows in one log. Moving through rows briefly defers the read, so holding
+an arrow key does not request a patch for every commit. The list never
+edits your target or draft. Changing the selection replaces its comparison.
+
+- Use **Tree**, **List** or **Table**. List shows basenames with a folder
+  cue for duplicates and a full path on hover. Table shows paths and
+  change types. Double-click a file or press Enter for its comparison.
+  **Back to files** returns to the selected path.
+- For a single commit, only **SpaceManager.command** can request line
+  counts in this trial. Table reads counts on demand. Sort **Lines added**
+  or **Lines removed** locally. Zero is a real count. A dash means no
+  verified count. The standalone example shows paths and statuses without
+  a count grant. Multiple selections never request or display line counts.
+- A merge contributes changes against its first parent. Select **Count vs
+  parent 1** to request those counts or open Details to compare a different
+  parent. The live list shows both names of an exact move. Its line counts
+  describe the same move on both rows. Do not sum them. Details Table
+  combines that move in one row.
+
+For an example with both comparisons and counts, use **SpaceManager.command**,
+add **north/Garden**, open the main worktree and choose **viewer-tour** in View.
+Choose the first two commits and double-click `src/guide.txt`. The reverted path
+remains listed with **No changes**. Open the separate viewer, select just
+the third commit in the log and choose **Table** below. The bottom list
+shows the third commit while the viewer keeps the original two. Fresh
+selection profiles include this branch. Use `./SpaceManager.command --fresh`
+to leave an older practice profile intact.
+
+In **SelectedPractice.command**, try the first two Map rows and double-click
+`trails/coast.txt` for the same revert case. Rows 2 and 3 show an accumulated
+patch. Rows 3 and 5 skip an unrelated edit and show **By Commit**.
+
+### Space preview in the selection trial
+
+Use **Open in separate viewer** below the log or in the row context menu.
+With the log focused, tap Space to pin the same comparison. Tap again or
+press Escape to close it. Hold Space for 300 ms to preview without moving
+focus. Release to dismiss. Holding on an existing pin leaves it intact.
+
+This modeless viewer floats inside the current app window. Move it left or
+right and resize its height at the lower edge. The log and bottom list
+remain usable. A ready viewer keeps its original commit IDs while the
+bottom list follows new selections. The existing **Selected Files…**
+button also opens the floating viewer for multiple rows. Its file labels
+give the number of selected commits touching a path. Changing logs or
+leaving Work closes the viewer. A selection change cancels an unfinished
+preview. Focus loss cancels an undecided or held gesture. Editors and IME
+composition keep their own Space events.
+
+The momentary view is inert. The floating single-commit view omits copying
+and patch export. Use ordinary Details for those separate actions. The
+hidden check uses DOM events inside the packaged webview. Verify physical
+key repeat, input methods and accessibility separately.
+
+A net diff requires every commit on one first-parent chain. It compares
+the oldest selected commit's first parent with the newest selected commit.
+A gap, a fork or a rename of that path uses individual comparisons.
+Unavailable text does not imply an unchanged file. Single-row Files and
+the pinned work target are independent.
+
+The live list supports 1–32 distinct rows on up to 16 verified pages of
+one complete local history. The log holds up to ten visible pages. Limits
+include 4,096 paths, 8,192 change records, 128 path components, 1 MiB
+of patch data, 2 MiB per report and a 45-second worker deadline. Smaller
+reads can also exceed transport, history or verification limits. No
+partial file list is returned.
+
+```sh
+TAURI_CONFIG="$(cat selected-config.json)" cargo test --locked --features selected-files-lab
+TAURI_CONFIG="$(cat selected-config.json)" cargo clippy --locked --all-targets --features selected-files-lab -- -D warnings
+python3 -I -B tests/verify_organizer.py --selected-files
+python3 -I -B tests/verify_selected.py
+python3 -I -B tests/verify_follow.py
+./SelectedPractice.command --check
+```
+
+The worker check compares real Git data, rejects stale grants and checks
+the original files and Git metadata. The hidden webview check exercises
+the release controls with local DOM events. Physical keyboard and mouse
+input need separate testing.
+
 ## Organizer
 
 After building, run `ManagerPractice.command` on macOS or
@@ -115,6 +230,56 @@ profile with two linked families and one standalone checkout. The hidden
 run bypasses the OS picker and uses the same proposal and registration
 controls. Test the real picker, IME, accessibility and native dragging
 separately. No AppKit data is required.
+
+### Copy a closed AppKit profile on this Mac
+
+Use this optional Terminal command for a small, trusted workspace on the
+same Mac. Keep AppKit installed. Close it and leave the original directory
+and every checkout in place. Use a private external data root separate
+from the source profile. From this directory run
+
+```sh
+./Organizer.command --copy-appkit "/absolute/path/to/closed-workspace"
+```
+
+1. Check the displayed paths, branches and family boundary. Type the
+   displayed **VERIFY** phrase to permit offline verification, including
+   linked metadata under the main checkout's parent. Until then the copy
+   command reads only the chosen profile. Press Return to cancel.
+2. Check the verified counts, Work Target, independent Viewing checkout
+   and number of file choices staying behind. Type the displayed **COPY**
+   phrase to recheck and save a new private Organizer profile. Only draft
+   text transfers. Select files again before any later review.
+3. Keep the printed ID. Run `./Organizer.command --copied ID` with the
+   same external data root each time. Check the saved space order, live
+   tabs, selected commits and pinned message. Normal Organizer startup
+   continues to use its separate default profile. To roll back, close
+   Organizer and reopen the original AppKit build and profile.
+
+This version accepts only the two original private files `session.json`
+(up to 512 KiB) and `session.lock`. It requires Manager version 1, one
+complete directly registered family of up to eight available checkouts
+under the main checkout's parent, main listed first, a pin and a viewed
+tab. Up to 32 saved spaces retain their own orders. Each saved visit
+requires an exact full SHA within the first 100 HEAD rows. At most one
+active named ref and matching first-page bookmark per checkout can
+transfer. A single pinned message must still match its own branch and
+HEAD. File picks are counted, then left behind. Unknown fields, sidecars,
+discovery grants, tracking, aliases, approvals, unsupported settings and
+unresolved selections stop the whole copy.
+
+Copies live under `organizer/v1/local-copy-ID/profile`. Keep each ID with
+its original directory. Organizer checks the ID inside the saved state
+on open, on save and on `--copied ID --setup-only`. A swapped directory,
+a document from another copy or an earlier experimental copy without an
+ID cannot be opened this way. Keep those files intact and make a new
+copy from AppKit. Do not rename copies or edit IDs by hand.
+
+A crash before
+publication can leave a private `.pending-ID` directory. It is never
+opened, removed or retried automatically. Keep the original and review
+any saved ID before starting over. See the [closed-profile check](../../docs/desktop-parity.md#repeat-the-limited-copy-rehearsal-on-macos)
+for a disposable test with real AppKit data.
 
 ### Find a Windows checkout for direct review
 
@@ -263,7 +428,7 @@ block the comparison. Windows reports this capability as unavailable.
 
 ## Inspect a committed revision
 
-Choose a single row and use **Details** for the verified message, parents,
+Choose a single row and use **Details & Changed Files** for the verified message, parents,
 changed paths and patch. **Files** opens that committed tree. **HEAD Files**
 uses the actual checkout tip even when viewing a cached remote ref. Browse
 a folder or preview a blob. Open file or folder history and choose a parent
@@ -271,11 +436,38 @@ comparison. A partial history is labeled. A binary, unsupported or oversized
 blob has no invented preview. Close the dialog to return to the original
 log. Use the second log window for independent navigation.
 
+### Compare changed files in one commit
+
+Double-click one log row. **Tree** groups the changed paths by folder.
+**List** shows basenames with a directory cue for duplicates. Hover for
+the full path. Selecting a file jumps to its section when the first-parent
+patch can be matched. The view preference lasts for this window.
+
+Line counts are available in **Table** in the primary macOS Manager Practice window.
+The standalone selection trial can also view Table without counts. Select **Lines added** or **Lines
+removed** to sort numerically, then select again to reverse. A zero is a
+real count. An em dash means Git supplied no text count or the row is a
+submodule. Large counts alone cannot establish an encoding or line-ending
+change. A verified identical move appears as one R100 row, while the
+patch, Tree and List retain the deletion and addition.
+
+For a merge, explicitly select the parent in Table. Only rows for
+parent 1 can jump to the adjacent first-parent patch. The comparison is
+empty tree to commit for a root. Details still requires a UTF-8 patch
+within 1 MiB. The statistics worker limits the table to 4,096 rows, 8 MiB
+per blob and a 2 MiB response. An unavailable comparison stays unavailable.
+
+To try a fresh example, run `./ManagerPractice.command --fresh`, add
+**north/Garden**, and use its local branch **file-statistics**. The
+latest commit includes two guides, a large addition, an empty file, an
+image and a moved note. The preceding merge shows a different file for
+each parent. Previously created example checkouts remain unchanged.
+
 ### Save one committed patch on macOS
 
 Run `ManagerPractice.command`. In the primary window open Map 1k and
 select its oldest commit. Most later commits in this synthetic history
-deliberately share the same tree. Open **Details**, then **Create Patch…**.
+deliberately share the same tree. Open **Details & Changed Files**, then **Create Patch…**.
 
 - **Raw Patch** compares the selected commit to its parent, or an empty
   tree for a root. For a merge, explicitly choose one numbered parent.
@@ -468,6 +660,10 @@ For patch checks on macOS, use `cargo test --release --locked patch`,
 applies both outputs to independent synthetic repositories and compares
 the resulting Git trees. The hidden webview checks both
 formats and an untrusted click. Its host always cancels a save request.
+The same Organizer check also compares displayed Table counts with Git
+on a separate example branch. It verifies zero statistics requests in Tree
+and List, independent sort keys, explicit merge comparisons and rejection
+of a stale Details ticket.
 Rust tests substitute the native choice in a disposable directory and
 exercise actual artifact generation, filesystem checks, replay denial,
 head drift, Git apply and mail application. The macOS system Save panel

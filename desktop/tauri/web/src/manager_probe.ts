@@ -160,6 +160,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     const day = [map, north, south, one, three, two];
     const pair = [three, one];
     const opened = [];
+    let fileStatistics = null;
 
     if (!restart) {
       stage = "search folded family";
@@ -216,6 +217,16 @@ async function runManagerChecks(app: LogApp): Promise<void> {
           await click(`button[data-open="${id}"]`);
         }
         opened.push(work(id, map));
+        if (id === north && app.info.file_statistics) {
+          stage = "changed files";
+          try {
+            fileStatistics = await checkFileStatistics(app);
+          } catch (error) {
+            if (error instanceof Error && error.message.startsWith("Statistics ")) stage = error.message;
+            throw error;
+          }
+          work(id, map);
+        }
       }
       expect(sameMembers(state().tabs, ids));
       expect(control(`button[data-repo="${north}"]`).textContent !== control(`button[data-repo="${south}"]`).textContent);
@@ -267,6 +278,32 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     expect(state().entries.every(row => row.starred === [north, one, two].includes(row.id)));
     expect(state().active === all.id && sameMembers(state().tabs, day));
     const reading = position(map);
+    if (app.info.selected_files) {
+      // Check the opt-in Manager after restoring a distant page, not only
+      // the stand-alone log where every launch starts at the newest row.
+      stage = "Space on saved reading";
+      expect(app.quickLook && app.selectedFiles);
+      app.grid.focus({preventScroll:true});
+      const tap = () => {
+        for (const type of ["keydown", "keyup"]) {
+          expect(document.activeElement === app.grid);
+          app.grid.dispatchEvent(new KeyboardEvent(type, {
+            key:" ", code:"Space", bubbles:true, cancelable:true,
+          }));
+        }
+      };
+      tap();
+      await Promise.resolve();
+      await app.revision.settled();
+      await app.quickLook.settled();
+      const dialog = ui<HTMLDialogElement>("revision-view");
+      expect(dialog.open && dialog.dataset.space === "pinned" &&
+        ui("revision-source").textContent?.endsWith(reading.sha) && !ui("revision-alert").textContent);
+      tap();
+      const after = position(map);
+      expect(!dialog.open && after.sha === reading.sha && after.first === reading.first &&
+        Math.abs(after.pixel - reading.pixel) * devicePixelRatio <= 1);
+    }
     stage = "tab chooser · same names, cancellation and current reading";
     await click("#tab-add");
     expect(!document.querySelector("#tab-choices [data-star]"));
@@ -341,7 +378,8 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     const saved = state();
     return {
       ok: true, tracking: app.info.native_signals, preview: app.info.sample_changes, overview: true, refs: true, linked: true, combined: true, signals: true, checkpoint: app.info.native_signals, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
-      patchPreview: app.info.patch_export, tabChooser: true,
+      patchPreview: app.info.patch_export, fileStatistics, tabChooser: true,
+      selectedFiles: app.info.selected_files && app.selectedFiles !== null && app.quickLook !== null,
       tabs: saved.tabs, spaces: saved.spaces.map(space => space.members),
       viewing: saved.viewing, target: saved.target,
     };

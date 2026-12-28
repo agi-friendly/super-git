@@ -12,11 +12,15 @@ use crate::git::command::Git;
 use crate::git::log::{read_desktop_log, LogPage, LogRequest};
 use crate::Result;
 
+#[cfg(target_os = "macos")]
+mod attempt;
 mod install;
 mod shadow;
 #[cfg(test)]
 mod tests;
 
+#[cfg(target_os = "macos")]
+pub use attempt::{execute_attempt, reconcile_attempt};
 use shadow::Shadow;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -53,13 +57,22 @@ pub struct StageReview {
     after_tree: String,
 }
 
+impl StageReview {
+    /// Bind a displayed status snapshot to the bytes that actually seeded
+    /// the private index, even if the live index has since changed back.
+    pub fn matches_source_index(&self, sha256: &str) -> bool {
+        !self.index_hash.is_empty() && self.index_hash == sha256
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct StagePreview {
     pub plan_id: String,
     pub review: StageReview,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct StageReceipt {
     pub plan_id: String,
     pub paths: Vec<String>,
@@ -99,10 +112,8 @@ fn verified_target(input: &StageInput, include_changes: bool) -> Result<LogPage>
     Ok(page)
 }
 
-fn inspect(input: &StageInput) -> Result<StageReview> {
-    let page = verified_target(input, true)?;
-    let git = Git::default();
-    let branch = git.run_bytes_in(
+fn unique_branch(input: &StageInput, page: &LogPage) -> Result<()> {
+    let branch = Git::default().run_bytes_in(
         &input.path,
         ["--no-lazy-fetch", "symbolic-ref", "--no-recurse", "HEAD"],
     )?;
@@ -116,6 +127,12 @@ fn inspect(input: &StageInput) -> Result<StageReview> {
     {
         return Err(invalid("A unique, checked-out local branch is required.").into());
     }
+    Ok(())
+}
+
+fn inspect(input: &StageInput) -> Result<StageReview> {
+    let page = verified_target(input, true)?;
+    unique_branch(input, &page)?;
     let changes = page
         .changes
         .ok_or_else(|| invalid("Cannot verify the working tree."))?;
@@ -298,6 +315,16 @@ pub fn execute(
     confirmed: bool,
     replace_staged: bool,
 ) -> Result<StageReceipt> {
+    authorize(input, plan_id, confirmed, replace_staged)?;
+    install::execute_locked(input, plan_id)
+}
+
+fn authorize(
+    input: &StageInput,
+    plan_id: &str,
+    confirmed: bool,
+    replace_staged: bool,
+) -> Result<()> {
     if !confirmed {
         return Err(invalid("Explicit staging confirmation required.").into());
     }
@@ -312,6 +339,5 @@ pub fn execute(
         .into());
     }
     drop(first);
-    input.verify_member()?;
-    install::execute_locked(input, plan_id)
+    input.verify_member()
 }

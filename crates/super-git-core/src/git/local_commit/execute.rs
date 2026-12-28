@@ -9,7 +9,11 @@ use super::reconcile::{binding, can_review_again};
 use super::{build_plan, exists, hash, invalid, preview, CommitInput, CommitPreview, Review};
 use crate::git::command::trace::TraceCommand;
 use crate::git::command::Git;
+use crate::git::desktop_index::Snapshot;
 use crate::Result;
+
+#[cfg(all(test, unix))]
+mod tests;
 
 #[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -59,7 +63,7 @@ fn revalidate(plan: CommitPreview, expected: &str) -> Result<Review> {
 // live index. A separate temporary copy supplies the tree to commit.
 struct IndexLock {
     path: PathBuf,
-    _file: File,
+    file: File,
 }
 
 impl IndexLock {
@@ -67,24 +71,45 @@ impl IndexLock {
         let path = input.git_dir.join("index.lock");
         let file = File::create_new(&path)
             .map_err(|_| invalid("Index is busy or unavailable. Check other Git operations."))?;
-        Ok(Self { path, _file: file })
+        Ok(Self { path, file })
+    }
+
+    // A descriptor stays valid after another process unlinks index.lock.
+    // Only the exclusive name still pointing to our file protects the index.
+    fn held(&self) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let (Ok(ours), Ok(now)) = (self.file.metadata(), fs::symlink_metadata(&self.path))
+            else {
+                return false;
+            };
+            now.is_file()
+                && now.nlink() == 1
+                && now.len() == 0
+                && (ours.dev(), ours.ino()) == (now.dev(), now.ino())
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = &self.file;
+            false
+        }
+    }
+
+    fn verify(&self, input: &CommitInput) -> Result<()> {
+        input.verify_member()?;
+        if !self.held() {
+            return Err(invalid("Index lock lost. Inspect the checkout and local receipt.").into());
+        }
+        Ok(())
     }
 }
 
 impl Drop for IndexLock {
     fn drop(&mut self) {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            let (Ok(ours), Ok(now)) = (self._file.metadata(), fs::symlink_metadata(&self.path))
-            else {
-                return;
-            };
-            if (ours.dev(), ours.ino()) != (now.dev(), now.ino()) {
-                return;
-            }
+        if self.held() {
+            let _ = fs::remove_file(&self.path);
         }
-        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -147,18 +172,30 @@ fn complete_tree(input: &CommitInput, index: &[u8]) -> Result<String> {
     Ok(tree)
 }
 
-fn prepare_objects(input: &CommitInput, review: &Review, plan_id: &str) -> Result<Receipt> {
-    input.verify_member()?;
-    let index = fs::read(input.git_dir.join("index"))?;
-    if hash(&index) != review.index_hash {
+fn reviewed_index(input: &CommitInput, review: &Review) -> Result<Snapshot> {
+    let index = Snapshot::capture(&input.git_dir)?;
+    index.verify(input.head.len() / 2, false)?;
+    if hash(index.bytes()) != review.index_hash {
         return Err(invalid("Index changed since review.").into());
     }
+    Ok(index)
+}
+
+fn prepare_objects(
+    input: &CommitInput,
+    review: &Review,
+    plan_id: &str,
+    lock: &IndexLock,
+) -> Result<Receipt> {
+    input.verify_member()?;
+    let index = reviewed_index(input, review)?;
+    lock.verify(input)?;
     let tree = if review.remaining_staged.is_empty() {
-        complete_tree(input, &index)?
+        complete_tree(input, index.bytes())?
     } else {
         super::subset::selected_tree(input, review)?
     };
-    input.verify_member()?;
+    lock.verify(input)?;
     let (mut child, timer) = command(input)
         .args(["commit-tree", &tree, "-p", &input.head, "-F", "-"])
         .stdin(Stdio::piped())
@@ -227,8 +264,13 @@ fn verify_head(input: &CommitInput, expected: &str) -> Result<()> {
 
 // The transaction locks the named branch and its HEAD reflog. Check the
 // symbolic target while prepared: two branches may have the same old tip.
-fn advance(input: &CommitInput, receipt: &Receipt, progress: &mut Progress) -> Result<()> {
-    input.verify_member()?;
+fn advance(
+    input: &CommitInput,
+    receipt: &Receipt,
+    progress: &mut Progress,
+    lock: &IndexLock,
+) -> Result<()> {
+    lock.verify(input)?;
     let reference = format!("refs/heads/{}", input.branch);
     if !command(input)
         .args(["check-ref-format", &reference])
@@ -274,8 +316,11 @@ fn advance(input: &CommitInput, receipt: &Receipt, progress: &mut Progress) -> R
         }
         *progress = Progress::BeforeUpdate;
         verify_head(input, &receipt.parent)?;
-        revalidate(build_plan(input)?, &receipt.plan_id)?;
-        input.verify_member()?;
+        let review = revalidate(build_plan(input)?, &receipt.plan_id)?;
+        // A full review runs several Git commands. Do not publish if it
+        // outlived the index lock or the exact reviewed bytes.
+        reviewed_index(input, &review)?;
+        lock.verify(input)?;
         *progress = Progress::Sent;
         writeln!(request, "commit")?;
         request.flush()?;
@@ -295,7 +340,7 @@ fn advance(input: &CommitInput, receipt: &Receipt, progress: &mut Progress) -> R
         return Err(invalid("Git did not confirm the transaction.").into());
     }
     verify_head(input, &receipt.commit)?;
-    input.verify_member()
+    lock.verify(input)
 }
 
 fn write_record(path: &Path, data: &impl Serialize) -> Result<()> {
@@ -340,11 +385,11 @@ fn execute_inner(
     revalidate(preview(input)?, plan_id)?;
     input.verify_member()?;
     *progress = Progress::LockOrReceipt;
-    let _lock = IndexLock::acquire(input)?;
+    let lock = IndexLock::acquire(input)?;
     *progress = Progress::BeforeUpdate;
     let review = revalidate(preview(input)?, plan_id)?;
     verify_head(input, &input.head)?;
-    input.verify_member()?;
+    lock.verify(input)?;
     *progress = Progress::LockOrReceipt;
     let dir = input.git_dir.join("super-git-commits");
     if !exists(&dir)? {
@@ -359,6 +404,7 @@ fn execute_inner(
     if exists(&completed)? || exists(&binding_path)? {
         return Err(invalid("This plan already has a receipt. Inspect HEAD.").into());
     }
+    lock.verify(input)?;
     write_record(
         &pending,
         &serde_json::json!({
@@ -367,20 +413,19 @@ fn execute_inner(
     )?;
     let result = (|| -> Result<Receipt> {
         *progress = Progress::BeforeUpdate;
-        let receipt = prepare_objects(input, &review, plan_id)?;
+        let receipt = prepare_objects(input, &review, plan_id, &lock)?;
         *progress = Progress::LockOrReceipt;
-        input.verify_member()?;
+        lock.verify(input)?;
         // After a crash the candidate must be identifiable even if Git
         // advanced the branch before sending its acknowledgement.
         let mut prepared = tempfile::NamedTempFile::new_in(&dir)?;
         serde_json::to_writer(&mut prepared, &receipt)?;
         prepared.as_file().sync_all()?;
+        lock.verify(input)?;
         prepared.persist(&pending).map_err(|err| err.error)?;
         File::open(&dir)?.sync_all()?;
-        advance(input, &receipt, progress)?;
-        if hash(&fs::read(input.git_dir.join("index"))?) != review.index_hash {
-            return Err(invalid("Index changed during execution.").into());
-        }
+        advance(input, &receipt, progress, &lock)?;
+        reviewed_index(input, &review)?;
         // A recoverable completion binds the exact checkout to the receipt.
         // Keep the original JSON shape for single-commit consumers.
         let digest = binding(
@@ -392,20 +437,21 @@ fn execute_inner(
             input.work_id.as_deref(),
             &receipt,
         )?;
-        input.verify_member()?;
+        lock.verify(input)?;
         let mut file = File::create_new(&binding_path)?;
         file.write_all(digest.as_bytes())?;
         file.sync_all()?;
+        lock.verify(input)?;
         write_record(&completed, &receipt)?;
         File::open(&dir)?.sync_all()?;
         Ok(receipt)
     })();
-    // Never clear a different checkout's pending record after a path change.
-    let identity = input.verify_member();
-    if *progress == Progress::Sent && (result.is_err() || identity.is_err()) {
+    // Preserve pending evidence if the checkout or writer changed.
+    let ownership = lock.verify(input);
+    if *progress == Progress::Sent && (result.is_err() || ownership.is_err()) {
         return Err(invalid("Commit outcome uncertain. Do not retry. Check HEAD, reflog and super-git-commits/pending.json in this worktree's Git directory.").into());
     }
-    identity?;
+    ownership?;
     fs::remove_file(pending).map_err(|_| {
         *progress = Progress::LockOrReceipt;
         invalid("Receipt cleanup failed. Do not retry. Inspect HEAD and pending.json.")

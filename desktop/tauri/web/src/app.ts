@@ -50,13 +50,17 @@ class LogApp {
   readonly columns: LogColumns;
   readonly signals: LogSignals;
   readonly overview: OverviewPane;
+  readonly fetchReview: FetchReview | null;
   readonly combined: CombinedPane | null;
   readonly links: LinkedWork | null;
   private destination: WorkspaceSnapshot | null = null;
   readonly draft: DraftEditor | null;
   private columnError = "";
   readonly revision = new RevisionPanel(this.history, (event, message) => this.columns.copyMessage(event, message),
-    this.info.patch_export);
+    this.info.patch_export, this.info.file_statistics, this.info.selected_files);
+  readonly selectedFiles = this.info.selected_files ? new SelectedFiles(this.history) : null;
+  readonly quickLook: LogPreview | null;
+  readonly following: FollowChanges | null;
   readonly changes: ChangesPane | null;
   workspace: WorkspaceSnapshot | null;
   private proposal: CatalogProposal | null = null;
@@ -70,10 +74,24 @@ class LogApp {
 
   constructor(readonly info: AppInfo) {
     this.composing = bindSearch(this.search, this.grid, () => this.findLocal());
-    ui("mode").textContent = info.practice ? "Practice" : "Local";
+    ui("mode").textContent = info.workspace_writer ? "Writer Lab" : info.fetch_example ? "Fetch Practice"
+      : info.selected_files ? "Selected Practice" : info.practice ? "Practice" : "Local";
+    // The two labs can update their generated fixtures after a native decision.
+    if (info.workspace_writer || info.fetch_example) ui("access").textContent = "Examples only";
     ui("second").hidden = info.secondary;
     ui("second").onclick = () => this.run(window.sg.second());
     this.workspace = info.workspace;
+    this.quickLook = this.selectedFiles ? new LogPreview(this.history, this.grid, this.revision,
+      this.selectedFiles, () => this.composing(), info.check) : null;
+    this.following = this.quickLook ? new FollowChanges(this.history, info.file_statistics, () => {
+      if (this.composing() || !this.quickLook) return;
+      this.grid.focus({preventScroll:true});
+      this.quickLook.pin();
+    }) : null;
+    if (this.quickLook) {
+      this.grid.setAttribute("aria-keyshortcuts", "Space Escape");
+      this.grid.title = "Space pins changed files. Hold for a preview. Escape closes.";
+    }
     this.columns = new LogColumns(this.history, {
       workspace: () => this.workspace,
       refs: sha => this.labels.get(sha) ?? [],
@@ -81,6 +99,7 @@ class LogApp {
       repaint: () => { this.visible.clear(); this.space.replaceChildren(); this.paint(); },
       save: layout => this.saveColumns(layout),
       details: action => this.revision.openDetails(action === "message"),
+      pinChangedFiles: this.quickLook ? () => this.quickLook?.pin() : undefined,
       check: info.check,
     }, this.workspace?.columns);
     this.signals = new LogSignals(this.history, {
@@ -94,6 +113,16 @@ class LogApp {
         this.grid.focus({preventScroll: true});
       },
     });
+    this.fetchReview = info.fetch_review && !info.secondary && info.workspace ?
+      new FetchReview(() => this.workspace, window.sg.fetchReview, info.fetch_example) : null;
+    if (this.fetchReview) {
+      this.fetchReview.button.hidden = true;
+      this.fetchReview.button.onclick = () => {
+        if (!this.manager?.visible && !this.history.busy && ui("change-view").hidden &&
+            !ui<HTMLButtonElement>("manager-toggle").disabled) this.fetchReview?.open();
+      };
+      ui("show-overview").after(this.fetchReview.button);
+    }
     this.overview = new OverviewPane(() => this.workspace, window.sg.overview, info.native_signals);
     ui("show-overview").onclick = () => {
       if (!this.workspace || this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled) return;
@@ -133,17 +162,22 @@ class LogApp {
     };
     const mode = changesMode(info);
     this.changes = mode ? new ChangesPane(ui("change-view"), window.sg.changes,
-      () => this.leaveChanges(), () => this.workspace, mode) : null;
+      () => this.leaveChanges(), () => this.workspace, mode,
+      info.workspace_writer && mode === "workspace" && !info.secondary && !info.practice ? window.sg.writer : undefined) : null;
     ui("show-changes").setAttribute("aria-keyshortcuts", "Meta+Shift+D");
     ui("show-changes").onclick = () => {
       if (!this.changes?.pinned || this.history.busy || this.manager?.visible ||
           ui<HTMLButtonElement>("manager-toggle").disabled || !ui("change-view").hidden) return;
       this.record();
+      this.quickLook?.invalidate();
+      this.selectedFiles?.close();
+      this.following?.pause();
       document.querySelector("main")!.inert = true;
       ui("repos").inert = true;
       ui<HTMLButtonElement>("manager-toggle").disabled = true;
       ui("show-draft").hidden = true;
       ui("show-overview").hidden = true;
+      if (this.fetchReview) this.fetchReview.button.hidden = true;
       ui("show-combined").hidden = true;
       ui("status-scope").textContent = mode === "sample" ? "Sample only · pinned target" : "Pinned target only";
       ui("show-changes").hidden = true;
@@ -216,6 +250,7 @@ class LogApp {
       if (this.scroll.scrollTop === 0 && h.hasPrevious && !h.busy && !h.error) this.run(h.previous());
     }, { passive: true });
     window.addEventListener("resize", () => this.paint());
+    if (this.selectedFiles) new ResizeObserver(() => this.paint()).observe(this.scroll);
   }
 
   private leaveChanges() {
@@ -223,6 +258,7 @@ class LogApp {
     ui("repos").inert = false;
     ui<HTMLButtonElement>("manager-toggle").disabled = false;
     this.updateChanges();
+    this.following?.resume();
     this.grid.focus({ preventScroll: true });
     this.paint();
   }
@@ -245,6 +281,10 @@ class LogApp {
 
   private updateChanges() {
     ui("show-overview").hidden = !this.workspace?.tabs.length || !!this.manager?.visible || !ui("change-view").hidden;
+    if (this.fetchReview) {
+      this.fetchReview.button.hidden = ui("show-overview").hidden;
+      this.fetchReview.button.disabled = this.history.busy;
+    }
     const pair = this.workspace && this.workspace.viewing !== null && this.workspace.target !== null &&
       this.workspace.viewing !== this.workspace.target;
     ui("show-combined").hidden = !pair || !!this.manager?.visible || !ui("change-view").hidden;
@@ -298,7 +338,7 @@ class LogApp {
       return this.proposal;
     };
     return {
-      tracking: this.info.native_signals ? async (request, signal) => {
+      tracking: this.info.native_signals && !this.info.workspace_writer ? async (request, signal) => {
         const reply = await window.sg.track(request, signal);
         if (reply.workspace) this.workspace = reply.workspace;
         return reply;
@@ -322,11 +362,17 @@ class LogApp {
         return window.sg.dismiss();
       },
       scanAvailable: this.info.scan_available,
+      fixedExamples: this.info.fetch_example,
       work: visible => {
-        if (!visible) { ui("show-overview").hidden = true; ui("show-combined").hidden = true; ui("show-changes").hidden = true; ui("show-draft").hidden = true; }
+        if (!visible) { if (this.fetchReview) this.fetchReview.button.hidden = true; ui("show-overview").hidden = true; ui("show-combined").hidden = true; ui("show-changes").hidden = true; ui("show-draft").hidden = true; }
         else this.updateChanges();
-        if (!visible) this.record();
-        else {
+        if (!visible) {
+          this.quickLook?.invalidate();
+          this.selectedFiles?.close();
+          this.following?.pause();
+          this.record();
+        } else {
+          this.following?.resume();
           this.grid.focus({ preventScroll: true });
           this.paint();
         }
@@ -400,6 +446,7 @@ class LogApp {
   }
 
   private open(repo: Repository, scope = "HEAD", reading?: WorkspaceReading | null) {
+    this.quickLook?.invalidate();
     this.search.value = "";
     this.query = "";
     this.auxiliaryError = "";
@@ -471,7 +518,7 @@ class LogApp {
   }
 
   private key(event: KeyboardEvent) {
-    if (event.isComposing || this.composing() || event.keyCode === 229 || event.altKey) return;
+    if (event.defaultPrevented || event.isComposing || this.composing() || event.keyCode === 229 || event.altKey) return;
     const h = this.history;
     const shortcut = event.metaKey || event.ctrlKey;
     if (event.metaKey && !event.ctrlKey && event.shiftKey && event.code === "KeyD" &&
@@ -675,7 +722,10 @@ class LogApp {
     }
     this.paint();
     this.detail(h.rows[h.active]);
+    this.quickLook?.refresh();
     this.revision.refresh();
+    this.selectedFiles?.refresh();
+    this.following?.refresh();
     this.links?.refresh();
     this.signals.refresh();
     this.updateChanges();

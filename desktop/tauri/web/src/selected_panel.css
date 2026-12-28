@@ -1,0 +1,62 @@
+#selected-panel { display: flex; flex-direction: column; }
+#selected-tools {
+  display: flex; gap: 6px; align-items: center; padding: 7px 14px; flex-wrap: wrap;
+  background: var(--toolbar); border-bottom: 1px solid var(--line);
+}
+#selected-tools button { height: 24px; }
+#selected-status { color: var(--muted); font-size: 12px; margin-right: auto; }
+#selected-area { flex: 1; display: grid; grid-template-columns: 40% minmax(0, 1fr); min-height: 0; }
+#selected-list, #selected-details { overflow: auto; overscroll-behavior: contain; outline-offset: -2px; }
+#selected-list { padding: 0 8px 8px; border-right: 1px solid var(--line); }
+#selected-list .selected-source {
+  display: flex; gap: 8px; padding: 5px 4px; align-items: baseline; font-weight: 600;
+  position: sticky; top: 0; background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.selected-source bdi, #selected-list button bdi { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.selected-source bdi:first-child { max-width: 50%; flex: none; }
+.selected-source bdi:last-child { color: var(--muted); font-size: 12px; font-weight: 400; }
+#selected-list summary, #selected-list button { scroll-margin-top: 32px; outline-offset: -2px; }
+#selected-list summary { padding: 3px 4px; font-weight: 550; cursor: pointer; overflow-wrap: anywhere; }
+#selected-list details > :is(details, button) { margin-left: 12px; }
+#selected-list details > button { width: calc(100% - 12px); }
+#selected-list button {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 0 6px;
+  border: none; border-radius: 4px;
+}
+#selected-list button span {
+  margin-left: auto; font-size: 11px; color: var(--ref-text); background: var(--ref);
+  flex: none; border-radius: 4px; padding: 1px 5px; font-variant-numeric: tabular-nums;
+}
+#selected-list [aria-current="true"], #selected-tools [aria-pressed="true"] {
+  background: var(--selected); color: var(--blue);
+}
+#selected-details {
+  padding: 8px 14px; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text;
+}
+#selected-details strong, #selected-details bdi { white-space: pre-wrap; unicode-bidi: isolate; }
+#selected-details div { padding-block: 7px; }
+#selected-details div + div { border-top: 1px solid var(--line); }
+#selected-details code, #selected-details small { display: block; font: 12px/1.5 var(--mono); }
+#selected-details small { color: var(--muted); }
+#selected-show-diff, #selected-diff-back { float: right; margin-left: 8px; height: 24px; }
+#selected-diff p { margin-block: 6px; white-space: pre-wrap; unicode-bidi: isolate; }
+#selected-diff[data-state="error"] strong { color: var(--alert); }
+#selected-diff pre {
+  clear: both; margin: 8px 0 0; padding: 8px; overflow: auto; white-space: pre;
+  background: var(--toolbar); font: 12px/1.5 var(--mono); tab-size: 4; outline-offset: -2px;
+}
+#selected-list[data-mode="list"] button bdi + bdi {
+  min-width: 0; color: var(--muted); font-size: 12px;
+}
+#selected-list table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+#selected-list th, #selected-list td {
+  text-align: left; padding: 0; border-bottom: 1px solid var(--faint);
+}
+#selected-list th { padding: 4px 6px; font-size: 12px; font-weight: 550; color: var(--muted); }
+#selected-list th:last-child { width: 35%; }
+#selected-list td:last-child {
+  padding: 3px 6px; overflow-wrap: anywhere; font-size: 12px; cursor: pointer;
+}
+#selected-list tr:has([aria-current="true"]) td { background: var(--selected); }
+#selected-list table button { text-align: left; height: auto; min-height: 28px; }
+#selected-list table button bdi { white-space: pre-wrap; overflow-wrap: anywhere; }

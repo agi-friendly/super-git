@@ -81,7 +81,7 @@ class TrackingPane {
 
   private open(entry: WorkspaceEntry) {
     const initial = this.workspace();
-    if (document.querySelector("dialog[open]") || !initial.entries.includes(entry)) return;
+    if (document.querySelector("dialog[open]:not([data-space])") || !initial.entries.includes(entry)) return;
     const tracked = entry.tracking === "on";
     const repo = entry.id;
     const revision = initial.revision;

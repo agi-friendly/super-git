@@ -179,6 +179,24 @@ test("a verified empty list differs from a failed or malformed status read", asy
   }
 });
 
+test("an empty staged-only result leaves Working unknown and invalidates the old review", async () => {
+  const info = { workspace: {}, secondary: false, sample_changes: false, workspace_changes: false };
+  for (const practice of [false, true]) {
+    assert.equal(changesMode({ ...info, practice }), null);
+  }
+  let data = observed;
+  const { pane } = changes(async () => data);
+  await pane.open();
+  assert.equal(pane.preview.button.disabled, false);
+  // An empty HEAD-to-index delta says nothing about on-disk edits.
+  data = { generation: "sha256:" + "a".repeat(64), staged: [], working: "unavailable",
+    semantics: "HEAD-to-index objects; fixed rename similarity 50%; staged attributes; no Working status." };
+  await pane.refresh();
+  assert.match(pane.status.textContent, /Working status unknown/);
+  assert.equal(pane.files.querySelectorAll(".changes-file").length, 0);
+  assert.ok(pane.preview.button.disabled && pane.working.disabled && pane.staged.disabled);
+});
+
 test("a wrong side, row or snapshot and an empty patch cannot display as a verified comparison", async () => {
   let override;
   const { pane } = changes(async request => request.kind === "list" ? observed :

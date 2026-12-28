@@ -13,8 +13,10 @@ reopen explicit local links, and annotate loaded rows. Path cues and saved
 checkpoints require the macOS verification path. Explicit Changes inspection
 is available on verified pins with Apple Git in the primary macOS Organizer.
 It requires a self-contained index with a valid format-specific checksum
-when an index exists. Work execution
-receipts, Windows working status and network actions remain separate gates.
+when an index exists. The standard macOS Organizer can
+[review HTTPS readiness](../desktop/tauri/FETCH.md) offline. Explicit
+transport is confined to an optional macOS practice build. User repository
+transfers, work execution receipts and Windows working status remain gated.
 
 
 [The first Tauri slice](adr/0028-tauri-log.md) targets macOS and Windows
@@ -29,13 +31,33 @@ remain separate work.
 The primary Organizer now saves column layouts and per-checkout messages.
 The macOS Organizer can compare a small set of staged versions with a
 saved draft. A proposed new index remains confined to the sealed sample.
-Git execution in Tauri, automatic family tracking and AppKit profile handoff remain separate. Committed Files and Details now use verified rows. Blame covers the
+The macOS [explicit profile copy](../desktop/tauri/README.md#copy-a-closed-appkit-profile-on-this-mac)
+supports small closed direct families. Each copy stays bound to its
+original ID. General profile migration, Git
+execution in Tauri and automatic family tracking remain separate gates.
+The [macOS writer experiment](../desktop/tauri/WRITER-LAB.md) exercises
+selected Stage and Commit on generated local examples only. Its internal
+preflight can compare versions in a synthetic ordinary Workspace profile.
+Enabling general writes still requires native policy and owner confirmation,
+durable attempt recovery and independent platform verification.
+Committed Files and Details now use verified rows. Blame covers the
 last change of lines in a committed text snapshot. Practice can also
 [trace a range](../desktop/tauri/RANGE-TRACE-PREWORK.md) through a short
 linear history at the same path. Ordinary folders and following ranges
 across merges or renames remain separate work. Write approvals require
 separate platform gates for identity, locks and recovery. AppKit remains
 available throughout the transition.
+
+An opt-in macOS Practice build supports [selected file lists and diffs](../desktop/tauri/README.md#selected-files-in-macos-practice)
+from one verified log. The lower list follows the selection while an
+independent modeless viewer retains its snapshot. Ordinary profiles,
+Windows and multi-source
+Combined selections need independent authority and validation.
+
+[Single-commit changed paths](../desktop/tauri/README.md#compare-changed-files-in-one-commit)
+support Tree and List views. Table-only line counts require the primary
+macOS Manager Practice window. Ordinary workspace and Windows statistics
+remain separate validation steps.
 
 The primary macOS Manager Practice window offers [single-commit patch export](../desktop/tauri/README.md#save-one-committed-patch-on-macos)
 for examples only. Manual validation of the native Save panel is pending.

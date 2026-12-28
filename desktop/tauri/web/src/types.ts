@@ -59,6 +59,23 @@ interface Page {
   refs: Reference[];
 }
 
+interface FileStatistic {
+  status: string;
+  label: string;
+  original_label: string | null;
+  index: number | null;
+  original_index: number | null;
+  added: number | null;
+  removed: number | null;
+}
+
+interface FileStatistics {
+  commit: string;
+  parent: string | null;
+  parent_count: number;
+  rows: FileStatistic[];
+}
+
 interface AppInfo {
   repos: Repository[];
   practice: boolean;
@@ -68,9 +85,15 @@ interface AppInfo {
   scan_available: boolean;
   direct_finder: boolean;
   sample_changes: boolean;
+  fetch_review: boolean;
+  fetch_example: boolean;
   workspace_changes: boolean;
+  workspace_writer: boolean;
   native_signals: boolean;
   patch_export: boolean;
+  selected_files: boolean;
+  selected_example: boolean;
+  file_statistics: boolean;
 }
 
 interface Window {
@@ -82,15 +105,25 @@ interface Window {
     dismiss(): Promise<void>;
     remember(offset: number, first: number, pixel: number): Promise<WorkspaceReading>;
     revision(generation: number, request: RevisionRequest): Promise<RevisionReply>;
+    selectedFiles(request: SelectedRequest, signal: AbortSignal): Promise<SelectedReply>;
+    closeSelected(): Promise<void>;
+    followFiles(request: FollowRequest, signal: AbortSignal): Promise<FollowReply>;
+    closeFollow(): Promise<void>;
+    followStatsRequests(): number;
+    followRequests(): number;
     cancelRevision(generation: number): Promise<void>;
     patch(request: PatchRequest): Promise<PatchReply>;
+    statisticsRequests(): number;
+    statistics(request: { ticket: string; parent: number | null }, signal: AbortSignal): Promise<FileStatistics>;
     changes(request: ChangesRequest, signal: AbortSignal): Promise<ChangesReply>;
     saveColumns(layout: LogColumnLayout | null): Promise<LogColumnLayout | null>;
     draft(request: DraftRequest): Promise<DraftReply>;
     signals(generation: number, request: SignalRequest): Promise<SignalReply>;
     cancelSignals(generation: number): Promise<void>;
+    writer: WriterBridge;
     preview(request: PreviewRequest, signal: AbortSignal): Promise<PreviewReply>;
     track: TrackingSend;
+    fetchReview: FetchBridge;
     overview(request: OverviewRequest, signal: AbortSignal): Promise<OverviewSummary>;
     combined(request: CombinedRequest, signal: AbortSignal): Promise<CombinedReply>;
     links(request: LinkRequest, signal: AbortSignal): Promise<{ reply: LinkReply; workspace: WorkspaceSnapshot | null }>;

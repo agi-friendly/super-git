@@ -1,0 +1,39 @@
+#fetch-dialog {
+  width: min(1000px, 96vw); height: 86vh; padding: 12px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+}
+#fetch-dialog::backdrop { background: #1116; }
+#fetch-dialog[open] { display: flex; flex-direction: column; gap: 9px; overflow: auto; }
+#fetch-tools, #fetch-filters, #fetch-actions, #fetch-groups label {
+  display: flex; align-items: center; gap: 8px;
+}
+#fetch-title, #fetch-status, #fetch-search { flex: 1; min-width: 0; }
+#fetch-status, #fetch-scope, #fetch-count { font-size: 12px; color: var(--muted); }
+#fetch-groups, #fetch-result {
+  overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
+  -webkit-user-select: text; user-select: text; unicode-bidi: plaintext;
+}
+#fetch-groups { flex: 1; min-height: 90px; border: 1px solid var(--line); }
+[data-fetch-group] { border-bottom: 1px solid var(--line); }
+#fetch-groups label { padding: 7px 10px; background: var(--toolbar); flex-wrap: wrap; }
+#fetch-groups label strong { margin-right: auto; }
+#fetch-groups label:has(input:checked) { background: var(--selected); }
+#fetch-groups label:has(input:enabled), [data-fetch-select] { cursor: pointer; }
+[data-fetch-select] { height: 16px; width: 16px; margin: 0; accent-color: var(--blue); }
+.fetch-verified { color: var(--ref-text); }
+.fetch-blocked, [data-fetch-state="failed"], [data-fetch-state="unknown"] { color: var(--alert); }
+[data-fetch-group] > div, #fetch-result > div { padding: 6px 10px; font-size: 12px; }
+[data-fetch-repo] {
+  display: grid; grid-template-columns: minmax(0,2fr) minmax(0,3fr) minmax(0,5fr);
+  gap: 3px 10px; border-top: 1px solid var(--faint);
+}
+[data-fetch-repo] strong { grid-row: span 2; color: var(--blue); }
+[data-fetch-repo] > * { unicode-bidi: isolate; }
+#fetch-dialog code { display: block; font: 12px/1.4 var(--mono); color: var(--muted); }
+[data-fetch-state] { border-top: 1px solid var(--faint); }
+#fetch-result { max-height: 26%; background: var(--toolbar); }
+#fetch-result:empty { display: none; }
+@media (max-width: 800px) {
+  [data-fetch-repo] { grid-template-columns: 32% minmax(0,1fr); }
+  [data-fetch-repo] strong { grid-area: 1 / 1 / 2 / -1; }
+}

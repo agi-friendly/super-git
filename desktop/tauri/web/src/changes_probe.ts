@@ -365,6 +365,16 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
     await click("#show-draft");
     expect(control<HTMLTextAreaElement>("#draft-message").value === message);
     await click("#draft-close");
+    stage = "offline fetch review";
+    expect(app.fetchReview && !app.info.fetch_example);
+    await click("#show-fetch");
+    await app.fetchReview.settled();
+    expect(document.querySelectorAll("#fetch-groups [data-fetch-repo]").length === tabs.length &&
+      !document.querySelector("#fetch-request, [data-fetch-select]") && !document.querySelector("#fetch-dialog input[type=password]"));
+    app.fetchReview.close();
+    await app.fetchReview.settled();
+    const refused = await window.sg.fetchReview({kind:"request",token:"not-a-grant",group:0}).then(() => false, () => true);
+    expect(refused);
     const after = app.evidence();
     expect(state().viewing === map.id && state().target === map.id && sameMembers(state().tabs, tabs) &&
       after.active === reading.active && after.snapshot === reading.snapshot && after.first === reading.first &&
@@ -372,7 +382,7 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
       JSON.stringify(after.selected) === JSON.stringify(reading.selected));
     return { ok: true, observations: {
       checkouts: entries.length, main: true, linked: true, ignored: true, clean: true, unknown: true,
-      cancelled: true, previewDenied: denied, draft: true, reading: true,
+      offlineFetch: true, cancelled: true, previewDenied: denied, draft: true, reading: true,
       stagedSubset: true, stagedPair: true, stagedCancelled: true, linkedReview: true,
     } };
   }

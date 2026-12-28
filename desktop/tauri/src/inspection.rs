@@ -101,3 +101,24 @@ pub async fn sample_preview(
     .await
     .map_err(|_| DENIED)?
 }
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn file_statistics(
+    window: WebviewWindow,
+    host: State<'_, Host>,
+    session: String,
+    generation: u64,
+    request: revision::statistics::Request,
+) -> Result<revision::statistics::Reply, String> {
+    let manager = host.manager(&window, &session)?;
+    if crate::ISOLATED_LAB || !manager.practice() {
+        return Err(DENIED.into());
+    }
+    let view = host.views[0].clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        view.file_statistics(&manager, &session, generation, request)
+    })
+    .await
+    .map_err(|_| DENIED)?
+}

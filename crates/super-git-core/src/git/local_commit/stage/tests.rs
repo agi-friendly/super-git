@@ -2,8 +2,11 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use super::{execute, preview, StageInput};
+use super::{execute, hash, preview, StageInput};
 use crate::git::log::{read_desktop_log, LogRequest};
+
+#[cfg(target_os = "macos")]
+mod attempt;
 
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -212,6 +215,8 @@ fn preview_writes_no_objects_and_stage_preserves_unselected_versions_and_refs() 
     assert_eq!(review.paths, ["guide"]);
     assert_eq!(review.remaining_staged, ["other"]);
     assert!(review.overwrites.is_empty());
+    assert!(review.matches_source_index(&hash(&before)));
+    assert!(!review.matches_source_index(&hash(b"a different index")));
     assert!(review.patch.contains("-base\n+chosen"));
     assert!(!review.patch.contains("private"));
     assert_eq!(index(&input), before);

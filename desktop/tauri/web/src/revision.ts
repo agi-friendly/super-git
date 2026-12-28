@@ -127,11 +127,33 @@ class RevisionPanel {
   private readonly preview = revisionButton("Open", () => this.browse(), "revision-preview");
   private readonly history = revisionButton("History", () => this.showHistory(), "revision-history");
   private readonly up = revisionButton("Up", () => this.ascend(this.depth - 1), "revision-up");
-  private readonly details = revisionButton("Details", () => this.openDetails(), "revision-details");
+  private readonly details = revisionButton("Details & Changed Files", () => this.openDetails(), "revision-details");
   private readonly files = revisionButton("Files", () => this.open("files"), "revision-files");
   private readonly head = revisionButton("HEAD Files", () => this.open("head"), "revision-head");
   private ticket = "";
   private generation = 0;
+  private previewMode?: QuickLookMode;
+  onPreviewClose?: () => void;
+  beforeModal?: () => void;
+
+  closePreview() {
+    if (this.previewMode) this.close();
+  }
+
+  openFromLog(mode: QuickLookMode) {
+    this.open("details", false, mode);
+  }
+
+  // A verified commit is already pinned while optional Table counts load.
+  // Moving in the log must not cancel the viewer just because counts lag.
+  previewReady() {
+    return this.pending;
+  }
+
+  matchesPreview(selection: LogSelection) {
+    return !!this.previewMode && this.dialog.open && !!this.ticket &&
+      this.commit?.sha === selection.rows[0].sha && !!sameLogSelection(selection, this.anchor?.selection);
+  }
   private pending = Promise.resolve();
   private anchor?: { repo: number; scope: string; sha: string; selection?: LogSelection; forCopy: boolean };
   private depth = 0;
@@ -142,12 +164,16 @@ class RevisionPanel {
   private sections: HTMLElement[] = [];
   private edges: RevisionEdge[] = [];
   private patch?: PatchDialog;
+  private changed?: ChangedFiles;
+  private readonly filePreference: { mode: ChangedFilesMode } = { mode: "tree" };
 
   constructor(private readonly log: LogHistory,
               private readonly copyMessage: (event: MouseEvent, message: LogMessage) => void,
-              private readonly canExport: boolean) {
+              private readonly canExport: boolean,
+              private readonly canReadStatistics = false,
+              private readonly showPlainTable = false) {
     const controls = revisionNode("div", "", "revision-controls");
-    this.details.title = "Read the full message and first-parent patch for one selected commit";
+    this.details.title = "View changed files, full message and first-parent patch for one selected commit";
     this.files.title = "Browse files at one selected commit";
     this.head.title = "Browse files at the viewed checkout HEAD, independent of the selected ref";
     controls.append(this.details, this.files, this.head);
@@ -155,7 +181,8 @@ class RevisionPanel {
 
     const close = revisionButton("Close", () => this.close(), "revision-close");
     const bar = revisionNode("div", "", "revision-bar");
-    bar.append(this.source, close);
+    const { dock, handle } = fileViewerControls(this.dialog, "revision");
+    bar.append(this.source, dock, close);
     this.dialog.setAttribute("aria-labelledby", this.source.id);
     this.status.setAttribute("role", "status");
     this.body.tabIndex = 0;
@@ -170,7 +197,7 @@ class RevisionPanel {
     actions.append(this.up, this.preview, this.history);
     sidebar.append(this.filter, this.count, this.list, actions);
     this.area.append(sidebar, this.body);
-    this.dialog.append(bar, this.alert, this.status, this.path, this.area);
+    this.dialog.append(handle, bar, this.alert, this.status, this.path, this.area);
     document.body.append(this.dialog);
 
     // Esc in an input belongs to the editor/IME. Never forward an active
@@ -181,6 +208,13 @@ class RevisionPanel {
     };
     this.dialog.addEventListener("keydown", event => {
       if (event.isComposing || event.keyCode === 229 || event.key === "Process") return;
+      if (this.previewMode && event.key === "Escape" && !event.defaultPrevented &&
+          !event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey &&
+          !quickLookInteractive(event.target, true)) {
+        event.preventDefault();
+        this.close();
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
           (event.code === "KeyF" || event.key.toLowerCase() === "f")) {
         event.preventDefault();
@@ -223,7 +257,8 @@ class RevisionPanel {
         event.preventDefault();
       } else if (event.key === "Enter" || event.key === "ArrowDown") {
         event.preventDefault();
-        this.list.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.focus();
+        if (this.changed) this.changed.focus();
+        else this.list.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.focus();
       } else if (event.key === "Escape") {
         event.preventDefault();
         if (!this.filter.value) this.close();
@@ -247,17 +282,31 @@ class RevisionPanel {
   async settled() {
     await this.pending;
     await this.patch?.pending;
+    await this.changed?.pending;
   }
 
   close() {
     if (!this.dialog.open) return;
     const previous = this.generation++;
-    this.dialog.close();
+    const floating = this.previewMode;
+    const restore = floating && this.dialog.contains(document.activeElement);
+    if (floating) {
+      this.previewMode = undefined;
+      this.dialog.open = false;
+      this.dialog.inert = false;
+      this.dialog.removeAttribute("aria-modal");
+      delete this.dialog.dataset.space;
+      document.body.append(this.dialog);
+    } else this.dialog.close();
     this.reset();
     void window.sg.cancelRevision(previous).catch(() => {});
+    if (floating) this.onPreviewClose?.();
+    if (restore) ui("history").focus({preventScroll: true});
   }
 
   private reset() {
+    this.changed?.close();
+    this.changed = undefined;
     this.patch?.close();
     this.patch = undefined;
     this.anchor = undefined;
@@ -280,7 +329,8 @@ class RevisionPanel {
     this.open("details", forCopy);
   }
 
-  private open(mode: RevisionMode, forCopy = false) {
+  private open(mode: RevisionMode, forCopy = false, preview?: QuickLookMode) {
+    if (!preview) this.beforeModal?.();
     const h = this.log;
     if (h.busy || !h.repo || this.dialog.open) return;
     const atHead = mode === "head";
@@ -292,7 +342,16 @@ class RevisionPanel {
     this.reset();
     this.anchor = { repo: h.repo.id, scope: atHead ? "HEAD" : h.scope, sha, selection, forCopy };
     this.source.textContent = h.repo.name + " · " + sha;
-    this.dialog.showModal();
+    if (preview) {
+      // Set open directly. Both show() and showModal() would move focus
+      // away from the log before its Space release can be handled.
+      this.previewMode = preview;
+      this.dialog.dataset.space = preview;
+      this.dialog.inert = preview === "held";
+      this.dialog.setAttribute("aria-modal", "false");
+      document.querySelector("main")!.append(this.dialog);
+      this.dialog.open = true;
+    } else this.dialog.showModal();
     const absolute = h.offset + index;
     this.request({ kind: "open", mode, offset: absolute - absolute % 100, row: absolute % 100 });
   }
@@ -325,7 +384,8 @@ class RevisionPanel {
       this.status.textContent = "";
       this.area.inert = this.path.inert = false;
       this.area.hidden = false;
-      const mode = result.kind === "details" ? "Commit details" : "Files";
+      const mode = this.previewMode === "pinned" ? "Pinned commit" :
+        this.previewMode === "held" ? "Preview" : result.kind === "details" ? "Commit details" : "Files";
       this.source.textContent = mode + " · " + result.source + " (#" + result.repo +
         ") · " + result.scope + " · " + result.selection;
       if (result.kind === "details") {
@@ -382,35 +442,39 @@ class RevisionPanel {
     const comparison = details.parents.length > 1 ? "Merge · First parent → commit"
       : details.parents.length ? "Parent → commit" : "Empty tree → root commit";
     this.path.textContent = comparison + " · Git object only";
-    // A completed read may arrive after another copy. Only a new user gesture
-    // can publish the exact text from this still-current, reviewed selection.
-    const copy = revisionNode("button", "Copy Full Message", "revision-copy");
-    copy.disabled = !details.message;
-    copy.onclick = event => {
-      if (!event.isTrusted || !this.dialog.open || this.commit !== details) return;
-      if (!sameLogSelection(selection, logSelection(this.log))) {
-        copy.disabled = true;
-        this.alert.textContent = "Selection changed. Reopen Details to copy this message.";
-        return;
-      }
-      this.close();
-      this.copyMessage(event, { selection, text: details.message });
-    };
-    this.path.append(copy);
-    if (this.canExport) {
-      const ticket = this.ticket;
-      this.path.append(revisionButton("Create Patch…", () => {
-        if (this.patch?.open) return;
-        this.patch = new PatchDialog(ticket, details, () =>
-          this.dialog.open && this.ticket === ticket && this.commit === details &&
-          !!sameLogSelection(selection, logSelection(this.log)));
-      }, "revision-export"));
+    if (this.previewMode) {
+      if (this.previewMode === "held") this.path.append(" · Release Space to close");
     } else {
-      this.path.append(revisionNode("span", "Patch export is available only in the main macOS Manager Practice window."));
+      // A completed read may arrive after another copy. Only a new user gesture
+      // can publish the exact text from this still-current, reviewed selection.
+      const copy = revisionNode("button", "Copy Full Message", "revision-copy");
+      copy.disabled = !details.message;
+      copy.onclick = event => {
+        if (!event.isTrusted || !this.dialog.open || this.commit !== details) return;
+        if (!sameLogSelection(selection, logSelection(this.log))) {
+          copy.disabled = true;
+          this.alert.textContent = "Selection changed. Reopen Details to copy this message.";
+          return;
+        }
+        this.close();
+        this.copyMessage(event, { selection, text: details.message });
+      };
+      this.path.append(copy);
+      if (this.canExport) {
+        const ticket = this.ticket;
+        this.path.append(revisionButton("Create Patch…", () => {
+          if (this.patch?.open) return;
+          this.patch = new PatchDialog(ticket, details, () =>
+            this.dialog.open && this.ticket === ticket && this.commit === details &&
+            !!sameLogSelection(selection, logSelection(this.log)));
+        }, "revision-export"));
+      } else {
+        this.path.append(revisionNode("span", "Patch export is available only in the main macOS Manager Practice window."));
+      }
+      if (forCopy) this.status.textContent = details.message
+        ? "Review the message below, then choose Copy Full Message."
+        : "This commit has no message to copy.";
     }
-    if (forCopy) this.status.textContent = details.message
-      ? "Review the message below, then choose Copy Full Message."
-      : "This commit has no message to copy.";
     const meta = revisionNode("pre", "Author   " + details.author + " · " + details.date +
       "\nTree     " + details.tree + "\nParents  " + (details.parents.join("  ") || "None"));
     const message = revisionNode("pre", details.message, "revision-message");
@@ -448,26 +512,36 @@ class RevisionPanel {
     this.filter.placeholder = label;
     this.filter.setAttribute("aria-label", label);
     this.up.hidden = this.preview.hidden = this.history.hidden = !!this.commit;
-    this.renderList();
-    this.filter.focus();
+    if (this.commit && this.anchor?.selection) {
+      const details = this.commit;
+      const { selection, forCopy } = this.anchor;
+      const ticket = this.ticket;
+      this.changed = new ChangedFiles({
+        details, ticket, available: this.canReadStatistics, plainTable: this.showPlainTable,
+        // Copy Full Message must never start a line-count request.
+        preference: forCopy || this.previewMode === "held" ? { mode: "tree" } : this.filePreference,
+        current: () => this.dialog.open && this.ticket === ticket && this.commit === details &&
+          (this.previewMode === "pinned" ?
+            this.log.repo === selection.repo && this.log.snapshot === selection.snapshot &&
+            this.log.scope === selection.scope && !this.log.error : !!sameLogSelection(selection, logSelection(this.log))),
+        jump: index => this.sections[index]?.scrollIntoView({ block: "start" }),
+        filter: this.filter, list: this.list, count: this.count,
+      });
+    } else this.renderList();
+    if (!this.previewMode) this.filter.focus();
   }
 
   private renderList() {
+    if (this.changed) return this.changed.render();
     const key = logSearchKey(this.filter.value);
-    const names = this.commit
-      ? this.commit.files.map(item => [item.status, item.path])
-      : this.items.map(item => [revisionType(item), item.name]);
     const visible: HTMLButtonElement[] = [];
-    names.forEach(([type, name], i) => {
-      if (key && !logSearchKey(name).includes(key)) return;
+    this.items.forEach((item, i) => {
+      if (key && !logSearchKey(item.name).includes(key)) return;
       const row = revisionButton("", () => this.select(i));
       row.dataset.revisionEntry = String(i);
-      // Tree names are already escaped by the core. The details list
-      // instead carries raw UTF-8 paths, including tabs and newlines.
-      const label = this.commit ? name.replace(/[\\\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu,
-        ch => ch === "\\" ? "\\\\" : "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0")) : name;
-      row.title = type + " · " + label;
-      row.append(revisionNode("span", type), revisionNode("bdi", label));
+      const type = revisionType(item);
+      row.title = type + " · " + item.name;
+      row.append(revisionNode("span", type), revisionNode("bdi", item.name));
       row.ondblclick = () => this.browse();
       row.onkeydown = event => {
         if (event.isComposing || event.keyCode === 229 || event.key === "Process") return;
@@ -488,14 +562,11 @@ class RevisionPanel {
       visible.push(row);
     });
     this.list.replaceChildren(...visible);
-    this.count.textContent = visible.length + " of " + names.length +
-      (this.commit ? " changed files" : " entries");
+    this.count.textContent = visible.length + " of " + this.items.length + " entries";
     if (this.selected >= 0 && !visible.some(b => Number(b.dataset.revisionEntry) === this.selected)) {
       this.selected = -1;
-      if (!this.commit) {
-        this.edges = [];
-        this.body.textContent = "Select a file or folder to inspect its committed version.";
-      }
+      this.edges = [];
+      this.body.textContent = "Select a file or folder to inspect its committed version.";
     }
     this.refreshList();
   }
@@ -516,10 +587,7 @@ class RevisionPanel {
   }
 
   private select(index: number) {
-    if (this.commit) {
-      this.selected = index;
-      this.sections[index]?.scrollIntoView({ block: "start" });
-    } else if (this.selected !== index) {
+    if (this.selected !== index) {
       this.selected = index;
       this.traceSource = undefined;
       this.edges = [];

@@ -124,12 +124,22 @@ fn private_copy() {
             ws.persist(pending).unwrap();
             assert_eq!(fs::read(&file).unwrap(), expected);
         }
-        "restart" => {
+        phase @ ("restart" | "copy") => {
+            let practice = phase == "restart";
+            let dir = if practice {
+                dir
+            } else {
+                let value = std::env::var("HANDOFF_ID").unwrap();
+                let id = uuid::Uuid::parse_str(&value).unwrap();
+                root.parent()
+                    .unwrap()
+                    .join(format!("local-copy-{id}/profile"))
+            };
             let mut ws = Workspace::open(&dir).unwrap();
             let draft = ws.draft(Some(&data.pin), DraftRequest::Open {}).unwrap();
             assert_eq!(draft.review_message().unwrap(), Some(data.message.as_str()));
             drop(ws);
-            let app = Organizer::open(&dir, true, true).unwrap();
+            let app = Organizer::open(&dir, practice, practice).unwrap();
             let snapshot = app.snapshot().unwrap();
             let grants = [0, 1].map(|id| app.grant(id).unwrap().source);
             println!(

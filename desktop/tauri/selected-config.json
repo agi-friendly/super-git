@@ -1,0 +1,12 @@
+{
+  "productName": "Super Git Selected Practice",
+  "identifier": "com.agi-friendly.super-git.selected-practice",
+  "app": {
+    "security": {
+      "capabilities": [
+        { "identifier": "selected", "windows": ["primary"], "local": true, "permissions": ["read-history", "open-history", "organizer-tools", "inspect-selected"] },
+        { "identifier": "independent", "windows": ["secondary"], "local": true, "permissions": ["read-history"] }
+      ]
+    }
+  }
+}

@@ -25,6 +25,18 @@ proofs. A proposal can grant only reviewed rows. The web UI can arrange
 saved IDs and switch the viewing scope. A saved position is restored
 only after matching the full SHA in a freshly verified history.
 
+The macOS [closed profile copy](../desktop/tauri/README.md#copy-a-closed-appkit-profile-on-this-mac)
+runs at launch before any webview is created. The trusted local launcher
+supplies an explicit source and a private Organizer base. Rust locks
+the original, parses a bounded in-memory copy and verifies the entire
+direct family using the existing isolated readers. A second confirmation
+precedes revalidation. Fresh workspace records, space IDs and draft
+versions go through the normal store. The host reopens and compares
+the saved state before publishing the directory with an exclusive rename.
+The ordinary Organizer can reopen it by ID. The host keeps that ID in
+the native state through ordinary edits and checks the locked document
+against the directory before returning a model. No renderer import API exists.
+
 ### Tauri inspection
 
 The revision dialog obtains a grant from a verified log page, then uses
@@ -56,6 +68,14 @@ the saved draft after checking the original revision. The worker never
 receives its text. Verify the current authority
 again before publishing results. These operations do not invoke a writer.
 
+The [changed-file Table](../desktop/tauri/README.md#compare-changed-files-in-one-commit)
+uses a separate read inspector in the primary macOS Manager Practice
+window. The original Details ticket identifies the selected page and row.
+The native host matches raw Git path bytes against the first-parent patch
+before exposing section indexes. A comparison with any other parent
+returns a table without jump targets. Tree and List use the existing
+Details response without starting this worker.
+
 ### Tauri committed patch export
 
 Only the primary macOS Manager Practice window can prepare an export
@@ -68,6 +88,25 @@ only to the host. No general filesystem plugin is installed. The host
 rechecks the grant and regenerates the patch after the panel returns.
 The no-overwrite publisher never receives a Git command. See the
 [trial and verification steps](../desktop/tauri/README.md#save-one-committed-patch-on-macos).
+
+### Selected commit comparison
+
+The optional macOS [changed-file views](../desktop/tauri/README.md#selected-files-in-macos-practice)
+uses the log inspector's window-local concurrency budget. The host freezes
+source-local page positions and the worker verifies the union of first-parent
+changes. The webview sees numbered paths and display labels. Only the
+worker handles raw Git path tokens. A second read validates the original
+selection before producing either a contiguous comparison or separate
+selected edges. Combined HEADs has distinct source walks without these
+page grants and remains outside this route.
+
+The live list waits 140 ms after a selection change before requesting
+paths. It owns a separate inspector and snapshot from the modeless viewer.
+The viewer can stay pinned while the list advances. No file diff is
+requested by the list until a file is activated. An additional single-row
+Table request in Manager Practice verifies the original report digest and
+joins statistics using matching raw paths and reciprocal rename endpoints.
+Counts never originate from a decoded filename or a renderer-supplied SHA.
 
 ### Local presentation and messages
 
@@ -114,6 +153,14 @@ status rows. The launcher checks its original example fingerprint,
 the worker verifies index and file evidence, and the host compares the
 pinned identity and saved draft again before publication. A preview
 operation cannot execute its plan.
+
+The optional macOS [Writer Lab](../desktop/tauri/WRITER-LAB.md)
+separates read-only input validation in `writer/preflight.rs` from
+authorization in `writer/plan.rs`. A native observation binds a profile
+generation, pinned checkout, draft revision, verified settings and status
+snapshot. Only the lab's independent grant can create an intent and ask
+for confirmation. The ordinary application has no route to that planner
+or executor.
 
 ### Family observation in Tauri
 

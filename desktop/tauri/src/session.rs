@@ -4,6 +4,8 @@ mod inspector;
 #[cfg(target_os = "macos")]
 pub mod patch;
 mod reviews;
+#[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+pub mod selected;
 pub mod tracking;
 use inspector::Inspector;
 pub use reviews::{LinkReply, Panel};
