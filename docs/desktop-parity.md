@@ -4,13 +4,48 @@ This is a comparison at commit `48a89512dc9e14926417e716029cd8f5b03354cc`.
 The [AppKit trial](desktop.md) is the behavior reference. The
 [Tauri log](../desktop/tauri/README.md) is the starting point on macOS and
 Windows. Later deliveries need their own evidence. This inventory maps
-source and existing checks. It does not record a test run.
+source and existing checks. It does not record a test run. For current
+release checks, start with the [integration checklist](#next-integration-checks).
 
 **Keep** identifies a usable Tauri behavior to protect. **Partial** names
 the remaining difference. **Missing** means no equivalent Tauri user flow
 at this revision, even when Rust already has a helper. **Gated** means an
 additional platform, storage, write or network contract must pass before
 the action can be offered. A disabled control does not count as parity.
+
+## Read surfaces and cutover checks
+
+Use the table below for the integrated baseline `f55be7e`. The historical
+inventory remains useful for finding the AppKit entry points. A separately
+built example never establishes access to ordinary workspaces.
+
+| AppKit flow | Standard Tauri entry and scope | Remaining gate |
+|---|---|---|
+| Open and browse history | Workspace reads one exact checkout. Organizer adds local registrations, tabs, spaces, a work target, saved messages and reading positions on both hosts. | Check native pickers and failed saves. The limited macOS copy rehearsal cannot migrate every existing profile. |
+| Manager and family approval | Both hosts support direct review. macOS adds parent search and Track Family. | Windows parent search in Manager Practice requires separate direct review. No implicit approval of a sibling. |
+| References and investigation | Work → Branches & Tags reads the loaded catalog on both hosts. Combined HEADs, Linked Work, columns, copy and text cues are available. | Branch Manager is a separate macOS example. Path cues, checkpoints and Overview are macOS Organizer features. |
+| Commit details and Files | On both hosts one verified revision can open Details, Files, folder history and supported Blame reads. | Modeless exploration across log sources remains open. The selected-files viewer and per-file counts have separate example gates. |
+| Working changes | The primary macOS Organizer can inspect supported staged and working versions and review staged sets. | Standard Windows status stays unavailable. Work Changes binds two sealed examples only. |
+| Execute and reconcile | Stage, Commit and Work History require the separate macOS Writer Lab and generated inputs. | Ordinary writes, multi-repository recovery and Windows write safety remain open. |
+| Transfer | The macOS Organizer can review locally. Fetch Practice has its own examples. | Standard packages cannot transfer. Live accounts and remote operations require separate approval. |
+
+### Windows branch inspection prerequisite
+
+Keep the macOS-only branch role isolated. A Windows port first needs a
+fixed-volume equivalent of the registered family proof. Bind the exact
+approved root, members, checkout generations and administrative slots.
+Reject any unapproved destination **before** opening the endpoint. Keep
+handle and identity evidence across the read, then recheck membership and
+the base ref and tip before publication. Reject stale tickets, aliases,
+junctions, replacement and unsupported layouts. A direct family read
+cannot substitute for a scoped proof.
+
+Compare a synthetic family with Git on NTFS, including equal tips,
+detached, locked and missing checkouts, different author and committer
+times and a changed comparison base. Keep working status unknown until
+a separate working reader is verified. Require native role refusals,
+cancellation, restart and unchanged profiles and Git data. The existing
+ordinary picker uses only one loaded log and cannot certify these cases.
 
 ## Run the references
 
@@ -201,9 +236,32 @@ desktop hosts and explicit review of installer, signing and rollback.
 Use synthetic Git oracles, before/after fingerprints and isolated copy
 destinations. Compare first usable input and completed refresh separately
 with `measure_work_navigation.py`, `measure_manager.py`, `measure_family.py`
-and `measure_cues.py`. Verify real keyboard and IME input, text focus,
-native picker, accessibility and independent windows on each OS.
-Automated event replay cannot establish those manual results.
+and `measure_cues.py`.
+
+### Next integration checks
+
+- **Standard packages.** On both hosts, verify log and Files reads, then
+  restore Organizer tabs, spaces, pin and draft independently. Check both
+  sides of Changes on a verified primary macOS Organizer pin. Windows and
+  the standalone Workspace log must report working status as unavailable.
+  Keep macOS [Fetch review](../desktop/tauri/FETCH.md) offline.
+- **Manager Practice.** Run [the packaged check](../desktop/tauri/tests/verify_organizer.py)
+  on each host. Require first launch and restart within the existing
+  120-second watchdog per run, corrupt-profile refusal and unchanged Git
+  fingerprints. A timeout fails the check. Record the last completed step
+  and pending operation before attributing a cause.
+- **Separate macOS builds.** Exercise [Writer Lab](../desktop/tauri/WRITER-LAB.md)
+  on generated checkouts and Fetch Practice against disposable local or
+  loopback sources. Verify exact changes, cancellation and uncertain
+  outcomes. Work History may inspect evidence but cannot replay actions.
+  Keep ordinary Git writes and transfers disabled pending separate review
+  and explicit approval.
+- **Manual checks.** On each host, test the native picker, physical keyboard,
+  IME, focus, accessibility and independent windows. With disposable data,
+  verify Windows Manager Practice direct review and macOS lab confirmations
+  in the owning window, including default cancellation. Automated replay
+  cannot establish these results. Keep AppKit until both platforms and the
+  [profile fallback](#legacy-profile-handoff-before-retirement) pass.
 
 ### Legacy profile handoff before retirement
 
@@ -226,8 +284,8 @@ on the same Mac before removing AppKit.
 4. Test native Windows profile creation, restart and recovery separately.
    Do not translate absolute paths across operating systems.
 
-This is a retirement gate. There is no legacy importer in the initial
-workspace delivery.
+The optional macOS copy command supports a limited set of closed profiles.
+Retirement still requires a successful handoff and fallback.
 
 #### Repeat the limited copy rehearsal on macOS
 
@@ -341,7 +399,7 @@ favorite shortcut. Keep the current layout as these flows evolve.
 
 - Check whether the count and existing Expand and Collapse hints are
   discoverable in a large family before changing the disclosure control.
-- Let **+** in Work open a compact, searchable list of registered checkouts
+- Verify that **+** in Work opens the searchable list of registered checkouts
   with a direct route to Manager. Opening a tab must leave the pin and draft intact.
 - Consider one folder picker with two distinct permissions. **Add Folder**
   reviews a checkout. Only an explicit **Find Repositories** starts a parent scan.

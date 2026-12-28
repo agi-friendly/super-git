@@ -42,6 +42,8 @@ async function checkSpacePreview(app: LogApp) {
     await app.quickLook?.settled();
     expect(dialog.open && dialog.dataset.space === mode && panel.hidden && focused());
     expect(!ui("revision-alert").textContent && ui("revision-source").textContent?.endsWith(saved.active!));
+    checkPatchReader(ui("revision-patch"), mode === "held");
+    expect(focused());
     const patch = ui("revision-patch").textContent;
     expect(patch?.includes("-High tide") && patch.includes("+North gate") &&
       !dialog.querySelector("script") && equalIds(app.evidence().selected, saved.selected));

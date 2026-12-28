@@ -16,6 +16,38 @@ commit ID and keeps a temporary reading position. It has no write adapter,
 path input or connection to the AppKit session store. See the
 [build and verification guide](../desktop/tauri/README.md).
 
+### Branch and worktree experiment
+
+[Branch Practice](../desktop/tauri/branch-practice/README.md) has its own
+macOS Tauri build. Both branch trials opt into the core branch reader.
+Before creating its window it binds a fixed example to its scoped family,
+checks branch tips in batches and pairs them with verified worktree
+records. The renderer receives an immutable snapshot. Its only other
+command reports the hidden interaction check as a boolean.
+
+The [Manager integration](../desktop/tauri/MANAGER-BRANCHES.md) reuses
+the standalone table's search and sort model and the core's batch reader.
+An opt-in primary window keeps a separate inspector generation and one
+short-lived ticket. The host resolves a base from a previously verified
+row and checks layout and family membership again before publication.
+
+### Synthetic Changes inspection
+
+[Changes Practice](../desktop/tauri/changes-practice/README.md) has an
+independent Tauri manifest, dependency lock and three-command interface.
+A fixed local launcher generates a standalone Git family of one. The
+reader pairs verified loose objects, a self-contained index and regular
+working bytes in memory. It shares the core change and side types, index
+validator, Windows path identity and private ACL checks. No worker launches
+Git to compute a displayed change. Only the independent test oracle uses
+a local Git executable.
+
+[Work Changes Practice](../desktop/tauri/WORK-CHANGES.md) is an opt-in
+Organizer role. It uses the sealed sample reader for checkout metadata,
+a verified single-commit history and both sides of a change. It reuses the
+normal workspace store, navigation, pinned drafts and Changes pane.
+Its separate capability set excludes discovery and Git execution.
+
 ### Tauri Organizer
 
 [ADR 0029](adr/0029-tauri-workspace.md) adds a primary-window catalog.
@@ -119,8 +151,13 @@ repository identity, independent of the visible tabs and their order.
 
 ### Local history investigations
 
-A combined view holds two independent HEAD walks and validates both
-responses before publishing the pair. The primary Organizer retains
+The Tauri Combined HEADs tab holds two independent HEAD walks and validates
+both responses before publishing the pair. The primary Organizer supplies
+the current viewing checkout and the pinned work target. The display
+keeps one occurrence per source and full object ID, even for shared
+ancestry. A source filter never grants a read. The same window can resume
+the loaded pair until a new log, layout change or canceled read retires it.
+The primary Organizer retains
 the full page coordinates and current grants for explicit Linked Work
 membership. Jumps persist the resolved checkout and exact reading hint
 in one profile update. A group cannot grant access to a checkout.
@@ -131,6 +168,25 @@ request to a native page and ordered SHA list. Checkpoints require a
 separate one-use review, fresh comparison and acknowledged local save.
 These operations have separate cancellation generations. No selection
 is a mutation approval.
+
+### Commit bookmarks
+
+The standard primary Organizer exposes a typed, profile-only bookmark
+command. The renderer passes a native page ticket and row for Save and
+Visit, an opaque ID for Visit and Remove, and an independent bookmark
+revision for changes and visits. List and Remove need no repository read.
+The host checks active layout and window generation around the existing
+bounded Linked Work **row** inspection. The saved-location scan is never
+used. Visiting returns a validation result for an already loaded row.
+The renderer can select that row without a new checkout or history grant.
+
+An optional versioned section holds a checksum, the observed UTC floor,
+opaque record IDs, exact scope, checkout branch, full SHA, grant binding
+digest and timestamps. The private profile lock and atomic replacement
+also protect these records. A malformed section blocks bookmark operations
+independently of saved messages. Bookmark changes leave the layout revision
+and reading hints alone. An explicit successful visit then uses ordinary
+single-row selection and its usual reading hint.
 
 ### Reference positions and tab comparisons
 
@@ -293,7 +349,7 @@ revalidation fails. Helper input and output use separate pipes so large
 NUL-delimited path lists cannot deadlock on a full output buffer.
 
 The saved cursor tracks a single full commit ID. Searches, combined
-views and multi-row selections are temporary. The combined log displays
+views and multi-row selections are temporary. The AppKit combined log displays
 source labels in place of graph edges and orders loaded commits by time,
 preserving input order on ties. Shared ancestry collapses only within one
 repository family and local instance at an exact full ID. Titles and dates

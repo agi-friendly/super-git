@@ -1,3 +1,8 @@
+function managerStage(name: string): void {
+  if (typeof window === "undefined") return;
+  (window as Window & { __managerStage?: (name: string) => void }).__managerStage?.(name);
+}
+
 // ManagerPractice --check drives the bundled controls inside the hidden
 // webview. Reuse its isolated profile on the second process launch.
 async function runManagerChecks(app: LogApp): Promise<void> {
@@ -57,11 +62,13 @@ async function runManagerChecks(app: LogApp): Promise<void> {
   }
 
   async function register() {
+    managerStage("first-launch");
     stage = "direct folder preview";
     expect(app.manager?.visible && !state().entries.length);
     await click("#manager-add");
     await approve(1);
     expect(state().entries.length === 1);
+    managerStage("direct-cancel");
     stage = "cancel direct family";
     await click("#manager-add");
     const direct = candidates();
@@ -70,6 +77,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     await click("#manager-cancel");
     expect(state().entries.length === 1 && !state().tabs.length);
     if (document.getElementById("manager-scan")) {
+      managerStage("parent-cancel");
       stage = "cancel parent preview";
       await click("#manager-scan");
       const choices = candidates();
@@ -78,10 +86,12 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       await click("#manager-cancel");
       expect(state().entries.length === 1 && !state().roots.length);
 
+      managerStage("parent-register");
       stage = "parent selection";
       await click("#manager-scan");
       await approve(5);
       expect(state().roots.length === 1 && state().entries.length === 6);
+      managerStage("parent-rescan");
       stage = "duplicate rescan";
       await click("#manager-rescan");
       expect(candidates().length === 0);
@@ -89,6 +99,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     } else {
       // The hidden check must not open an OS permission dialog. A marker
       // result is never selectable for registration, even in Practice.
+      managerStage("finder-search");
       stage = "Windows metadata-only search";
       await click("#manager-find");
       expect(document.querySelectorAll("[data-review-direct]").length === 6);
@@ -97,9 +108,11 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       await click("#manager-cancel");
       expect(state().entries.length === 1 && !state().roots.length && !state().tabs.length);
       // Separate exact picks still register a primary and a linked checkout.
+      managerStage("primary-register");
       stage = "direct primary selection";
       await click("#manager-add");
       await approve(2);
+      managerStage("linked-register");
       stage = "direct linked selection";
       await click("#manager-add");
       await approve(3);
@@ -149,9 +162,11 @@ async function runManagerChecks(app: LogApp): Promise<void> {
   }
 
   async function exercise() {
+    managerStage("manager-start");
     expect(app.info.check && !app.info.secondary && app.manager);
     await app.settled();
     const restart = state().entries.length > 0;
+    if (restart) managerStage("restart");
     if (!restart) await register();
     stage = "checkout families";
     const rows = families();
@@ -160,9 +175,12 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     const day = [map, north, south, one, three, two];
     const pair = [three, one];
     const opened = [];
+    const contexts: CheckedFileContext[] = [];
     let fileStatistics = null;
+    let linkedHeads = null;
 
     if (!restart) {
+      managerStage("family-search");
       stage = "search folded family";
       const fold = `button[data-collapse="${rows[1].family}"]`;
       await click(fold);
@@ -171,6 +189,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       control(`button[data-open="${one}"]`);
       input("#manager-search", "");
       await click(fold);
+      managerStage("family-favorites");
       stage = "family favorites";
       const star = (id: number) => control(`button[data-star="${id}"]`);
       const mainX = star(north).getBoundingClientRect().left;
@@ -191,6 +210,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       await click('button[data-browse="all"]');
 
       for (const id of ids) {
+        managerStage("open-tab");
         stage = "open checkout " + opened.length;
         if (id === north) {
           await click("#tab-add");
@@ -217,10 +237,24 @@ async function runManagerChecks(app: LogApp): Promise<void> {
           await click(`button[data-open="${id}"]`);
         }
         opened.push(work(id, map));
+        if (id === two) {
+          stage = "combined linked worktrees";
+          await click("#manager-toggle");
+          await click('button[data-browse="tabs"]');
+          await click(`button[data-pin="${one}"]`);
+          await click("#manager-toggle");
+          work(two, one);
+          linkedHeads = await checkLinkedHeads(app, two, one);
+          await click("#manager-toggle");
+          await click(`button[data-pin="${map}"]`);
+          expect(state().target === map && state().viewing === two);
+          await click('button[data-browse="all"]');
+        }
         if (id === north && app.info.file_statistics) {
+          managerStage("file-statistics");
           stage = "changed files";
           try {
-            fileStatistics = await checkFileStatistics(app);
+            fileStatistics = await checkFileStatistics(app, contexts);
           } catch (error) {
             if (error instanceof Error && error.message.startsWith("Statistics ")) stage = error.message;
             throw error;
@@ -230,6 +264,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       }
       expect(sameMembers(state().tabs, ids));
       expect(control(`button[data-repo="${north}"]`).textContent !== control(`button[data-repo="${south}"]`).textContent);
+      managerStage("pin-order-tabs");
       stage = "pin and order tabs";
       await click("#manager-toggle");
       await click('button[data-browse="tabs"]');
@@ -240,11 +275,13 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       await click(`button[data-move-tab-up="${three}"]`);
       expect(state().target === map && state().viewing === three && sameMembers(state().tabs, day));
 
+      managerStage("save-tabs");
       stage = "save tabs";
       await click("#manager-save-tabs");
       input("dialog[open] #manager-space-name", "Field day");
       await click("dialog[open] #manager-confirm");
       expect(state().spaces.length === 1 && state().active === state().spaces[0].id);
+      managerStage("space-order");
       stage = "filtered member order";
       await click("#manager-new-space");
       input("#manager-space-name", "공유 검토");
@@ -258,6 +295,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       await click(`button[data-move-space-up="${state().spaces[1].id}"]`);
       expect(sameMembers(state().tabs, day) && state().viewing === three && state().target === map);
 
+      managerStage("tab-shortcuts");
       stage = "keyboard tab order";
       await click("#manager-toggle");
       await shortcut("Digit6");
@@ -266,6 +304,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       work(two, map);
       await shortcut("Digit1");
       work(map, map);
+      managerStage("oldest");
       stage = "distant reading point";
       await click("#oldest");
       await click("#row-995");
@@ -278,9 +317,12 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     expect(state().entries.every(row => row.starred === [north, one, two].includes(row.id)));
     expect(state().active === all.id && sameMembers(state().tabs, day));
     const reading = position(map);
+    stage = "bookmark save, restore and verified row";
+    const bookmark = await checkBookmark(app, restart, false);
     if (app.info.selected_files) {
       // Check the opt-in Manager after restoring a distant page, not only
       // the stand-alone log where every launch starts at the newest row.
+      managerStage("saved-space-key");
       stage = "Space on saved reading";
       expect(app.quickLook && app.selectedFiles);
       app.grid.focus({preventScroll:true});
@@ -304,6 +346,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       expect(!dialog.open && after.sha === reading.sha && after.first === reading.first &&
         Math.abs(after.pixel - reading.pixel) * devicePixelRatio <= 1);
     }
+    managerStage("chooser-cancel");
     stage = "tab chooser · same names, cancellation and current reading";
     await click("#tab-add");
     expect(!document.querySelector("#tab-choices [data-star]"));
@@ -321,31 +364,45 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     await shortcut("KeyT");
     await click("#tab-choice-" + map);
     expect(position(map).sha === reading.sha && sameMembers(state().tabs, day));
+    managerStage("outside-target");
     stage = "view outside target";
     await switchTo(both);
     work(restart ? one : three, map);
     expect(ui("pinned").textContent?.includes("Outside tabs"));
     if (!restart) await click(`button[data-repo="${one}"]`);
     work(one, map);
+    stage = "bookmark outside target";
+    await checkBookmark(app, restart, true);
+    stage = "action palette outside target";
+    if (!app.info.selected_files && !app.info.manager_branches) {
+      checkActionPalette(app, "workspace");
+      stage = "context preview outside target";
+      checkContextPreview(app);
+    } else expect(ui("find-action").hidden);
     stage = "combined history";
-    try { await checkCombined(app); } catch (error) {
+    let combinedHeads;
+    try { combinedHeads = await checkCombined(app); } catch (error) {
       if (error instanceof Error && error.message.startsWith("Combined check failed")) stage = error.message;
       throw error;
     }
+    managerStage("background-close");
     stage = "temporary background close";
     await click(`button[data-close="${three}"]`);
     work(one, map);
     expect(sameMembers(state().tabs, [one]) && sameMembers(state().spaces[0].members, pair));
+    managerStage("reopen-tab");
     stage = "reopen closed tab";
     await shortcut("KeyT", true);
     work(three, map);
     expect(sameMembers(state().tabs, pair));
+    managerStage("chooser-reuse");
     stage = "tab chooser · reuse open tab outside target";
     await click("#tab-add");
     input("#tab-search", "REVIEW-1");
     await click("#tab-choice-" + one);
     work(one, map);
     expect(sameMembers(state().tabs, pair) && sameMembers(state().spaces[0].members, pair));
+    managerStage("return-reading");
     stage = "return to saved reading";
     await switchTo(all);
     const restored = position(map);
@@ -353,38 +410,55 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       Math.abs(restored.pixel - reading.pixel) * devicePixelRatio <= 1);
     stage = "revision window";
     try {
+      managerStage("tracking");
       stage = "family tracking";
       await checkTracking(app, restart);
+      managerStage("ref-picker");
       stage = "local refs";
       await checkRefPicker(app, restart);
+      managerStage("columns");
       await checkColumns(app);
-      await checkRevision(app);
+      managerStage("revision");
+      await checkRevision(app, restart, contexts);
       stage = "pinned changes";
+      if (app.info.sample_changes) managerStage("changes");
       if (app.info.sample_changes) await checkChanges(app);
+      managerStage("draft");
       await checkDraft(app, restart);
       stage = "file review";
+      if (app.info.sample_changes) managerStage("file-review");
       if (app.info.sample_changes) await checkPreview(app);
+      managerStage("linked-work");
       stage = "linked work";
       expect(app.links);
       await checkLinks(app, app.links, restart);
+      managerStage("overview");
       stage = "overview";
       await checkOverview(app);
+      managerStage("signals");
       stage = "signals";
       await checkSignals(app, restart);
     } catch (error) {
       if (error instanceof Error && /^(tracking |Preview check failed|overview |refs |column |revision |Changes check failed|Draft check failed|signals |links )/.test(error.message)) stage = error.message;
       throw error;
     }
+    stage = "branches";
+    const branches = app.info.manager_branches ? await checkManagerBranches(app).catch(error => {
+      if (error instanceof Error && error.message.startsWith("branches ")) stage = error.message;
+      throw error;
+    }) : undefined;
     const saved = state();
     return {
       ok: true, tracking: app.info.native_signals, preview: app.info.sample_changes, overview: true, refs: true, linked: true, combined: true, signals: true, checkpoint: app.info.native_signals, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
-      patchPreview: app.info.patch_export, fileStatistics, tabChooser: true,
+      branches, bookmark, combinedHeads, linkedHeads, contexts, patchPreview: app.info.patch_export, fileStatistics, tabChooser: true,
       selectedFiles: app.info.selected_files && app.selectedFiles !== null && app.quickLook !== null,
       tabs: saved.tabs, spaces: saved.spaces.map(space => space.members),
       viewing: saved.viewing, target: saved.target,
     };
   }
 
-  const result = await exercise().catch(() => ({ ok: false, reason: stage }));
+  const result = await exercise().catch(error => ({
+    ok: false, reason: error instanceof PatchReaderCheck ? error.message : stage,
+  }));
   await window.sg.report(JSON.stringify(result));
 }

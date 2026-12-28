@@ -109,9 +109,13 @@ async function checkChanges(app: LogApp, reviewPinned?: (head: string) => Promis
   await click(file("map.txt"));
   version("map.txt", "staged");
   expect(patch().includes("-journey\n+Staged trail\n") && !patch().includes("Working trail"), "HEAD to index");
+  const stagedPatch = control(".changes-patch");
+  checkPatchReader(stagedPatch);
   await click("#changes-unstaged");
   version("map.txt", "unstaged");
   expect(patch().includes("-Staged trail\n+Working trail\n") && !patch().includes("journey"), "index to disk");
+  expect(!stagedPatch.isConnected, "staged presentation retired");
+  checkPatchReader(control(".changes-patch"));
   const working = patch();
   await click("#refresh-changes");
   version("map.txt", "unstaged");
@@ -129,7 +133,8 @@ async function checkChanges(app: LogApp, reviewPinned?: (head: string) => Promis
   expect(files().length === 2, "two unstaged records");
   file("map.txt").click();
   await click("#cancel-changes");
-  expect(!patch() && control(".changes-notice").textContent?.includes("cancelled"), "cancel comparison");
+  expect(!patch() && !root.querySelector(".patch-tools") &&
+    control(".changes-notice").textContent?.includes("cancelled"), "cancel comparison");
   search("길 안내".normalize("NFD"));
   expect(files().length === 1, "normalized search only");
   await click(file("길 안내.txt"));
@@ -326,10 +331,12 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
     const patch = () => control(".changes-patch").textContent ?? "";
     expect(control("#changes-staged").getAttribute("aria-pressed") === "true" &&
       patch().includes("-north\n+Linked index\n") && !patch().includes("Linked disk"));
+    checkPatchReader(control(".changes-patch"));
     stage = "linked working bytes";
     await click("#changes-unstaged");
     expect(control("#changes-unstaged").getAttribute("aria-pressed") === "true" &&
       patch().includes("-Linked index\n+Linked disk\n") && !patch().includes("-north"));
+    checkPatchReader(control(".changes-patch"));
     stage = "linked staged review without a draft";
     const working = patch();
     expect(linkedHead && linkedHead !== list.head && target.includes(linkedHead));

@@ -17,10 +17,12 @@ interface CombinedSource {
   commits: Commit[];
   labels: Map<string, string[]>;
 }
+type CombinedSide = "viewer" | "target";
+type CombinedMode = "all" | CombinedSide;
 interface CombinedRow {
   key: string;
   commit: Commit;
-  source: "viewer" | "target" | "both";
+  source: CombinedSide;
 }
 interface CombinedLog {
   viewer: CombinedSource;
@@ -42,7 +44,7 @@ function combinedSource(entry: WorkspaceEntry, name: string, page: Page | null, 
       prior.entry.family !== entry.family || prior.name !== name)) throw new CombinedFailure();
   if (prior && prior.tail.next === null && page === null) return prior;
   const offset = prior ? prior.tail.next : 0;
-  if (!page || page.repo !== entry.id || page.scope !== "HEAD" || !page.identity ||
+  if (!page || page.repo !== entry.id || page.scope !== "HEAD" || page.identity !== "checkout-" + entry.id ||
       !page.snapshot || page.offset !== offset || page.commits.length > 100 ||
       (prior && (!page.commits.length || page.identity !== prior.first.identity ||
         page.snapshot !== prior.first.snapshot || page.head !== prior.first.head ||
@@ -78,12 +80,19 @@ function combinedId(value: string) {
   return /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(value);
 }
 
-function combinedRows(viewer: Commit[], target: Commit[], sameFamily: boolean): CombinedRow[] {
+function combinedRows(viewer: Commit[], target: Commit[], sameFamily: boolean,
+                      viewerId: number, targetId: number): CombinedRow[] {
   // A parent's clock can be ahead of its child's. Compare only the two
   // front rows and wait for both walks to reach a shared object.
   const seenByView = new Set(sameFamily ? viewer.map(c => c.sha) : []);
   const seenByTarget = new Set(sameFamily ? target.map(c => c.sha) : []);
   const rows: CombinedRow[] = [];
+  // A shared commit still represents two distinct checkout observations.
+  // The key is local to this pair; only the native host holds its grants.
+  function append(source: CombinedSide, commit: Commit) {
+    const id = source === "viewer" ? viewerId : targetId;
+    rows.push({key: source + ":" + id + ":" + commit.sha, source, commit});
+  }
   let v = 0;
   let t = 0;
   while (v < viewer.length || t < target.length) {
@@ -91,7 +100,8 @@ function combinedRows(viewer: Commit[], target: Commit[], sameFamily: boolean): 
     const b = target[t];
     if (a && b && sameFamily && a.sha === b.sha) {
       if (!equalIds(a.parents, b.parents) || a.timestamp !== b.timestamp) throw new CombinedFailure();
-      rows.push({ key: a.sha, source: "both", commit: a });
+      append("viewer", a);
+      append("target", b);
       v++;
       t++;
       continue;
@@ -102,10 +112,10 @@ function combinedRows(viewer: Commit[], target: Commit[], sameFamily: boolean): 
       throw new CombinedFailure("Shared commits appear in different Git orders. View each log separately.");
     }
     if (!b || (a && !waitingA && (waitingB || a.timestamp >= b.timestamp))) {
-      rows.push({ key: sameFamily ? a.sha : "viewer:" + a.sha, source: "viewer", commit: a });
+      append("viewer", a);
       v++;
     } else {
-      rows.push({ key: sameFamily ? b.sha : "target:" + b.sha, source: "target", commit: b });
+      append("target", b);
       t++;
     }
   }
@@ -115,7 +125,7 @@ function combinedRows(viewer: Commit[], target: Commit[], sameFamily: boolean): 
 function combinedLog(state: WorkspaceSnapshot | null, reply: CombinedReply, prior?: CombinedLog): CombinedLog {
   const a = state?.entries.find(e => e.id === state.viewing);
   const b = state?.entries.find(e => e.id === state.target);
-  if (!a?.available || !b?.available || !a.path || !b.path || a.path === b.path ||
+  if (!a?.available || !b?.available || a.id === b.id || !a.path || !b.path || a.path === b.path ||
       reply.sameFamily !== (a.family === b.family) ||
       (prior && (!prior.next || prior.sameFamily !== reply.sameFamily))) throw new CombinedFailure();
   // Validate both pages, including the prior boundary and all previously
@@ -124,17 +134,13 @@ function combinedLog(state: WorkspaceSnapshot | null, reply: CombinedReply, prio
   const target = combinedSource(b, reply.targetName, reply.target, prior?.target);
   const next = viewer.tail.next !== null || target.tail.next !== null;
   if (next !== reply.next) throw new CombinedFailure();
-  const rows = combinedRows(viewer.commits, target.commits, reply.sameFamily);
+  const rows = combinedRows(viewer.commits, target.commits, reply.sameFamily, a.id, b.id);
   return { viewer, target, next, sameFamily: reply.sameFamily, rows };
 }
 
-function combinedSources(log: CombinedLog, row: CombinedRow) {
-  return row.source === "both" ? [log.viewer, log.target] : [log[row.source]];
-}
-
-function combinedFilter(log: CombinedLog, text: string) {
+function combinedFilter(log: CombinedLog, text: string, mode: CombinedMode = "all") {
   const query = logSearchKey(text.trim());
-  if (!query) return log.rows;
+  if (!query) return mode === "all" ? log.rows : log.rows.filter(row => row.source === mode);
   const matches = (value: string) => logSearchKey(value).includes(query);
   const sourceMatch = (source: CombinedSource, role: string) =>
     [source.name, source.entry.name, source.entry.alias ?? "", source.entry.path ?? "",
@@ -142,11 +148,11 @@ function combinedFilter(log: CombinedLog, text: string) {
   const viewer = sourceMatch(log.viewer, "Viewing");
   const target = sourceMatch(log.target, "Work target");
   return log.rows.filter(row => {
+    if (mode !== "all" && row.source !== mode) return false;
     const c = row.commit;
-    return (row.source !== "viewer" && target) || (row.source !== "target" && viewer) ||
-      (row.source === "both" && matches("Both")) ||
+    return (row.source === "viewer" ? viewer : target) ||
       [c.subject, c.author, c.committer, c.sha].some(matches) ||
-      combinedSources(log, row).some(source => source.labels.get(c.sha)?.some(matches));
+      log[row.source].labels.get(c.sha)?.some(matches);
   });
 }
 
@@ -164,14 +170,30 @@ function combinedName(source: CombinedSource) {
 function combinedLabel(source: CombinedSource) {
   const page = source.first;
   const branch = page.branch || (page.head ? "Detached" : "Unborn");
-  return [combinedName(source), branch, source.entry.path, page.head || "No commits",
+  return ["#" + source.entry.id, combinedName(source), branch, source.entry.path, page.head || "No commits",
     page.shallow && "Shallow"].filter(Boolean).join(" · ");
+}
+
+// A label, equal SHA or identical family is not a substitute for the same
+// active pair. This stamp only retires UI state; it never grants a read.
+function combinedPair(state: WorkspaceSnapshot | null) {
+  if (!state || state.viewing === null || state.target === null ||
+      state.viewing === state.target || !state.tabs.includes(state.viewing)) return null;
+  const sides = [state.viewing, state.target].map(id => state.entries.find(entry => entry.id === id));
+  if (sides.some(entry => !entry?.available || !entry.path)) return null;
+  return JSON.stringify([state.revision, ...sides.map(entry => [
+    entry!.id, entry!.family, entry!.path, entry!.main, entry!.name, entry!.alias,
+  ])]);
 }
 
 class CombinedPane {
   private readonly dialog = combinedNode("dialog", "dialog");
   private readonly search = combinedNode("input", "search");
   private readonly sources = combinedNode("div", "sources");
+  private readonly filters = new Map<CombinedMode, HTMLButtonElement>();
+  private mode: CombinedMode = "all";
+  private pair: string | null = null;
+  private parked?: ReturnType<CombinedPane["position"]>;
   private readonly list = combinedNode("div", "list");
   private readonly space = combinedNode("div", "space");
   private readonly details = combinedNode("div", "details");
@@ -186,6 +208,7 @@ class CombinedPane {
   private job = Promise.resolve();
   private pending?: AbortController;
   private failed = false;
+  private notice = "";
   private log?: CombinedLog;
   private rows: CombinedRow[] = [];
   private active = -1;
@@ -196,11 +219,24 @@ class CombinedPane {
   constructor(
     private readonly workspace: () => WorkspaceSnapshot | null,
     private readonly read: (request: CombinedRequest, signal: AbortSignal) => Promise<CombinedReply>,
+    private readonly visibility: (open: boolean) => void = () => {},
   ) {
     const tools = combinedNode("div", "tools");
     const heading = combinedNode("strong", "title", "Combined HEADs");
     const close = combinedNode("button", "close", "Back to Log");
-    close.onclick = () => this.close();
+    close.onclick = () => this.suspend();
+    const filter = combinedNode("div", "filter");
+    filter.setAttribute("role", "group");
+    filter.setAttribute("aria-label", "Filter the two loaded HEAD histories");
+    for (const mode of ["all", "viewer", "target"] as const) {
+      const name = mode === "all" ? "Both HEADs" : mode === "viewer" ? "Viewing only" : "Work Target only";
+      const button = combinedNode("button", "filter-" + mode, name);
+      button.setAttribute("aria-controls", "combined-list");
+      button.onclick = () => this.setSource(mode);
+      this.filters.set(mode, button);
+      filter.append(button);
+    }
+    filter.append(combinedNode("span", "order", "Local HEADs · Git order per source · shared IDs shown twice"));
     this.search.type = "search";
     this.search.maxLength = 256;
     this.search.autocomplete = "off";
@@ -272,27 +308,62 @@ class CombinedPane {
       this.select(index);
     };
     this.dialog.setAttribute("aria-labelledby", heading.id);
-    this.dialog.append(tools, this.sources, this.list, this.details, this.status);
+    this.dialog.setAttribute("aria-modal", "false");
+    this.dialog.append(tools, filter, this.sources, this.list, this.details, this.status);
     this.dialog.addEventListener("keydown", event => this.key(event), true);
     window.addEventListener("resize", () => { if (this.dialog.open) this.paint(); });
     this.dialog.oncancel = event => {
       event.preventDefault();
-      if (!this.composing && document.activeElement !== this.search) this.close();
+      if (!this.composing && document.activeElement !== this.search) this.suspend();
     };
     document.body.append(this.dialog);
   }
 
+  get visible() { return this.dialog.open; }
+
   open() {
-    if (this.dialog.open) return;
-    this.dialog.showModal();
+    if (this.visible) return;
+    const pair = combinedPair(this.workspace());
+    if (!pair || pair !== this.pair) this.close();
+    if (!pair) return;
+    this.pair = pair;
+    this.dialog.show();
+    this.visibility(true);
     this.list.focus({ preventScroll: true });
-    this.load("open");
+    if (this.log && this.parked) {
+      const position = this.parked;
+      this.parked = undefined;
+      this.display(position);
+    } else this.load("open");
+  }
+
+  // Returning to the same Work log keeps one window-local snapshot.
+  // An interrupted request cannot resume from a possibly spent cursor.
+  suspend() {
+    if (!this.visible) return;
+    if (!this.log || this.pending || this.failed || this.pair !== combinedPair(this.workspace())) {
+      this.close();
+      return;
+    }
+    this.parked = this.position();
+    this.composing = false;
+    this.ime.reset();
+    this.search.value = this.query;
+    this.advance = 0;
+    this.dialog.close();
+    this.visibility(false);
   }
 
   close() {
     this.pending?.abort();
     this.pending = undefined;
-    this.dialog.close();
+    this.parked = undefined;
+    this.pair = null;
+    this.mode = "all";
+    if (this.visible) {
+      this.dialog.close();
+      this.visibility(false);
+    }
     this.composing = false;
     this.ime.reset();
     this.log = this.bookmark = undefined;
@@ -304,7 +375,7 @@ class CombinedPane {
     this.details.replaceChildren();
     this.space.replaceChildren();
     this.space.style.height = "0px";
-    this.status.textContent = "";
+    this.notice = this.status.textContent = "";
   }
 
   settled() { return this.job; }
@@ -316,12 +387,18 @@ class CombinedPane {
     if (!this.dialog.open || !this.rows.length || this.composing || this.ime.pending ||
         !this.list.clientHeight ||
         this.list.closest("[hidden],[inert]") || (event.isTrusted && document.hidden)) return;
+    // Do not drain the hidden source when the chosen one is exhausted.
+    if (this.mode !== "all" && this.log?.[this.mode].tail.next === null) return;
     const remaining = this.rows.length * this.height - this.list.scrollTop - this.list.clientHeight;
     if (remaining < 10 * this.height) this.load("next");
   }
 
   private load(kind: CombinedRequest["kind"]) {
     if (this.pending || !this.dialog.open || (kind === "next" && this.next.disabled)) return;
+    if (!this.pair || this.pair !== combinedPair(this.workspace())) {
+      this.close();
+      return;
+    }
     const operation = new AbortController();
     this.pending = operation;
     this.advance = 0;
@@ -333,16 +410,27 @@ class CombinedPane {
     try {
       const reply = await this.read({ kind }, operation.signal);
       if (this.pending !== operation) return;
+      const state = this.workspace();
+      if (!this.pair || this.pair !== combinedPair(state)) {
+        this.close();
+        return;
+      }
       const extending = kind === "next";
-      const log = combinedLog(this.workspace(), reply, extending ? this.log : undefined);
+      const log = combinedLog(state, reply, extending ? this.log : undefined);
       const position = extending ? this.position() : undefined;
       const advance = extending ? this.advance : 0;
       if (!extending) this.bookmark = undefined;
       this.log = log;
       const viewing = combinedNode("div");
       const target = combinedNode("div");
-      describe(viewing, "Viewing · " + combinedLabel(log.viewer));
-      describe(target, "Work target · " + combinedLabel(log.target));
+      const label = (name: string, source: CombinedSource) => {
+        const more = source.tail.next !== null;
+        const limit = more && source.commits.length >= combinedLimit;
+        const progress = limit ? "limit reached" : more ? "partial" : "local end";
+        return name + " · " + source.commits.length + " loaded (" + progress + ") · " + combinedLabel(source);
+      };
+      describe(viewing, label("Viewing", log.viewer));
+      describe(target, label("Work Target", log.target));
       this.sources.replaceChildren(viewing, target);
       this.display(position);
       // Only a still-focused keyboard move past the boundary can change
@@ -372,16 +460,21 @@ class CombinedPane {
   }
 
   private controls(message = "") {
+    this.notice = message;
     const log = this.log;
     const limited = log && log.next && Math.max(log.viewer.commits.length, log.target.commits.length) >= combinedLimit;
+    for (const [mode, button] of this.filters) {
+      button.disabled = !log;
+      button.setAttribute("aria-pressed", String(mode === this.mode));
+    }
     this.stop.hidden = !this.pending;
     this.reload.disabled = !!this.pending;
     this.next.disabled = !!this.pending || this.failed || !log?.next || !!limited;
     this.status.classList.toggle("warning", this.failed && !this.pending);
     const count = log ? this.rows.length + " shown · " + log.rows.length + " loaded" : "";
     const scope = limited ? "10,000 per source limit" :
-      log?.next ? "Scroll down or choose Next pages for more" : "End of both local histories";
-    this.status.textContent = [count, message || scope].filter(Boolean).join(" · ");
+      log?.next ? "Partial · Next pages checks both HEADs" : "End of both local histories";
+    this.status.textContent = [count, log && "As loaded", message || scope].filter(Boolean).join(" · ");
   }
 
   private position() {
@@ -393,12 +486,19 @@ class CombinedPane {
     };
   }
 
+  private setSource(mode: CombinedMode) {
+    if (!this.visible || !this.log || this.mode === mode || this.composing || this.ime.pending) return;
+    this.mode = mode;
+    this.filter();
+    this.list.focus({preventScroll: true});
+  }
+
   private filter() {
     // A background page may arrive during IME composition. Filter the new
     // rows with the last committed query, never with unfinished preedit.
     this.query = this.search.value.trim();
     if (!this.log) return;
-    const filtering = !!this.query;
+    const filtering = !!this.query || this.mode !== "all";
     if (filtering && !this.bookmark) this.bookmark = this.position();
     this.display(filtering ? undefined : this.bookmark);
     if (!filtering) this.bookmark = undefined;
@@ -406,13 +506,13 @@ class CombinedPane {
 
   private display(position?: ReturnType<CombinedPane["position"]>) {
     if (!this.log) return;
-    this.rows = combinedFilter(this.log, this.query);
+    this.rows = combinedFilter(this.log, this.query, this.mode);
     this.space.style.height = this.rows.length * this.height + "px";
     const first = this.rows.findIndex(row => row.key === position?.first);
     const active = this.rows.findIndex(row => row.key === position?.active);
     this.list.scrollTop = position && first >= 0 ? first * this.height + position.pixel : 0;
     this.select(active < 0 ? 0 : active, false);
-    if (!this.pending && !this.failed) this.controls();
+    this.controls(this.pending || this.failed ? this.notice : "");
   }
 
   private select(index: number, reveal = true) {
@@ -427,10 +527,11 @@ class CombinedPane {
       const c = row.commit;
       const details = [c.sha + " · " + c.subject,
         c.author + " · Committed by " + c.committer + " · " + c.committed_at];
-      for (const source of combinedSources(this.log, row)) {
-        const labels = source.labels.get(c.sha) ?? [];
-        details.push([source.entry.path, ...labels].join(" · "));
-      }
+      const source = this.log[row.source];
+      const role = row.source === "viewer" ? "Viewing" : "Work Target";
+      details.push([role + " #" + source.entry.id, source.entry.path,
+        ...(source.labels.get(c.sha) ?? [])].join(" · "));
+      details.push("Parents · " + (c.parents.join(" ") || (source.first.shallow ? "None listed locally" : "None")));
       this.details.textContent = details.join("\n");
       if (reveal) {
         const y = this.active * this.height;
@@ -460,12 +561,13 @@ class CombinedPane {
 
   private item(index: number) {
     const row = this.rows[index];
-    const source = row.source === "both" ? "Both" :
-      (row.source === "viewer" ? "Viewing · " : "Target · ") + combinedName(this.log![row.source]);
+    const side = this.log![row.source];
+    const source = (row.source === "viewer" ? "Viewing #" : "Target #") + side.entry.id + " · " + combinedName(side);
     const element = combinedNode("div", "row-" + index);
     element.dataset.combinedRow = String(index);
     element.dataset.source = row.source;
     element.dataset.key = row.key;
+    element.dataset.checkout = String(side.entry.id);
     element.dataset.sha = row.commit.sha;
     element.setAttribute("role", "option");
     element.setAttribute("aria-selected", String(index === this.active));
@@ -491,6 +593,11 @@ class CombinedPane {
         event.preventDefault();
         if (!event.repeat) this.load("next");
       }
+      return;
+    }
+    if (!composing && event.key === "Escape" && event.target !== this.search) {
+      event.preventDefault();
+      if (!event.repeat) this.suspend();
       return;
     }
     if (composing || event.target !== this.list || !this.rows.length) return;

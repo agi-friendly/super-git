@@ -91,8 +91,9 @@ interface ManagerHost {
     review(token: string, id: number): Promise<CatalogProposal | null>;
   };
   tracking?: TrackingSend;
+  branches?: BranchesRead;
   action(action: WorkspaceAction): Promise<WorkspaceSnapshot>;
-  readonly fixedExamples?: boolean;
+  readonly fixedExamples?: "fetch" | "changes";
   pick(scan: boolean): Promise<CatalogProposal | null>;
   rescan(root: number): Promise<CatalogProposal>;
   more(): Promise<CatalogProposal>;
@@ -101,6 +102,7 @@ interface ManagerHost {
   verify(): Promise<WorkspaceSnapshot>;
   cancel(): Promise<void>;
   work(visible: boolean): void;
+  leaveCombined?(): void;
   scanAvailable: boolean;
 }
 
@@ -286,6 +288,7 @@ function managerDrag(row: HTMLElement, index: number, move: (to: number) => void
 
 class RepoManager {
   readonly tracking?: TrackingPane;
+  readonly branches?: BranchPane;
   private readonly root = ui("manager");
   private readonly main = document.querySelector("main")!;
   private readonly tabs = ui("repos");
@@ -307,6 +310,7 @@ class RepoManager {
   private job = 0;
 
   constructor(private state: WorkspaceSnapshot, private readonly host: ManagerHost) {
+    if (host.branches) this.branches = new BranchPane(host.branches);
     if (host.tracking) this.tracking = new TrackingPane(() => this.state, host.tracking, snapshot => this.refresh(snapshot));
     this.alert.id = "manager-alert";
     this.alert.setAttribute("role", "alert");
@@ -331,10 +335,12 @@ class RepoManager {
   async settled() {
     while (this.inFlight) await this.inFlight;
     await this.tracking?.settled();
+    await this.branches?.settled();
   }
 
   refresh(snapshot: WorkspaceSnapshot) {
     if (snapshot.revision < this.state.revision) return;
+    if (snapshot.revision !== this.state.revision) this.branches?.close();
     this.state = snapshot;
     this.render();
   }
@@ -467,6 +473,9 @@ class RepoManager {
       if (!this.visible && this.openingTab !== undefined && this.state.tabs.includes(id)) this.queuedTab = id;
       return;
     }
+    // Both tab clicks and tab shortcuts must leave the paired view before
+    // deciding whether this is just a return to the mounted single log.
+    this.host.leaveCombined?.();
     if (!this.visible && id === this.state.viewing && this.entry(id).available) {
       this.switchMode(false);
       return;
@@ -478,8 +487,17 @@ class RepoManager {
   private key(event: KeyboardEvent) {
     if (document.getElementById?.("change-view")?.hidden === false) return;
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key === "Process" ||
-        (event.metaKey && event.ctrlKey) || document.querySelector("dialog[open]:not([data-space])")) return;
+        (event.metaKey && event.ctrlKey) ||
+        document.querySelector("dialog[open]:not([data-space]):not(#combined-dialog)")) return;
     const mod = event.metaKey || event.ctrlKey;
+    const code = event.code;
+    const bracket = mod && event.shiftKey && (code === "BracketLeft" || code === "BracketRight");
+    const cycle = (event.ctrlKey && !event.metaKey && event.key === "Tab") || bracket;
+    const number = mod && !event.shiftKey && /^Digit[1-9]$/.test(code);
+    // Combined is a nonmodal view. Only tab navigation can reach the
+    // underlying strip; in particular, never close a hidden Work tab.
+    if (document.getElementById?.("combined-dialog")?.hasAttribute("open") &&
+        (event.altKey || !(cycle || number))) return;
     if (this.visible && mod && !event.altKey && !event.shiftKey && (event.key.toLowerCase() === "f" || event.code === "KeyF")) {
       event.preventDefault();
       if (!(event.target instanceof HTMLInputElement)) document.getElementById("manager-search")?.focus();
@@ -503,20 +521,18 @@ class RepoManager {
       return;
     }
     const { tabs, viewing } = this.state;
-    const code = event.code;
-    const bracket = mod && event.shiftKey && (code === "BracketLeft" || code === "BracketRight");
     if (mod && !event.shiftKey && code === "KeyO") {
       event.preventDefault();
       if (!event.repeat) this.pickFromWork(event);
     } else if (mod && event.shiftKey && code === "KeyM") {
       event.preventDefault();
       if (!event.repeat && !this.inFlight) this.switchMode(true);
-    } else if ((event.ctrlKey && !event.metaKey && event.key === "Tab") || bracket) {
+    } else if (cycle) {
       event.preventDefault();
       const position = tabs.indexOf(this.queuedTab ?? this.openingTab ?? viewing!);
       const previous = bracket ? code === "BracketLeft" : event.shiftKey;
       if (tabs.length) this.open(tabs[(position + (previous ? -1 : 1) + tabs.length) % tabs.length]);
-    } else if (mod && !event.shiftKey && /^Digit[1-9]$/.test(code)) {
+    } else if (number) {
       event.preventDefault();
       const id = tabs[Number(code.slice(-1)) - 1];
       if (id !== undefined) this.open(id);
@@ -801,7 +817,9 @@ class RepoManager {
           this.drawManager();
         }), managerButton("Discard Edits", () => { this.paused = undefined; this.drawManager(); }));
     } else {
-      if (this.host.fixedExamples) actions.append(managerNode("span", "mgr-muted", "Fetch Practice · Only the four generated worktrees are available."));
+      if (this.host.fixedExamples) actions.append(managerNode("span", "mgr-muted", this.host.fixedExamples === "changes"
+        ? "Work Changes Practice · Only the two generated worktrees are available."
+        : "Fetch Practice · Only the four generated worktrees are available."));
       else actions.append(managerButton("Add Folder…", () => this.pick(false), "", "manager-add"));
       const finder = this.host.finder;
       if (finder) {
@@ -853,7 +871,7 @@ class RepoManager {
     const footer = managerNode("div", "mgr-actions");
     const target = managerNode("span", "mgr-muted", s.tabs.length + "/32 open" + (this.modified ? " · Temporary changes" : ""));
     footer.append(target);
-    if (this.source === "all" && s.entries.length > 1) {
+    if (this.source === "all" && s.entries.length > 1 && this.host.fixedExamples !== "changes") {
       footer.append(managerButton("Forget Multiple…", () => this.chooseForget(), "", "manager-forget-multiple"));
     }
     if (s.reopen !== null) {
@@ -1024,6 +1042,14 @@ class RepoManager {
       row.append(spaces);
     }
     if (!this.paused && !this.checking) {
+      const pane = this.branches;
+      if (pane) {
+        const browse = managerButton("Branches…", () => pane.open(repo, this.state.revision, browse),
+          "Inspect branches and worktrees · " + this.describeEntry(entry));
+        browse.dataset.branches = String(repo);
+        browse.disabled = !entry.available;
+        row.append(browse);
+      }
       const button = this.tracking?.button(entry);
       if (button) row.append(button);
     }
@@ -1039,9 +1065,12 @@ class RepoManager {
       const alias = managerButton("Alias…", () => this.rename(entry), "Edit family alias · " + entry.name);
       alias.dataset.alias = String(repo);
       alias.disabled = !entry.available;
-      const forget = managerButton("Forget…", () => this.forget([repo]), "Forget from catalog · " + entry.name);
-      forget.dataset.forget = String(repo);
-      row.append(alias, forget);
+      row.append(alias);
+      if (this.host.fixedExamples !== "changes") {
+        const forget = managerButton("Forget…", () => this.forget([repo]), "Forget from catalog · " + entry.name);
+        forget.dataset.forget = String(repo);
+        row.append(forget);
+      }
     }
     const open = managerButton(!entry.available ? "Retry" : inTabs ? "View" : "Open", () => this.open(repo), "Open log · " + entry.name);
     open.disabled = !inTabs && this.state.tabs.length >= 32;

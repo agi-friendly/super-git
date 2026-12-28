@@ -5,10 +5,17 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::time::SystemTime;
 
-#[cfg(unix)]
+#[cfg(any(unix, feature = "changes-practice"))]
 mod checksum;
-#[cfg(unix)]
+#[cfg(any(unix, feature = "changes-practice"))]
 mod format;
+
+/// Framing and trailer proof on already captured bytes. This grants no
+/// permission to open a live index or run an ordinary Windows status read.
+#[cfg(feature = "changes-practice")]
+pub fn practice_sha1(data: &[u8]) -> bool {
+    data.len() <= 64 * 1024 && format::standalone(data, 20) && checksum::valid(data, 20)
+}
 
 const BLOCKED: &str =
     "Status unavailable: shared index, invalid structure or unverifiable index checksum.";

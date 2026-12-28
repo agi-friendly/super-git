@@ -1,4 +1,5 @@
 //! A local, single-HEAD log. History-edit limits belong to write planning.
+use crate::git::command::metrics::{self, Kind};
 #[cfg(any(not(windows), test))]
 use std::fs;
 use std::io::{self, Read, Write};
@@ -16,16 +17,21 @@ use crate::git::worktree::parse_worktree_list;
 use crate::model::WorktreeInfo;
 use crate::Result;
 
+#[cfg(all(unix, feature = "branch-practice"))]
+pub mod branches;
 pub mod catalog;
 mod changes;
 pub mod checkpoint;
 pub mod committed_patch;
+mod coordinates;
 pub mod cues;
 pub mod files;
 pub(crate) mod filters;
 pub mod locate;
 pub mod overview;
 pub mod refs;
+#[cfg(all(windows, feature = "changes-practice"))]
+pub mod sample_handle;
 #[cfg(windows)]
 mod windows_identity;
 pub mod working_diff;
@@ -180,6 +186,18 @@ pub fn read_member_generation(path: &Path, git_dir: &Path) -> io::Result<String>
     Ok(format!("sha256:{:x}", digest.finalize()))
 }
 
+/// Reuse the local history identities after the sealed sample reader has
+/// proved a fixed primary checkout. No Git command or directory discovery.
+#[cfg(feature = "changes-practice")]
+pub fn sample_coordinates(path: &Path) -> io::Result<(String, String, String)> {
+    let admin = path.join(".git");
+    Ok((
+        repository_id(&admin),
+        repository_instance(&admin)?,
+        read_member_generation(path, &admin)?,
+    ))
+}
+
 /// Windows native metadata access for a trusted, already resolved canonical
 /// local path. No renderer authority and no Git invocation. Missing optional
 /// metadata is distinguished from a redirected, aliased, changing or large file.
@@ -223,16 +241,26 @@ fn checkout(
     request: &LogRequest,
     expected_root: Option<&Path>,
 ) -> Result<(LogPage, PathBuf)> {
+    let _phase = metrics::start(Kind::Checkout);
     #[cfg(not(windows))]
     let folder = normalize_existing_path(&request.path)?;
     #[cfg(windows)]
     let folder = windows_identity::directory(&request.path)?.0;
     #[cfg(windows)]
-    let trusted_layout = catalog::windows_preflight(&folder)?;
-    // Refuse Git versions without offline reads, even on a partial clone.
-    let path = canonical_git_dir(
-        git.run_path_in(&folder, ["--no-lazy-fetch", "rev-parse", "--show-toplevel"])?,
-    )?;
+    let trusted_layout = {
+        let _pre = metrics::start(Kind::NativePre);
+        catalog::windows_preflight(&folder)?
+    };
+    // Only a bound, exact root can use the same working directory for all
+    // three questions. A subfolder must still discover the top first.
+    let (top, observed) = if coordinates::eligible(&folder, request, expected_root) {
+        let locations = coordinates::read(git, &folder)?;
+        (locations.top, Some((locations.common, locations.git_dir)))
+    } else {
+        let top = git.run_path_in(&folder, ["--no-lazy-fetch", "rev-parse", "--show-toplevel"])?;
+        (top, None)
+    };
+    let path = canonical_git_dir(top)?;
     #[cfg(windows)]
     if !windows_identity::same_directory(&folder, &path) {
         return Err(invalid("Git found a different checkout from the selected marker.").into());
@@ -245,19 +273,29 @@ fn checkout(
     if mismatched_root {
         return Err(invalid("Git found a different checkout from the selected marker.").into());
     }
-    let common = canonical_git_dir(git.run_path_in(
-        &path,
-        [
-            "--no-lazy-fetch",
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-common-dir",
-        ],
-    )?)?;
-    let git_dir = canonical_git_dir(git.run_path_in(
-        &path,
-        ["--no-lazy-fetch", "rev-parse", "--absolute-git-dir"],
-    )?)?;
+    // Opening an admin path is allowed only after all top-level checks,
+    // including native Windows identity, have accepted the same root.
+    let (common, git_dir) = if let Some((common, admin)) = observed {
+        if folder.as_os_str() != path.as_os_str() {
+            return Err(invalid("The checkout root spelling changed.").into());
+        }
+        (canonical_git_dir(common)?, canonical_git_dir(admin)?)
+    } else {
+        let common = canonical_git_dir(git.run_path_in(
+            &path,
+            [
+                "--no-lazy-fetch",
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ],
+        )?)?;
+        let git_dir = canonical_git_dir(git.run_path_in(
+            &path,
+            ["--no-lazy-fetch", "rev-parse", "--absolute-git-dir"],
+        )?)?;
+        (common, git_dir)
+    };
     let family = repository_id(&common);
     // Git can discover a parent repository when a nested checkout disappears.
     // Never restore the old selection against that newly discovered root.
@@ -284,11 +322,14 @@ fn checkout(
         })
         .collect::<Vec<_>>();
     #[cfg(windows)]
-    if trusted_layout != catalog::windows_preflight(&path)?
-        || trusted_layout.0 != common
-        || trusted_layout.1 != git_dir
     {
-        return Err(invalid("Checkout metadata changed during inspection.").into());
+        let _post = metrics::start(Kind::NativePost);
+        if trusted_layout != catalog::windows_preflight(&path)?
+            || trusted_layout.0 != common
+            || trusted_layout.1 != git_dir
+        {
+            return Err(invalid("Checkout metadata changed during inspection.").into());
+        }
     }
     #[cfg(windows)]
     if worktrees
@@ -495,6 +536,7 @@ fn read_head_commits(git: &Git, path: &Path, tip: &str, offset: usize) -> Result
 }
 
 fn parse_log(output: &[u8]) -> io::Result<Vec<LogCommit>> {
+    let _phase = metrics::start(Kind::Parsing);
     if !output.is_empty() && !output.ends_with(b"\0") {
         return Err(invalid("Truncated log record."));
     }

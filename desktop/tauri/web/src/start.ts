@@ -3,7 +3,8 @@ async function launchLog() {
   const app = new LogApp(info);
   await app.start();
   if (!info.check) return;
-  if (info.fetch_example) await runFetchCheck(app);
+  if (info.sealed_changes) await runSealedChangesCheck(app);
+  else if (info.fetch_example) await runFetchCheck(app);
   else if (info.workspace_writer) await runWriterCheck(app);
   else if (info.workspace && !info.practice && info.workspace_changes) await runWorkspaceChangesCheck(app);
   else if (info.workspace) await runManagerChecks(app);

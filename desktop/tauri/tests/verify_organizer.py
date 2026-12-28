@@ -23,7 +23,8 @@ def launch(env, *args):
     if practice.WINDOWS:
         command = [env["COMSPEC"], "/d", "/c", "ManagerPractice.cmd"]
     else:
-        command = [TAURI / ("SpaceManager.command" if "--selected-files" in sys.argv else "ManagerPractice.command")]
+        name = "SpaceManager.command" if "--selected-files" in sys.argv else "ManagerPractice.command"
+        command = [TAURI / ("ManagerBranches.command" if "--branches" in sys.argv else name)]
     return subprocess.run([*command, "--check", *args], cwd=TAURI, env=env, stdin=subprocess.DEVNULL,
                           capture_output=True, timeout=210)
 
@@ -34,6 +35,16 @@ def oracle(profile, home):
 
     def read(path, *args):
         return subprocess.check_output([git, *args], cwd=path, env=env, timeout=30).decode().strip()
+
+    def context(tree, commit, base, *paths):
+        # Ask Git about only the fixture's chosen paths. Never pass renderer
+        # output back to Git or infer a merge parent from the preview.
+        fields = read(tree, "diff-tree", "--name-status", "--no-commit-id", "--no-renames",
+                      "-r", "-z", base or "--root", commit, "--", *paths).split("\0")
+        assert len(fields) == 2 * len(paths) + 1 and fields[-1] == ""
+        assert fields[1::2] == list(paths)
+        files = [{"status": status, "path": path} for status, path in zip(fields[:-1:2], paths)]
+        return {"commit": commit, "base": base, "files": files}
 
     trees = organizer.members(profile)
     branches = [read(tree, "symbolic-ref", "--short", "HEAD") for tree in trees]
@@ -60,7 +71,18 @@ def oracle(profile, home):
             assert path not in expected
             expected[path] = ["—" if x == "-" else x for x in (added, removed)]
         stats = tip, expected
-    return branches, heads, anchor, stats
+    boundary = read(trees[0], "rev-list", "--topo-order", "--skip=99", "--max-count=2", "HEAD").splitlines()
+    assert len(boundary) == 2 and heads[3] == heads[4]
+    contexts = []
+    if "--selected-files" not in sys.argv and "--branches" not in sys.argv:
+        root, = read(trees[0], "rev-list", "--max-parents=0", "HEAD").splitlines()
+        contexts.append(context(trees[0], root, None, "map.txt"))
+        if stats:
+            merge, first, second = read(trees[1], "rev-list", "--parents", "-1", tip + "^1").split()
+            assert first != second
+            contexts.append(context(trees[1], tip, merge, "docs/guide.txt", "src/guide.txt", "안내.txt"))
+            contexts.append(context(trees[1], merge, first, "east.txt"))
+    return branches, heads, anchor, stats, boundary, contexts
 
 
 def check_report(proc, restart, expected):
@@ -69,6 +91,7 @@ def check_report(proc, restart, expected):
     report = data["primary"]
     assert proc.returncode == 0 and data["ok"] is True and report["ok"] is True, report.get("reason")
     assert data["secondary"] is None and report["restart"] is restart
+    assert ("branches" in report) == ("--branches" in sys.argv)
     assert report["roots"] == (0 if practice.WINDOWS else 1)
     assert report["tracking"] is (sys.platform == "darwin")
     assert report["preview"] is (sys.platform == "darwin")
@@ -85,7 +108,18 @@ def check_report(proc, restart, expected):
     assert report["tabs"] == [atlas, north, south, one, three, two]
     assert report["spaces"] == [[three, one], report["tabs"]]
     assert report["viewing"] == atlas == report["target"]
-    branches, heads, anchor, stats = expected
+    branches, heads, anchor, stats, boundary, contexts = expected
+    # Restart revisits root Details but does not repeat the statistics tour.
+    previews = contexts[:1] if restart else contexts
+    assert isinstance(report["contexts"], list) and len(report["contexts"]) == len(previews)
+    for preview in previews:
+        assert preview in report["contexts"]
+    assert report["combinedHeads"] == {
+        "viewer": one, "viewerHead": heads[3], "target": atlas, "boundary": boundary,
+    }
+    assert report["linkedHeads"] == (None if restart else [
+        {"checkout": two, "sha": heads[4]}, {"checkout": one, "sha": heads[3]},
+    ])
     if stats and not restart:
         observed = report["fileStatistics"]
         assert observed["commit"] == stats[0] and observed["localReads"] == 0
@@ -202,10 +236,45 @@ def verify():
 
     expected = oracle(profile, home)
     reports = []
+    original_bookmark = None
+    flags = ["--timing"] if sys.argv[1:] == ["--timing"] else []
     for restart in (False, True):
-        reports.append(check_report(launch(env), restart, expected))
+        # The setup and corrupt-profile control stay unchanged. Make the
+        # trace discoverable even if the app never publishes its report.
+        proc = launch(env, *flags)
+        if flags:
+            import manager_timing
+            traces = list(profile.parent.parent.glob("manager-timing-*.jsonl"))
+            assert len(traces) == 1 + int(restart)
+            for trace in traces:
+                if not manager_timing.summary(trace)["reported_ok"]:
+                    print("Incomplete Manager check", base.name, trace.name, file=sys.stderr)
+        reports.append(check_report(proc, restart, expected))
+        if flags:
+            assert all(manager_timing.summary(trace)["reported_ok"] for trace in traces)
         assert state.is_file() and organizer.digest(repos) == before and same_index()
         check_saved(state, reports[-1])
+        # Compare the actual native record with the independent Git anchor.
+        # A restart, a second save, and a visit cannot reset its deadline.
+        persisted = json.loads(state.read_bytes())
+        if "--selected-files" in sys.argv or "--branches" in sys.argv:
+            assert reports[-1]["bookmark"] is None and "bookmarks" not in persisted
+        else:
+            section = persisted["bookmarks"]
+            assert section["version"] == 1
+            book = section["data"]
+            mark, = book["marks"]
+            assert mark["status"] == "saved" and mark["expires"] - mark["created"] == 86_400_000
+            assert mark["created"] <= book["high_water_ms"] < mark["expires"]
+            key = mark["key"]
+            assert key["sha"] == expected[2] and key["repo"] == reports[-1]["viewing"]
+            assert key["scope"] == "HEAD" and key["branch"] == "main"
+            assert reports[-1]["bookmark"] == {"id": mark["id"], "sha": key["sha"]}
+            if restart:
+                assert mark == original_bookmark and book["revision"] == 3
+            else:
+                assert book["revision"] == 1
+                original_bookmark = mark
     first, restored = reports
     for field in ("ids", "tabs", "spaces", "target", "viewing", "reading"):
         assert first[field] == restored[field], field
@@ -220,7 +289,8 @@ def verify():
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run without -O so all assertions are checked.")
-    if sys.argv[1:] and (sys.argv[1:] != ["--selected-files"] or sys.platform != "darwin"):
-        raise SystemExit("Only macOS supports the optional --selected-files check.")
+    if sys.argv[1:] not in ([], ["--timing"]):
+        if sys.argv[1:] not in (["--selected-files"], ["--branches"]) or sys.platform != "darwin":
+            raise SystemExit("Choose the standard timing check or a separate macOS trial.")
     os.umask(0o077)
     verify()

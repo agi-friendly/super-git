@@ -42,3 +42,22 @@
 #log-column-options label { display: flex; gap: 6px; align-items: center; }
 #log-column-options input { padding: 0 4px; min-width: 0; }
 #log-column-reset { margin-right: 8px; }
+
+#context-preview {
+  width: min(680px, 92vw); padding: 18px; max-height: 90vh; background: var(--surface);
+  color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+}
+#context-preview::backdrop { background: #10182655; }
+#context-preview[open] { display: flex; flex-direction: column; gap: 10px; }
+#context-preview h2 { margin: 0; font-size: 16px; }
+#context-preview p { margin: 0; color: var(--muted); }
+#context-preview label { display: flex; align-items: center; gap: 7px; }
+#context-subjects, #context-label { height: auto; margin: 0; }
+#context-preview #context-warning { padding: 8px 10px; background: var(--warning); color: var(--alert); }
+#context-text {
+  white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; overscroll-behavior: contain;
+  max-height: 46vh; font: 12px/1.65 var(--mono); margin: 0; padding: 10px; background: var(--toolbar);
+  border-radius: 6px; border: 1px solid var(--line);
+}
+#context-preview > div { display: flex; justify-content: flex-end; gap: 8px; }
+#context-copy { color: var(--blue); }

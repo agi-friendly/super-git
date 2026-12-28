@@ -1,9 +1,13 @@
 //! The two webviews share only the approved catalog. Selection, anchors and
 //! cancellation stay window-local, including when a closed window is reopened.
+#[cfg(all(target_os = "macos", feature = "manager-branches"))]
+pub mod branches;
 mod inspector;
 #[cfg(target_os = "macos")]
 pub mod patch;
 mod reviews;
+#[cfg(feature = "organizer-changes")]
+mod sealed;
 #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
 pub mod selected;
 pub mod tracking;
@@ -26,6 +30,8 @@ struct Window {
     navigation: Navigation,
     files: Inspector,
     changes: Inspector,
+    #[cfg(feature = "organizer-changes")]
+    sealed_list: Option<sealed::List>,
     viewer: crate::revision::Viewer,
     #[cfg(target_os = "macos")]
     patch: patch::Panel,
@@ -39,6 +45,10 @@ impl Window {
         #[cfg(target_os = "macos")]
         self.patch.reset();
         self.changes.stop();
+        #[cfg(feature = "organizer-changes")]
+        {
+            self.sealed_list = None;
+        }
         self.viewer = Default::default();
     }
 
@@ -207,7 +217,9 @@ impl Task {
         repo: &Repository,
         display_id: &str,
     ) -> Result<Reply, String> {
+        let waiting = crate::timing::Span::start("host", "history-slot");
         let _guard = view.worker.lock().map_err(|_| CANCELED)?;
+        drop(waiting);
         if self.cancel.load(Ordering::Acquire) {
             return Err(CANCELED.into());
         }

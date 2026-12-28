@@ -42,6 +42,22 @@ lines or guarantee a unique mapping through merges, renames and
 repeated lines. In Practice, the separate [Trace changes](RANGE-TRACE-PREWORK.md)
 action shows Git's line changes, boundaries and uncertainty.
 
+## From line origin to file history
+
+Use the current viewer ticket and selected child index to request file
+history. The line's full origin commit ID is only a local match hint.
+Highlight every matching parent edge in native order, including when
+two parents give different patches. Never send the origin label or ID as
+an argument or substitute an unrelated comparison if the origin is absent.
+Only an explicit click on a row grants a comparison by its current index.
+
+History invalidates the native blob ticket. Back uses the current ticket
+to browse the same entry and the newly issued ticket to read the original
+range. Verify the selected checkout, revision, entry, line and full
+origin again before restoring focus. Discard both steps on cancellation.
+An uncertain read clears the prior content. No working file or new log
+scope is opened.
+
 ## Verification
 
 Run the web tests, nested Rust tests and packaged
@@ -50,6 +66,14 @@ The Python check uses a private worker pipe and three real synthetic
 revisions, then checks the linked control. Manager Practice exercises
 the actual Files route, ticket rotation, rejection and cancellation
 inside a hidden webview. Repeat independently on both supported hosts.
+
+The packaged Practice check opens a committed line, inspects its root
+comparison and returns to the same Blame row. Manager also exercises the
+round trip on restart before checking the saved draft. The separate
+`tests/verify_file_investigation.py` calls the packaged worker on a generated
+merge with Korean names and CRLF. It checks three line origins, explicit
+parent patches, an exact rename and an ambiguous history stop. This worker
+check does not exercise native window controls or a physical keyboard.
 
 ## Native integration acceptance checklist
 

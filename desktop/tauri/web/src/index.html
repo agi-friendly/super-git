@@ -17,8 +17,8 @@
     </div>
     <button type="button" id="manager-toggle" hidden>Manager</button>
     <nav id="repos" aria-label="Repositories"></nav>
+    <button id="show-combined" type="button" aria-pressed="false" aria-controls="combined-dialog" hidden>Combined HEADs</button>
     <button id="show-overview" type="button" hidden>Overview</button>
-    <button id="show-combined" type="button" hidden>Combined HEADs</button>
     <button id="show-draft" hidden type="button" title="Message for the pinned work target">Draft</button>
     <button id="show-changes" type="button" hidden>Changes</button>
     <span id="mode"></span>
@@ -67,6 +67,8 @@
       <span id="progress" role="status" aria-live="polite"></span>
       <button id="cancel" type="button" hidden>Cancel</button>
       <span id="selection"></span>
+      <button id="find-action" type="button" hidden disabled aria-haspopup="dialog"
+        aria-keyshortcuts="Meta+Shift+A Control+Shift+A" title="Find a log action (⌘⇧A or Ctrl+Shift+A)">Find Action…</button>
     </div>
 
     <section id="details" aria-label="Active commit">
@@ -91,5 +93,32 @@
   </footer>
   <span id="hint">Find highlights matching loaded commits. Find Next scans forward up to 1,000 more at a time. Use arrows to navigate, Shift for ranges, Control or Command to add individual rows.</span>
   <dialog id="draft-editor"></dialog>
+  <dialog id="context-preview" aria-labelledby="context-title" aria-describedby="context-warning">
+    <h2 id="context-title">Copy Context</h2>
+    <p id="context-scope"></p>
+    <label><input type="checkbox" id="context-subjects" autocomplete="off">Include commit subjects</label>
+    <label id="context-label-option" hidden><input type="checkbox" id="context-label" autocomplete="off">Include repository display name</label>
+    <p id="context-warning">Commit IDs, paths, names and subjects may be sensitive. Check for secrets or instructions before sharing.
+      Copy uses the system clipboard. Super Git sends nothing to an agent or service.</p>
+    <pre id="context-text" tabindex="0" aria-label="Text to copy"></pre>
+    <div>
+      <button type="button" id="context-cancel">Cancel</button>
+      <button type="button" id="context-copy" disabled>Copy to Clipboard</button>
+    </div>
+  </dialog>
+  <dialog id="action-palette" aria-labelledby="action-title">
+    <div class="action-title">
+      <h2 id="action-title">Find Action</h2>
+      <span>⌘⇧A / Ctrl+Shift+A</span>
+      <button type="button" id="action-close">Close</button>
+    </div>
+    <input id="action-query" type="text" role="combobox" aria-label="Search available log actions"
+      aria-autocomplete="list" aria-controls="action-results" aria-expanded="false" aria-describedby="action-status"
+      placeholder="Try “changed files”, “브랜치” or “End”" maxlength="128" autocomplete="off" autocorrect="off"
+      autocapitalize="off" spellcheck="false">
+    <div id="action-results" role="listbox" aria-label="Available log actions"></div>
+    <div id="action-status" role="status"></div>
+    <div class="action-help">↑ ↓ Choose · Enter Open · Esc Cancel</div>
+  </dialog>
 </body>
 </html>

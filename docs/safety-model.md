@@ -19,6 +19,31 @@ Each window uses a separate session. Changing a viewing scope grants no
 authority to pin a target or mutate Git. Status is unavailable. A cached
 remote-tracking ref says nothing about current server state.
 
+The separate [branch inspector](../desktop/tauri/branch-practice/README.md)
+uses a generated family and a private home. It compares the sealed example
+before and after inspection and rejects stale or outside family metadata.
+A missing checkout or failed status is never treated as clean. Neither
+tip age nor reachability confers permission to modify or remove anything.
+
+The optional [Branch Manager build](../desktop/tauri/MANAGER-BRANCHES.md)
+restricts inspection to complete registered families inside its sealed
+examples. Resolve each comparison from the issued row ticket. Reject
+changed layout, scope, membership or tips. Never turn an unverified
+status or reachability result into permission to modify a worktree.
+
+[Changes Practice](../desktop/tauri/changes-practice/README.md) accepts
+only a fixed private example, with no arbitrary paths or Git arguments
+in IPC. A comparison requires the issued proof, exact row and side.
+Refuse uncertain status or changed membership. The trial adds no working
+status, checkout or write authority to a Windows workspace.
+
+[Work Changes Practice](../desktop/tauri/WORK-CHANGES.md) binds the two
+fixed sample identities before opening a separate profile. Each list
+belongs to one window, layout and target. A diff requires its original row
+and side. Repinning, replacing the list or closing the pane invalidates
+the ticket. Only practice session state can change. No live working-tree
+privilege or Git action is granted.
+
 The [Organizer](adr/0029-tauri-workspace.md) adds explicit local checkout
 and family review. The launcher handles native choices. The application
 revalidates scoped grants, their directory generations and selected
@@ -293,6 +318,33 @@ membership. Reopening follows the ordinary identity and scope checks.
 Preserve exact paths for dedicated path copying. Keep keyboard commands
 out of an active input composition. The Manager's **Forget** command
 requires its own confirmation and never deletes a folder.
+
+### Temporary commit bookmarks
+
+Only the primary standard Organizer can persist a [commit bookmark](../desktop/tauri/README.md#commit-bookmarks).
+Use native session and page grants for the exact viewed checkout, scope,
+branch and commit. Reject a missing registration, a replacement member,
+a moved checkout, a different row, stale layout, stale bookmark revision
+or a canceled review. Bind the original family, instance, member, root,
+admin directory and approved discovery boundary. Preserve exact snapshot
+evidence for named and aggregate histories and detached HEAD. A bookmark
+cannot start a lookup beyond the user's loaded selection or confer write
+permission. A list entry is not a successful live verification.
+
+Apply a fixed 86,400,000 ms lifetime from the original native UTC save.
+Observe UTC and monotonic elapsed time, recheck before publication, and
+persist expiry or detected rollback without renewing any record. With
+bookmarks present, persist the observed UTC floor and all deadline
+transitions before a cancellable row check. A failed or canceled worker
+may never publish. After a storage wait, a new expiry on either the
+requested row or another record cancels dispatch or navigation and
+requires a fresh action. A list may also advance the clock floor.
+Fail closed on malformed
+data, unverified storage, unsafe time or a lost write. The checksum detects
+accidental damage, not a malicious local writer. An offline profile cannot
+prove elapsed time across arbitrary system clock changes or replacement
+with an older copy. Expiry prevents use, not physical retention of the
+entry. Keep old profile copies separate for rollback.
 
 ### Browsing references
 

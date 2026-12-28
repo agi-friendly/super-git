@@ -2,6 +2,23 @@
 #[cfg(any(
     all(feature = "workspace-write-lab", feature = "fetch-practice"),
     all(
+        feature = "manager-branches",
+        any(
+            feature = "selected-files-lab",
+            feature = "workspace-write-lab",
+            feature = "fetch-practice"
+        )
+    ),
+    all(
+        feature = "organizer-changes",
+        any(
+            feature = "manager-branches",
+            feature = "workspace-write-lab",
+            feature = "fetch-practice",
+            feature = "selected-files-lab"
+        )
+    ),
+    all(
         feature = "selected-files-lab",
         any(feature = "workspace-write-lab", feature = "fetch-practice")
     )
@@ -9,6 +26,31 @@
 compile_error!("Build each isolated trial separately.");
 
 fn main() {
+    // A reused target directory must not carry another role's IPC grants.
+    #[cfg(any(feature = "manager-branches", feature = "organizer-changes"))]
+    println!("cargo:rerun-if-env-changed=TAURI_CONFIG");
+    #[cfg(feature = "manager-branches")]
+    {
+        println!("cargo:rerun-if-changed=branch-manager-config.json");
+        let supplied = std::env::var("TAURI_CONFIG").unwrap_or_default();
+        assert!(
+            supplied.trim() == include_str!("branch-manager-config.json").trim(),
+            "Use the private Branch Manager configuration."
+        );
+    }
+    #[cfg(feature = "organizer-changes")]
+    {
+        println!("cargo:rerun-if-changed=work-changes-config.json");
+        assert!(matches!(
+            std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
+            Ok("macos" | "windows")
+        ));
+        let supplied = std::env::var("TAURI_CONFIG").unwrap_or_default();
+        assert!(
+            supplied.trim() == include_str!("work-changes-config.json").trim(),
+            "Use the private Work Changes configuration."
+        );
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         build_panel("src/patch_export/picker.m", "patch-save.o");
         if cfg!(feature = "fetch-practice") {
@@ -20,6 +62,7 @@ fn main() {
     } else if cfg!(any(
         feature = "workspace-write-lab",
         feature = "fetch-practice",
+        feature = "manager-branches",
         feature = "selected-files-lab"
     )) {
         panic!("The isolated trials require macOS.");
@@ -33,6 +76,8 @@ fn main() {
         "write_review",
         #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
         "work_history",
+        #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+        "manager_branches",
         "catalog",
         "history",
         "cancel",
@@ -51,6 +96,7 @@ fn main() {
         "overview_tab",
         "combined_history",
         "linked_work",
+        "commit_bookmarks",
         "stop_review",
         "sample_preview",
         "inspect_changes",

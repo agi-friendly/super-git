@@ -98,7 +98,8 @@ async function runChecks(app: LogApp): Promise<void> {
     const previousTop = app.row(previous.offset)?.sha;
     expect(previousTop);
     stage = "all newest " + repo;
-    ui("newest").click();
+    if (repo === 0) key(app.grid, "ArrowUp", { metaKey: true });
+    else ui("newest").click();
     await ready();
     const newest = active(0).sha;
     expect(newest === remote && h.snapshot === last.snapshot && app.scroll.scrollTop === 0);
@@ -123,6 +124,7 @@ async function runChecks(app: LogApp): Promise<void> {
     const literal = active(7).subject;
     expect(literal.includes("<script>") && row(7).querySelector(".summary")?.textContent === literal);
     expect(!row(7).querySelector("script,b") && !ui("subject").childElementCount);
+    if (!app.info.selected_files) checkContextPreview(app);
     row(0).click();
 
     stage = "page seam " + repo;
@@ -143,23 +145,47 @@ async function runChecks(app: LogApp): Promise<void> {
     expect(row(99).querySelectorAll("svg path").length >= 2 && row(100).querySelector("svg path"));
     const edge = { sha: merge.sha, parents: merge.parents, next: next.sha, nextParents: next.parents, lanes };
 
+    stage = "local reference comparison " + repo;
+    checkLoadedRefs(app);
+    stage = "multi-selection action palette " + repo;
+    const actions = app.info.selected_files ? null : checkActionPalette(app, "multi");
+    stage = "context preview " + repo;
+    const context = app.info.selected_files ? null : checkContextPreview(app);
     stage = "oldest " + repo;
     scroll(2107);
     const saved = app.evidence();
     const topSha = app.row(saved.first)?.sha;
     const jumped = performance.now();
-    key(app.grid, "End");
+    if (repo === 0) key(app.grid, "ArrowDown", { metaKey: true });
+    else key(app.grid, "End");
     await ready();
     const oldest = active(size - 1);
     const oldestMs = Math.round(performance.now() - jumped);
     expect(h.total === size && h.offset === size - 100 && !oldest.parents.length);
+    if (repo === 0) {
+      stage = "file lines and history";
+      await checkInvestigation(app, oldest.sha);
+      stage = "standalone root file context";
+      ui("revision-details").click();
+      await app.revision.settled();
+      const observed: CheckedFileContext[] = [];
+      checkFileContext(app, ["map.txt"], observed);
+      if (!app.info.selected_files) {
+        expect(observed.length === 1 && observed[0].commit === oldest.sha && observed[0].base === null &&
+          observed[0].files.length === 1 && observed[0].files[0].status === "A");
+      }
+      ui("revision-close").click();
+      expect(active(size - 1).sha === oldest.sha);
+    }
     stage = "previous " + repo;
+    const started = performance.now();
     scroll(7);
     // At fractional Windows DPI, WebView2 quantizes the requested scroll
     // position to physical pixels. Preserve the actual measured viewport.
     const beforePrevious = app.evidence();
     const previousTop = app.row(size - 100)?.sha;
     await ready();
+    const previousMs = Math.round(performance.now() - started);
     const previousOffset = h.offset;
     const previous = app.evidence();
     const dpi = window.devicePixelRatio;
@@ -172,6 +198,24 @@ async function runChecks(app: LogApp): Promise<void> {
       previous.snapshot === beforePrevious.snapshot &&
       previous.first === size - 100 && previous.first === beforePrevious.first &&
       app.row(previous.first)?.sha === previousTop);
+    stage = "key during automatic prepend " + repo;
+    const crossing = performance.now();
+    scroll(7);
+    expect(h.paging);
+    const revision = h.revision;
+    row(size - 200).click();
+    key(app.grid, "ArrowUp", { shiftKey: true });
+    key(app.grid, "ArrowUp", { shiftKey: true, repeat: true });
+    await ready();
+    const crossingMs = Math.round(performance.now() - crossing);
+    const moved = active(size - 201);
+    const view = app.evidence();
+    expect(h.revision === revision && view.snapshot === snapshot && view.offset === size - 300 &&
+      view.loaded === 300 && view.selected.length === 2 && view.selected.includes(moved.sha) &&
+      view.selected[1] === app.row(size - 200)?.sha && document.activeElement === app.grid &&
+      Math.abs(app.scroll.scrollTop - 99 * 30) * dpi <= 1);
+    const boundary = { sha: moved.sha, parents: moved.parents, selected: view.selected, crossingMs, previousMs };
+
     stage = "return " + repo;
     ui("back").click();
     await ready();
@@ -195,9 +239,12 @@ async function runChecks(app: LogApp): Promise<void> {
     input("refs/tags/review-v1");
     expect(active(0).sha === head);
 
+    stage = "search action palette " + repo;
+    if (!app.info.selected_files) checkActionPalette(app, "search");
     stage = "references " + repo;
     const remote = await scope("refs/remotes/origin/main");
     expect(remote !== head && h.head === head && active(0).parents[0] === head);
+    checkLoadedRefs(app);
     expect(await scope("ALL") === remote);
     const all = await checkShortPage(repo, size, remote, oldest.sha);
     stage = "tag and head " + repo;
@@ -205,13 +252,14 @@ async function runChecks(app: LogApp): Promise<void> {
     expect(h.refs.some(r => r.name === "refs/tags/review-v1" && r.tip === tag && r.object !== tag));
     expect(tag === head && await scope("refs/heads/main") === head && await scope("HEAD") === head);
     return {
-      repo, head, edge, last: oldest.sha, lastParents: oldest.parents, total: size, previousOffset,
-      selected: restored.selected, topSha, previousTop, first: saved.first, pixel: saved.pixel, returnFirst: restored.first,
+      repo, head, edge, actions, context, last: oldest.sha, lastParents: oldest.parents, total: size, previousOffset,
+      selected: restored.selected, topSha, previousTop, boundary, first: saved.first, pixel: saved.pixel, returnFirst: restored.first,
       returnPixel: restored.pixel, querySha: hit.sha, queryIndex: 237, remote, tag, all, openMs, oldestMs,
     };
   }
 
   async function exercise() {
+    expect(!app.info.bookmarks && !app.bookmarks && !ui("bookmark-save") && !ui("bookmark-list"));
     expect(app.info.practice && app.info.check && app.info.repos.length === 3 &&
       !app.info.patch_export && !app.info.direct_finder);
     await ready();
@@ -223,8 +271,13 @@ async function runChecks(app: LogApp): Promise<void> {
       const head = active(0).sha;
       row(5).click();
       const chosen = active(5).sha;
+      checkLoadedRefs(app);
       expect(h.repo?.id === 1 && h.selected.size === 1 && head === app.info.repos[1].head);
-      return { ok: true, firstReadyMs, repo: 1, head, selected: [chosen], index: 5 };
+      stage = "secondary action palette";
+      const actions = checkActionPalette(app, "refs");
+      stage = "secondary context preview";
+      const context = checkContextPreview(app);
+      return { ok: true, firstReadyMs, repo: 1, head, actions, context, selected: [chosen], index: 5 };
     }
     stage = "new window";
     ui("second").click();
@@ -247,6 +300,8 @@ async function runChecks(app: LogApp): Promise<void> {
   }
 
   // Never include a commit message, an error from IPC or a path in the proof.
-  const result = await exercise().catch(() => ({ ok: false, reason: stage }));
+  const result = await exercise().catch(error => ({
+    ok: false, reason: error instanceof PatchReaderCheck ? error.message : stage,
+  }));
   await window.sg.report(JSON.stringify(result));
 }

@@ -2681,14 +2681,17 @@ dependencies = [
 name = "super-git-log"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "rustix",
  "serde",
  "serde_json",
+ "sha1_smol",
  "sha2 0.10.9",
  "super-git-core",
  "tauri",
  "tauri-build",
  "tempfile",
+ "time",
  "uuid",
  "windows-sys 0.61.2",
 ]

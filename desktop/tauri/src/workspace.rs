@@ -19,6 +19,8 @@ mod store;
 mod tests;
 #[cfg(windows)]
 mod windows;
+#[cfg(all(windows, feature = "organizer-changes"))]
+pub(crate) use windows::acl;
 
 use model::State;
 use store::Store;
@@ -159,6 +161,7 @@ pub enum Action {
 }
 
 pub struct Workspace {
+    bookmark_clock: Option<crate::bookmarks::Clock>,
     store: Store,
     state: State,
 }
@@ -175,10 +178,19 @@ impl Workspace {
             store.verify_copy(&state)?;
         }
         state.validate()?;
-        Ok(Self { store, state })
+        Ok(Self {
+            store,
+            state,
+            bookmark_clock: Some(Default::default()),
+        })
     }
 
-    #[cfg(any(feature = "fetch-practice", feature = "workspace-write-lab"))]
+    #[cfg(any(
+        feature = "fetch-practice",
+        feature = "workspace-write-lab",
+        feature = "manager-branches",
+        feature = "organizer-changes"
+    ))]
     pub(crate) fn verify_current(&self) -> Result<(), String> {
         self.store.verified_generation().map(|_| ())
     }
@@ -186,6 +198,37 @@ impl Workspace {
     #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
     pub(crate) fn verified_generation(&self) -> Result<&str, String> {
         self.store.verified_generation()
+    }
+
+    // Seed both tabs and the saved space in one atomic local update. Do
+    // not re-register a replacement checkout or overwrite a saved draft.
+    #[cfg(feature = "organizer-changes")]
+    pub(crate) fn sealed(dir: &Path, entries: [Checkout; 2]) -> Result<(Self, bool), String> {
+        let mut model = Self::open(dir)?;
+        let restart = model.store.bytes().is_some();
+        if !restart {
+            model.change(0, |next| {
+                let ids = next.register(entries.to_vec(), None)?;
+                for repo in ids {
+                    next.apply(Action::Open { repo })?;
+                }
+                next.apply(Action::Pin { repo: 0 })?;
+                next.apply(Action::SaveTabs {
+                    name: "Review".into(),
+                })
+            })?;
+        }
+        model.verify_current()?;
+        let snapshot = model.snapshot();
+        if snapshot.entries.len() != 2
+            || !snapshot.roots.is_empty()
+            || entries.iter().enumerate().any(|(id, entry)| {
+                model.entry(id) != Some(entry) || model.tracked_parents(id).is_some()
+            })
+        {
+            return Err(STALE.into());
+        }
+        Ok((model, restart))
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -209,6 +252,28 @@ impl Workspace {
         let mut next = self.state.clone();
         next.checkpoints = Some(checkpoints);
         self.persist(next)
+    }
+
+    pub(crate) fn bookmark_time(&mut self, floor: u64) -> Result<crate::bookmarks::Sample, String> {
+        self.bookmark_clock.as_mut().ok_or(STALE)?.observe(floor)
+    }
+
+    pub(crate) fn bookmarks(&self) -> Result<crate::bookmarks::Bookmarks, String> {
+        self.store.verified_generation()?;
+        crate::bookmarks::Bookmarks::load(self.state.bookmarks.as_ref())
+    }
+
+    pub(crate) fn set_bookmarks(
+        &mut self,
+        bookmarks: crate::bookmarks::Bookmarks,
+    ) -> Result<(), String> {
+        let mut next = self.state.clone();
+        next.bookmarks = Some(bookmarks.encode()?);
+        // A failed clock-floor write can leave the durable result uncertain.
+        // Refuse further bookmark responses until a fresh open verifies it.
+        self.persist(next).inspect_err(|_| {
+            self.bookmark_clock = None;
+        })
     }
 
     pub fn links(&self) -> Result<crate::links::State, String> {

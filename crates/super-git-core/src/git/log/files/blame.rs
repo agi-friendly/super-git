@@ -1,6 +1,8 @@
 //! Committed-file attribution only. No worktree bytes, revision expressions,
 //! external drivers, or user-supplied Git options.
 use super::*;
+use crate::git::command::metrics::{self, Kind};
+use crate::git::command::trace::TraceCommand;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Read;
@@ -296,6 +298,7 @@ impl Bare {
 // alternate/promisor storage and oversized enumeration. This is not an OS
 // sandbox against a concurrent adversarial filesystem owner.
 fn guard_objects(root: &Path) -> Result<[u8; 32]> {
+    let _phase = metrics::start(Kind::Store);
     let mut pending = vec![(root.to_owned(), 0usize)];
     let mut remaining = 16_384usize;
     let deadline = Instant::now() + DEADLINE;
@@ -402,11 +405,11 @@ fn bounded_command_until(mut command: Command, deadline: Instant) -> Result<Vec<
     if Instant::now() >= deadline {
         return Err(invalid("Blame operation timed out.").into());
     }
-    let mut child = command
+    let (mut child, execution) = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()?;
+        .measured_spawn()?;
     let stdout = child.stdout.take().ok_or_else(|| invalid(INVALID))?;
     let stderr = child.stderr.take().ok_or_else(|| invalid(INVALID))?;
     let out = std::thread::spawn(move || {
@@ -428,6 +431,7 @@ fn bounded_command_until(mut command: Command, deadline: Instant) -> Result<Vec<
         }
         std::thread::sleep(Duration::from_millis(10));
     };
+    drop(execution);
     let data = out.join().map_err(|_| invalid(INVALID))??;
     let warnings = err.join().map_err(|_| invalid(INVALID))??;
     if !status.success() || warnings != 0 || data.len() as u64 > MAX_OUTPUT {
@@ -494,6 +498,7 @@ fn parse(
     range: LineRange,
     width: usize,
 ) -> Result<Vec<Attribution>> {
+    let _phase = metrics::start(Kind::Parsing);
     let data = data.strip_suffix(b"\n").ok_or_else(|| invalid(INVALID))?;
     let mut records = data.split(|b| *b == b'\n');
     let mut lines = vec![];

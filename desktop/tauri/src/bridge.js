@@ -1,31 +1,63 @@
 (() => {
   // Neither a checkout path nor an arbitrary page offset can be passed to
   // native history. A continuation always spends a ticket from this window.
-  const invoke = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);
-  const pages = new Map();
+  const raw = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);
+  const invoke = window.__managerWrap ? window.__managerWrap(raw) : raw;
+  delete window.__managerWrap;
+  let pages = new Map(), bookmarksEnabled = false;
   let session, latest = 0, generation = 0;
   let changesGeneration = 0, fetchGeneration = 0, writerGeneration = 0;
   let patchGeneration = 0, historyGeneration = 0;
   let selectedGeneration = 0;
   let followGeneration = 0, followTicket, followSingle = false;
   let followReads = 0, followStats = 0;
-  const counters = {tracking:0, combined:0, statistics:0, links:0, overview:0, preview:0};
-  const stop = (panel, generation) => invoke("stop_review", {session, generation, panel});
+  const counters = {tracking:0, branches:0, combined:0, statistics:0, links:0, bookmarks:0, overview:0, preview:0};
+  const stop = (panel, generation, owner = session) => invoke("stop_review", {session:owner, generation, panel});
   function query(panel, command, request, signal) {
     if (signal.aborted) return Promise.reject("Cancelled.");
-    const generation = ++counters[panel];
-    const cancel = () => void stop(panel, generation).catch(() => {});
+    const generation = ++counters[panel], owner = session;
+    const cancel = () => void stop(panel, generation, owner).catch(() => {});
     signal.addEventListener("abort", cancel, {once:true});
-    const pending = invoke(command, {session, generation, request});
+    const pending = invoke(command, {session:owner, generation, request});
     // Dismissing an already rendered family review must also revoke the
     // native confirmation, even after the IPC answer has been delivered.
     if (panel === "tracking" && request.kind === "preview") return pending;
     return pending.finally(() => signal.removeEventListener("abort", cancel));
   }
   function ticketAt(offset) {
-    const ticket = pages.get(offset);
+    const ticket = pages.get(offset)?.ticket;
     if (!ticket) throw Error("Reopen the current log.");
     return ticket;
+  }
+  function bookmarkRequest(request) {
+    const invalid = "Choose one commit in the current log or reopen Bookmarks.";
+    function fields(object, ...keys) {
+      if (!object || typeof object !== "object" || Array.isArray(object) ||
+          Reflect.ownKeys(object).length !== keys.length ||
+          !keys.every(key => Object.prototype.hasOwnProperty.call(object, key))) throw Error(invalid);
+    }
+    const {kind, revision, id} = request ?? {};
+    switch (kind) {
+      case "list": fields(request, "kind"); return {kind};
+      case "save": fields(request, "kind", "revision", "row"); break;
+      case "visit": fields(request, "kind", "revision", "row", "id"); break;
+      case "remove": fields(request, "kind", "revision", "id"); break;
+      default: throw Error(invalid);
+    }
+    if (!Number.isSafeInteger(revision) || revision < 0) throw Error(invalid);
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    if (kind !== "save" && (typeof id !== "string" || !uuid.test(id))) throw Error(invalid);
+    if (kind === "remove") return {kind, revision, id};
+    fields(request.row, "offset", "row");
+    const {offset, row} = request.row;
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset % 100 ||
+        !Number.isInteger(row) || row < 0 || row >= 100) throw Error(invalid);
+    // A tail page may have fewer than 100 commits. Only a native ticket
+    // paired with an actual row can identify a commit for saving or visiting.
+    const ticket = ticketAt(offset);
+    if (typeof ticket !== "string" || row >= pages.get(offset).count) throw Error(invalid);
+    const anchor = {ticket, row};
+    return kind === "save" ? {kind, revision, row:anchor} : {kind, revision, id, row:anchor};
   }
   function followRequest(request) {
     const invalid = "Choose 1–32 different rows in the current log.";
@@ -79,9 +111,23 @@
       request:{kind:"cancel",dismiss:true}}),
     writer: request => invoke("write_review", {session, generation: ++writerGeneration, request}),
     preview: (request, signal) => query("preview", "sample_preview", request, signal),
+    branches: (request, signal) => query("branches", "manager_branches", request, signal),
+    closeBranches: () => invoke("stop_review", {session, generation:++counters.branches, panel:"branches"}),
     track: (request, signal) => query("tracking", "track_family", request, signal),
     overview: (request, signal) => query("overview", "overview_tab", request, signal),
     combined: (request, signal) => query("combined", "combined_history", request, signal),
+    async bookmarks(request, signal) {
+      if (!bookmarksEnabled || !session) throw Error("Bookmarks are unavailable in this window.");
+      if (signal.aborted) throw Error("Cancelled.");
+      const mapped = bookmarkRequest(request);
+      const owner = session, log = pages;
+      const pending = query("bookmarks", "commit_bookmarks", mapped, signal);
+      const generation = counters.bookmarks;
+      const reply = await pending;
+      if (!bookmarksEnabled || signal.aborted || owner !== session || log !== pages ||
+          generation !== counters.bookmarks) throw Error("Cancelled.");
+      return reply;
+    },
     links(request, signal) {
       if (request.row) {
         const {offset, row} = request.row;
@@ -138,7 +184,7 @@
     revision(generation, request) {
       if (request.kind === "open") {
         const {offset, ...rest} = request;
-        const ticket = pages.get(offset);
+        const ticket = pages.get(offset)?.ticket;
         if (!ticket) return Promise.reject("Reopen the selected row.");
         request = {...rest, ticket};
       }
@@ -149,6 +195,7 @@
     // Read-only diagnostic for the hidden launch check, scoped to this webview.
     statisticsRequests: () => counters.statistics,
     statistics: (request, signal) => query("statistics", "file_statistics", request, signal),
+    closeSealedChanges: () => invoke("stop_review", {session, generation: ++changesGeneration, panel:"sealed"}),
     changes(request, signal) {
       if (signal.aborted) return Promise.reject("Canceled");
       const generation = ++changesGeneration;
@@ -159,7 +206,9 @@
     },
     async info() {
       const { key, ...info } = await invoke("catalog");
+      if (session !== key) pages = new Map();
       session = key;
+      bookmarksEnabled = info.bookmarks === true;
       return info;
     },
     async read(generation, request) {
@@ -168,18 +217,22 @@
       const open = mode === "page" && !offset && !snapshot;
       let action;
       if (open) {
-        pages.clear();
+        pages = new Map();
         action = {kind: "open", repo, scope};
       } else {
         const kind = mode === "restore" ? "restore" : mode === "oldest" ? "oldest" : mode === "window"
           ? (pages.has(offset + 100) ? "previous" : "newest") : "next";
         const anchor = kind === "previous" ? offset + 100 : kind === "next" ? offset - 100 : pages.keys().next().value;
-        const ticket = pages.get(anchor);
+        const ticket = pages.get(anchor)?.ticket;
         if (!ticket) throw Error("This window needs a fresh log. Reload to continue.");
         action = {kind, ticket};
       }
+      const log = pages;
       const reply = await invoke("history", {session, generation, action});
-      if (latest === generation) pages.set(reply.page.offset, reply.ticket);
+      if (latest === generation && log === pages) {
+        const count = Array.isArray(reply.page.commits) ? reply.page.commits.length : 0;
+        pages.set(reply.page.offset, {ticket:reply.ticket, count});
+      }
       return reply.page;
     },
     cancel(generation) {
@@ -192,7 +245,7 @@
     dismiss: () => invoke("dismiss", {session, generation: ++generation}),
     remember: (offset, first, pixel) => {
       const row = offset % 100;
-      const ticket = pages.get(offset - row);
+      const ticket = pages.get(offset - row)?.ticket;
       if (!ticket) return Promise.reject("This position is no longer current.");
       return invoke("remember", {session, ticket, row, first, pixel});
     },

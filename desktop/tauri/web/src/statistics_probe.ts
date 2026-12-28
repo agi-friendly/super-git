@@ -1,6 +1,6 @@
 // A fresh Manager Practice profile contains an independent reference with
 // real small edits, duplicate names, an exact move and two different parents.
-async function checkFileStatistics(app: LogApp) {
+async function checkFileStatistics(app: LogApp, contexts: CheckedFileContext[]) {
   const start = app.evidence();
   const pinned = app.workspace?.target;
   const calls = window.sg.statisticsRequests;
@@ -30,6 +30,7 @@ async function checkFileStatistics(app: LogApp) {
   await scope("refs/heads/file-statistics");
   const commit = app.evidence().active;
   expect(commit && app.row(0)?.sha === commit && app.row(1)?.parents.length === 2, "reference");
+  if (!app.following && !app.info.manager_branches) await checkHistoryFilter(app);
   const following = app.following ? await checkLowerStatistics(app) : null;
   ui("row-1").dispatchEvent(new MouseEvent("click", {ctrlKey:true, bubbles:true}));
   expect(app.history.selected.size === 2 && ui<HTMLButtonElement>("revision-details").disabled, "single only");
@@ -37,17 +38,22 @@ async function checkFileStatistics(app: LogApp) {
   await click("revision-details");
   expect(document.querySelectorAll("#revision-list details").length === 2 && !busy(), "default Tree");
   const ticket = app.revision["ticket"];
+  checkPatchReader(ui("revision-patch"));
+  expect(ui("revision-patch").querySelectorAll('[data-kind="add"]').length >= 4096 &&
+    app.revision["ticket"] === ticket, "large patch and ticket");
   await click("revision-list-mode");
   const names = [...document.querySelectorAll<HTMLButtonElement>("#revision-list [data-revision-entry]")];
   const guides = names.filter(row => row.querySelector("bdi")?.textContent === "guide.txt");
   expect(guides.length === 2 && guides[0].title.includes("docs/guide.txt") &&
     guides[1].title.includes("src/guide.txt") && guides.every(row => row.querySelector("small")), "List names");
+  checkFileContext(app, ["docs/guide.txt", "src/guide.txt", "안내.txt"], contexts);
   const old = names.find(row => row.title.endsWith("old.txt"));
   expect(old, "old path");
   old.click();
   const localReads = calls() - initial;
   expect(localReads === 0 && !busy(), "Tree or List dispatched statistics");
   await click("revision-table-mode");
+  expect(!document.getElementById("file-context-review"), "no folded rename context");
   const tableReads = calls() - initial;
   const observed = rows().map(row => [...row.cells].map(cell => cell.textContent));
   expect(observed.length === 7 && selected()?.title.includes("old.txt") && selected()?.title.includes("new.txt"),
@@ -80,6 +86,7 @@ async function checkFileStatistics(app: LogApp) {
   await click("row-1");
   await click("revision-details");
   expect(ui("revision-list-mode").getAttribute("aria-pressed") === "true", "mode preference");
+  checkFileContext(app, ["east.txt"], contexts);
   const beforeMerge = calls();
   await click("revision-table-mode");
   const choose = ui<HTMLSelectElement>("statistics-parent");
@@ -89,6 +96,7 @@ async function checkFileStatistics(app: LogApp) {
     choose.value = ordinal;
     choose.dispatchEvent(new Event("change"));
     await app.revision.settled();
+    expect(!document.getElementById("file-context-review"), "no table parent context");
     expect(rows().length === 1 && values(0)[0] === file && values(2)[0] === "1", "merge parent " + ordinal);
     expect(!!rows()[0].querySelector("button") === (ordinal === "1") &&
       ui("revision-patch").textContent === rawPatch, "first-parent patch only");

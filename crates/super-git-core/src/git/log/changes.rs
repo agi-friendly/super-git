@@ -7,7 +7,7 @@ use crate::git::command::Git;
 use crate::git::status::is_conflict;
 use crate::Result;
 
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct FileChange {
     pub path: String,

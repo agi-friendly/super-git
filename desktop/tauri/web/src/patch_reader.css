@@ -1,0 +1,57 @@
+/* Only the patch itself scrolls horizontally. The toolbar and the
+   surrounding commit, parent and work-target labels stay readable. */
+.patch-reader {
+  --added: #e1f5e9;
+  --removed: #ffe8e6;
+  --gutter: #647184;
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  margin-block: 6px; clear: both; border: 1px solid var(--line);
+}
+@media (prefers-color-scheme: dark) {
+  .patch-reader { --added: #173e33; --removed: #512c31; --gutter: #b4becd; }
+}
+.patch-tools, .patch-navigation {
+  display: flex; align-items: center; gap: 6px; font-size: 12px;
+  font-variant-numeric: tabular-nums; user-select: none; -webkit-user-select: none;
+}
+.patch-tools {
+  background: var(--toolbar); padding: 4px 7px; flex-wrap: wrap;
+  border-bottom: 1px solid var(--line); flex: none;
+}
+.patch-tools button { font-size: 12px; height: 24px; padding-inline: 8px; }
+.patch-tools .patch-toggle[aria-pressed="true"] { color: var(--blue); background: var(--selected); }
+.patch-summary { margin-right: auto; overflow-wrap: anywhere; color: var(--muted); }
+#revision-body .patch-reader > pre, #selected-diff .patch-reader > pre,
+#follow-diff .patch-reader > pre, .changes-comparison .patch-reader > pre {
+  flex: 1; min-height: 0; max-height: 54vh; margin: 0; padding: 6px 0;
+  overflow: auto; overscroll-behavior-x: contain; white-space: pre;
+  color: var(--text); background: var(--surface); font: 12px/1.55 var(--mono);
+  tab-size: 4; outline-offset: -2px;
+}
+.changes-comparison { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.changes-comparison .patch-reader { margin: 0; flex: 1; }
+.changes-comparison .patch-reader > pre { max-height: none; border: 0; }
+.patch-reader[data-mode="unified"] .patch-line {
+  display: block; min-width: 100%; width: max-content; min-height: 1.55em;
+  position: relative; padding-inline: calc(2 * var(--number-width) + 1.5ch) 3ch;
+  direction: ltr; unicode-bidi: isolate;
+}
+.patch-reader[data-mode="unified"] .patch-line::before,
+.patch-reader[data-mode="unified"] .patch-line::after {
+  position: absolute; top: 0; width: var(--number-width); box-sizing: border-box; padding-right: .75ch;
+  text-align: right; color: var(--gutter); border-right: 1px solid var(--line);
+  font-weight: normal; user-select: none; -webkit-user-select: none;
+}
+.patch-reader[data-mode="unified"] .patch-line::before { left: 0; content: attr(data-old); }
+.patch-reader[data-mode="unified"] .patch-line::after { left: var(--number-width); content: attr(data-new); }
+.patch-reader[data-mode="unified"] [data-kind="file"] {
+  background: var(--toolbar); font-weight: 600; border-block: 1px solid var(--line);
+}
+.patch-reader[data-mode="unified"] [data-kind="add"] { background: var(--added); }
+.patch-reader[data-mode="unified"] [data-kind="remove"] { background: var(--removed); }
+.patch-reader[data-mode="unified"] [data-kind="hunk"] {
+  background: var(--selected); color: var(--blue); font-weight: 600;
+}
+.patch-reader[data-mode="unified"] [data-kind="note"],
+.patch-reader[data-mode="unified"] [data-kind="meta"] { color: var(--muted); }
+.patch-reader[data-mode="unified"] [aria-current="true"] { box-shadow: inset 3px 0 var(--blue); }

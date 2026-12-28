@@ -91,6 +91,7 @@ async function checkFollowing(app: LogApp) {
 
   stage = "follow single comparison";
   await compare(coast);
+  checkPatchReader(diff.querySelector("pre")!);
   expect(!diff.hidden && diff.getAttribute("data-state") === "accumulated" &&
     diff.textContent?.includes("-High tide") && diff.textContent.includes("+North gate"));
   click("follow-back");

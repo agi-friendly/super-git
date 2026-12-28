@@ -9,6 +9,11 @@ description = "Open another viewer and organize locally approved checkouts in th
 commands.allow = ["second","organize","dismiss","remember","log_signals","overview_tab","combined_history","linked_work","stop_review","inspect_changes","save_columns","draft"]
 
 [[permission]]
+identifier = "commit-bookmarks"
+description = "Remember and verify exact displayed log rows in the primary Organizer profile."
+commands.allow = ["commit_bookmarks"]
+
+[[permission]]
 identifier = "organizer-tools"
 description = "Review a family or inspect an approved Manager Practice example."
 commands.allow = ["track_family", "sample_preview", "committed_patch", "file_statistics"]
@@ -22,3 +27,8 @@ commands.allow = ["fetch_review"]
 identifier = "inspect-selected"
 description = "Inspect selected rows in the primary window of Selected Practice only."
 commands.allow = ["selected_files"]
+
+[[permission]]
+identifier = "sealed-work-changes"
+description = "Review the sealed example pin and its existing Organizer session only."
+commands.allow = ["catalog", "history", "cancel", "report", "cancel_panel", "organize", "dismiss", "remember", "inspect_changes", "save_columns", "draft", "stop_review"]

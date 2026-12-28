@@ -209,6 +209,33 @@ fn binding(c: &Checkout) -> Result<String, String> {
     digest((&c.path, &c.git_dir, &c.member_id, &c.identity, &c.scope))
 }
 
+// Bookmarks need the same exact local binding, not the family-wide
+// equivalence used to group Linked Work. Never persist a link endpoint.
+pub(crate) fn bookmark_binding(checkout: &Checkout) -> Result<String, String> {
+    digest((family(checkout)?, binding(checkout)?))
+}
+
+impl Check {
+    pub(crate) fn loaded_row(
+        anchor: &Anchor,
+        checkout: &Checkout,
+        row: usize,
+    ) -> Result<Self, String> {
+        Ok(Self::row(
+            Endpoint::from_row(anchor, checkout)?,
+            anchor.clone(),
+            row,
+        ))
+    }
+
+    pub(crate) fn verified_row(&self, output: Output) -> Result<(), String> {
+        if self.finish(output)?.is_some() {
+            return Err(STALE.into());
+        }
+        Ok(())
+    }
+}
+
 impl Endpoint {
     fn from_row(row: &Anchor, checkout: &Checkout) -> Result<Self, String> {
         if checkout.identity != row.identity {

@@ -6,6 +6,7 @@ use std::process::{Command, Stdio};
 use std::time::SystemTime;
 
 use super::{invalid, Git, Result, StageInput, StageReview};
+use crate::git::command::trace::TraceCommand;
 use crate::git::log::{bounded_output, filters::WorktreeGit};
 
 // Let Git apply its normal file mode and line-ending rules, but give it a
@@ -90,7 +91,7 @@ impl Shadow {
     }
 
     fn run(&self, args: &[&str], paths: &[String]) -> Result<Vec<u8>> {
-        let out = self.command().args(args).args(paths).output()?;
+        let out = self.command().args(args).args(paths).measured_output()?;
         if !out.status.success() {
             return Err(invalid(format!(
                 "Cannot review the exact selection with git {}. Reload the target.",
@@ -131,7 +132,7 @@ impl Shadow {
     }
 
     fn patch(&self, from: &str, to: &str) -> Result<String> {
-        let mut child = self
+        let (mut child, execution) = self
             .command()
             .args([
                 "diff",
@@ -149,7 +150,7 @@ impl Shadow {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .stdin(Stdio::null())
-            .spawn()?;
+            .measured_spawn()?;
         let mut data = Vec::new();
         let read = child
             .stdout
@@ -161,6 +162,7 @@ impl Shadow {
             let _ = child.kill();
         }
         let status = child.wait()?;
+        drop(execution);
         read?;
         if !status.success() || data.len() > 1024 * 1024 {
             return Err(invalid("Cannot show a complete staging diff within 1 MiB.").into());

@@ -85,15 +85,19 @@ interface AppInfo {
   scan_available: boolean;
   direct_finder: boolean;
   sample_changes: boolean;
+  sealed_changes?: boolean;
+  sealed_restart?: boolean;
   fetch_review: boolean;
   fetch_example: boolean;
   workspace_changes: boolean;
   workspace_writer: boolean;
   native_signals: boolean;
+  manager_branches?: boolean;
   patch_export: boolean;
   selected_files: boolean;
   selected_example: boolean;
   file_statistics: boolean;
+  bookmarks: boolean;
 }
 
 interface Window {
@@ -115,6 +119,7 @@ interface Window {
     patch(request: PatchRequest): Promise<PatchReply>;
     statisticsRequests(): number;
     statistics(request: { ticket: string; parent: number | null }, signal: AbortSignal): Promise<FileStatistics>;
+    closeSealedChanges(): Promise<void>;
     changes(request: ChangesRequest, signal: AbortSignal): Promise<ChangesReply>;
     saveColumns(layout: LogColumnLayout | null): Promise<LogColumnLayout | null>;
     draft(request: DraftRequest): Promise<DraftReply>;
@@ -125,9 +130,12 @@ interface Window {
     writer: WriterBridge;
     preview(request: PreviewRequest, signal: AbortSignal): Promise<PreviewReply>;
     track: TrackingSend;
+    branches: BranchesRead;
+    closeBranches(): Promise<void>;
     fetchReview: FetchBridge;
     overview(request: OverviewRequest, signal: AbortSignal): Promise<OverviewSummary>;
     combined(request: CombinedRequest, signal: AbortSignal): Promise<CombinedReply>;
+    bookmarks(request: BookmarkRequest, signal: AbortSignal): Promise<BookmarkReply>;
     links(request: LinkRequest, signal: AbortSignal): Promise<{ reply: LinkReply; workspace: WorkspaceSnapshot | null }>;
     second(): Promise<void>;
     report(data: string): Promise<void>;

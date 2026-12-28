@@ -1,5 +1,6 @@
 //! Only a row in the current log page can anchor Files. The UI never supplies
 //! a blob ID, a revision expression or a filesystem path to read.
+use crate::git::command::metrics::{self, Kind};
 use std::collections::HashSet;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -114,6 +115,7 @@ pub fn inspect(input: Request) -> Result<Files> {
 }
 
 fn verify_row(input: &Request, selection: &str) -> Result<bool> {
+    let _phase = metrics::start(Kind::RowProof);
     let mut query = input.query.clone();
     let generation = || read_member_generation(&input.query.path, &input.query.git_dir);
     if generation()? != input.member_id {

@@ -1,5 +1,7 @@
 //! A single request per process keeps the Git environment out of the GUI.
 //! The parent owns both the grant and the lifetime of the Git process tree.
+mod cost;
+
 use std::env;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
@@ -8,6 +10,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+use super_git_core::git::command::metrics::{self, Kind};
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
@@ -28,6 +31,7 @@ const FAILED: &str = "The isolated history reader could not complete this reques
 const GIT: &str = "Git was not found in a supported installation directory on PATH.";
 const LIMIT: &str = "The request or history exceeds the reader limits.";
 const CANCELLED: &str = "History request cancelled.";
+const TIMEOUT_ERROR: &str = "History request timed out. Retry or choose a narrower branch.";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Source {
@@ -49,6 +53,8 @@ impl Source {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 enum Operation {
+    #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+    Branches(Box<crate::session::branches::Plan>),
     Catalog,
     #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
     WorkHistory(Box<crate::writer::history::ProofRead>),
@@ -114,6 +120,69 @@ enum Operation {
         identity: String,
         request: ReadRequest,
     },
+}
+
+impl Operation {
+    // Never format the Debug representation of an operation: it may
+    // contain a path, draft, identity or authorization evidence.
+    fn timing_name(&self) -> &'static str {
+        use crate::revision::Action as Revision;
+        match self {
+            Self::Catalog => "catalog",
+            #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+            Self::Branches(_) => "branches",
+            Self::Family { .. } => "family",
+            Self::ReviewFamily => "review-family",
+            Self::Overview => "overview",
+            Self::Track(_) => "track",
+            Self::Preview { .. } => "preview",
+            Self::Signals { .. } => "signals",
+            Self::Link(_) => "link",
+            #[cfg(target_os = "macos")]
+            Self::Patch(_) => "patch",
+            #[cfg(target_os = "macos")]
+            Self::Statistics(_) => "statistics",
+            Self::Revision { action, .. } => match action {
+                Revision::Head => "revision-head",
+                Revision::Details => "revision-details",
+                Revision::Tree(_) => "revision-tree",
+                Revision::Blob(_) => "revision-blob",
+                Revision::Blame { .. } => "revision-blame",
+                Revision::Trace { .. } => "revision-trace",
+                Revision::History(_) => "revision-history",
+                Revision::Diff { .. } => "revision-diff",
+            },
+            Self::Changes { .. } => "changes",
+            #[cfg(windows)]
+            Self::Find { .. } => "find",
+            #[cfg(windows)]
+            Self::ReviewDirect { .. } => "review-direct",
+            Self::Scan { .. } => "scan",
+            Self::Verify { .. } => "verify",
+            Self::Read { request, .. } => match request.mode.as_str() {
+                "oldest" => "oldest",
+                "window" => "window",
+                "restore" => "restore",
+                "page" if request.offset > 0 => "next",
+                _ => "read",
+            },
+            #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
+            Self::FetchReview { .. } => "fetch-review",
+            #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+            Self::WorkHistory(_) => "work-history",
+            #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+            Self::Selected { .. } | Self::Follow { .. } => "selection",
+        }
+    }
+}
+
+#[cfg(all(target_os = "macos", feature = "manager-branches"))]
+pub fn branches(
+    source: &Source,
+    plan: crate::session::branches::Plan,
+    cancel: &AtomicBool,
+) -> Result<super_git_core::git::log::branches::Snapshot, String> {
+    invoke(source, Operation::Branches(Box::new(plan)), cancel)
 }
 
 pub fn track(
@@ -375,6 +444,13 @@ pub fn preview(
 }
 
 pub fn catalog(source: &Source, cancel: &AtomicBool) -> Result<Vec<Repository>, String> {
+    #[cfg(feature = "organizer-changes")]
+    if crate::SEALED && matches!(source, Source::Member { .. }) {
+        if cancel.load(Ordering::Acquire) {
+            return Err(CANCELLED.into());
+        }
+        return crate::sealed_changes::catalog(source, cancel);
+    }
     invoke(source, Operation::Catalog, cancel)
 }
 
@@ -384,6 +460,10 @@ pub fn read(
     request: ReadRequest,
     cancel: &AtomicBool,
 ) -> Result<Page, String> {
+    #[cfg(feature = "organizer-changes")]
+    if crate::SEALED {
+        return crate::sealed_changes::read(source, identity, request, cancel);
+    }
     invoke(
         source,
         Operation::Read {
@@ -634,6 +714,24 @@ fn invoke_checked<T: DeserializeOwned>(
     cancel: &AtomicBool,
     before_dispatch: impl FnOnce() -> Result<(), String>,
 ) -> Result<T, String> {
+    let span = crate::timing::Span::start("worker", operation.timing_name());
+    let result = dispatch(source, operation, cancel, before_dispatch, &span);
+    span.end(match result.as_ref().err().map(String::as_str) {
+        None => "ok",
+        Some(CANCELLED) => "cancel",
+        Some(TIMEOUT_ERROR) => "timeout",
+        Some(_) => "error",
+    });
+    result
+}
+
+fn dispatch<T: DeserializeOwned>(
+    source: &Source,
+    operation: Operation,
+    cancel: &AtomicBool,
+    before_dispatch: impl FnOnce() -> Result<(), String>,
+    span: &crate::timing::Span,
+) -> Result<T, String> {
     if cancel.load(Ordering::Acquire) {
         return Err(CANCELLED.into());
     }
@@ -657,9 +755,14 @@ fn invoke_checked<T: DeserializeOwned>(
         );
     #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
     let local_scratch = local_scratch || matches!(operation, Operation::WorkHistory(_));
-    let data = serde_json::to_vec(&(source, operation)).map_err(|_| FAILED)?;
+    let data = serde_json::to_vec(&(source, &operation)).map_err(|_| FAILED)?;
     if data.len() > if tracking { FAMILY_INPUT } else { INPUT } {
         return Err(LIMIT.into());
+    }
+    // The fixed Work samples use the in-memory reader, never a child
+    // process, folder broker, or generic Git operation.
+    if crate::SEALED {
+        return Err(FAILED.into());
     }
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
@@ -681,8 +784,15 @@ fn invoke_checked<T: DeserializeOwned>(
     if cancel.load(Ordering::Acquire) {
         return Err(CANCELLED.into());
     }
+    if crate::timing::active() {
+        if workspace || !cost::example(source, &operation) {
+            return Err(FAILED.into());
+        }
+        cmd.env(cost::SWITCH, "1");
+    }
     let child = cmd.spawn().map_err(|_| FAILED)?;
-    exchange(child, data, cancel, before_dispatch)
+    span.step("spawn");
+    exchange_observed(child, data, cancel, before_dispatch, span)
 }
 
 // Only used after termination, when no further group signal will be sent.
@@ -738,11 +848,23 @@ pub(crate) fn check_objects(mut command: Command, cancel: &AtomicBool) -> Result
     }
 }
 
+#[cfg(test)]
 fn exchange<T: DeserializeOwned>(
+    child: Child,
+    data: Vec<u8>,
+    cancel: &AtomicBool,
+    before_dispatch: impl FnOnce() -> Result<(), String>,
+) -> Result<T, String> {
+    let span = crate::timing::Span::start("worker", "read");
+    exchange_observed(child, data, cancel, before_dispatch, &span)
+}
+
+fn exchange_observed<T: DeserializeOwned>(
     mut child: Child,
     data: Vec<u8>,
     cancel: &AtomicBool,
     before_dispatch: impl FnOnce() -> Result<(), String>,
+    span: &crate::timing::Span,
 ) -> Result<T, String> {
     // No request bytes are sent until the whole tree can be stopped.
     let tree = match platform::Tree::attach(&child) {
@@ -768,12 +890,14 @@ fn exchange<T: DeserializeOwned>(
     // Never tie the deadline to an implicit scope join on an inherited handle.
     let started = Instant::now();
     let writer = thread::Builder::new().spawn(move || input.write_all(&data));
-    let reader = thread::Builder::new().spawn(move || bytes(output, OUTPUT));
+    let reader = thread::Builder::new().spawn(move || bytes(output, cost::pipe_limit()));
+    // Dispatch has been scheduled, not necessarily consumed by the child.
+    span.step("sent");
     let abort = || {
         if cancel.load(Ordering::Acquire) {
             Some(CANCELLED)
         } else if started.elapsed() >= TIMEOUT {
-            Some("History request timed out. Retry or choose a narrower branch.")
+            Some(TIMEOUT_ERROR)
         } else {
             None
         }
@@ -788,6 +912,9 @@ fn exchange<T: DeserializeOwned>(
         };
         let failure = abort().or_else(|| (writer.is_err() || reader.is_err()).then_some(FAILED));
         if exited || failure.is_some() {
+            if exited {
+                span.step("exit");
+            }
             // A successful worker has no legitimate background work either.
             // Release the group/job before reaping or joining either pipe.
             let stopped = tree.stop(exited);
@@ -821,17 +948,23 @@ fn exchange<T: DeserializeOwned>(
     }
     writer.join().map_err(|_| FAILED)?.map_err(|_| FAILED)?;
     let response = reader.join().map_err(|_| FAILED)??;
+    span.step("pipes");
     if let Some(reason) = abort() {
         return Err(reason.into());
     }
-    serde_json::from_slice::<Result<T, String>>(&response).map_err(|_| FAILED)?
+    let response = cost::response(&response, span)?;
+    serde_json::from_slice::<Result<T, String>>(response).map_err(|_| FAILED)?
 }
 
 fn reply(value: Result<impl Serialize, String>) -> Result<(), String> {
-    let response = serde_json::to_vec(&value).map_err(|_| FAILED)?;
+    let response = {
+        let _serialization = metrics::start(Kind::Serialize);
+        serde_json::to_vec(&value).map_err(|_| FAILED)?
+    };
     if response.len() > OUTPUT {
         return Err(LIMIT.into());
     }
+    let _output = metrics::start(Kind::Output);
     let mut stdout = io::stdout().lock();
     stdout
         .write_all(&response)
@@ -904,13 +1037,41 @@ fn lab_source(source: &Source, operation: &Operation) -> bool {
 /// Private child path, before GUI initialization. Only reader-owned display
 /// errors cross the pipe. Never serialize process diagnostics or OS errors.
 pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
-    verify_environment(workspace)?;
-    let input = bytes(
-        io::stdin().lock(),
-        if tracking { FAMILY_INPUT } else { INPUT },
-    )?;
-    let (source, operation): (Source, Operation) =
-        serde_json::from_slice(&input).map_err(|_| FAILED)?;
+    let recording = cost::begin(workspace)?;
+    {
+        let _environment = metrics::start(Kind::Environment);
+        verify_environment(workspace)?;
+    }
+    let input = {
+        let _input = metrics::start(Kind::Input);
+        bytes(
+            io::stdin().lock(),
+            if tracking { FAMILY_INPUT } else { INPUT },
+        )?
+    };
+    let (source, operation): (Source, Operation) = {
+        let _decode = metrics::start(Kind::Decode);
+        serde_json::from_slice(&input).map_err(|_| FAILED)?
+    };
+    if recording.is_some() && !cost::example(&source, &operation) {
+        return Err(FAILED.into());
+    }
+    {
+        let _dispatch = metrics::start(Kind::Dispatch);
+        serve_request(tracking, workspace, source, operation)?;
+    }
+    if let Some(recording) = recording {
+        cost::finish(recording)?;
+    }
+    Ok(())
+}
+
+fn serve_request(
+    tracking: bool,
+    workspace: bool,
+    source: Source,
+    operation: Operation,
+) -> Result<(), String> {
     #[cfg(any(feature = "fetch-practice", feature = "workspace-write-lab"))]
     if !lab_source(&source, &operation) {
         return Err(FAILED.into());
@@ -967,6 +1128,8 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
         return Err(FAILED.into());
     }
     match operation {
+        #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+        Operation::Branches(plan) => reply(plan.read(&source)),
         #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
         Operation::WorkHistory(query) => reply(crate::writer::history::read_proof(&source, *query)),
         #[cfg(target_os = "macos")]

@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Panel {
+    #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+    Branches,
+    #[cfg(feature = "organizer-changes")]
+    Sealed,
     Tracking,
     Preview,
     #[cfg(target_os = "macos")]
@@ -14,6 +18,7 @@ pub enum Panel {
     Overview,
     Signals,
     Combined,
+    Bookmarks,
     Links,
 }
 
@@ -25,6 +30,8 @@ pub struct LinkReply {
 
 #[derive(Default)]
 pub(super) struct Reviews {
+    #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+    pub(super) branches: super::branches::Panel,
     pub(super) tracking: Inspector,
     pub(super) pending_scope: Option<super::tracking::Pending>,
     #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
@@ -36,6 +43,7 @@ pub(super) struct Reviews {
     pub(super) statistics: Inspector,
     cues: Inspector,
     linked: Inspector,
+    bookmarks: Inspector,
     overview: Inspector,
     combined: Inspector,
     comparison: signals::Viewer,
@@ -43,6 +51,8 @@ pub(super) struct Reviews {
 }
 impl Reviews {
     pub(super) fn invalidate(&mut self) {
+        #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+        self.branches.invalidate();
         self.pending_scope = None;
         self.tracking.stop();
         #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
@@ -55,6 +65,7 @@ impl Reviews {
         self.statistics.stop();
         self.cues.stop();
         self.linked.stop();
+        self.bookmarks.stop();
         self.overview.stop();
         self.combined.stop();
         self.comparison = Default::default();
@@ -78,6 +89,15 @@ impl View {
     pub fn stop_review(&self, key: &str, generation: u64, panel: Panel) -> Result<(), String> {
         let mut state = self.review_state(key)?;
         match panel {
+            #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+            Panel::Branches => state.reviews.branches.cancel(generation),
+            #[cfg(feature = "organizer-changes")]
+            Panel::Sealed => {
+                if generation >= state.changes.generation {
+                    state.changes.cancel(generation);
+                    state.sealed_list = None;
+                }
+            }
             Panel::Tracking => {
                 state.reviews.tracking.cancel(generation);
                 if state
@@ -95,6 +115,7 @@ impl View {
             Panel::Overview => state.reviews.overview.cancel(generation),
             Panel::Signals => state.reviews.cues.cancel(generation),
             Panel::Combined => state.reviews.combined.cancel(generation),
+            Panel::Bookmarks => state.reviews.bookmarks.cancel(generation),
             Panel::Links => state.reviews.linked.cancel(generation),
         }
         Ok(())
@@ -308,6 +329,87 @@ impl View {
             w.reviews.combined.complete(&job)?;
             w.reviews.pair = next;
             Ok(reply)
+        })
+    }
+
+    pub fn bookmarks(
+        &self,
+        manager: &Organizer,
+        key: &str,
+        generation: u64,
+        request: crate::bookmarks::Request,
+    ) -> Result<crate::bookmarks::Reply, String> {
+        use crate::bookmarks::{self, Key};
+        let layout = manager.snapshot()?;
+        let Some(row) = request.row() else {
+            // Removing an expired or unavailable record must never start Git.
+            return manager.with_layout(layout.revision, |model| {
+                let mut w = self.review_state(key)?;
+                let job = w.reviews.bookmarks.reserve(generation, &self.pending)?;
+                w.reviews.bookmarks.complete(&job)?;
+                bookmarks::publish(model, &request, None)
+            });
+        };
+        let (job, anchor, read_generation) = manager.with_layout(layout.revision, |_| {
+            let mut w = self.review_state(key)?;
+            let anchor = w.navigation.anchor(&row.ticket, row.row)?;
+            if w.running.is_some()
+                || Some(anchor.repo) != layout.viewing
+                || !layout.tabs.contains(&anchor.repo)
+                || !layout
+                    .entries
+                    .iter()
+                    .any(|entry| entry.id == anchor.repo && entry.available)
+            {
+                return Err(INVALID.into());
+            }
+            Ok((
+                w.reviews.bookmarks.reserve(generation, &self.pending)?,
+                anchor,
+                w.generation,
+            ))
+        })?;
+        let source = manager.grant(anchor.repo)?.source;
+        let validate = |w: &Window| -> Result<(), String> {
+            if w.generation != read_generation
+                || w.running.is_some()
+                || job.cancel.load(Ordering::Acquire)
+                || w.navigation.anchor(&row.ticket, row.row)? != anchor
+            {
+                return Err(CANCELED.into());
+            }
+            Ok(())
+        };
+        let (proof, check, output) = {
+            // A page can be replaced while waiting for the window's worker.
+            // Resolve the original ticket on both sides of the isolated read.
+            let _permit = self.worker.lock().map_err(|_| CANCELED)?;
+            let (proof, check) =
+                manager.with_bookmark_row(layout.revision, anchor.repo, |model| {
+                    let w = self.review_state(key)?;
+                    validate(&w)?;
+                    let checkout = model.entry(anchor.repo).ok_or(INVALID)?;
+                    let proof = Key::new(&anchor, checkout)?;
+                    let check = links::Check::loaded_row(&anchor, checkout, row.row)?;
+                    bookmarks::preflight(model, &request, &proof)?;
+                    Ok((proof, check))
+                })?;
+            let output = worker::link(&source, &check, &job.cancel).map_err(|_| {
+                "Cannot verify this bookmark in the loaded history. Reload the original log."
+            })?;
+            (proof, check, output)
+        };
+        manager.with_bookmark_row(layout.revision, anchor.repo, |model| {
+            let mut w = self.review_state(key)?;
+            w.reviews.bookmarks.complete(&job)?;
+            validate(&w)?;
+            let entry = model.entry(anchor.repo).ok_or(INVALID)?;
+            check.accepts(entry)?;
+            check.verified_row(output)?;
+            if proof != Key::new(&anchor, entry)? {
+                return Err(INVALID.into());
+            }
+            bookmarks::publish(model, &request, Some(proof))
         })
     }
 

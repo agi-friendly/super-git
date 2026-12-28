@@ -347,7 +347,7 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn inspect(query: &FamilyQuery, main: &Path) -> Check<Self> {
+    fn inspect(query: &FamilyQuery, main: &Path, registered: Option<&[Entry]>) -> Check<Self> {
         let parents = query.scope()?;
         authorized(&parents, main)?;
         authorized(&parents, &query.path)?;
@@ -367,6 +367,9 @@ impl Snapshot {
             evidence(&mut hash, scope.identity.as_bytes());
         }
         let primary = Member::ready(layout, main, &mut hash)?;
+        if registered.is_some_and(|entries| !entries.contains(&primary.entry)) {
+            return Err(STALE);
+        }
         let common = &primary.entry.git_dir;
         let device = checkout_path(parent(main)?, main)?;
         let family = Family {
@@ -392,10 +395,30 @@ impl Snapshot {
             }
             slots.sort();
             for slot in slots {
+                // A registration covers an exact checkout, not every child
+                // of its parent. Do not open unregistered slot pointers.
+                let approved = match registered {
+                    Some(entries) => Some(
+                        entries
+                            .iter()
+                            .find(|entry| {
+                                !entry.main && entry.git_dir.as_os_str() == slot.as_os_str()
+                            })
+                            .ok_or(SCOPE)?,
+                    ),
+                    None => None,
+                };
                 let Some(marker) = family.target(&slot, query.included_only, &mut hash)? else {
                     excluded += 1;
                     continue;
                 };
+                // Verify the slot's return path before sibling() can even
+                // stat an external endpoint.
+                if let Some(entry) = approved {
+                    if entry.path.as_os_str() != parent(&marker)?.as_os_str() {
+                        return Err(SCOPE);
+                    }
+                }
                 let row = family.sibling(&slot, &marker, &mut hash)?;
                 if members.insert(row.entry.path.clone(), row).is_some() {
                     return Err(MISMATCH);
@@ -404,6 +427,14 @@ impl Snapshot {
         }
         if members.insert(main.to_owned(), primary).is_some() {
             return Err(MISMATCH);
+        }
+        if registered.is_some_and(|entries| {
+            entries.len() != members.len()
+                || members
+                    .values()
+                    .any(|member| !entries.contains(&member.entry))
+        }) {
+            return Err(STALE);
         }
         let anchor = members.get(&query.path).ok_or(STALE)?;
         if !anchor.entry.available || anchor.entry.git_dir != query.git_dir {
@@ -489,12 +520,59 @@ impl Snapshot {
     }
 }
 
+// Keep the practice reader on the same all-siblings proof as Track Family.
+// It may only inspect direct children of its single synthetic root.
+#[cfg(feature = "branch-practice")]
+impl FamilyResult {
+    fn query_under(root: &Path, main: &Entry) -> FamilyQuery {
+        FamilyQuery {
+            path: main.path.clone(),
+            family: main.family.clone(),
+            instance: main.instance.clone(),
+            git_dir: main.git_dir.clone(),
+            included_only: false,
+            roots: Some(vec![root.to_owned()]),
+            parents: None,
+            proof: None,
+        }
+    }
+
+    // No Git command may precede this check in the registered-only flow.
+    pub(crate) fn registered_proof(root: &Path, main: &Entry, entries: &[Entry]) -> Check<String> {
+        let query = Self::query_under(root, main);
+        Ok(Snapshot::inspect(&query, query.primary()?, Some(entries))?.proof)
+    }
+
+    pub(crate) fn under(
+        root: &Path,
+        main: &Entry,
+        registered: Option<&[Entry]>,
+    ) -> Check<(String, Vec<Entry>)> {
+        let snapshot = inspect_scoped(Self::query_under(root, main), registered)?;
+        if snapshot.excluded != 0 {
+            return Err(SCOPE);
+        }
+        Ok((
+            snapshot.proof,
+            snapshot
+                .entries
+                .into_iter()
+                .map(|member| member.entry)
+                .collect(),
+        ))
+    }
+}
+
 pub fn inspect_family(query: FamilyQuery) -> Check<FamilyResult> {
+    inspect_scoped(query, None)
+}
+
+fn inspect_scoped(query: FamilyQuery, registered: Option<&[Entry]>) -> Check<FamilyResult> {
     let main = query.primary()?;
-    let before = Snapshot::inspect(&query, main)?;
+    let before = Snapshot::inspect(&query, main, registered)?;
     if before.excluded > 0 {
         before.verify_included()?;
-        if Snapshot::inspect(&query, main)? != before {
+        if Snapshot::inspect(&query, main, registered)? != before {
             return Err(CHANGED);
         }
         return Ok(before.included(query.path));
@@ -510,7 +588,7 @@ pub fn inspect_family(query: FamilyQuery) -> Check<FamilyResult> {
         "-z",
     ]);
     let data = bounded_output(git, None, 1024 * 1024).map_err(|_| GIT)?;
-    if Snapshot::inspect(&query, main)? != before {
+    if Snapshot::inspect(&query, main, registered)? != before {
         return Err(CHANGED);
     }
     before.finish(query.path, &data)

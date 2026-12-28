@@ -1,6 +1,7 @@
 //! In-process contract for the isolated, offline worker. A renderer cannot
 //! choose a path, provide checkout identity or submit a Git revision expression.
 use std::path::{Path, PathBuf};
+use super_git_core::git::command::metrics::{self, Kind};
 
 use super_git_core::git::log::{self, catalog, refs};
 
@@ -94,6 +95,7 @@ impl Library {
     /// Return private coordinates only to another native reader after checking
     /// the same grant as the log. Never infer a location from a label or SHA.
     pub fn location(&self, id: usize) -> Result<Checkout, String> {
+        let _phase = metrics::start(Kind::Identity);
         let slot = self.slot(id)?;
         let target = slot.target.as_ref().ok_or(UNAVAILABLE)?;
         target.preflight(&slot.summary.identity)?;
@@ -171,6 +173,7 @@ impl Library {
 
 impl Target {
     fn preflight(&self, expected: &str) -> Result<(), String> {
+        let _phase = metrics::start(Kind::Preflight);
         if let Grant::Workspace { boundary } = &self.grant {
             if expected != self.checkout.identity {
                 return Err(CHANGED.into());
@@ -190,6 +193,7 @@ impl Target {
     }
 
     fn verify(&self, expected: &str) -> Result<(), String> {
+        let _phase = metrics::start(Kind::Postflight);
         let checkout = &self.checkout;
         if expected != checkout.identity {
             return Err(CHANGED.into());
@@ -355,11 +359,12 @@ impl ReadRequest {
     }
 }
 
-fn make_page(
+pub(crate) fn make_page(
     request: ReadRequest,
     repo: &Repository,
     result: refs::RefPage,
 ) -> Result<Page, String> {
+    let _phase = metrics::start(Kind::Parsing);
     if result.refs.len() > 4096 || result.commits.len() > 100 {
         return Err(LIMIT.into());
     }

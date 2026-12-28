@@ -7,6 +7,11 @@ extends it to individual file versions.
 
 ## Current Position
 
+The standard primary Organizer offers [24-hour single-commit bookmarks](../desktop/tauri/README.md#commit-bookmarks)
+for the original loaded checkout and history. Duration controls, changing
+the default, file/range bookmarks and **Pin to Draft** references remain
+future work. No bookmark adds text to a commit message.
+
 Tauri Organizer supports searchable local refs, per-scope reading hints
 and a macOS local history overview. It can inspect a second HEAD alongside the viewed checkout,
 reopen explicit local links, and annotate loaded rows. Path cues and saved
@@ -18,6 +23,22 @@ when an index exists. The standard macOS Organizer can
 transport is confined to an optional macOS practice build. User repository
 transfers, work execution receipts and Windows working status remain gated.
 
+
+[Branch Practice](../desktop/tauri/branch-practice/README.md) evaluates a
+local branch and worktree table on synthetic macOS data. The optional
+[Manager integration](../desktop/tauri/MANAGER-BRANCHES.md) adds a
+registered family view and a local base selector in the same UI.
+Ordinary workspace adoption and Windows validation remain open.
+
+[Changes Practice](../desktop/tauri/changes-practice/README.md) isolates
+a read-only, three-version example from ordinary workspace permissions.
+Windows native verification and support for real working trees are
+separate gates.
+
+The optional [Work Changes role](../desktop/tauri/WORK-CHANGES.md)
+connects the sealed comparison to Organizer navigation and the existing
+Changes pane. Native platform acceptance, the full Manager gate and
+general working-directory support remain separate decisions.
 
 [The first Tauri slice](adr/0028-tauri-log.md) targets macOS and Windows
 with a shared read-only log. Verify both platform webviews and native

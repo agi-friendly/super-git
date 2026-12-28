@@ -39,19 +39,68 @@ function cachedOrigin(refs: Reference[]) {
   return target ?? refs.find(ref => ref.kind === "remote" && ref.name === "refs/remotes/origin/main" && ref.tip);
 }
 
-function refCatalog(refs: Reference[]) {
-  return [...refs].sort((a, b) => {
-    if (a.timestamp !== b.timestamp) {
-      if (a.timestamp === null) return 1;
-      if (b.timestamp === null) return -1;
-      return b.timestamp - a.timestamp;
-    }
-    return Number(!!a.symbolic) - Number(!!b.symbolic) || compareRefNames(a, b);
-  }).map(ref => {
+type RefRelation = "Same tip" | "Ancestor" | "Outside" | "Unknown" | "No commit";
+
+// The graph is a bounded window of one native snapshot. The parent of
+// its last row proves an edge even when the parent's own row is missing.
+// Only a complete walk to roots can exclude a tip from the base.
+function referenceEvidence(rows: readonly Commit[], base: string | null, shallow: boolean) {
+  const parents = new Map(rows.map(row => [row.sha, row.parents]));
+  const visited = new Set<string>();
+  const pending = base ? [base] : [];
+  let complete = !!base && !shallow;
+  while (pending.length) {
+    const sha = pending.pop()!;
+    if (visited.has(sha)) continue;
+    visited.add(sha);
+    const edges = parents.get(sha);
+    if (!edges) complete = false;
+    else for (const parent of edges) pending.push(parent);
+  }
+  return (tip: string | null): RefRelation => {
+    if (!tip) return "No commit";
+    if (tip === base) return "Same tip";
+    if (visited.has(tip)) return "Ancestor";
+    return complete ? "Outside" : "Unknown";
+  };
+}
+
+type RefColumn = "name" | "committed" | "subject" | "relation";
+type RefOrder = { column: RefColumn; descending: boolean };
+
+function refCommitTime(timestamp: number | null) {
+  const date = new Date((timestamp ?? NaN) * 1000);
+  if (!Number.isFinite(date.valueOf())) return "—";
+  return date.toISOString().slice(0, -5).replace("T", " ");
+}
+
+function refCatalog(refs: Reference[], relation = referenceEvidence([], null, false),
+                    order: RefOrder = { column: "committed", descending: true }) {
+  const ranks: Record<RefRelation, number> = {
+    "Same tip": 0, "Ancestor": 1, "Outside": 2, "Unknown": 3, "No commit": 4,
+  };
+  return refs.map(ref => {
     const subject = ref.subject.includes("://") ?
       ref.subject.replace(/\S+/g, word => word.includes("://") ? "[URL]" : word) : ref.subject;
-    const key = logSearchKey([ref.name, ref.symbolic, subject, ref.object, ref.tip].join("\n"));
-    return { ref, subject, key };
+    const stamp = refCommitTime(ref.timestamp);
+    const key = logSearchKey([ref.name, ref.symbolic, subject, ref.object, ref.tip, stamp].join("\n"));
+    const status = relation(ref.tip);
+    let value: string | number | null;
+    switch (order.column) {
+      case "committed": value = stamp === "—" ? null : ref.timestamp; break;
+      case "name": value = logSearchKey(ref.name.replace(/^refs\/(heads|tags|remotes)\//, "")); break;
+      case "subject": value = subject ? logSearchKey(subject) : null; break;
+      case "relation": value = ranks[status]; break;
+    }
+    return { ref, subject, stamp, key, status, value };
+  }).sort((a, b) => {
+    // A missing date or subject stays at the end in either direction.
+    if (a.value !== b.value) {
+      if (a.value === null) return 1;
+      if (b.value === null) return -1;
+      return (a.value < b.value ? -1 : 1) * (order.descending ? -1 : 1);
+    }
+    return Number(!!a.ref.symbolic) - Number(!!b.ref.symbolic) || compareRefNames(a.ref, b.ref);
   });
 }
 
@@ -77,6 +126,13 @@ class RefPicker {
   private readonly kind = refPickerNode("select", "ref-kind");
   private readonly at = refPickerNode("input", "ref-at");
   private readonly count = refPickerNode("span", "ref-count");
+  private readonly base = refPickerNode("span", "ref-base");
+  private readonly useBase = refPickerNode("button", "ref-use-base", "Set as base");
+  private readonly resetBase = refPickerNode("button", "ref-reset-base", "Use HEAD");
+  private readonly headers = refPickerNode("div", "ref-headers");
+  private readonly buttons = new Map<RefColumn, HTMLButtonElement>();
+  private order: RefOrder = { column: "committed", descending: true };
+  private baseRef: Reference | null = null;
   private readonly list = refPickerNode("div", "ref-list");
   private readonly space = refPickerNode("div", "ref-space");
   private readonly detail = refPickerNode("div", "ref-evidence");
@@ -116,7 +172,7 @@ class RefPicker {
     this.search.maxLength = 256;
     this.search.autocomplete = "off";
     this.search.spellcheck = false;
-    this.search.placeholder = "Find a name, subject, object or commit ID";
+    this.search.placeholder = "Find a name, subject, UTC date or ID";
     this.search.setAttribute("aria-label", this.search.placeholder);
     this.search.setAttribute("aria-controls", this.list.id);
     this.kind.setAttribute("aria-label", "Reference type");
@@ -129,9 +185,20 @@ class RefPicker {
     this.at.onchange = () => this.filter();
     at.append(this.at, "At selected commit");
     this.count.setAttribute("role", "status");
+    this.useBase.title = "Compare tips to this exact commit without opening a log";
+    this.resetBase.title = "Compare tips to the checkout HEAD at log load";
     tools.append(this.search, this.kind, at);
+    const compare = refPickerNode("div", "ref-compare");
+    compare.append(this.base, this.useBase, this.resetBase);
+    this.useBase.onclick = () => {
+      const ref = this.matches[this.active]?.ref;
+      if (ref?.tip) this.compare(ref);
+    };
+    this.resetBase.onclick = () => this.compare(null);
+    this.headers.append(refPickerNode("span", "", "Type"), this.sortButton("name", "Name"),
+      refPickerNode("span", "", "Tip SHA"), this.sortButton("committed", "Committed (UTC)"),
+      this.sortButton("relation", "Vs base"), this.sortButton("subject", "Subject"));
     this.list.setAttribute("role", "listbox");
-    this.list.setAttribute("aria-label", "Local references, newest first");
     this.list.tabIndex = 0;
     this.list.append(this.space);
     this.list.onscroll = () => this.paint();
@@ -141,8 +208,8 @@ class RefPicker {
     close.onclick = () => this.close();
     this.go.onclick = () => this.navigate(this.matches[this.active]?.ref);
     footer.append(this.quick, close, this.go);
-    const hint = refPickerNode("p", "", "Local refs at load. Opening reads the current log by name. No checkout or fetch.");
-    this.dialog.append(title, this.count, this.context, tools, this.list, this.detail, hint, footer);
+    const hint = refPickerNode("p", "", "Refs at log load · Compare using loaded parents only. Open Log reads by name without checkout or fetch.");
+    this.dialog.append(title, this.count, this.context, tools, compare, this.headers, this.list, this.detail, hint, footer);
     document.body.append(this.dialog);
     this.dialog.oncancel = event => {
       event.preventDefault();
@@ -168,6 +235,52 @@ class RefPicker {
     window.addEventListener("blur", end);
   }
 
+  private sortButton(column: RefColumn, label: string) {
+    const button = refPickerNode("button", "ref-sort-" + column, label);
+    button.setAttribute("aria-controls", this.list.id);
+    button.onclick = () => {
+      if (!this.current()) return;
+      this.order = { column, descending: this.order.column === column ? !this.order.descending : column === "committed" };
+      this.rebuild();
+    };
+    this.buttons.set(column, button);
+    return button;
+  }
+
+  private current() {
+    return this.dialog.open && this.ready() && this.revision === this.log.revision &&
+      !this.composing && !this.ime.pending;
+  }
+
+  private compare(ref: Reference | null) {
+    if (!this.current() || (ref && !this.log.refs.includes(ref))) return;
+    this.baseRef = ref;
+    this.rebuild();
+    // Both comparison buttons can disable themselves after activation.
+    this.list.focus({ preventScroll: true });
+  }
+
+  private rebuild(preferred?: string) {
+    const h = this.log;
+    const base = this.baseRef?.tip ?? h.head;
+    const name = this.baseRef?.name ?? "HEAD";
+    describe(this.base, "Base · " + name + " · " + (base ?? "No commit"));
+    this.resetBase.disabled = !this.baseRef;
+    const relation = referenceEvidence(h.rows, base, h.shallow);
+    this.catalog = refCatalog(h.refs, relation, this.order);
+    const direction = this.order.descending ? "descending" : "ascending";
+    for (const [column, button] of this.buttons) {
+      const active = this.order.column === column;
+      button.dataset.direction = active ? direction : "";
+      const next = active ? !this.order.descending : column === "committed";
+      button.title = "Sort " + (next ? "descending" : "ascending");
+      button.setAttribute("aria-label", button.textContent + (active ? ", " + direction : "") + ". " + button.title);
+    }
+    const sorted = this.buttons.get(this.order.column)!.textContent;
+    this.list.setAttribute("aria-label", "Local refs by " + sorted + ", " + direction);
+    this.filter(preferred);
+  }
+
   private ready() {
     return !!this.log.repo?.available && !!this.log.snapshot && !this.log.busy && !this.log.error &&
       !this.scope.disabled && !this.scope.closest("[hidden],[inert]") && this.scope.value === this.log.scope;
@@ -182,7 +295,7 @@ class RefPicker {
     if (!this.ready() || document.querySelector("dialog[open]:not([data-space])")) return;
     const h = this.log;
     this.revision = h.revision;
-    this.catalog = refCatalog(h.refs);
+    this.baseRef = null;
     this.commit = h.selected.size === 1 && h.rows[h.active] ? h.rows[h.active].sha : null;
     this.at.disabled = !this.commit;
     this.at.checked = false;
@@ -199,7 +312,7 @@ class RefPicker {
     }
     this.previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.dialog.showModal();
-    this.filter(h.scope === "HEAD" && h.branch ? "refs/heads/" + h.branch : h.scope);
+    this.rebuild(h.scope === "HEAD" && h.branch ? "refs/heads/" + h.branch : h.scope);
     this.search.focus({ preventScroll: true });
   }
 
@@ -209,6 +322,8 @@ class RefPicker {
     this.previousFocus = null;
     this.ime.reset();
     this.composing = false;
+    this.baseRef = null;
+    this.base.textContent = this.base.title = "";
     this.catalog = this.matches = [];
     this.active = -1;
     this.quick.onclick = null;
@@ -217,7 +332,7 @@ class RefPicker {
   }
 
   private navigate(ref?: Reference) {
-    if (!this.dialog.open || this.composing || !ref?.tip || !this.log.refs.includes(ref)) return;
+    if (!this.dialog.open || this.composing || this.ime.pending || !ref?.tip || !this.log.refs.includes(ref)) return;
     if (!this.ready() || this.revision !== this.log.revision) { this.close(); return; }
     // The existing scope selector is the only navigation route. Never
     // substitute a similar spelling or dispatch search text to the host.
@@ -232,7 +347,7 @@ class RefPicker {
 
   private filter(preferred = this.matches[this.active]?.ref.name) {
     this.matches = matchingRefs(this.catalog, this.search.value, this.kind.value, this.at.checked ? this.commit : null);
-    this.count.textContent = this.matches.length + " of " + this.catalog.length + " refs · Newest first";
+    this.count.textContent = this.matches.length + " of " + this.catalog.length + " refs";
     this.space.replaceChildren();
     this.space.style.height = this.matches.length * this.height + "px";
     const index = this.matches.findIndex(item => item.ref.name === preferred);
@@ -241,8 +356,10 @@ class RefPicker {
 
   private select(index: number) {
     this.active = index;
-    const ref = this.matches[index]?.ref;
+    const entry = this.matches[index];
+    const ref = entry?.ref;
     this.go.disabled = !ref?.tip;
+    this.useBase.disabled = !ref?.tip || this.baseRef === ref;
     if (!ref) {
       this.detail.textContent = this.kind.value === "remote" && !this.catalog.some(item => item.ref.kind === "remote") ?
         "No remote-tracking refs are cached locally." : "No matching refs. Change the search or filter.";
@@ -251,6 +368,15 @@ class RefPicker {
       const kind = ref.kind === "tag" && ref.tip && ref.tip !== ref.object ? "Annotated tag" : "Object";
       this.detail.textContent = ref.name + (ref.symbolic ? " → " + ref.symbolic : "") + "\n" +
         kind + "  " + ref.object + "\n" + tip;
+      const meaning: Record<RefRelation, string> = {
+        "Same tip": "Same commit as the base.",
+        "Ancestor": "A parent path from the base reaches this commit.",
+        "Outside": "The base history was fully traced and does not contain this commit.",
+        "Unknown": "The loaded history cannot establish this relationship.",
+        "No commit": "This reference has no commit to compare.",
+      };
+      this.detail.textContent += "\n" + meaning[entry.status] + (entry.subject ? "  " + entry.subject : "");
+      this.detail.scrollTop = 0;
     }
     const top = Math.max(index, 0) * this.height;
     if (top < this.list.scrollTop) this.list.scrollTop = top;
@@ -268,12 +394,13 @@ class RefPicker {
 
   private paint() {
     // Keep a large catalog cheap to filter even at the native 4,096-ref cap.
+    this.headers.style.width = this.list.clientWidth + "px";
     const first = Math.max(0, Math.floor(this.list.scrollTop / this.height) - 2);
     const end = Math.min(this.matches.length, Math.ceil((this.list.scrollTop + this.list.clientHeight) / this.height) + 2);
     const rows = document.createDocumentFragment();
     this.list.removeAttribute("aria-activedescendant");
     for (let i = first; i < end; i++) {
-      const { ref, subject } = this.matches[i];
+      const { ref, subject, stamp, status } = this.matches[i];
       const row = refPickerNode("div", "ref-row-" + i);
       row.style.top = i * this.height + "px";
       row.setAttribute("role", "option");
@@ -283,13 +410,11 @@ class RefPicker {
       if (i === this.active) this.list.setAttribute("aria-activedescendant", row.id);
       const current = this.log.branch && ref.name === "refs/heads/" + this.log.branch;
       const type = ref.kind === "local" ? "Local" : ref.kind === "tag" ? "Tag" : "Remote";
-      const date = new Date((ref.timestamp ?? NaN) * 1000);
-      const stamp = Number.isFinite(date.valueOf()) ? date.toISOString().slice(0, 10) : "—";
       const label = type + (current ? " · HEAD" : ref.symbolic ? " · Alias" : !ref.tip ? " · No commit" : "");
       row.append(refPickerNode("span", "", label), refPickerNode("bdi", "", refLabel(ref)),
         refPickerNode("code", "", ref.tip?.slice(0, 10) ?? "—"), refPickerNode("span", "", stamp),
-        refPickerNode("bdi", "", subject));
-      row.title = refDescription(ref) + "\n" + subject;
+        refPickerNode("span", "", status), refPickerNode("bdi", "", subject));
+      row.title = refDescription(ref) + "\n" + stamp + (stamp === "—" ? "" : " UTC") + " · " + status + "\n" + subject;
       row.onclick = () => {
         if (this.matches[i]?.ref !== ref) return;
         this.list.focus({ preventScroll: true });

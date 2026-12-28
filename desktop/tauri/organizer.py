@@ -1,6 +1,7 @@
 """Launch the local organizer or its isolated examples with a native folder broker."""
 
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,8 @@ import practice
 
 MEMBERS = ("Map 1k", "north/Garden", "south/Garden", "north/기록 하나", "north/Second", "south/Third")
 REPORT_LIMIT = 256 * 1024
+BRANCH_APP = (Path(__file__).resolve().parents[2] / "target/manager-branches-build/release/bundle/macos"
+              / "Super Git Branch Manager.app/Contents/MacOS/super-git-log")
 
 
 def members(profile):
@@ -107,7 +110,7 @@ def digest(repos):
     return practice.fingerprint(repos)
 
 
-def prepare(base, demo, check, fresh, tour=False):
+def prepare(base, demo, check, fresh, tour=False, *, branches=False):
     # The hidden probe changes layout and tabs. Never reuse a manual session.
     name = "practice-v1" if demo else "local"
     if check:
@@ -137,6 +140,9 @@ def prepare(base, demo, check, fresh, tour=False):
             examples(profile, env)
             if sys.platform == "darwin":
                 statistics_history(members(profile)[1], env, tour)
+                if branches:
+                    import manager_branches
+                    manager_branches.extend(profile, env)
         with stamp.open("x", encoding="ascii") as stream:
             stream.write(digest(repos))
     info = stamp.lstat()
@@ -311,8 +317,12 @@ def workspace_check(base):
     return profile
 
 
-def launch(profile, expected, check, home, app):
+def launch(profile, expected, check, home, app, *, timing=False):
     mode = "--manager-practice" if expected is not None else "--organizer"
+    if app == BRANCH_APP:
+        if expected is None:
+            raise ValueError("Branch inspection requires the branch examples.")
+        mode = "--manager-branches"
     flags = ["--check"] if check else []
     env = practice.isolated(home)
     if sys.platform == "darwin" and expected is None:
@@ -321,15 +331,26 @@ def launch(profile, expected, check, home, app):
                        SG_CHANGES_XDG=str(profile.parent / "xdg"))
         else:
             changes_settings(env, os.environ)
+    if timing:
+        if not check or expected is None or app != practice.APP:
+            raise ValueError("Timing requires a hidden Manager Practice check.")
+        import manager_timing
+        env["SG_MANAGER_CHECK_TIMING"] = "1"
     with subprocess.Popen([app, *flags, mode, profile], cwd=home, env=env,
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE if timing else None) as child:
         try:
-            report = broker(child, profile, expected, check, home)
+            # Keep the stdout picker and final report protocol unchanged.
+            with manager_timing.capture(child, profile.parent.parent) if timing else nullcontext():
+                report = broker(child, profile, expected, check, home)
+                code = child.wait()
         except BaseException:
             child.kill()
             raise
-        code = child.wait()
     if report is not None:
+        if app == BRANCH_APP and code == 0 and json.loads(report)["ok"]:
+            import manager_branches
+            manager_branches.verify(profile, env, json.loads(report)["primary"])
         sys.stdout.buffer.write(report + b"\n")
         if not code and not json.loads(report)["ok"]:
             return 1
@@ -360,8 +381,11 @@ def main():
     parser.add_argument("--fresh", action="store_true", help="Use a new profile for this invocation only")
     parser.add_argument("--setup-only", action="store_true", help="Print the profile directory and exit")
     parser.add_argument("--check", action="store_true", help="Check a disposable catalog in a hidden window")
+    parser.add_argument("--timing", action="store_true", help="Keep a private timing trace of --check")
     parser.add_argument("--check-changes", action="store_true",
                         help="Test an empty macOS Organizer on new synthetic checkouts")
+    parser.add_argument("--branches", action="store_true",
+                        help="Use the macOS Branch Manager practice build and its own examples")
     parser.add_argument("--selected-files", action="store_true",
                         help="Use the separate macOS Selected Practice app and example profile")
     copies = parser.add_mutually_exclusive_group()
@@ -370,7 +394,13 @@ def main():
     copies.add_argument("--copied", metavar="ID", help="Open a previously verified copy on this Mac")
     args = parser.parse_args()
     demo = args.mode == "practice"
+    if args.timing and (not demo or not args.check or args.branches or args.selected_files or args.setup_only or args.check_changes):
+        parser.error("--timing requires a standard hidden Manager Practice check.")
     app = practice.APP
+    if args.branches:
+        if not demo or sys.platform != "darwin" or args.selected_files or args.check_changes:
+            parser.error("Branch inspection requires its own macOS Manager Practice build.")
+        app = BRANCH_APP
     if args.selected_files:
         if not demo or sys.platform != "darwin":
             parser.error("Selected Files requires macOS Manager Practice.")
@@ -389,6 +419,8 @@ def main():
         raise SystemExit("Build the release app before running Organizer.")
     practice.git_executable(os.environ.get("PATH", ""))
     root = practice.dogfood_root()
+    if args.branches:
+        root /= "branch-manager"
     if args.selected_files:
         root /= "selection-preview"
     base = practice.external_path(root / "organizer/v1")
@@ -417,7 +449,8 @@ def main():
         profile, expected = workspace_check(base), None
         before = digest(profile.parent / "repos")
     else:
-        profile, expected = prepare(base, demo, args.check, args.fresh, args.selected_files)
+        profile, expected = prepare(base, demo, args.check, args.fresh, args.selected_files,
+                                    branches=args.branches)
     if args.setup_only:
         if args.copied is not None:
             with tempfile.TemporaryDirectory(dir=base) as home:
@@ -428,7 +461,7 @@ def main():
         sys.stdout.buffer.write((str(profile) + "\n").encode("utf-8"))
         return 0
     with tempfile.TemporaryDirectory(dir=base) as home:
-        result = launch(profile, expected, args.check or args.check_changes, home, app)
+        result = launch(profile, expected, args.check or args.check_changes, home, app, timing=args.timing)
         if args.check_changes and digest(profile.parent / "repos") != before:
             raise ValueError("Workspace check changed its Git fixtures.")
         return result

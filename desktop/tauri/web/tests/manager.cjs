@@ -443,6 +443,29 @@ test("Manager, folder, target and tab shortcuts respect text, IME, modal and Cha
   assert.deepEqual(sent, [{ visible: false }]);
 });
 
+test("Combined accepts only tab navigation and never closes the hidden Work tab", async () => {
+  const { key, state, mgr, ui, sent, Element } = navigation();
+  let left = 0;
+  ui("combined-dialog").hasAttribute = name => name === "open";
+  mgr.host.leaveCombined = () => left++;
+  for (const code of ["KeyW", "KeyT", "KeyO", "KeyM"]) {
+    assert.equal(key(code, {shiftKey: code === "KeyM"}), false);
+  }
+  key("Digit9");
+  key("Digit1", {isComposing: true});
+  key("Digit1", {target: Object.assign(new Element(), {editable: true})});
+  assert.equal(left, 0);
+  assert.deepEqual(sent, []);
+  key("Digit1", {metaKey: true, ctrlKey: false});
+  assert.equal(left, 1);
+  assert.deepEqual(sent, [{visible: true}]);
+  key("Tab", {key: "Tab"});
+  await mgr.settled();
+  assert.equal(left, 2);
+  assert.deepEqual(sent[1], {kind: "select", repo: state.tabs[1]});
+  assert.equal(state.target, 0);
+});
+
 test("an intervening modal keeps focus and dismisses the folder proposal", async () => {
   const { mgr, key, sent, doc } = navigation();
   mgr.host.pick = async () => ({ items: [] });

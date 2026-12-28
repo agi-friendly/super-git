@@ -2,6 +2,7 @@
 //! snapshot, raw Git path tokens and parent comparisons between reads.
 use crate::reader::{Library, ReadRequest};
 use serde::{Deserialize, Serialize};
+use super_git_core::git::command::metrics::{self, Kind};
 use super_git_core::git::log::files::blame::{range_trace, LineRange};
 use super_git_core::git::{
     local_commit::history,
@@ -305,6 +306,7 @@ pub fn inspect(
 }
 
 fn check_row(query: &refs::RefRequest) -> Result<(), String> {
+    let _phase = metrics::start(Kind::RowProof);
     let mut check = query.clone();
     check.selection = None;
     let page = refs::read(check).map_err(|_| CHANGED)?;

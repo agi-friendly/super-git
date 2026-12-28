@@ -24,6 +24,8 @@ mod settings;
 mod windows;
 use crate::config::store::repository_id;
 #[cfg(unix)]
+use crate::git::command::trace::TraceCommand;
+#[cfg(unix)]
 use crate::git::space_fetch::git_program;
 #[cfg(unix)]
 pub use family::{inspect_family, FamilyQuery, FamilyResult};
@@ -285,7 +287,7 @@ impl Layout {
                 "--absolute-git-dir",
             ])
             .stdin(Stdio::null())
-            .output()
+            .measured_output()
             .map_err(|_| GIT)?;
         let expected = format!(
             "{}\n{}\n{}\n",

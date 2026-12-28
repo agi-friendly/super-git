@@ -6,6 +6,30 @@ available with its own profiles, Manager, Files, pinned drafts and commits.
 The standard build has no Git write or network controls. On macOS
 [Review Fetch](FETCH.md) can check Open Tabs offline. A separate
 Fetch Practice app can transfer only its generated examples.
+[Branch & Worktree Practice](branch-practice/README.md) is a separate
+macOS inspector for a generated local family. It compares tip subjects,
+dates, worktree status and reachability without opening an existing folder.
+
+[Branch Manager Practice](MANAGER-BRANCHES.md) brings the table into the
+existing Manager for a separate set of generated macOS examples. Pick a
+local comparison base without moving a tab, checkout or Work Target.
+
+[Changes Practice](changes-practice/README.md) is an isolated trial for
+comparing one generated checkout's HEAD, index and working files.
+The ordinary Windows capability remains unavailable.
+
+[Work Changes Practice](WORK-CHANGES.md) places the same sealed reader
+inside the normal Work and Manager interface for two generated checkouts.
+This role has its own executable, profile and verification steps.
+
+Build the standard package and each applicable trial separately. The
+[hidden Manager timings](MANAGER-TIMING.md) require an explicit request on
+the standard example check. Neither trial accepts that option. After all
+three macOS builds (or the standard and Work Changes builds on Windows),
+run `python3 -IB tests/verify_integration_roles.py` with a fresh external
+test root to check cross-role denials and profile preservation. On Windows
+use `py -3 -I -B`. This check does not replace the native launch tests.
+
 [Writer Lab](WRITER-LAB.md) is an optional macOS build with its own
 disposable workspaces and a separate native confirmation step.
 Its [Work History](WRITER-LAB.md#work-history) browser checks recorded
@@ -61,6 +85,11 @@ require separate verification.
   Reload to refresh local labels. A local remote-tracking ref can be stale.
 - Scroll through 100-row pages in both directions. Use arrow keys,
   Shift for a range and Command-click or Ctrl-click to toggle rows.
+  Scrolling up after **Oldest** loads newer commits, even when the last
+  page has only one row. If the same page is already loading, an arrow or
+  Page Up/Down key moves once when it arrives. Repeats during that read
+  coalesce. Changing selection, leaving the grid or cancelling the read
+  drops the pending move.
   The details pane follows the active commit and shows its full SHA and
   ordered parents. Read the selection count beside the row range.
 - **Oldest** and **Newest** jump within the current history. **Return**
@@ -80,6 +109,65 @@ require separate verification.
   evicted by scrolling is cleared with a notice. Graphs wider than eight lanes show a lane count in place of overlapping edges. The reader limits requests
   to 100 rows, offsets below 200,000, 4,096 refs, 256 graph lanes and a
   4 MiB serialized page. Core limits can reject smaller histories.
+
+### Find Action
+
+In a ready Work log, choose **Find Action…** beside the selection count
+or press Command+Shift+A on macOS or Ctrl+Shift+A on Windows. The shortcut
+leaves editors and other dialogs alone. Type part of a command name, a
+shortcut or an alias in English or Korean. Use ↑/↓ to choose and Enter
+or a click to run one result. Esc returns focus without running it.
+Finishing an IME composition must not also activate a result.
+
+- Select one commit and search for `파일 이력` or `blame`. Open **Files at
+  Selected Commit**, choose a file, then use History or inspect a line.
+  **HEAD Files** uses the viewed checkout's HEAD instead.
+- Search for `변경 파일` for details and changed files, or `브랜치` to
+  browse local branches, remote-tracking refs and tags.
+- **Find in History** focuses the original search. **Find Next** uses
+  that field's existing query. **Oldest**, **Newest** and **Return**
+  keep their normal navigation and bookmark behavior.
+
+Only available log controls appear. A multi-selection has no single-commit
+details or selected-commit tree. The palette does not search repository
+content, change the pinned target or offer write, network or trial actions.
+A changed log context invalidates a pending choice.
+
+## Commit bookmarks
+
+In the standard primary **Organizer** or **Manager Practice** window,
+select one loaded Work commit and click **Bookmark**. The profile saves
+it for 24 hours. **Bookmarks…** shows its source, exact scope, full ID
+and expiry. Hover over the label for the original save time. **Remove**
+only removes the local record. The limit is 128 records, including expired
+ones. Repeating a save does not extend the deadline. To start a new
+period, remove the old record and explicitly save again.
+
+To revisit a commit, return to its original checkout and log scope. Load
+the exact row, then choose **Verify & Go**. This checks the loaded page
+again before moving the selection. It cannot fetch, switch a branch,
+open a sibling checkout or scan other histories. A different checkout
+with the same commit is still a different source. The stored ID is not a
+grant. A stale or unavailable row requires a fresh log. The list can still
+remove an unavailable record.
+
+- A local branch viewed through HEAD can advance while the bookmarked
+  commit remains in the newly verified page on that branch. Detached
+  HEAD, named refs and All Commits require the original snapshot.
+- The native host uses UTC and elapsed time. A detected clock rollback
+  blocks existing records. A bookmark stops working at its original
+  deadline. It may remain listed as expired until explicitly removed.
+  An offline app cannot detect every clock change while closed.
+- Return remains a temporary jump back. A reading hint still follows
+  the latest single selection. Bookmarks do not pin a target, attach
+  anything to a draft, mark a link or advance a checkpoint. F3 still
+  finds the next match. Standalone and secondary logs, Combined and
+  separate trial roles have no bookmark action.
+
+The current build reads older Organizer profiles without bookmarks.
+The first save adds a profile section that older builds may reject even
+after the last removal. Use separate, closed disposable profile copies
+for compatibility checks. No automatic migration is performed.
 
 ## Selected Files in macOS Practice
 
@@ -365,6 +453,55 @@ including the 1 MiB patch limit. Keep these private. Copy depends on a trusted b
 The app never reads clipboard contents. The automated checks use strings
 in memory and cannot certify a host clipboard gesture.
 
+**Copy Context…** is available from **Copy** or a selected row's context
+menu in a standard Work log. Select 1–32 commits. Review the exact plain
+text and choose **Copy to Clipboard**. Cancel, switching windows, starting
+composition or changing the selection discards the review. Ordinary
+Command/Ctrl+C still copies visible log rows.
+
+- Each selected commit appears in log order with its full ID and the
+  parents listed in the loaded snapshot. Gaps do not add intervening
+  commits. A shallow log may omit earlier parents.
+- Organizer uses profile-local repository family and checkout numbers.
+  Standalone and secondary logs only know a window-local checkout number.
+  These numbers cannot identify a repository on another machine.
+- By default the text excludes subjects, names, paths, branch labels,
+  contact details, messages and diffs. **Include commit subjects** starts
+  unchecked each time. Subjects are quoted as JSON strings, not redacted.
+  Inspect them for secrets or private information before copying.
+- Context is limited to 64 KiB of UTF-8 without truncation. This is a
+  snapshot of loaded rows, with no new Git read or check for a moved ref
+  on disk. Super Git sends nothing to a service. OS clipboard history,
+  sync and other applications can retain copied text.
+
+### Copy selected changed paths
+
+In a standard Work log, select one commit and open **Details & Changed
+Files**. In Tree or List, check 1–32 files and choose **Copy Context**.
+Right-clicking a checked row reviews that set. Right-clicking an unchecked
+row selects just that file. Clicking a filename still navigates the patch.
+Changing the view or filter clears the checks. Collapsing a folder removes
+its hidden choices. The review stays local until **Copy to Clipboard**.
+
+- Inspect the exact text. It uses the loaded commit, ordered parents,
+  comparison base and selected repository-relative paths in Git order.
+  The paths are quoted JSON strings with their A/M/D/T status. Search
+  normalization and shortened display names never change copied spelling.
+- Roots use the empty tree. Merges compare parent 1. A move appears as
+  independent deletion and addition paths. No rename is inferred. Table
+  can combine those rows or use another parent, so it offers no file copy.
+  Ambiguous paths such as drive-qualified or backslash paths are unsupported.
+- Display name and commit subject are separate opt-ins, reset at each
+  review. A name resembling a path or address is unavailable. Selected
+  paths and optional text may themselves contain sensitive information.
+  No file contents, diff, remote or author field is added. The same 64 KiB
+  limit applies. Closing or changing the source invalidates the review.
+- This uses the existing single-commit Details read. It does not open
+  files on disk, request a new Git read or send data to an agent. Combined,
+  Changes, the floating viewer and Copy Full Message have no file selector.
+
+### Draft messages
+
 Use **Draft** in Organizer to open the message for the pinned checkout.
 A target outside the active space keeps its own message. **Save Draft**
 stores local plain text. It does not select files or run a Git operation.
@@ -379,7 +516,32 @@ execution approval is restored.
 
 With the log focused, use **Branches & Tags** or Command/Ctrl+Shift+B.
 Search the loaded local ref catalog by full name, object ID, peeled tip or
-subject. Limit it to refs at the selected row, inspect the symbolic target
+subject, or enter part of a UTC timestamp. Click **Committed (UTC)**,
+**Name**, **Subject** or **Vs base** to sort. Click again to reverse the
+order. Sorting keeps the exact ref selected even when another name has
+the same tip. The date belongs to the tip commit's committer. An
+annotated tag shows the peeled commit's time. It cannot tell you when a
+checkout was last used.
+
+The initial base is the checkout HEAD at log load, even when viewing
+another branch. Pick a ref and choose **Set as base** to compare with its
+full tip ID. **Use HEAD** resets the comparison. Changing the base leaves
+the log, Work Target and draft in place. Reopening the picker resets the
+base and retains the sort in that window.
+
+| Vs base | Evidence in this log |
+|---|---|
+| Same tip | Both labels point to the same commit. |
+| Ancestor | Following one or more known parent edges from the base reaches this tip. |
+| Outside | The complete parent walk from the base ended without this tip. |
+| Unknown | Evidence is incomplete. The base can be absent from the loaded rows, an edge can leave the current window or the repository can be shallow. |
+| No commit | The reference does not identify a commit. |
+
+The picker uses the loaded snapshot only. It does not page in history,
+probe other worktrees or check a server. Reachability alone cannot show
+that a change survived a revert or that a branch is safe to delete.
+
+Limit the list to refs at the selected row, inspect the symbolic target
 or view a cached origin branch. Opening the exact ref reads its current
 local history. The picker does not fetch or switch the checkout. The
 primary Organizer remembers one reading hint in each of the last 32
@@ -396,20 +558,31 @@ block the comparison. Windows reports this capability as unavailable.
 
 ## Investigate related work
 
-- In Organizer, open a different checkout while keeping a work target
-  pinned. **Combined HEADs** shows the two local HEAD histories. Search
-  loaded rows by source, author, committer, subject, ID or ref. Scroll
-  down or move toward the last few rows with the keyboard. Each request
-  checks both snapshots and page boundaries before advancing either side.
-  One pair can be in flight at a time. Appending rows keeps the active
-  source and commit, the first visible row and its pixel offset where
-  possible. **Next pages** and Command/Ctrl+L in the list remain available,
-  including when a filter hides the end. Stop or a failed check requires
-  **Reload both**. A shared ID is collapsed only within the same verified local
-  family and instance. The two reads do not form an atomic Git transaction.
-  If the source orders cannot be reconciled, inspect them individually.
-  Each source is limited to 10,000 loaded commits. Return to the previous
-  Work log without moving the target.
+- In the primary Organizer, open a checkout different from the pinned
+  Work Target and choose **Combined HEADs** beside the repository tabs.
+  This tab reads each checkout's local HEAD even if Work is browsing a
+  branch or tag. The target can be outside Open Tabs. The pair is fixed
+  by the two existing grants. Opening Combined never moves the target.
+- **Both HEADs**, **Viewing only** and **Work Target only** filter the loaded
+  rows locally. The same full ID gets a row per checkout, including linked
+  worktrees. Each row has its own labels, full ID, parents and source path
+  in the details area. Search by source, author, committer, subject, ID
+  or ref. Each source keeps Git order. Times interleave the two frontiers
+  but do not prove a global chronology or cross-repository graph.
+- **Partial** means there are more local rows. Scroll down, use the arrow
+  keys near the end or choose **Next pages** (Command/Ctrl+L in the list).
+  Each request rechecks both histories and reads up to 100 more commits
+  per checkout, even when filtering. An exhausted single-source view
+  does not advance the other side automatically. Shallow history can end
+  locally. Each source is limited to 10,000 loaded commits. The two reads
+  are separate observations. If orders conflict, inspect each log separately.
+- Click the current repository tab, use its number shortcut or choose
+  **Back to Log**. Returning to Combined keeps the last loaded snapshot,
+  filters, selected source and scroll position in that window. **Reload
+  both** starts a fresh pair. Opening another log, changing the layout,
+  entering Manager or interrupting a pending read discards the saved view.
+  Stop or a failed check requires a fresh read. No Combined cursor is
+  saved to the profile.
 - **Linked Work** records an explicit local relationship. Mark one
   selected row, select another commit, then link the pair with a name.
   Browse from either side. **Open Commit** checks the stored scope and
@@ -437,6 +610,45 @@ a folder or preview a blob. Open file or folder history and choose a parent
 comparison. A partial history is labeled. A binary, unsupported or oversized
 blob has no invented preview. Close the dialog to return to the original
 log. Use the second log window for independent navigation.
+
+### Read a unified diff
+
+Use **Details & Changed Files** or choose a comparison in **Files** history.
+For a supported Git patch, **Old** and **New** identify lines on either
+side of each `@@` header. Additions have only a new number, deletions
+only an old number, and context has both. The original plus, minus, and
+missing-newline markers stay visible. **Raw** toggles the original text.
+No side-by-side pairing or hunk editing is offered.
+
+Use the up and down buttons to step through hunks. With the patch focused,
+Option+Up/Down on macOS or Alt+Up/Down on Windows uses the same local
+actions. A held Space preview is noninteractive. The view does not read
+another object, invoke Git, select files or change the work target.
+
+- Counts are for text rows in the displayed patch. Binary notices,
+  metadata-only renames and mode changes have no invented line numbers.
+  CRLF counts describe patch lines only. They do not establish an
+  encoding change or tell you which tool produced a large edit.
+- A partial **history** can still contain a complete parent patch. Keep
+  the history notice. An incomplete **patch**, unsupported header,
+  combined hunk, inconsistent range, unsupported line separator or large
+  input stays raw when text exists. The presentation budget is 8,000
+  rows per comparison group, 16,384 UTF-16 units per line and 1,048,576
+  per patch. Existing native byte and time limits still apply.
+- Details uses the first parent for merges. A Files history row keeps its
+  actual parent. Working comparisons retain the existing HEAD → index and
+  index → working labels. Untracked working text stays raw.
+- The separately authorized macOS Selected Files example keeps its own
+  source, selected endpoints and parent rules. Consecutive selections
+  can have an accumulated patch. A reverted change can have no net diff.
+  Sparse selections and ambiguous renames retain separate comparisons.
+  The new view never interprets missing text as an empty change.
+
+For a synthetic manual example, run `tests/verify_unified_patch.py` with
+the packaged binary as described below. Open the generated **Coastal
+routes** folder in Workspace. The top commit has three hunks. In Files,
+select the Korean text file and choose File History to compare the
+earlier merge with each of its parents.
 
 ### Compare changed files in one commit
 
@@ -495,11 +707,29 @@ secondary windows and Windows have no export controls.
 ### See who last changed each committed line
 
 Choose **Files** on one selected commit, or **HEAD Files** for the actual
-checkout tip. Preview a regular text file and choose **Blame**. For part
-of the file, enter inclusive line numbers and choose **Blame range**.
-Use **Show all lines** to expand a result and **Preview** to return.
-Hover over a revision for its full ID. A line shows its origin file and
-line number at the last change. This does not list all prior edits.
+checkout tip. Preview a regular text file and choose **Blame**. To inspect
+a range, click a line number and Shift-click its other end, or use
+Shift+Up/Down on a line number. You can also type inclusive bounds. Choose
+**Blame range** to read those lines. Moving the selection alone runs
+no Git command. **Show all lines** expands a result.
+
+Choose a revision in Blame to locate that commit in the selected file's
+history. Use Up/Down between revisions. Matching rows say **Blame match**.
+Select the parent comparison you want. Its patch covers the whole file.
+A merge may have more than one matching row. A matching ID does not prove
+that a particular parent introduced a line. Renames, merges and the
+bounded walk can leave the origin outside the displayed history.
+
+**Back to Blame** checks the file and original line range again and
+returns to the chosen line. **Preview** restores the text and the marked
+range. Changing files or closing the viewer clears the selection.
+The original log, work target and draft remain independent.
+
+Try it without a working folder in **Practice**. On **Map 1k**, choose
+**Oldest** and select the root commit. Open **Files**, preview `map.txt`,
+choose line 1 and **Blame range**, then choose the revision and its empty
+tree comparison. At the newest commit the same line can be older than
+the examined history.
 
 The reader accepts up to 256 KiB and 2,000 lines. Linked checkouts,
 shallow histories, binary files and symlinks can have no attribution.
@@ -507,6 +737,32 @@ Large object stores or uncertain boundaries stop the read. Attribution
 uses local Git objects without checking out the revision or opening a
 working file.
 See the [native verification contract](BLAME-INTEGRATION.md).
+
+### Find last edits for a selection
+
+In the committed text preview, select line numbers or enter inclusive
+bounds and choose **Last edits in history**. This asks Blame for the last
+change to each selected line, then reads the same file’s history. If you
+already have a Blame result, choose **Compare last edits** for the range
+shown on that button. Editing the fields alone never starts a read.
+
+The heading counts distinct origin commits and matching parent comparisons.
+A label such as `2, 4` excludes line 3. For a merge, choose a specific
+parent to see the whole file patch. The labels identify origin commits,
+not which parent changed a line.
+
+Earlier changes and reversions can be absent from the last edits. Check
+**All file comparisons** to browse the rest of the returned file history.
+Changing this filter clears the patch and keeps the native comparison
+order. The walk can stop at 64 commits, 96 parent comparisons, a time or
+output limit, a shallow boundary or an ambiguous earlier path. Unmatched
+IDs are listed separately and cannot open a guessed comparison. **Back
+to lines** reopens the committed preview with the range marked.
+
+Ordinary folders have no full line trace. The range review uses the same
+committed blob, Blame and file history grants as the existing individual
+controls. It cannot read a working file, move the work target or create
+an approval for an earlier revision.
 
 ### Trace selected lines in Practice
 
@@ -518,6 +774,11 @@ the full ID. The subject is shown when that commit is in the loaded log.
 **Blame** still shows the last change for each line. **Trace changes**
 also works from those line controls and lists Git's changes for the
 inclusive range. Use **Preview** to return to the text.
+
+When the trace has verified steps, **Compare traced changes** looks for
+the exact commit and parent pairs in the same file history. Each row
+requires an explicit choice. The trace can cover more commits than the
+file history, so a step can remain unmatched.
 
 The selected revision must have a complete linear history of at most
 200 commits. At the tip of Map 1k, expect an explicit limit notice.
@@ -635,6 +896,12 @@ tree, and rejects hard-linked files there. Many loose objects can exceed
 these limits. In standalone mode working status is unavailable on both hosts. A launch reads
 neither draft state nor status to infer a clean working tree.
 
+## Diagnose a hidden Manager check
+
+[Manager check timing](MANAGER-TIMING.md) records fixed operation names
+and monotonic timings during an explicitly requested synthetic check.
+An ordinary launch or an uninstrumented check creates no timing trace.
+
 ## Verify
 
 On macOS the Organizer check always creates a new disposable catalog
@@ -679,9 +946,13 @@ root for all commands and write the report outside a checkout.
 ```sh
 ./Practice.command --check > "$SUPER_GIT_DOGFOOD_ROOT/check.json"
 python3 -I -B tests/verify_ui.py --report "$SUPER_GIT_DOGFOOD_ROOT/check.json"
+python3 -I -B tests/verify_ref_review.py
 ./Workspace.command --check
 python3 -I -B tests/verify_reader.py
 python3 -I -B tests/verify_blame.py
+python3 -I -B tests/verify_file_investigation.py
+python3 -I -B tests/verify_unified_patch.py --binary "target/release/bundle/macos/Super Git Log.app/Contents/MacOS/super-git-log"
+python3 -I -B tests/verify_selection_origins.py
 ./ManagerPractice.command --check
 ./Organizer.command --check-changes
 python3 -I -B tests/verify_workspace_changes.py
@@ -694,9 +965,13 @@ redirection to preserve UTF-8, including in older PowerShell versions.
 ```powershell
 cmd /d /c '.\Practice.cmd --check > "%SUPER_GIT_DOGFOOD_ROOT%\check.json"'
 py -3 -I -B tests/verify_ui.py --report "$env:SUPER_GIT_DOGFOOD_ROOT\check.json"
+py -3 -I -B tests/verify_ref_review.py
 .\Workspace.cmd --check
 py -3 -I -B tests/verify_reader.py
 py -3 -I -B tests/verify_blame.py
+py -3 -I -B tests/verify_file_investigation.py
+py -3 -I -B tests/verify_unified_patch.py --binary target/release/super-git-log.exe
+py -3 -I -B tests/verify_selection_origins.py
 .\ManagerPractice.cmd --check
 ```
 

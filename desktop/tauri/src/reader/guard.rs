@@ -5,6 +5,7 @@ use std::io;
 #[cfg(unix)]
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+use super_git_core::git::command::metrics::{self, Kind};
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -247,6 +248,7 @@ fn practice_stamp(root: &Path) -> Check<(String, String)> {
 // Git may follow a loose object or a nested reference outside the granted
 // directory. Check only these admin namespaces, never the working files.
 fn guard_store(path: &Path, admin: &Metadata) -> Check<()> {
+    let _phase = metrics::start(Kind::Store);
     let mut pending = vec![(path.to_owned(), 0)];
     let mut remaining = 16_384usize;
     while let Some((current, depth)) = pending.pop() {

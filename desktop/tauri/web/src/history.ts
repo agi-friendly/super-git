@@ -103,6 +103,13 @@ class LogHistory {
   private bookmark: LogBookmark | null = null;
   private resume: ForwardScan | null = null;
   private anchor = -1;
+  private boundaryMove?: {
+    from: number;
+    sha: string;
+    delta: number;
+    range: boolean;
+    focused: () => boolean;
+  };
   private labels = new Map<string, string[]>();
 
   repo: Repository | null = null;
@@ -182,6 +189,32 @@ class LogHistory {
     if (!this.busy && this.hasPrevious) await this.load("previous");
   }
 
+  // A wheel or scroll may already own the page read when the key arrives.
+  // Coalesce repeats into one step on this read only, never queue more pages.
+  crossBoundary(delta: number, range: boolean, focused: () => boolean) {
+    const action = delta < 0 ? "previous" : "next";
+    const row = this.rows[this.active];
+    if (!row || (this.busy && this.action !== action)) return;
+    this.boundaryMove ??= { from: this.offset + this.active, sha: row.sha, delta, range, focused };
+    return this.busy ? undefined : this.load(action);
+  }
+
+  discardMove() {
+    this.boundaryMove = undefined;
+  }
+
+  scrolled(delta: number) {
+    // Keep the new viewport if the user scrolls away before the page arrives.
+    if (this.boundaryMove && this.boundaryMove.delta * delta < 0) this.discardMove();
+  }
+
+  revealTop(index: number, top: number) {
+    const height = LogHistory.rowHeight;
+    const y = index * height;
+    if (y < top) return y;
+    return Math.max(top, y + height - this.viewportHeight());
+  }
+
   async oldest() {
     if (this.busy || !this.rows.length) return;
     if (this.hasNext) await this.load("oldest");
@@ -211,6 +244,7 @@ class LogHistory {
   // process has already completed and cancellation crosses its reply.
   private stop() {
     if (!this.busy) return;
+    this.discardMove();
     const pending = this.generation++;
     this.action = null;
     void window.sg.cancel(pending).catch(() => {
@@ -234,10 +268,15 @@ class LogHistory {
   }
 
   select(index: number, range = false, toggle = false) {
-    const row = this.rows[index];
-    if (!row) return;
+    if (!this.rows[index]) return;
     if (this.action === "open" || this.action === "oldest" || this.action === "newest") this.stop();
     this.clearSearch();
+    this.applySelection(index, range, toggle);
+    this.change();
+  }
+
+  private applySelection(index: number, range: boolean, toggle: boolean) {
+    const row = this.rows[index];
     if (range && this.anchor >= 0) {
       if (!toggle) this.selected.clear();
       for (let i = Math.min(this.anchor, index); i <= Math.max(this.anchor, index); i++) {
@@ -254,10 +293,10 @@ class LogHistory {
     } else {
       this.choose(index);
     }
-    this.change();
   }
 
   selectAll() {
+    this.discardMove();
     if (this.busy || !this.rows.length) return;
     this.clearSearch();
     if (this.active < 0) this.choose(0);
@@ -266,6 +305,7 @@ class LogHistory {
   }
 
   clearSearch() {
+    this.discardMove();
     this.resume = null;
     this.message = "";
     if (this.action === "find" || (this.action === "open" && this.rows.length)) this.cancel();
@@ -350,6 +390,15 @@ class LogHistory {
     if (this.rows.filter(row => this.selected.has(row.sha)).length !== this.selected.size) {
       this.choose(-1);
       this.message = "Selection left the loaded history window and was cleared.";
+      return shiftedTop;
+    }
+    // Publish selection and viewport together, only after the verified page
+    // was admitted. A rejected window must not move to its nearest edge.
+    const move = this.boundaryMove;
+    if (move && move.from === this.offset + this.active && move.sha === active && move.focused()) {
+      const index = Math.max(0, Math.min(this.rows.length - 1, this.active + move.delta));
+      this.applySelection(index, move.range, false);
+      return this.revealTop(index, shiftedTop);
     }
     return shiftedTop;
   }
@@ -542,6 +591,7 @@ class LogHistory {
       this.message = "";
     } finally {
       if (ticket === this.generation) {
+        this.discardMove();
         this.action = null;
         this.change(top);
       }
