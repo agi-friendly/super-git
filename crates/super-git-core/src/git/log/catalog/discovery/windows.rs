@@ -194,3 +194,8 @@ pub(super) fn verify_family_records(common: &Path) -> Check<()> {
     }
     Ok(())
 }
+
+mod standalone;
+pub use standalone::{standalone_assess, standalone_scan, StandaloneBatch, StandaloneCursor};
+
+pub(super) use standalone::{strict_metadata, strict_text};
