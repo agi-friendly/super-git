@@ -13,6 +13,8 @@ use crate::git::command::{os_path_from_bytes, Git};
 use crate::Result;
 
 pub mod blame;
+pub mod selected;
+
 mod history;
 #[cfg(all(test, unix))]
 mod tests;
