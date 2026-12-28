@@ -98,6 +98,7 @@ interface AppInfo {
   selected_example: boolean;
   file_statistics: boolean;
   bookmarks: boolean;
+  worktree_heads: boolean;
 }
 
 interface Window {

@@ -165,6 +165,7 @@ impl State {
                 family: member.family,
                 name: row.name.clone(),
                 branch: row.branch.clone(),
+                checked_head: None,
                 main: row.main,
                 path: row.path.to_str().map(str::to_owned),
                 tracking: if cfg!(target_os = "macos") && row.main && row.scope.is_none() {

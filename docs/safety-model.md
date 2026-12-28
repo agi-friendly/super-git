@@ -19,6 +19,15 @@ Each window uses a separate session. Changing a viewing scope grants no
 authority to pin a target or mutate Git. Status is unavailable. A cached
 remote-tracking ref says nothing about current server state.
 
+The standard [worktree HEAD table](../desktop/tauri/README.md#compare-registered-worktree-heads)
+projects local results from existing checks and authorized log pages.
+A registered folder requires its own checked branch and tip. Never derive
+a checkout's HEAD from a reading hint, another member, a tracking ref or
+a selected commit. A failed read has no replacement evidence. Recheck a
+registered slot through the existing controls. The table grants no family
+traversal, working status, reachability, transfer, navigation or cleanup.
+Dates describe commits only. Unchecked working files remain unknown.
+
 The separate [branch inspector](../desktop/tauri/branch-practice/README.md)
 uses a generated family and a private home. It compares the sealed example
 before and after inspection and rejects stale or outside family metadata.

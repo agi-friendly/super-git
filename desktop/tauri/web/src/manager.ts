@@ -8,6 +8,7 @@ interface WorkspaceReading {
   pixel: number;
 }
 interface WorkspaceEntry {
+  checkedHead?: WorktreeTip;
   id: number;
   family: number;
   tracking?: "off" | "on" | null;
@@ -85,6 +86,7 @@ interface FinderReview {
   issues: { path: string; reason: string }[];
 }
 interface ManagerHost {
+  heads?: WorktreeHeads;
   finder?: {
     search(): Promise<FinderReview | null>;
     more(token: string): Promise<FinderReview | null>;
@@ -289,6 +291,7 @@ function managerDrag(row: HTMLElement, index: number, move: (to: number) => void
 class RepoManager {
   readonly tracking?: TrackingPane;
   readonly branches?: BranchPane;
+  private readonly heads?: WorktreeTable;
   private readonly root = ui("manager");
   private readonly main = document.querySelector("main")!;
   private readonly tabs = ui("repos");
@@ -310,6 +313,7 @@ class RepoManager {
   private job = 0;
 
   constructor(private state: WorkspaceSnapshot, private readonly host: ManagerHost) {
+    if (host.heads) this.heads = new WorktreeTable();
     if (host.branches) this.branches = new BranchPane(host.branches);
     if (host.tracking) this.tracking = new TrackingPane(() => this.state, host.tracking, snapshot => this.refresh(snapshot));
     this.alert.id = "manager-alert";
@@ -340,6 +344,7 @@ class RepoManager {
 
   refresh(snapshot: WorkspaceSnapshot) {
     if (snapshot.revision < this.state.revision) return;
+    this.heads?.close();
     if (snapshot.revision !== this.state.revision) this.branches?.close();
     this.state = snapshot;
     this.render();
@@ -424,6 +429,7 @@ class RepoManager {
       this.message("Finish or cancel your edits before returning to Work.");
       return;
     }
+    this.heads?.close();
     if (this.checking) this.cancelReview();
     this.message();
     this.root.hidden = !manager;
@@ -839,6 +845,16 @@ class RepoManager {
           actions.append(roots, managerButton("Rescan", () => this.pick(true, Number(roots.value)), "", "manager-rescan"));
         }
       }
+    }
+    if (s.entries.length && !this.paused && this.heads && this.host.heads &&
+        (this.source === "all" || this.source === "tabs")) {
+      const heads = this.host.heads;
+      const show = managerButton("Worktree HEADs…", () => {
+        if (!this.visible || this.inFlight || this.state !== s || !show.isConnected) return;
+        this.heads?.open(heads.rows(s), show);
+      }, "Compare last checked HEADs across all registered worktrees", "manager-heads");
+      show.disabled = this.checking;
+      actions.append(show);
     }
     panel.append(actions);
     if (this.source === "all" && !this.host.fixedExamples && !this.host.scanAvailable && !this.host.finder) {

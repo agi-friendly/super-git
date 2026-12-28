@@ -159,7 +159,8 @@ class LogHistory {
     this.change(0);
   }
 
-  async open(repo: Repository, scope = "HEAD", reading?: WorkspaceReading | null) {
+  async open(repo: Repository, scope = "HEAD", reading?: WorkspaceReading | null,
+             observed?: (page: Page) => void) {
     this.stop();
     this.repo = repo;
     this.scope = scope;
@@ -178,7 +179,7 @@ class LogHistory {
       this.change(0);
       return;
     }
-    await this.load("open", "", reading);
+    await this.load("open", "", reading, observed);
   }
 
   async next() {
@@ -518,7 +519,8 @@ class LogHistory {
     return (anchor - start) * height + pixel;
   }
 
-  private async load(action: LogAction, query = "", reading?: WorkspaceReading | null) {
+  private async load(action: LogAction, query = "", reading?: WorkspaceReading | null,
+                     observed?: (page: Page) => void) {
     if (!this.repo) return;
     const repo = this.repo.id;
     const resume = action === "find" ? this.resume : null;
@@ -526,6 +528,7 @@ class LogHistory {
     let chunks = resume ? [resume.tail] : this.chunks;
     let top: number | undefined;
     let step: RestoreStep | undefined;
+    let first: Page | undefined;
     let ticket = this.generation;
     this.action = action;
     this.error = this.message = "";
@@ -551,7 +554,10 @@ class LogHistory {
         const chunk = chunks[chunks.length - 1];
         this.total = page.total ?? (page.next === null ? page.offset + page.commits.length : this.total);
         if (action === "open") {
-          if (!step) this.publishFirst(page, chunk);
+          if (!step) {
+            this.publishFirst(page, chunk);
+            if (observed) first = page;
+          }
           if (!reading) {
             this.choose(this.rows.length ? 0 : -1);
             top = 0;
@@ -593,6 +599,9 @@ class LogHistory {
       if (ticket === this.generation) {
         this.discardMove();
         this.action = null;
+        // A restore can end far from HEAD. Publish its original page only
+        // after the entire open succeeded in this window generation.
+        if (first && !this.error) observed?.(first);
         this.change(top);
       }
     }

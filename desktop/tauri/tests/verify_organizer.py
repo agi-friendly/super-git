@@ -5,6 +5,7 @@ Only the trusted fixture builder supplies paths to Git. The webview report
 contains ordered IDs and observed commits, never checkout paths.
 """
 
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -51,6 +52,15 @@ def oracle(profile, home):
     assert branches == ["main", "main", "main", "review-1", "review-2", "review-3"]
     heads = [read(tree, "rev-parse", "HEAD") for tree in trees]
     assert heads[0] == practice.HEADS["Map 1k"]
+    # The working tree table labels committer time, not author time. Map
+    # deliberately differs by one second. Keep raw titles out of evidence.
+    details = []
+    if "--selected-files" not in sys.argv and "--branches" not in sys.argv:
+        subjects = ["[001000] Map 1k · Adjust the west shore route 37", "Start the garden"]
+        for tree, head, branch in zip(trees, heads, branches):
+            stamp, title = read(tree, "log", "-1", "--format=%ct%x00%s", "HEAD").split("\0")
+            utc = datetime.fromtimestamp(int(stamp), timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            details.append(dict(checked=True, sha=head, branch=branch, utc=utc, subjectIndex=subjects.index(title)))
     # Exercise a mixed file so an unnoticed index refresh or write is observable.
     assert read(trees[0], "show", "HEAD:map.txt") == "journey"
     assert read(trees[0], "show", ":map.txt") == "Staged trail"
@@ -82,7 +92,7 @@ def oracle(profile, home):
             assert first != second
             contexts.append(context(trees[1], tip, merge, "docs/guide.txt", "src/guide.txt", "안내.txt"))
             contexts.append(context(trees[1], merge, first, "east.txt"))
-    return branches, heads, anchor, stats, boundary, contexts
+    return branches, heads, anchor, stats, boundary, contexts, details
 
 
 def check_report(proc, restart, expected):
@@ -108,7 +118,16 @@ def check_report(proc, restart, expected):
     assert report["tabs"] == [atlas, north, south, one, three, two]
     assert report["spaces"] == [[three, one], report["tabs"]]
     assert report["viewing"] == atlas == report["target"]
-    branches, heads, anchor, stats, boundary, contexts = expected
+    branches, heads, anchor, stats, boundary, contexts, details = expected
+    if details:
+        # Previous reading hints and the other saved tabs must not supply
+        # a checked branch, SHA, subject or time across process restarts.
+        observed = [dict(row, id=repo) if not restart or repo == atlas else dict(id=repo, checked=False)
+                    for repo, row in zip(ids, details)]
+        assert report["worktreeHeads"] == observed
+        assert report["refreshedHeads"] == (heads if restart else None)
+    else:
+        assert report["worktreeHeads"] is None
     # Restart revisits root Details but does not repeat the statistics tour.
     previews = contexts[:1] if restart else contexts
     assert isinstance(report["contexts"], list) and len(report["contexts"]) == len(previews)

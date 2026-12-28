@@ -12,6 +12,11 @@ for the original loaded checkout and history. Duration controls, changing
 the default, file/range bookmarks and **Pin to Draft** references remain
 future work. No bookmark adds text to a commit message.
 
+The standard primary Organizer now compares [observed worktree HEADs](../desktop/tauri/README.md#compare-registered-worktree-heads)
+from existing registered checks and loaded logs. Family-wide branch
+inspection remains a separate macOS trial. The table never infers last
+use or whether removing a checkout would be safe.
+
 Tauri Organizer supports searchable local refs, per-scope reading hints
 and a macOS local history overview. It can inspect a second HEAD alongside the viewed checkout,
 reopen explicit local links, and annotate loaded rows. Path cues and saved

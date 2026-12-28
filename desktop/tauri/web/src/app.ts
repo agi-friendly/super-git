@@ -56,6 +56,7 @@ class LogApp {
   readonly combined: CombinedPane | null;
   readonly links: LinkedWork | null;
   readonly bookmarks?: CommitBookmarks;
+  private readonly heads?: WorktreeHeads;
   private destination: WorkspaceSnapshot | null = null;
   readonly draft: DraftEditor | null;
   private columnError = "";
@@ -113,6 +114,7 @@ class LogApp {
       contextPreview: supportsActionPalette(info),
       check: info.check,
     }, this.workspace?.columns);
+    if (info.worktree_heads && this.workspace && !info.secondary) this.heads = new WorktreeHeads();
     if (info.bookmarks && this.workspace && !info.secondary && supportsActionPalette(info)) {
       this.bookmarks = new CommitBookmarks(this.history, () => this.workspace, window.sg.bookmarks, index => {
         this.history.select(index);
@@ -173,6 +175,7 @@ class LogApp {
       this.destination = null;
       if (!destination) throw Error();
       this.workspace = destination;
+      this.heads?.reconcile(destination);
       this.manager?.refresh(destination);
       this.follow(destination);
       await this.settled();
@@ -373,6 +376,7 @@ class LogApp {
       if (job !== this.managerJob) throw new ManagerNotice("Review canceled.");
       const before = this.workspace.viewing;
       const reply = await window.sg.organize(this.workspace.revision, request).catch(error => {
+        if (job === this.managerJob) this.heads?.reject(request);
         throw new ManagerNotice(typeof error === "string" ? error : "Cannot update the workspace.");
       });
       if (job !== this.managerJob) throw new ManagerNotice("Review canceled.");
@@ -381,6 +385,7 @@ class LogApp {
       this.proposal = reply.proposal;
       this.finder = reply.finder ?? null;
       this.workspace = reply.workspace;
+      this.heads?.reconcile(this.workspace, request, before);
       this.columns.refresh();
       this.updateChanges();
       // A layout edit must not reset the current selection, scroll, or search.
@@ -396,11 +401,15 @@ class LogApp {
       return this.proposal;
     };
     return {
+      heads: this.heads,
       branches: this.info.manager_branches && this.info.practice && !this.info.secondary
         ? window.sg.branches : undefined,
       tracking: this.info.native_signals && !this.info.workspace_writer ? async (request, signal) => {
         const reply = await window.sg.track(request, signal);
-        if (reply.workspace) this.workspace = reply.workspace;
+        if (reply.workspace) {
+          this.workspace = reply.workspace;
+          this.heads?.clear();
+        }
         return reply;
       } : undefined,
       action: action => update({kind: "layout", action}),
@@ -515,7 +524,8 @@ class LogApp {
     this.query = "";
     this.auxiliaryError = "";
     this.grid.focus({ preventScroll: true });
-    this.run(this.history.open(repo, scope, reading));
+    const observe = this.workspace ? this.heads?.opening(this.workspace, repo.id, () => this.workspace) : undefined;
+    this.run(this.history.open(repo, scope, reading, observe));
   }
 
   private run(action: Promise<void>) {
