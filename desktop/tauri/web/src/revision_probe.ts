@@ -84,6 +84,28 @@ async function checkRevision(app: LogApp): Promise<void> {
     expect(oldest && !app.row(999)?.parents.length);
     await click("#revision-files");
     source("HEAD", oldest);
+    stage = "revision root line trace";
+    await click('button[data-revision-entry="0"]');
+    await click("#revision-preview");
+    const rootBlob = app.revision["ticket"];
+    const trace = { kind: "trace", ticket: rootBlob, range: { first: 1, last: 1 } } as const;
+    const injected = { ...trace, token: "forged" };
+    await rejectBlame(injected);
+    await rejectBlame({ ...trace, range: { first: 1, last: 2 } });
+    await click("#trace-range");
+    source("HEAD", oldest);
+    const changes = ui("trace-results").querySelectorAll("tr");
+    const root = changes[1].querySelectorAll("td");
+    expect(changes.length === 2 && root[0].title === oldest && root[1].textContent === "Root" &&
+      root[2].textContent === app.row(999)?.subject && ui("trace-boundary").textContent?.includes("root commit"));
+    expect(!dialog.querySelector("a") && app.revision["ticket"] !== rootBlob);
+    await rejectBlame(trace);
+    await click("#blame-all");
+    attribution("HEAD", oldest, oldest);
+    stage = "revision root comparison";
+    await click("#revision-close");
+    await click("#revision-files");
+    source("HEAD", oldest);
     await click("#revision-history");
     await click('button[data-revision-edge="0"]');
     const patch = ui("revision-diff").textContent ?? "";
@@ -184,6 +206,14 @@ async function checkRevision(app: LogApp): Promise<void> {
     attribution(remote, tip, oldest);
     expect(app.revision["ticket"] !== range);
 
+    stage = "revision trace ancestry limit";
+    await click("#trace-range");
+    source(remote, tip);
+    expect(!dialog.querySelector("#trace-results") && !dialog.querySelector("#trace-boundary") &&
+      ui("trace-notice").textContent?.includes("200 commits"));
+    await click("#blame-all");
+    attribution(remote, tip, oldest);
+
     stage = "revision blame close during read";
     button("#blame-range").click();
     expect(ui("revision-area").inert);
@@ -201,8 +231,12 @@ async function checkRevision(app: LogApp): Promise<void> {
     await click("#revision-preview");
     expect(!dialog.querySelector("#revision-attribution") &&
       ui("revision-body").querySelector("pre")?.textContent === "journey\n");
+    stage = "revision close during trace";
+    button("#trace-range").click();
+    expect(ui("revision-area").inert);
     await click("#revision-close");
-    expect(app.evidence().active === tip && log.scope === remote);
+    expect(!dialog.open && !ui("revision-body").childElementCount &&
+      app.evidence().active === tip && log.scope === remote && app.workspace.target === target);
 
     stage = "revision literal message";
     const literal = log.rows.findIndex(row => row.subject.includes("<script>"));

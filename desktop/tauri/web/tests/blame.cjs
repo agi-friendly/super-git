@@ -139,3 +139,82 @@ test("verification failure or wrong checkout cannot keep prior attribution on sc
     assert.doesNotMatch(panel.alert.textContent, /private diagnostics/);
   }
 });
+
+const trace = { kind: "trace", repo: 1, scope: "HEAD", selection: sha, source: "demo",
+  ticket: "trace-ticket", label: "<script>", range: { first: 2, last: 3 }, total_lines: 4,
+  changes: [{ revision: sha, parent: "c".repeat(40) }], notice: "Repeated lines may be ambiguous.",
+  boundary: "path_introduction" };
+
+function tracePanel() {
+  const panel = viewer();
+  panel.log = { repo: { id: 1 }, rows: [{sha, subject: "<img onerror>"}] };
+  panel.traceSource = { label: trace.label, total: trace.total_lines };
+  return panel;
+}
+
+test("trace is opt-in, accepts only inclusive bounds, and displays read-only text", async () => {
+  const panel = tracePanel(), calls = [];
+  sg.revision = async (generation, request) => { calls.push([generation, request]); return trace; };
+  const controls = blameControls(4, null, panel.chooseBlame(), panel.chooseBlame("trace"));
+  const field = id => controls.children.find(item => item.id === id);
+  assert(!blameControls(4, null, () => {}).children.some(item => item.id === "trace-range"));
+  field("blame-first").valueAsNumber = 2;
+  field("blame-last").valueAsNumber = 5;
+  field("trace-range").onclick();
+  assert.equal(calls.length, 0);
+  field("blame-last").valueAsNumber = 3;
+  field("trace-range").onclick();
+  await panel.settled();
+  field("trace-range").onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),
+    [[13, {kind: "trace", range: trace.range, ticket: "blob-ticket"}]]);
+  const output = JSON.stringify(panel.body);
+  assert(output.includes("<script>") && output.includes("<img onerror>"));
+  assert(!output.includes('"tag":"script"') && !output.includes('"tag":"img"') && !output.includes('"tag":"a"'));
+  assert.match(output, /parent lacks this exact path/);
+  assert.match(output, /may be ambiguous/);
+});
+
+test("missing trace proof clears the selection while a real stop never implies a root", async () => {
+  for (const invalid of [{repo: 2}, {ticket: "blob-ticket"}, {label: "foreign"}, {total_lines: 5},
+    {range: {first: 1, last: 3}}, {changes: []}, {changes: trace.changes.concat(trace.changes)},
+    {boundary: null}, {boundary: "root_commit"}, {boundary: "__proto__"},
+    {changes: [{revision: "0".repeat(40), parent: sha}]}]) {
+    const panel = tracePanel();
+    sg.revision = async () => ({...trace, ...invalid});
+    panel.chooseBlame("trace")(trace.range);
+    await panel.settled();
+    assert.equal(panel.ticket, "");
+    assert.match(panel.alert.textContent, /Cannot verify this range/);
+  }
+  for (const [boundary, expected] of [["git_stopped_earlier", /Git stopped/], ["type_change", /different file type/]]) {
+    const panel = tracePanel();
+    sg.revision = async () => ({...trace, boundary});
+    panel.chooseBlame("trace")(trace.range);
+    await panel.settled();
+    assert.match(JSON.stringify(panel.body), expected);
+  }
+  const panel = tracePanel();
+  sg.revision = async () => ({...trace, boundary: null, changes: [], notice: "Cannot follow a merge."});
+  panel.chooseBlame("trace")(trace.range);
+  await panel.settled();
+  assert.match(JSON.stringify(panel.body), /Cannot follow a merge/);
+  assert.doesNotMatch(JSON.stringify(panel.body), /trace-results|trace-boundary/);
+});
+
+test("a superseded trace cannot update a new selection or a closed viewer", async () => {
+  const panel = tracePanel(), cancelled = [];
+  sg.revision = async () => trace;
+  sg.cancelRevision = async generation => cancelled.push(generation);
+  const choose = panel.chooseBlame("trace");
+  panel.selected++;
+  choose(trace.range);
+  assert.equal(panel.generation, 12);
+  panel.selected--;
+  choose(trace.range);
+  panel.close();
+  await panel.settled();
+  assert.deepEqual(cancelled, [13]);
+  assert.equal(panel.ticket, "");
+  assert.equal(panel.body.children.length, 0);
+});

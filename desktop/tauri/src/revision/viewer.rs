@@ -1,7 +1,9 @@
 use super::{
-    blame, Action, Anchor, Body, Details, Entry, Mode, Output, Plan, Preview, Request, INVALID,
+    blame, range_trace, Action, Anchor, Body, Details, Entry, LineRange, Mode, Output, Plan,
+    Preview, Request, INVALID,
 };
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 #[derive(Default)]
 pub struct Viewer {
@@ -21,10 +23,75 @@ struct Child {
 }
 
 struct Blob {
+    trace_available: bool,
     token: String,
     label: String,
     lines: usize,
     text: String,
+}
+
+impl Blob {
+    fn allows(&self, range: LineRange) -> bool {
+        range.first > 0 && range.last >= range.first && range.last <= self.lines
+    }
+
+    fn trace(
+        &self,
+        result: range_trace::Trace,
+        anchor: &Anchor,
+        action: &Action,
+    ) -> Result<View, String> {
+        let Action::Trace { token, range } = action else {
+            return Err(INVALID.into());
+        };
+        if !self.trace_available
+            || token != &self.token
+            || result.token != self.token
+            || result.label != self.label
+            || result.selection != anchor.selection
+            || result.range != *range
+            || result.total_lines != self.lines
+            || result.text_sha256 != Some(Sha256::digest(self.text.as_bytes()).into())
+            || result.notice.is_empty()
+            || result.available != result.boundary.is_some()
+            || result.available == result.changes.is_empty()
+            || result.changes.len() > 200
+        {
+            return Err(INVALID.into());
+        }
+        // The reader established ancestry. Reject a malformed worker reply
+        // and never install its object IDs as Files comparison grants.
+        let valid = |id: &str| {
+            id.len() == anchor.selection.len()
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                && !id.bytes().all(|b| b == b'0')
+        };
+        let mut seen = std::collections::HashSet::new();
+        for (i, edge) in result.changes.iter().enumerate() {
+            let root = result.boundary == Some(range_trace::Boundary::RootCommit)
+                && i + 1 == result.changes.len();
+            if !valid(&edge.revision)
+                || !seen.insert(&edge.revision)
+                || root != edge.parent.is_none()
+                || edge
+                    .parent
+                    .as_ref()
+                    .is_some_and(|id| !valid(id) || seen.contains(id))
+            {
+                return Err(INVALID.into());
+            }
+        }
+        Ok(View::Trace {
+            label: result.label,
+            range: result.range,
+            total_lines: result.total_lines,
+            changes: result.changes,
+            boundary: result.boundary,
+            notice: result.notice,
+        })
+    }
 }
 
 struct Comparisons {
@@ -49,6 +116,14 @@ pub struct Reply {
 enum View {
     Blame {
         blame: blame::Display,
+    },
+    Trace {
+        label: String,
+        range: LineRange,
+        total_lines: usize,
+        changes: Vec<range_trace::Edge>,
+        boundary: Option<range_trace::Boundary>,
+        notice: String,
     },
     Details {
         details: Details,
@@ -125,10 +200,20 @@ impl Viewer {
             }
             Request::Blame { ticket, range } if ticket == &self.ticket => {
                 let blob = self.blob.as_ref().ok_or(INVALID)?;
-                if range.is_some_and(|r| r.first == 0 || r.last < r.first || r.last > blob.lines) {
+                if range.is_some_and(|r| !blob.allows(r)) {
                     return Err(INVALID.into());
                 }
                 Action::Blame {
+                    token: blob.token.clone(),
+                    range: *range,
+                }
+            }
+            Request::Trace { ticket, range } if ticket == &self.ticket => {
+                let blob = self.blob.as_ref().ok_or(INVALID)?;
+                if !blob.trace_available || !blob.allows(*range) || blob.lines > 2000 {
+                    return Err(INVALID.into());
+                }
+                Action::Trace {
                     token: blob.token.clone(),
                     range: *range,
                 }
@@ -174,6 +259,12 @@ impl Viewer {
         }
 
         let view = match output.body {
+            Body::Trace(result) => {
+                self.blob
+                    .as_ref()
+                    .ok_or(INVALID)?
+                    .trace(*result, &anchor, &plan.action)?
+            }
             Body::Blame(result) => {
                 let Action::Blame { token, range } = &plan.action else {
                     return Err(INVALID.into());
@@ -274,6 +365,7 @@ impl Viewer {
                                     .any(|c| c.token == token && c.kind == "blob")
                             })
                             .map(|text| Blob {
+                                trace_available: files.preview.trace_available,
                                 token,
                                 label: files.preview.label.clone(),
                                 text: text.into(),
@@ -282,7 +374,9 @@ impl Viewer {
                         "blob"
                     }
                     Action::Diff { .. } => "diff",
-                    Action::Details | Action::Blame { .. } => return Err(INVALID.into()),
+                    Action::Details | Action::Blame { .. } | Action::Trace { .. } => {
+                        return Err(INVALID.into())
+                    }
                 };
                 View::Files {
                     action,

@@ -46,7 +46,10 @@ from the host, never a folder request, plan or preview. It shares the
 [per-side diff reader](adr/0026-changes.md) with AppKit.
 For [committed Blame](../desktop/tauri/BLAME-INTEGRATION.md), the same
 revision worker resolves the current blob and optional line bounds.
-Origin labels are display data only. The native window has independent cancellation generations for the log,
+On main checkouts in Practice, that viewer can also [trace a range](../desktop/tauri/RANGE-TRACE-PREWORK.md).
+It requires explicit inclusive bounds and verifies the entire committed text
+against the preview before showing changes. Origin and trace IDs are display
+data only. The native window has independent cancellation generations for the log,
 revision inspection and working comparisons. A staged set uses one
 cancellable worktree reader for its ordered patches. The host resolves
 the saved draft after checking the original revision. The worker never

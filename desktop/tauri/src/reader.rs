@@ -100,6 +100,22 @@ impl Library {
         Ok(target.checkout.clone())
     }
 
+    // Only the launcher's bounded examples can try line-log until historical
+    // object isolation and resource limits are proven for ordinary folders.
+    pub fn trace_example(&self, id: usize) -> bool {
+        self.slot(id)
+            .ok()
+            .and_then(|slot| slot.target.as_ref())
+            .is_some_and(|target| {
+                target.checkout.main
+                    && matches!(
+                        target.grant,
+                        Grant::Standalone { practice: Some(_) }
+                            | Grant::Workspace { boundary: Some(_) }
+                    )
+            })
+    }
+
     pub fn read_bound(&self, request: ReadRequest, identity: &str) -> Result<Page, String> {
         if identity.is_empty() || self.slot(request.repo)?.summary.identity != identity {
             return Err(CHANGED.into());

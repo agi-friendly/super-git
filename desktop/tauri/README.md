@@ -273,6 +273,27 @@ uses local Git objects without checking out the revision or opening a
 working file.
 See the [native verification contract](BLAME-INTEGRATION.md).
 
+### Trace selected lines in Practice
+
+In **Manager Practice**, open **Map 1k** and jump to the oldest rows.
+Select a commit within the first 99 commits. Open **Files**, select
+`map.txt`, choose **Preview** and use **Trace changes** for lines 1 to 1.
+The original line came from the root. Hover over its short ID to read
+the full ID. The subject is shown when that commit is in the loaded log.
+**Blame** still shows the last change for each line. **Trace changes**
+also works from those line controls and lists Git's changes for the
+inclusive range. Use **Preview** to return to the text.
+
+The selected revision must have a complete linear history of at most
+200 commits. At the tip of Map 1k, expect an explicit limit notice.
+The trace stops at a missing path or a change of file type. It cannot
+tell a rename from a new path. Repeated lines can make matches
+ambiguous. A merge stops the trace without picking a parent.
+
+Only main checkouts in Practice and Manager Practice offer this
+[experimental read](RANGE-TRACE-PREWORK.md). Ordinary folders and linked
+checkouts do not receive the control.
+
 ### Inspect a pinned checkout on macOS
 
 Start **Organizer.command** and register an exact main or linked checkout.
@@ -421,6 +442,7 @@ python3 -I -B tests/verify_ui.py --report "$SUPER_GIT_DOGFOOD_ROOT/check.json"
 ./Workspace.command --check
 python3 -I -B tests/verify_reader.py
 python3 -I -B tests/verify_blame.py
+./ManagerPractice.command --check
 ./Organizer.command --check-changes
 python3 -I -B tests/verify_workspace_changes.py
 python3 -I -B tests/verify_index_checksum.py
@@ -435,6 +457,7 @@ py -3 -I -B tests/verify_ui.py --report "$env:SUPER_GIT_DOGFOOD_ROOT\check.json"
 .\Workspace.cmd --check
 py -3 -I -B tests/verify_reader.py
 py -3 -I -B tests/verify_blame.py
+.\ManagerPractice.cmd --check
 ```
 
 Practice runs the real release webviews hidden, with the same catalog and

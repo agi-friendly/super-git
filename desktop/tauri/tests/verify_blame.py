@@ -42,6 +42,7 @@ def verify():
     # A private pipe fixture exercises the installed binary. Only the GUI
     # tests establish that a renderer cannot provide a path, anchor or token.
     evidence = {}
+    traces = {}
 
     with qa.protect(tree, "committed blame"):
         repo, = qa.probe("grant", tree)
@@ -102,6 +103,47 @@ def verify():
         read(latest, action, reject=True, identity="e" * 64)
         read("0" * 40, action, reject=True)
         read(latest, {"Blame": {"token": old.encode().hex(), "range": None}}, reject=True)
+
+        # A private example library reproduces the bounded Manager Practice
+        # grant. The same folder without that grant must remain ineligible.
+        source = {"Folder": str(tree)}
+        bound = str(qa.root)
+        member, = worker(source, {"Family": {"boundary": bound}})["Ok"]
+        sample = {"Member": dict(id=0, checkout=member, boundary=bound)}
+        observed, = worker(sample, "Catalog")["Ok"]
+        history = worker(sample, {"Read": dict(identity=observed["identity"],
+            request=dict(repo=0, scope="HEAD", snapshot=None, offset=0, mode="page"))})["Ok"]
+        scope = dict(anchor, identity=observed["identity"], snapshot=history["snapshot"])
+        for sha in (first, renamed, latest):
+            ref = dict(scope, selection=sha)
+            entry, = read(sha, {"Tree": ""})["Files"]["entries"]
+            code = entry["token"]
+            path = bytes.fromhex(code).decode()
+            text = git("show", sha + ":" + path)
+            preview = worker(sample, {"Revision": dict(anchor=ref, action={"Blob": code})})
+            assert preview["Ok"]["body"]["Files"]["trace_available"] is True
+            assert read(sha, {"Blob": code})["Files"]["trace_available"] is False
+            for start, end in [(2, 4), (3, 3)]:
+                bounds = dict(first=start, last=end)
+                trace = {"Trace": dict(token=code, range=bounds)}
+                op = {"Revision": dict(anchor=ref, action=trace)}
+                result = worker(sample, op)["Ok"]["body"]["Trace"]
+                assert result["available"] and result["selection"] == sha and result["range"] == bounds
+                assert result["total_lines"] == 5 and bytes(result["text_sha256"]) == hashlib.sha256(text.encode()).digest()
+                assert result["boundary"] == ("root_commit" if sha == first else "path_introduction")
+                oracle = git("log", "--no-patch", "--no-renames", "--format=%H %P",
+                             "-L", f"{start},{end}:{path}", sha)
+                rows = [line.split() for line in oracle.splitlines()]
+                assert result["changes"] == [dict(revision=row[0], parent=row[1] if len(row) > 1 else None)
+                                             for row in rows]
+                traces[f"{sha[:12]}-{start}"] = rows
+        read(latest, trace, reject=True)
+        ordinary = {"Member": dict(id=0, checkout=member, boundary=None)}
+        assert set(worker(ordinary, op)) == {"Err"}
+        for invalid in [dict(ref, snapshot="d" * 64), dict(ref, identity="e" * 64), dict(ref, selection="0" * 40)]:
+            assert set(worker(sample, {"Revision": dict(anchor=invalid, action=trace)})) == {"Err"}
+        for incorrect in [dict(token=code, range=dict(first=1, last=6)), dict(token=old.encode().hex(), range=bounds)]:
+            assert set(worker(sample, {"Revision": dict(anchor=ref, action={"Trace": incorrect})})) == {"Err"}
     # A linked checkout still has Files. It must not get a control that
     # will fail and replace an otherwise readable committed preview.
     linked = qa.root / "Linked route"
@@ -119,10 +161,12 @@ def verify():
         blob = preview["Ok"]["body"]["Files"]
         assert blob["blame_available"] is False and "Change" in blob["text"]
         assert set(worker(grant, {"Revision": dict(anchor=ref, action=action)})) == {"Err"}
+        bounded_link = {"Member": dict(id=7, checkout=checkout, boundary=str(qa.root))}
+        assert set(worker(bounded_link, {"Revision": dict(anchor=ref, action=trace)})) == {"Err"}
     result = dict(binary=hashlib.sha256(qa.binary.read_bytes()).hexdigest(), positive=evidence,
-                  refusals=6, linkedBlocked=True, unchanged=qa.unchanged)
+                  refusals=6, trace=traces, trace_refusals=8, linkedBlocked=True, unchanged=qa.unchanged)
     (qa.root / "attribution.json").write_text(json.dumps(result, indent=2) + "\n")
-    print("Verified three revisions, six full or range reads, six refusals and unchanged Git state.")
+    print("Verified three revisions, six attribution reads, six traces, 14 refusals and unchanged Git state.")
 
 
 if __name__ == "__main__":
