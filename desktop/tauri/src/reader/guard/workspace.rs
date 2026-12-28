@@ -2,6 +2,7 @@
 //! Bound that lookup to prechecked admin records. A passive discovery check
 //! only inspects the candidate and never enumerates its siblings.
 use std::collections::BTreeMap;
+use super_git_core::git::command::metrics::{self, Kind};
 
 use super::super::{family::BLOCKED, Scope};
 use super::*;
@@ -121,6 +122,7 @@ impl Layout {
         full: bool,
         boundary: Option<&Path>,
     ) -> Check<Self> {
+        let _phase = metrics::start(Kind::Layout);
         // Practice is a restriction from the host, independent of the saved
         // profile and discovery proof. Never derive it from the checkout.
         let boundary = boundary.map(exact_path).transpose()?;
@@ -249,6 +251,7 @@ impl Layout {
         admin: &Path,
         member_id: &str,
     ) -> Check<String> {
+        let _phase = metrics::start(Kind::Identity);
         if self
             .paths
             .get(admin)
@@ -272,6 +275,7 @@ impl Layout {
     }
 
     pub(in super::super) fn validate_endpoints(&self) -> Check<()> {
+        let _phase = metrics::start(Kind::Layout);
         let common = directory(&self.common)?;
         let mut parents = Vec::new();
         for (admin, path) in &self.paths {

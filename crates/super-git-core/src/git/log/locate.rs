@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::refs::{self, RefRequest, Scope};
 use super::{bounded_read, full_id, invalid, read_log, LogRequest};
-use crate::git::command::Git;
+use crate::git::command::{trace::TraceCommand, Git};
 use crate::{Result, SuperGitError};
 
 #[cfg(all(test, unix))]
@@ -235,7 +235,7 @@ pub fn locate_ref(request: LocateRequest, scope: Scope) -> Result<LocateResult> 
 fn verify_commit(git: &Git, path: &Path, sha: &str, head: Option<&str>) -> Result<LocateState> {
     // Batch-check reports missing objects without confusing them with a
     // command failure. Do not peel tags or accept a same-named branch.
-    let mut child = git
+    let (mut child, execution) = git
         .read_command()
         .arg("-C")
         .arg(path)
@@ -248,9 +248,10 @@ fn verify_commit(git: &Git, path: &Path, sha: &str, head: Option<&str>) -> Resul
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()?;
+        .measured_spawn()?;
     let written = writeln!(child.stdin.take().expect("piped input"), "{sha}");
     let result = child.wait_with_output()?;
+    drop(execution);
     written?;
     if !result.status.success() {
         return Err(invalid("Git could not check the local object.").into());

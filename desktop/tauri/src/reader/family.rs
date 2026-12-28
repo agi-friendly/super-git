@@ -1,6 +1,7 @@
 //! Private native grants. Discovery never gains the wider permission of a
 //! directly picked family, and a verified sibling is only a proposal.
 use std::path::{Path, PathBuf};
+use super_git_core::git::command::metrics::{self, Kind};
 
 use serde::{Deserialize, Serialize};
 
@@ -243,6 +244,7 @@ impl Library {
         id: usize,
         boundary: Option<&Path>,
     ) -> Result<Self, String> {
+        let _phase = metrics::start(Kind::Bind);
         checkout.preflight(boundary)?;
         let grant = Grant::Workspace {
             boundary: boundary.map(Path::to_owned),

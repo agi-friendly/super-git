@@ -19,6 +19,8 @@ GROUPS = {"host", "stage", "invoke", "worker"}
 ENDS = {"ok", "error", "cancel", "timeout", "returned"}
 EDGES = ENDS | {"start", "mark", "spawn", "sent", "exit", "pipes", "dropped"}
 FRAME = re.compile(rb"SGM1 ([0-9]{1,7}) ([a-z]+) ([0-9]{1,5}) ([a-z0-9_-]+) ([a-z]+)\r?\n")
+CHILD = re.compile(rb"SGM2 ([0-9]{1,7}) ([0-9]{1,5}) ([a-z0-9_-]{1,64}) "
+                   rb"([0-9]{1,5}) ([0-9]{1,9}) ([0-9]{1,9})\r?\n")
 
 
 def names():
@@ -29,6 +31,29 @@ def names():
                 for name in items) for items in allowed.values())):
         raise ValueError("Invalid timing manifest.")
     return allowed
+
+
+def metric_names():
+    labels = json.loads(Path(__file__).with_name("worker_metrics.json").read_bytes())
+    if (not isinstance(labels, list) or not labels or any(
+            not isinstance(label, str) or not re.fullmatch("[a-z0-9_-]{1,64}", label)
+            for label in labels) or len(set(labels)) != len(labels)):
+        raise ValueError("Invalid worker metric manifest.")
+    return labels
+
+
+def parse(line):
+    frame = FRAME.fullmatch(line)
+    if frame:
+        ms, group, number, name, edge = frame.groups()
+        return dict(ms=int(ms), group=group.decode(), id=int(number),
+                    name=name.decode(), edge=edge.decode())
+    frame = CHILD.fullmatch(line)
+    if frame:
+        ms, number, kind, count, total, longest = frame.groups()
+        return dict(ms=int(ms), group="child", id=int(number), kind=kind.decode(),
+                    count=int(count), self_us=int(total), max_us=int(longest))
+    return None
 
 
 def valid(event, allowed):
@@ -60,10 +85,76 @@ def write(stream, value):
     stream.flush()
 
 
+class Workers:
+    """Apply the same worker ownership rules on the pipe and on replay."""
+
+    def __init__(self):
+        self.kinds = metric_names()
+        self.names = {}
+        self.metrics = defaultdict(dict)
+        self.ended = set()
+
+    def accept(self, row, allowed):
+        if isinstance(row, dict) and row.get("group") == "child":
+            if not (row.keys() == {"ms", "group", "id", "kind", "count", "self_us", "max_us"}
+                    and type(row["ms"]) is int and 0 <= row["ms"] <= 9999999
+                    and type(row["id"]) is int and row["id"] in self.names and row["id"] not in self.ended
+                    and type(row["count"]) is int and 1 <= row["count"] <= 65535
+                    and type(row["self_us"]) is int and type(row["max_us"]) is int
+                    and 0 <= row["max_us"] <= row["self_us"] <= 120000000
+                    and row["kind"] in self.kinds and row["kind"] not in self.metrics[row["id"]]):
+                return False
+            self.metrics[row["id"]][row["kind"]] = row
+            return True
+        if not valid(row, allowed):
+            return False
+        if row["group"] == "worker":
+            number = row["id"]
+            if row["edge"] == "start":
+                if number in self.names:
+                    return False
+                self.names[number] = row["name"]
+            elif self.names.get(number) != row["name"] or number in self.ended:
+                return False
+            elif row["edge"] in ENDS:
+                self.ended.add(number)
+        return True
+
+    def summary(self):
+        # A watchdog can interrupt a child report mid-stream. Keep those
+        # rows in the trace but never mix them into completed observations.
+        coverage = defaultdict(lambda: dict(started=0, covered=0, missing=0, incomplete=0))
+        by_kind, by_worker = defaultdict(list), defaultdict(list)
+        for number, name in self.names.items():
+            stats = coverage[name]
+            stats["started"] += 1
+            if number not in self.ended:
+                stats["incomplete"] += 1
+            elif not self.metrics[number]:
+                stats["missing"] += 1
+            else:
+                stats["covered"] += 1
+                for kind, row in self.metrics[number].items():
+                    by_kind[kind].append(row)
+                    by_worker[name, kind].append(row)
+
+        def totals(rows):
+            return dict(covered=len(rows), calls=sum(r["count"] for r in rows),
+                        sum_us=sum(r["self_us"] for r in rows), max_us=max(r["max_us"] for r in rows))
+
+        return {
+            "child_coverage": [dict(name=n, **s) for n, s in sorted(coverage.items())],
+            "child_by_kind": [dict(kind=k, **totals(rows)) for k, rows in sorted(by_kind.items())],
+            "child_by_worker": [dict(name=n, kind=k, **totals(rows))
+                                for (n, k), rows in sorted(by_worker.items())],
+        }
+
+
 class Trace:
     def __init__(self, stream, allowed):
         self.stream = stream
         self.allowed = allowed
+        self.workers = Workers()
         self.invalid = False
         self.ended = False
         self.count = 0
@@ -94,29 +185,26 @@ class Trace:
                     continue
                 if b"SGM" not in line:
                     continue
-                frame = FRAME.fullmatch(line)
-                if not frame or self.count >= LIMIT:
-                    self.invalid = True
-                    continue
-                ms, group, number, name, edge = frame.groups()
-                event = dict(ms=int(ms), group=group.decode(), id=int(number),
-                             name=name.decode(), edge=edge.decode())
-                if not valid(event, self.allowed) or event["ms"] < self.last:
+                event = parse(line)
+                if (not event or self.count >= LIMIT or event["ms"] < self.last
+                        or not self.workers.accept(event, self.allowed)):
                     self.invalid = True
                     continue
                 self.last = event["ms"]
-                self.groups.add(event["group"])
+                group, name, edge = event["group"], event.get("name"), event.get("edge")
+                if group != "child":
+                    self.groups.add(group)
                 self.count += 1
-                if edge == b"dropped":
+                if edge == "dropped":
                     self.invalid = True
-                if group == b"host" and name == b"watchdog":
-                    if edge == b"start":
+                if group == "host" and name == "watchdog":
+                    if edge == "start":
                         if self.watchdog:
                             self.invalid = True
                         self.watchdog = True
-                    elif edge == b"timeout":
+                    elif edge == "timeout":
                         self.timed_out = True
-                if group == b"host" and name == b"report":
+                if group == "host" and name == "report":
                     if self.report is not None:
                         self.invalid = True
                     self.report = event["edge"]
@@ -174,6 +262,7 @@ def capture(child, directory):
 
 def summary(path):
     allowed = names()
+    workers = Workers()
     samples = defaultdict(list)
     outcomes = defaultdict(lambda: defaultdict(int))
     phases = defaultdict(list)
@@ -198,11 +287,13 @@ def summary(path):
                     raise ValueError("Invalid timing footer.")
                 footer = row
                 continue
-            if index >= LIMIT or not valid(row, allowed) or row["ms"] < last:
+            if index >= LIMIT or not workers.accept(row, allowed) or row["ms"] < last:
                 raise ValueError("Invalid timing record.")
+            last = row["ms"]
+            if row["group"] == "child":
+                continue
             ms, group, name, edge = row["ms"], row["group"], row["name"], row["edge"]
             groups.add(group)
-            last = ms
             key = (group, name, row["id"])
             if edge == "dropped":
                 dropped = True
@@ -247,6 +338,7 @@ def summary(path):
         "complete": complete, "exit_code": footer["code"] if footer else None,
         "reported_ok": complete and groups == GROUPS and terminal == "report_ok" and footer["code"] == 0,
         "missing_groups": sorted(GROUPS - groups),
+        **workers.summary(),
         "stage": stage[0] if stage else None,
         "stage_ms": last - stage[1] if stage else None,
         "pending": [{"group": g, "name": n, "id": i, "edge": edge,

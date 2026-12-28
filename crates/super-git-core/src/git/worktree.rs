@@ -1,3 +1,4 @@
+use crate::git::command::metrics::{self, Kind};
 use std::path::Path;
 
 use crate::git::command::{self, Git};
@@ -29,6 +30,7 @@ pub fn list_worktrees(path: &Path) -> Result<Vec<WorktreeInfo>> {
 /// blank line in the line-based form). The `worktree` path is decoded from raw
 /// bytes so a non-UTF-8 path survives; the other attributes are ASCII.
 pub fn parse_worktree_list(stdout: &[u8]) -> Vec<WorktreeInfo> {
+    let _phase = metrics::start(Kind::Parsing);
     let mut worktrees = Vec::new();
     let mut current: Option<WorktreeInfo> = None;
 

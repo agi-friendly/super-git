@@ -62,6 +62,54 @@ class TimingChecks(unittest.TestCase):
         self.assertEqual((worker["count"], worker["sum_ms"], worker["max_ms"]), (2, 35, 20))
         self.assertNotEqual(path, self.capture(self.events + REPORT))
 
+    def test_child_totals_exclude_unfinished_workers_and_keep_old_traces(self):
+        kind = timing.metric_names()[0]
+        name, other = self.names["worker"][:2]
+        old = timing.summary(self.capture(self.events + REPORT))
+        self.assertTrue(old["reported_ok"])
+        self.assertEqual(old["child_by_kind"], [])
+        self.assertEqual(old["child_coverage"][0]["missing"], 1)
+        data = (self.events + self.event(1, "worker", 2, "start")
+                + f"SGM1 2 worker 3 {other} start\n".encode()
+                + f"SGM2 3 3 {kind} 4 71 29\r\n".encode()
+                + f"SGM2 4 2 {kind} 2 50 31\n".encode()
+                + f"SGM1 5 worker 3 {other} ok\n".encode()
+                + self.event(6, "worker", 2, "ok"))
+        passed = timing.summary(self.capture(data + REPORT))
+        self.assertTrue(passed["reported_ok"])
+        self.assertEqual(passed["child_by_kind"],
+                         [dict(kind=kind, covered=2, calls=6, sum_us=121, max_us=31)])
+        self.assertIn(dict(name=name, kind=kind, covered=1, calls=2, sum_us=50, max_us=31),
+                      passed["child_by_worker"])
+        pending = data + self.event(7, "worker", 4, "start") + f"SGM2 8 4 {kind} 1 12 12\n".encode()
+        failed = timing.summary(self.capture(pending + TIMEOUT, 7))
+        self.assertEqual((failed["reported_ok"], failed["exit_code"]), (False, 7))
+        self.assertEqual(failed["child_by_kind"], passed["child_by_kind"])
+        self.assertIn(dict(name=name, started=3, covered=1, missing=1, incomplete=1),
+                      failed["child_coverage"])
+
+    def test_child_frames_require_a_live_worker_and_unique_allowed_metrics(self):
+        kind = timing.metric_names()[0].encode("ascii")
+        start = self.events + self.event(1, "worker", 2, "start")
+        end = self.event(3, "worker", 2, "ok") + REPORT
+        frame = b"SGM2 2 2 " + kind + b" 1 9 9\n"
+        for bad in (frame * 2, frame.replace(b" 2 2 ", b" 2 1 "), frame.replace(b" 2 2 ", b" 2 3 "),
+                    frame.replace(kind, b"PRIVATE"), frame.replace(kind, b"unknown-kind"),
+                    frame.replace(b"1 9 9", b"0 9 9"), frame.replace(b"1 9 9", b"65536 9 9"),
+                    frame.replace(b"1 9 9", b"1 120000001 9"), frame.replace(b"1 9 9", b"1 9 10"),
+                    frame[:-1] + b" PRIVATE\n", frame[:-1]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                self.capture(start + bad + end)
+        with patch.object(timing, "LIMIT", 9), self.assertRaises(ValueError):
+            self.capture(start + frame + end)
+        path = self.capture(start + frame + end)
+        rows = path.read_bytes().splitlines(keepends=True)
+        metric = next(row for row in rows if b'"group":"child"' in row)
+        for bad in (metric * 2, metric.replace(b'"count":1', b'"count":true')):
+            path.write_bytes(b"".join(rows).replace(metric, bad))
+            with self.assertRaises(ValueError):
+                timing.summary(path)
+
     def test_watchdog_without_report_keeps_last_stage_and_pending(self):
         data = (START + self.event(20, "stage", 0, "mark") + self.event(30, "invoke", 1, "start")
                 + self.event(160, "worker", 2, "start") + self.event(170, "worker", 2, "sent"))

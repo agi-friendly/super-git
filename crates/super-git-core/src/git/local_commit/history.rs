@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use super::reconcile::{historical_receipt, verify_contents};
 use super::{invalid, ReconcileInput};
-use crate::git::command::Git;
+use crate::git::command::{trace::TraceCommand, Git};
 use crate::git::log::locate::{locate, LocateRequest, LocateState};
 use crate::git::log::refs::graph_boundary;
 use crate::git::log::{read_log, LogRequest};
@@ -325,7 +325,7 @@ fn utf8(data: &[u8]) -> Result<&str> {
 }
 
 fn read(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let mut child = Git::default()
+    let (mut child, execution) = Git::default()
         .read_command()
         .arg("-C")
         .arg(path)
@@ -342,7 +342,7 @@ fn read(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .spawn()?;
+        .measured_spawn()?;
     let mut data = Vec::new();
     let result = child
         .stdout
@@ -354,6 +354,7 @@ fn read(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
         let _ = child.kill();
     }
     let status = child.wait()?;
+    drop(execution);
     result?;
     if data.len() as u64 > MAX_BYTES {
         return Err(

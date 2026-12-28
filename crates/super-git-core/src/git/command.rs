@@ -5,6 +5,8 @@ use std::process::{Command, Output, Stdio};
 
 use crate::{Result, SuperGitError};
 
+#[doc(hidden)]
+pub mod metrics;
 pub mod trace;
 use trace::TraceCommand;
 
@@ -76,7 +78,7 @@ impl Git {
         S: AsRef<OsStr>,
     {
         let args = collect_args(args);
-        let output = self.read_command().args(&args).output()?;
+        let output = self.read_command().args(&args).measured_output()?;
         self.output_or_error(display_args(&args), output)
     }
 

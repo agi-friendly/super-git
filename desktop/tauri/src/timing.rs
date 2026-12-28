@@ -37,12 +37,18 @@ impl Clock {
         }
     }
 
-    fn write(&self, group: &str, id: usize, name: &str, edge: &str) {
+    fn reserve(&self) -> bool {
         let number = self.count.fetch_add(1, Ordering::Relaxed);
-        if number >= LIMIT {
+        if number == LIMIT - 1 {
+            // The last slot must survive even if a child sends many counters.
+            self.line("host", 0, "limit", "dropped");
+        }
+        number < LIMIT - 1
+    }
+    fn write(&self, group: &str, id: usize, name: &str, edge: &str) {
+        if !self.reserve() {
             return;
         }
-        // Keep the very last slot for explicit evidence of truncation.
         let allowed = match group {
             "host" => &self.names.host,
             "stage" => &self.names.stage,
@@ -50,11 +56,14 @@ impl Clock {
             "worker" => &self.names.worker,
             _ => return,
         };
-        let (group, id, name, edge) = if number == LIMIT - 1 || !allowed.iter().any(|n| n == name) {
-            ("host", 0, "limit", "dropped")
+        if !allowed.iter().any(|n| n == name) {
+            self.line("host", 0, "limit", "dropped");
         } else {
-            (group, id, name, edge)
-        };
+            self.line(group, id, name, edge);
+        }
+    }
+
+    fn line(&self, group: &str, id: usize, name: &str, edge: &str) {
         // Take the timestamp under the line lock so concurrent operations
         // cannot leave a decreasing clock. A closed observer grants nothing.
         let mut stderr = io::stderr().lock();
@@ -148,6 +157,31 @@ impl Span {
             clock.write(self.group, self.id, self.name, edge);
         }
     }
+    pub fn child(
+        &self,
+        kind: super_git_core::git::command::metrics::Kind,
+        cost: super_git_core::git::command::metrics::Cost,
+    ) {
+        let Some(clock) = CLOCK.get() else {
+            return;
+        };
+        // Resolve the enum locally. No received bytes are copied to stderr.
+        let Ok(serde_json::Value::String(label)) = serde_json::to_value(kind) else {
+            return;
+        };
+        if !clock.reserve() {
+            return;
+        }
+        let mut stderr = io::stderr().lock();
+        let ms = clock.start.elapsed().as_millis();
+        let _ = writeln!(
+            stderr,
+            "SGM2 {ms} {} {label} {} {} {}",
+            self.id, cost.count, cost.self_us, cost.max_us
+        )
+        .and_then(|_| stderr.flush());
+    }
+
     pub fn end(mut self, edge: &'static str) {
         self.end = edge;
     }

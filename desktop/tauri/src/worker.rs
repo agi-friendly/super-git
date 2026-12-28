@@ -1,5 +1,7 @@
 //! A single request per process keeps the Git environment out of the GUI.
 //! The parent owns both the grant and the lifetime of the Git process tree.
+mod cost;
+
 use std::env;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
@@ -8,6 +10,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+use super_git_core::git::command::metrics::{self, Kind};
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
@@ -728,7 +731,7 @@ fn dispatch<T: DeserializeOwned>(
         );
     #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
     let local_scratch = local_scratch || matches!(operation, Operation::WorkHistory(_));
-    let data = serde_json::to_vec(&(source, operation)).map_err(|_| FAILED)?;
+    let data = serde_json::to_vec(&(source, &operation)).map_err(|_| FAILED)?;
     if data.len() > if tracking { FAMILY_INPUT } else { INPUT } {
         return Err(LIMIT.into());
     }
@@ -751,6 +754,12 @@ fn dispatch<T: DeserializeOwned>(
     let mut cmd = command(home.path(), tracking, workspace)?;
     if cancel.load(Ordering::Acquire) {
         return Err(CANCELLED.into());
+    }
+    if crate::timing::active() {
+        if workspace || !cost::example(source, &operation) {
+            return Err(FAILED.into());
+        }
+        cmd.env(cost::SWITCH, "1");
     }
     let child = cmd.spawn().map_err(|_| FAILED)?;
     span.step("spawn");
@@ -852,7 +861,7 @@ fn exchange_observed<T: DeserializeOwned>(
     // Never tie the deadline to an implicit scope join on an inherited handle.
     let started = Instant::now();
     let writer = thread::Builder::new().spawn(move || input.write_all(&data));
-    let reader = thread::Builder::new().spawn(move || bytes(output, OUTPUT));
+    let reader = thread::Builder::new().spawn(move || bytes(output, cost::pipe_limit()));
     // Dispatch has been scheduled, not necessarily consumed by the child.
     span.step("sent");
     let abort = || {
@@ -914,14 +923,19 @@ fn exchange_observed<T: DeserializeOwned>(
     if let Some(reason) = abort() {
         return Err(reason.into());
     }
-    serde_json::from_slice::<Result<T, String>>(&response).map_err(|_| FAILED)?
+    let response = cost::response(&response, span)?;
+    serde_json::from_slice::<Result<T, String>>(response).map_err(|_| FAILED)?
 }
 
 fn reply(value: Result<impl Serialize, String>) -> Result<(), String> {
-    let response = serde_json::to_vec(&value).map_err(|_| FAILED)?;
+    let response = {
+        let _serialization = metrics::start(Kind::Serialize);
+        serde_json::to_vec(&value).map_err(|_| FAILED)?
+    };
     if response.len() > OUTPUT {
         return Err(LIMIT.into());
     }
+    let _output = metrics::start(Kind::Output);
     let mut stdout = io::stdout().lock();
     stdout
         .write_all(&response)
@@ -994,13 +1008,41 @@ fn lab_source(source: &Source, operation: &Operation) -> bool {
 /// Private child path, before GUI initialization. Only reader-owned display
 /// errors cross the pipe. Never serialize process diagnostics or OS errors.
 pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
-    verify_environment(workspace)?;
-    let input = bytes(
-        io::stdin().lock(),
-        if tracking { FAMILY_INPUT } else { INPUT },
-    )?;
-    let (source, operation): (Source, Operation) =
-        serde_json::from_slice(&input).map_err(|_| FAILED)?;
+    let recording = cost::begin(workspace)?;
+    {
+        let _environment = metrics::start(Kind::Environment);
+        verify_environment(workspace)?;
+    }
+    let input = {
+        let _input = metrics::start(Kind::Input);
+        bytes(
+            io::stdin().lock(),
+            if tracking { FAMILY_INPUT } else { INPUT },
+        )?
+    };
+    let (source, operation): (Source, Operation) = {
+        let _decode = metrics::start(Kind::Decode);
+        serde_json::from_slice(&input).map_err(|_| FAILED)?
+    };
+    if recording.is_some() && !cost::example(&source, &operation) {
+        return Err(FAILED.into());
+    }
+    {
+        let _dispatch = metrics::start(Kind::Dispatch);
+        serve_request(tracking, workspace, source, operation)?;
+    }
+    if let Some(recording) = recording {
+        cost::finish(recording)?;
+    }
+    Ok(())
+}
+
+fn serve_request(
+    tracking: bool,
+    workspace: bool,
+    source: Source,
+    operation: Operation,
+) -> Result<(), String> {
     #[cfg(any(feature = "fetch-practice", feature = "workspace-write-lab"))]
     if !lab_source(&source, &operation) {
         return Err(FAILED.into());

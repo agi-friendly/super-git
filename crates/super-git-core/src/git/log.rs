@@ -1,4 +1,5 @@
 //! A local, single-HEAD log. History-edit limits belong to write planning.
+use crate::git::command::metrics::{self, Kind};
 #[cfg(any(not(windows), test))]
 use std::fs;
 use std::io::{self, Read, Write};
@@ -223,12 +224,16 @@ fn checkout(
     request: &LogRequest,
     expected_root: Option<&Path>,
 ) -> Result<(LogPage, PathBuf)> {
+    let _phase = metrics::start(Kind::Checkout);
     #[cfg(not(windows))]
     let folder = normalize_existing_path(&request.path)?;
     #[cfg(windows)]
     let folder = windows_identity::directory(&request.path)?.0;
     #[cfg(windows)]
-    let trusted_layout = catalog::windows_preflight(&folder)?;
+    let trusted_layout = {
+        let _pre = metrics::start(Kind::NativePre);
+        catalog::windows_preflight(&folder)?
+    };
     // Refuse Git versions without offline reads, even on a partial clone.
     let path = canonical_git_dir(
         git.run_path_in(&folder, ["--no-lazy-fetch", "rev-parse", "--show-toplevel"])?,
@@ -284,11 +289,14 @@ fn checkout(
         })
         .collect::<Vec<_>>();
     #[cfg(windows)]
-    if trusted_layout != catalog::windows_preflight(&path)?
-        || trusted_layout.0 != common
-        || trusted_layout.1 != git_dir
     {
-        return Err(invalid("Checkout metadata changed during inspection.").into());
+        let _post = metrics::start(Kind::NativePost);
+        if trusted_layout != catalog::windows_preflight(&path)?
+            || trusted_layout.0 != common
+            || trusted_layout.1 != git_dir
+        {
+            return Err(invalid("Checkout metadata changed during inspection.").into());
+        }
     }
     #[cfg(windows)]
     if worktrees
@@ -495,6 +503,7 @@ fn read_head_commits(git: &Git, path: &Path, tip: &str, offset: usize) -> Result
 }
 
 fn parse_log(output: &[u8]) -> io::Result<Vec<LogCommit>> {
+    let _phase = metrics::start(Kind::Parsing);
     if !output.is_empty() && !output.ends_with(b"\0") {
         return Err(invalid("Truncated log record."));
     }
