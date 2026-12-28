@@ -46,7 +46,21 @@ def oracle(profile, home):
     assert (trees[0] / "map.txt").read_text(encoding="utf-8").strip() == "Working trail"
     anchor = read(trees[0], "rev-list", "--topo-order", "--skip=995", "-1", "HEAD")
     assert len(anchor) == 40 and anchor != heads[0]
-    return branches, heads, anchor
+    stats = None
+    if sys.platform == "darwin":
+        tip = read(trees[1], "rev-parse", "refs/heads/file-statistics")
+        command = ["diff-tree", "--numstat", "-z", "-r", "--no-commit-id",
+                   "--find-renames=100%", tip + "^", tip]
+        fields = iter(read(trees[1], *command).removesuffix("\0").split("\0"))
+        expected = {}
+        for record in fields:
+            added, removed, path = record.split("\t", 2)
+            if not path:
+                path = next(fields) + " → " + next(fields)
+            assert path not in expected
+            expected[path] = ["—" if x == "-" else x for x in (added, removed)]
+        stats = tip, expected
+    return branches, heads, anchor, stats
 
 
 def check_report(proc, restart, expected):
@@ -70,7 +84,16 @@ def check_report(proc, restart, expected):
     assert report["tabs"] == [atlas, north, south, one, three, two]
     assert report["spaces"] == [[three, one], report["tabs"]]
     assert report["viewing"] == atlas == report["target"]
-    branches, heads, anchor = expected
+    branches, heads, anchor, stats = expected
+    if stats and not restart:
+        observed = report["fileStatistics"]
+        assert observed["commit"] == stats[0] and observed["localReads"] == 0
+        assert observed["tableReads"] == 1 and observed["sortReads"] == 0
+        assert observed["staleDenied"] and observed["cancelled"] and observed["parentReads"] == 2
+        assert len(observed["observed"]) == len(stats[1])
+        assert {row[0]: row[2:] for row in observed["observed"]} == stats[1]
+    else:
+        assert report["fileStatistics"] is None
     if not restart:
         assert [row["id"] for row in report["opened"]] == ids
         assert [row["branch"] for row in report["opened"]] == branches

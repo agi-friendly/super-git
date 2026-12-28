@@ -16,6 +16,7 @@ fn main() {
         "inspect_revision",
         "selected_files",
         "committed_patch",
+        "file_statistics",
         "cancel_panel",
         "log_signals",
         "track_family",

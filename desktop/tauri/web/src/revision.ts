@@ -127,7 +127,7 @@ class RevisionPanel {
   private readonly preview = revisionButton("Open", () => this.browse(), "revision-preview");
   private readonly history = revisionButton("History", () => this.showHistory(), "revision-history");
   private readonly up = revisionButton("Up", () => this.ascend(this.depth - 1), "revision-up");
-  private readonly details = revisionButton("Details", () => this.openDetails(), "revision-details");
+  private readonly details = revisionButton("Details & Changed Files", () => this.openDetails(), "revision-details");
   private readonly files = revisionButton("Files", () => this.open("files"), "revision-files");
   private readonly head = revisionButton("HEAD Files", () => this.open("head"), "revision-head");
   private ticket = "";
@@ -142,12 +142,15 @@ class RevisionPanel {
   private sections: HTMLElement[] = [];
   private edges: RevisionEdge[] = [];
   private patch?: PatchDialog;
+  private changed?: ChangedFiles;
+  private readonly filePreference: { mode: ChangedFilesMode } = { mode: "tree" };
 
   constructor(private readonly log: LogHistory,
               private readonly copyMessage: (event: MouseEvent, message: LogMessage) => void,
-              private readonly canExport: boolean) {
+              private readonly canExport: boolean,
+              private readonly canReadStatistics = false) {
     const controls = revisionNode("div", "", "revision-controls");
-    this.details.title = "Read the full message and first-parent patch for one selected commit";
+    this.details.title = "View changed files, full message and first-parent patch for one selected commit";
     this.files.title = "Browse files at one selected commit";
     this.head.title = "Browse files at the viewed checkout HEAD, independent of the selected ref";
     controls.append(this.details, this.files, this.head);
@@ -223,7 +226,8 @@ class RevisionPanel {
         event.preventDefault();
       } else if (event.key === "Enter" || event.key === "ArrowDown") {
         event.preventDefault();
-        this.list.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.focus();
+        if (this.changed) this.changed.focus();
+        else this.list.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.focus();
       } else if (event.key === "Escape") {
         event.preventDefault();
         if (!this.filter.value) this.close();
@@ -247,6 +251,7 @@ class RevisionPanel {
   async settled() {
     await this.pending;
     await this.patch?.pending;
+    await this.changed?.pending;
   }
 
   close() {
@@ -258,6 +263,8 @@ class RevisionPanel {
   }
 
   private reset() {
+    this.changed?.close();
+    this.changed = undefined;
     this.patch?.close();
     this.patch = undefined;
     this.anchor = undefined;
@@ -448,26 +455,34 @@ class RevisionPanel {
     this.filter.placeholder = label;
     this.filter.setAttribute("aria-label", label);
     this.up.hidden = this.preview.hidden = this.history.hidden = !!this.commit;
-    this.renderList();
+    if (this.commit && this.anchor?.selection) {
+      const details = this.commit;
+      const { selection, forCopy } = this.anchor;
+      const ticket = this.ticket;
+      this.changed = new ChangedFiles({
+        details, ticket, available: this.canReadStatistics,
+        // Copy Full Message must never start a line-count request.
+        preference: forCopy ? { mode: "tree" } : this.filePreference,
+        current: () => this.dialog.open && this.ticket === ticket && this.commit === details &&
+          !!sameLogSelection(selection, logSelection(this.log)),
+        jump: index => this.sections[index]?.scrollIntoView({ block: "start" }),
+        filter: this.filter, list: this.list, count: this.count,
+      });
+    } else this.renderList();
     this.filter.focus();
   }
 
   private renderList() {
+    if (this.changed) return this.changed.render();
     const key = logSearchKey(this.filter.value);
-    const names = this.commit
-      ? this.commit.files.map(item => [item.status, item.path])
-      : this.items.map(item => [revisionType(item), item.name]);
     const visible: HTMLButtonElement[] = [];
-    names.forEach(([type, name], i) => {
-      if (key && !logSearchKey(name).includes(key)) return;
+    this.items.forEach((item, i) => {
+      if (key && !logSearchKey(item.name).includes(key)) return;
       const row = revisionButton("", () => this.select(i));
       row.dataset.revisionEntry = String(i);
-      // Tree names are already escaped by the core. The details list
-      // instead carries raw UTF-8 paths, including tabs and newlines.
-      const label = this.commit ? name.replace(/[\\\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu,
-        ch => ch === "\\" ? "\\\\" : "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0")) : name;
-      row.title = type + " · " + label;
-      row.append(revisionNode("span", type), revisionNode("bdi", label));
+      const type = revisionType(item);
+      row.title = type + " · " + item.name;
+      row.append(revisionNode("span", type), revisionNode("bdi", item.name));
       row.ondblclick = () => this.browse();
       row.onkeydown = event => {
         if (event.isComposing || event.keyCode === 229 || event.key === "Process") return;
@@ -488,14 +503,11 @@ class RevisionPanel {
       visible.push(row);
     });
     this.list.replaceChildren(...visible);
-    this.count.textContent = visible.length + " of " + names.length +
-      (this.commit ? " changed files" : " entries");
+    this.count.textContent = visible.length + " of " + this.items.length + " entries";
     if (this.selected >= 0 && !visible.some(b => Number(b.dataset.revisionEntry) === this.selected)) {
       this.selected = -1;
-      if (!this.commit) {
-        this.edges = [];
-        this.body.textContent = "Select a file or folder to inspect its committed version.";
-      }
+      this.edges = [];
+      this.body.textContent = "Select a file or folder to inspect its committed version.";
     }
     this.refreshList();
   }
@@ -516,10 +528,7 @@ class RevisionPanel {
   }
 
   private select(index: number) {
-    if (this.commit) {
-      this.selected = index;
-      this.sections[index]?.scrollIntoView({ block: "start" });
-    } else if (this.selected !== index) {
+    if (this.selected !== index) {
       this.selected = index;
       this.traceSource = undefined;
       this.edges = [];

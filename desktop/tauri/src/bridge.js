@@ -7,7 +7,7 @@
   let changesGeneration = 0;
   let patchGeneration = 0;
   let selectedGeneration = 0;
-  const counters = {tracking:0, combined:0, links:0, overview:0, preview:0};
+  const counters = {tracking:0, combined:0, statistics:0, links:0, overview:0, preview:0};
   const stop = (panel, generation) => invoke("stop_review", {session, generation, panel});
   function query(panel, command, request, signal) {
     if (signal.aborted) return Promise.reject("Cancelled.");
@@ -67,6 +67,9 @@
     },
     cancelRevision: generation => invoke("cancel_panel", {session, generation, changes:false}),
     patch: request => invoke("committed_patch", {session, generation: ++patchGeneration, request}),
+    // Read-only diagnostic for the hidden launch check, scoped to this webview.
+    statisticsRequests: () => counters.statistics,
+    statistics: (request, signal) => query("statistics", "file_statistics", request, signal),
     changes(request, signal) {
       if (signal.aborted) return Promise.reject("Canceled");
       const generation = ++changesGeneration;

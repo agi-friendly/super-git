@@ -41,6 +41,11 @@ An opt-in macOS Practice build supports [selected file lists and diffs](../deskt
 from one verified log. Ordinary profiles, Windows and multi-source
 Combined selections need independent authority and validation.
 
+[Single-commit changed paths](../desktop/tauri/README.md#compare-changed-files-in-one-commit)
+support Tree and List views. Table-only line counts require the primary
+macOS Manager Practice window. Ordinary workspace and Windows statistics
+remain separate validation steps.
+
 The primary macOS Manager Practice window offers [single-commit patch export](../desktop/tauri/README.md#save-one-committed-patch-on-macos)
 for examples only. Manual validation of the native Save panel is pending.
 Windows export still needs an independently verified native destination

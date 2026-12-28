@@ -96,6 +96,7 @@ struct AppInfo {
     patch_export: bool,
     selected_files: bool,
     selected_example: bool,
+    file_statistics: bool,
 }
 
 #[tauri::command]
@@ -125,6 +126,7 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
             && host.practice()
             && cfg!(all(target_os = "macos", feature = "selected-files-lab")),
         patch_export: example && cfg!(target_os = "macos"),
+        file_statistics: example && cfg!(target_os = "macos"),
         workspace_changes: i == 0
             && host.organizer.as_ref().is_some_and(|m| !m.practice())
             && cfg!(target_os = "macos")
@@ -517,6 +519,8 @@ fn run() -> Result<(), String> {
             session::selected::selected_files,
             #[cfg(target_os = "macos")]
             session::patch::committed_patch,
+            #[cfg(target_os = "macos")]
+            inspection::file_statistics,
             inspection::cancel_panel,
             save_columns,
             draft,

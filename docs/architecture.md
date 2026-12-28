@@ -56,6 +56,14 @@ the saved draft after checking the original revision. The worker never
 receives its text. Verify the current authority
 again before publishing results. These operations do not invoke a writer.
 
+The [changed-file Table](../desktop/tauri/README.md#compare-changed-files-in-one-commit)
+uses a separate read inspector in the primary macOS Manager Practice
+window. The original Details ticket identifies the selected page and row.
+The native host matches raw Git path bytes against the first-parent patch
+before exposing section indexes. A comparison with any other parent
+returns a table without jump targets. Tree and List use the existing
+Details response without starting this worker.
+
 ### Tauri committed patch export
 
 Only the primary macOS Manager Practice window can prepare an export

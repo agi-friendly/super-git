@@ -56,7 +56,7 @@ class LogApp {
   readonly draft: DraftEditor | null;
   private columnError = "";
   readonly revision = new RevisionPanel(this.history, (event, message) => this.columns.copyMessage(event, message),
-    this.info.patch_export);
+    this.info.patch_export, this.info.file_statistics);
   readonly selectedFiles = this.info.selected_files ? new SelectedFiles(this.history) : null;
   readonly changes: ChangesPane | null;
   workspace: WorkspaceSnapshot | null;
