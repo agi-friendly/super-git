@@ -368,6 +368,12 @@ def main():
     else:
         profile, expected = prepare(base, demo, args.check, args.fresh)
     if args.setup_only:
+        if args.copied is not None:
+            with tempfile.TemporaryDirectory(dir=base) as home:
+                result = subprocess.call([practice.APP, "--verify-copy", profile],
+                                         cwd=home, env=practice.isolated(home), stdin=subprocess.DEVNULL)
+                if result:
+                    return result
         sys.stdout.buffer.write((str(profile) + "\n").encode("utf-8"))
         return 0
     with tempfile.TemporaryDirectory(dir=base) as home:

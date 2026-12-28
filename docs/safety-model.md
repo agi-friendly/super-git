@@ -36,6 +36,10 @@ grants after comparing the authoritative checkout, admin directory,
 member generation, family, instance and branch. Leave picks, operations
 and approvals in AppKit. The only publication is a fresh sibling under
 the Organizer data root, with no overwrite or automatic retry.
+Match the host-issued copy ID inside the saved state against its directory
+before showing a workspace or saving an edit. Never adopt an unbound
+profile as a copy. This detects mixed-up copies but does not authenticate
+files edited by another process with the same access.
 These checks detect changes at their boundaries. They cannot freeze a
 checkout or protect against a malicious process with the same user rights.
 

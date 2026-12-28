@@ -258,7 +258,8 @@ def main():
     assert source == fingerprint(original) and preserved == fingerprint(copy) and before == fingerprint(repos)
 
     from profile_copy import check_copy
-    product = check_copy(root, original, MESSAGE, proposal, binary, replay, verify_saved)
+    product = check_copy(root, original, MESSAGE, proposal, binary, replay, verify_saved,
+                         linked_head=facts[1][1]["head"])
     assert source == fingerprint(original) and preserved == fingerprint(copy) and before == fingerprint(repos)
 
     # AppKit may rewrite its own session on startup. Use a second private

@@ -33,7 +33,9 @@ direct family using the existing isolated readers. A second confirmation
 precedes revalidation. Fresh workspace records, space IDs and draft
 versions go through the normal store. The host reopens and compares
 the saved state before publishing the directory with an exclusive rename.
-The ordinary Organizer can reopen it by ID. No renderer import API exists.
+The ordinary Organizer can reopen it by ID. The host keeps that ID in
+the native state through ordinary edits and checks the locked document
+against the directory before returning a model. No renderer import API exists.
 
 ### Tauri inspection
 

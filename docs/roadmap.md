@@ -30,7 +30,8 @@ The primary Organizer now saves column layouts and per-checkout messages.
 The macOS Organizer can compare a small set of staged versions with a
 saved draft. A proposed new index remains confined to the sealed sample.
 The macOS [explicit profile copy](../desktop/tauri/README.md#copy-a-closed-appkit-profile-on-this-mac)
-supports small closed direct families. General profile migration, Git
+supports small closed direct families. Each copy stays bound to its
+original ID. General profile migration, Git
 execution in Tauri and automatic family tracking remain separate gates.
 Committed Files and Details now use verified rows. Blame covers the
 last change of lines in a committed text snapshot. Practice can also

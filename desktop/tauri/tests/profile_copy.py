@@ -74,7 +74,7 @@ def interact(env, source, answers, change=None):
     return code, bytes(output)
 
 
-def check_copy(root, original, message, proposal, binary, replay, verify_saved):
+def check_copy(root, original, message, proposal, binary, replay, verify_saved, *, linked_head):
     data = original.parent
     base = root.parent
     env = dict(practice.isolated(root / "home"), SUPER_GIT_DOGFOOD_ROOT=str(data), PATH=os.environ["PATH"])
@@ -161,8 +161,18 @@ def check_copy(root, original, message, proposal, binary, replay, verify_saved):
     actual = subprocess.check_output([LAUNCHER, "--copied", identifier, "--setup-only"], env=env)
     assert actual.rstrip() == os.fsencode(path)
     assert before == fingerprint(path)
-    # Even another fully approved copy cannot reuse the first destination.
-    again, result = interact(env, original, (True, True))
+    # Keep a distinct valid pin and draft in the second source, so opening
+    # the other copy would visibly select someone else's pending work.
+    alternate = clone("linked-target")
+    session = alternate / "session.json"
+    data = json.loads(session.read_bytes())
+    data["target"] = data["manager"]["entries"][1]["location"]
+    data["drafts"] = [dict(location=data["target"], head=linked_head,
+                           message="Linked review", files=[])]
+    session.write_text(json.dumps(data))
+    untouched = fingerprint(alternate)
+    again, result = interact(env, alternate, (True, True))
+    assert fingerprint(alternate) == untouched
     assert again == 0
     other = re.search(rb"--copied ([a-f0-9-]{36})", result)[1].decode("ascii")
     assert other != identifier and before == fingerprint(path)
@@ -170,4 +180,36 @@ def check_copy(root, original, message, proposal, binary, replay, verify_saved):
     for args in (("--copied", "../local"), ("--copied", identifier, "--fresh"), ("--copy-appkit", original)):
         result = subprocess.run([LAUNCHER, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True)
         assert result.returncode and before == fingerprint(path)
-    return dict(id=identifier, denials=denials, noninteractiveRefused=True, restart=True, distinctCopies=True)
+    second = base / f"local-copy-{other}" / "profile"
+    for target, (profile, choice) in enumerate(((path, identifier), (second, other))):
+        saved = json.loads((profile / "workspace.json").read_bytes())
+        assert saved["copy_id"] == choice and saved["target"] == target
+        draft, = saved["drafts"]["records"]
+        assert draft["target"] == target and draft["message"] == (message, "Linked review")[target]
+
+    def swap(a, b):
+        temporary = base / "exchanging"
+        a.rename(temporary)
+        b.rename(a)
+        temporary.rename(b)
+
+    # Both directories and both documents are genuine. File permissions,
+    # a valid schema and an available advisory lock cannot detect this mix-up.
+    for left, right in ((path.parent, second.parent),
+                        (path / "workspace.json", second / "workspace.json")):
+        swap(left, right)
+        try:
+            for choice, exchanged in ((identifier, path), (other, second)):
+                held = fingerprint(exchanged)
+                result = subprocess.run([LAUNCHER, "--copied", choice, "--setup-only"],
+                                        env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+                assert result.returncode and not result.stdout and b"copy ID" in result.stderr, result
+                assert fingerprint(exchanged) == held
+        finally:
+            swap(left, right)
+        for choice, restored in ((identifier, path), (other, second)):
+            actual = subprocess.check_output([LAUNCHER, "--copied", choice, "--setup-only"], env=env)
+            assert actual.rstrip() == os.fsencode(restored)
+    assert fingerprint(alternate) == untouched
+    return dict(id=identifier, denials=denials, noninteractiveRefused=True, restart=True,
+                distinctCopies=True, swappedCopyRefusals=4)

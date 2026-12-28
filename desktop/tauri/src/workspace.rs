@@ -170,6 +170,10 @@ impl Workspace {
             Some(bytes) => serde_json::from_slice::<State>(bytes).map_err(|_| INVALID)?,
             None => State::new(),
         };
+        #[cfg(target_os = "macos")]
+        if store.bytes().is_some() {
+            store.verify_copy(&state)?;
+        }
         state.validate()?;
         Ok(Self { store, state })
     }
@@ -340,6 +344,8 @@ impl Workspace {
     }
 
     fn persist(&mut self, next: State) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        self.store.verify_copy(&next)?;
         next.validate()?;
         self.store
             .save(serde_json::to_vec(&next).map_err(|_| INVALID)?)?;

@@ -153,7 +153,14 @@ HEAD. File picks are counted, then left behind. Unknown fields, sidecars,
 discovery grants, tracking, aliases, approvals, unsupported settings and
 unresolved selections stop the whole copy.
 
-Copies live under `organizer/v1/local-copy-ID/profile`. A crash before
+Copies live under `organizer/v1/local-copy-ID/profile`. Keep each ID with
+its original directory. Organizer checks the ID inside the saved state
+on open, on save and on `--copied ID --setup-only`. A swapped directory,
+a document from another copy or an earlier experimental copy without an
+ID cannot be opened this way. Keep those files intact and make a new
+copy from AppKit. Do not rename copies or edit IDs by hand.
+
+A crash before
 publication can leave a private `.pending-ID` directory. It is never
 opened, removed or retried automatically. Keep the original and review
 any saved ID before starting over. See the [closed-profile check](../../docs/desktop-parity.md#repeat-the-limited-copy-rehearsal-on-macos)

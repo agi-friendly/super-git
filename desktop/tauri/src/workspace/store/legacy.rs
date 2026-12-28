@@ -1,6 +1,6 @@
 //! AppKit owns the original directory. Hold its existing sibling lock and
 //! an immutable, private in-memory copy until the new directory is published.
-use super::{guarded_file, platform, verify_directory, FileState};
+use super::{guarded_file, platform, verify_directory, FileState, Store};
 use crate::changes::settings::require_local;
 use crate::workspace::{State, Workspace};
 use rustix::fs::{renameat_with, RenameFlags};
@@ -16,6 +16,30 @@ const CHANGED: &str = "The AppKit profile changed. Leave the original in place a
 const SAVE: &str =
     "Could not publish a verified copy. The original and other profiles are unchanged.";
 
+const WRONG_COPY: &str =
+    "Workspace copy ID missing or mismatched. Keep both profiles and make a new copy from AppKit.";
+
+impl Store {
+    // AppKit import assigns the ID before the exclusive directory rename.
+    // A valid workspace from another copy must fail even when its complete
+    // directory, including the sibling lock, was moved into this slot.
+    pub(in crate::workspace) fn verify_copy(&self, state: &State) -> Result<(), String> {
+        let expected = self
+            .dir
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|s| s.to_str())
+            .and_then(|s| {
+                s.strip_prefix("local-copy-")
+                    .or_else(|| s.strip_prefix(".pending-"))
+            });
+        if state.copy_id.as_deref() != expected {
+            return Err(WRONG_COPY.into());
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn is_copy(parent: &Path) -> Result<bool, String> {
     let Some(id) = parent
         .file_name()
@@ -24,8 +48,8 @@ pub(super) fn is_copy(parent: &Path) -> Result<bool, String> {
     else {
         return Ok(false);
     };
-    if uuid::Uuid::try_parse(id).is_err() {
-        return Err(SAVE.into());
+    if !uuid::Uuid::try_parse(id).is_ok_and(|value| value.to_string() == id) {
+        return Err(WRONG_COPY.into());
     }
     require_local(&parent.join("profile")).map_err(|_| SAVE)?;
     Ok(true)
@@ -120,9 +144,12 @@ impl<'a> Closed<'a> {
         Ok(())
     }
 
-    pub fn publish(&self, state: State) -> Result<String, String> {
+    pub fn publish(&self, mut state: State) -> Result<String, String> {
         self.recheck()?;
         let id = uuid::Uuid::new_v4().to_string();
+        if state.copy_id.replace(id.clone()).is_some() {
+            return Err(WRONG_COPY.into());
+        }
         let pending = format!(".pending-{id}");
         let root = self.base.join(&pending);
         let base = File::open(self.base).map_err(|_| SAVE)?;
@@ -230,6 +257,48 @@ mod tests {
             fs::read(failed.join("bytes")).unwrap(),
             b"prior interruption"
         );
+        assert_eq!(fs::read(source.join("session.json")).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn copy_id_survives_regular_edits_and_cannot_be_adopted_or_dropped() {
+        let (_temp, source, base) = folders();
+        let closed = Closed::open(&source, &base).unwrap();
+        let id = closed.publish(State::new()).unwrap();
+        let dir = base.join(format!("local-copy-{id}/profile"));
+        let file = dir.join("workspace.json");
+        let mut workspace = Workspace::open(&dir).unwrap();
+        workspace
+            .apply(0, crate::workspace::Action::Sort { path_order: true })
+            .unwrap();
+        drop(workspace);
+        let mut restored = Workspace::open(&dir).unwrap();
+        assert!(restored.snapshot().path_order);
+        assert_eq!(restored.state.copy_id.as_deref(), Some(id.as_str()));
+        let saved = fs::read(&file).unwrap();
+        assert!(restored.persist(State::new()).is_err());
+        assert!(closed.publish(restored.state.clone()).is_err());
+        assert_eq!(fs::read(&file).unwrap(), saved);
+
+        // A closed ordinary profile (or an older copy with no ID) must not
+        // acquire the name of this copy even with valid workspace JSON.
+        drop(restored);
+        let ordinary = base.join("local/profile");
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(ordinary.parent().unwrap())
+            .unwrap();
+        let mut original = Workspace::open(&ordinary).unwrap();
+        original.persist(State::new()).unwrap();
+        drop(original);
+        let normal = ordinary.join("workspace.json");
+        let other = fs::read(&normal).unwrap();
+        fs::write(&normal, &saved).unwrap();
+        fs::write(&file, &other).unwrap();
+        assert!(Workspace::open(&dir).is_err());
+        assert!(Workspace::open(&ordinary).is_err());
+        assert_eq!(fs::read(normal).unwrap(), saved);
+        assert_eq!(fs::read(file).unwrap(), other);
         assert_eq!(fs::read(source.join("session.json")).unwrap(), b"{}");
     }
 

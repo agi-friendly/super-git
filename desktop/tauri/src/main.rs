@@ -438,6 +438,24 @@ fn run() -> Result<(), String> {
             _ => Err(DENIED.into()),
         };
     }
+    #[cfg(target_os = "macos")]
+    if args.next_if(|s| s == "--verify-copy").is_some() {
+        let (Some(path), None) = (args.next(), args.next()) else {
+            return Err(DENIED.into());
+        };
+        let dir = std::path::Path::new(&path);
+        if !dir
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.starts_with("local-copy-"))
+        {
+            return Err(DENIED.into());
+        }
+        // A setup-only request must validate the same locked bytes as a
+        // normal launch, without granting the webview or starting Git.
+        return organizer::Organizer::open(dir, false, false).map(drop);
+    }
     let check = args.next_if(|s| s == "--check").is_some();
     let test = !check && args.next_if(|s| s == "--probe").is_some();
     let (source, organizer) = match (
