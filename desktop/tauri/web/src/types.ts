@@ -71,6 +71,8 @@ interface AppInfo {
   workspace_changes: boolean;
   native_signals: boolean;
   patch_export: boolean;
+  selected_files: boolean;
+  selected_example: boolean;
 }
 
 interface Window {
@@ -82,6 +84,8 @@ interface Window {
     dismiss(): Promise<void>;
     remember(offset: number, first: number, pixel: number): Promise<WorkspaceReading>;
     revision(generation: number, request: RevisionRequest): Promise<RevisionReply>;
+    selectedFiles(request: SelectedRequest, signal: AbortSignal): Promise<SelectedReply>;
+    closeSelected(): Promise<void>;
     cancelRevision(generation: number): Promise<void>;
     patch(request: PatchRequest): Promise<PatchReply>;
     changes(request: ChangesRequest, signal: AbortSignal): Promise<ChangesReply>;

@@ -73,6 +73,64 @@ require separate verification.
   to 100 rows, offsets below 200,000, 4,096 refs, 256 graph lanes and a
   4 MiB serialized page. Core limits can reject smaller histories.
 
+## Selected Files in macOS Practice
+
+This opt-in build supports the primary Practice and Manager Practice logs.
+The default build, Workspace, secondary windows, Combined HEADs and
+Windows do not offer this action. Keep a separate build checkout when
+retaining a previous package. From this directory, with the same locked
+dependencies as above, run
+
+```sh
+SG_SELECTED_FILES_LAB=1 ./package-macos.sh
+./SelectedPractice.command
+```
+
+The launcher creates disposable local histories under the external test
+root. It adds seven commits to Map 1k in its own temporary folder. The
+ordinary Practice data and Organizer profile stay intact.
+
+1. Select the first two rows with Shift or Command-click. Choose
+   **Selected Files…** beside Details. The resizable pane stays pinned
+   while you read other rows in that history. Open another selection to
+   replace it. Changing logs or leaving Work dismisses it.
+2. Switch between Tree, List and Table. List shows basenames with the
+   parent folder for duplicates and the full path on hover. Table
+   shows paths and the observed change types. Counts are selected
+   commits, never lines. The mode persists until this window closes.
+   Select a path to see the exact commits that touched it. Merges use
+   parent 1, roots use the empty tree and exact renames list both paths.
+3. Double-click `trails/coast.txt` or press Enter. These two commits
+   undo each other, so the file stays in the list with **No changes**
+   between endpoints. Select rows 2 and 3 to see an accumulated patch.
+   Select rows 3 and 5 to skip an unrelated edit and see **By Commit**.
+   No unselected revision is silently added to the selection.
+
+A net diff requires every commit on one first-parent chain. It compares
+the oldest selected commit's first parent with the newest selected commit.
+A gap, a fork or a rename of that path uses individual comparisons.
+Unavailable text does not imply an unchanged file. Single-row Files and
+the pinned work target are independent.
+
+The selection supports 2–32 distinct rows on up to 16 verified pages of
+one complete local history. The log holds up to ten visible pages. Limits
+include 4,096 paths, 8,192 change records, 128 path components, 1 MiB
+of patch data, 2 MiB per report and a 45-second worker deadline. Smaller
+reads can also exceed transport, history or verification limits. No
+partial file list is returned.
+
+```sh
+cargo test --locked --features selected-files-lab
+cargo clippy --locked --all-targets --features selected-files-lab -- -D warnings
+python3 -I -B tests/verify_selected.py
+./SelectedPractice.command --check
+```
+
+The worker check compares real Git data, rejects stale grants and checks
+the original files and Git metadata. The hidden webview check exercises
+the release controls with local DOM events. Physical keyboard and mouse
+input need separate testing.
+
 ## Organizer
 
 After building, run `ManagerPractice.command` on macOS or

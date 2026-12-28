@@ -158,6 +158,14 @@ async function checkRevision(app: LogApp): Promise<void> {
     button("#row-1").dispatchEvent(new MouseEvent("click", { ctrlKey: true, bubbles: true }));
     expect(log.selected.size === 2 && ui<HTMLButtonElement>("revision-files").disabled &&
       ui<HTMLButtonElement>("revision-details").disabled);
+    if (app.selectedFiles) {
+      stage = "selected files preserve workspace";
+      button("#selected-open").click();
+      await app.selectedFiles.pending;
+      expect(!ui("selected-panel").hidden && log.selected.size === 2 &&
+        app.workspace.target === target && JSON.stringify([app.workspace.tabs, app.workspace.spaces]) === layout);
+      button("#selected-close").click();
+    }
     await click("#row-0");
     await click("#revision-details");
     source(remote, tip);

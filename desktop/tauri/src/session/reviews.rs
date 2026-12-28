@@ -25,6 +25,8 @@ pub struct LinkReply {
 pub(super) struct Reviews {
     pub(super) tracking: Inspector,
     pub(super) pending_scope: Option<super::tracking::Pending>,
+    #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+    pub(super) selected: super::selected::Panel,
     preview: Inspector,
     cues: Inspector,
     linked: Inspector,
@@ -37,6 +39,8 @@ impl Reviews {
     pub(super) fn invalidate(&mut self) {
         self.pending_scope = None;
         self.tracking.stop();
+        #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+        self.selected.revoke();
         self.preview.stop();
         self.cues.stop();
         self.linked.stop();

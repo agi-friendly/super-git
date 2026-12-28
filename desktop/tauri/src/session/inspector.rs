@@ -10,7 +10,7 @@ use crate::{
 
 #[derive(Default)]
 pub(super) struct Inspector {
-    generation: u64,
+    pub(super) generation: u64,
     request: Option<Arc<AtomicBool>>,
 }
 

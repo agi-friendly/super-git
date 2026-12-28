@@ -50,6 +50,7 @@ struct Host {
     display: Vec<Repository>,
     views: [Arc<session::View>; 2],
     check: bool,
+    selected_example: bool,
     reports: Mutex<[Option<Value>; 2]>,
     opening: AtomicBool,
 }
@@ -93,6 +94,8 @@ struct AppInfo {
     workspace_changes: bool,
     native_signals: bool,
     patch_export: bool,
+    selected_files: bool,
+    selected_example: bool,
 }
 
 #[tauri::command]
@@ -117,6 +120,10 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
         scan_available: cfg!(target_os = "macos"),
         direct_finder: example && cfg!(windows),
         native_signals: i == 0 && host.organizer.is_some() && cfg!(target_os = "macos"),
+        selected_example: host.selected_example && i == 0,
+        selected_files: i == 0
+            && host.practice()
+            && cfg!(all(target_os = "macos", feature = "selected-files-lab")),
         patch_export: example && cfg!(target_os = "macos"),
         workspace_changes: i == 0
             && host.organizer.as_ref().is_some_and(|m| !m.practice())
@@ -431,11 +438,16 @@ fn run() -> Result<(), String> {
     }
     let check = args.next_if(|s| s == "--check").is_some();
     let test = !check && args.next_if(|s| s == "--probe").is_some();
+    let selected_example = args.peek().is_some_and(|s| s == "--selected-practice");
     let (source, organizer) = match (
         args.next().as_deref().and_then(|s| s.to_str()),
         args.next(),
         args.next(),
     ) {
+        #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+        (Some("--selected-practice"), Some(path), None) if !test => {
+            (Some(Source::Practice(path.into())), None)
+        }
         (Some("--practice"), Some(path), None) => (Some(Source::Practice(path.into())), None),
         (Some("--folder"), Some(path), None) if !check => (Some(Source::Folder(path.into())), None),
         (Some(mode @ ("--organizer" | "--manager-practice")), Some(path), None)
@@ -487,6 +499,7 @@ fn run() -> Result<(), String> {
             display,
             views: Default::default(),
             check,
+            selected_example,
             reports: Default::default(),
             opening: AtomicBool::new(false),
         })
@@ -500,6 +513,8 @@ fn run() -> Result<(), String> {
             dismiss,
             remember,
             inspection::inspect_revision,
+            #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+            session::selected::selected_files,
             #[cfg(target_os = "macos")]
             session::patch::committed_patch,
             inspection::cancel_panel,

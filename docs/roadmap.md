@@ -37,6 +37,10 @@ across merges or renames remain separate work. Write approvals require
 separate platform gates for identity, locks and recovery. AppKit remains
 available throughout the transition.
 
+An opt-in macOS Practice build supports [selected file lists and diffs](../desktop/tauri/README.md#selected-files-in-macos-practice)
+from one verified log. Ordinary profiles, Windows and multi-source
+Combined selections need independent authority and validation.
+
 The primary macOS Manager Practice window offers [single-commit patch export](../desktop/tauri/README.md#save-one-committed-patch-on-macos)
 for examples only. Manual validation of the native Save panel is pending.
 Windows export still needs an independently verified native destination

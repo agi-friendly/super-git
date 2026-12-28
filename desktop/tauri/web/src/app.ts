@@ -57,6 +57,7 @@ class LogApp {
   private columnError = "";
   readonly revision = new RevisionPanel(this.history, (event, message) => this.columns.copyMessage(event, message),
     this.info.patch_export);
+  readonly selectedFiles = this.info.selected_files ? new SelectedFiles(this.history) : null;
   readonly changes: ChangesPane | null;
   workspace: WorkspaceSnapshot | null;
   private proposal: CatalogProposal | null = null;
@@ -139,6 +140,7 @@ class LogApp {
       if (!this.changes?.pinned || this.history.busy || this.manager?.visible ||
           ui<HTMLButtonElement>("manager-toggle").disabled || !ui("change-view").hidden) return;
       this.record();
+      this.selectedFiles?.close();
       document.querySelector("main")!.inert = true;
       ui("repos").inert = true;
       ui<HTMLButtonElement>("manager-toggle").disabled = true;
@@ -216,6 +218,7 @@ class LogApp {
       if (this.scroll.scrollTop === 0 && h.hasPrevious && !h.busy && !h.error) this.run(h.previous());
     }, { passive: true });
     window.addEventListener("resize", () => this.paint());
+    if (this.selectedFiles) new ResizeObserver(() => this.paint()).observe(this.scroll);
   }
 
   private leaveChanges() {
@@ -325,7 +328,7 @@ class LogApp {
       work: visible => {
         if (!visible) { ui("show-overview").hidden = true; ui("show-combined").hidden = true; ui("show-changes").hidden = true; ui("show-draft").hidden = true; }
         else this.updateChanges();
-        if (!visible) this.record();
+        if (!visible) { this.selectedFiles?.close(); this.record(); }
         else {
           this.grid.focus({ preventScroll: true });
           this.paint();
@@ -676,6 +679,7 @@ class LogApp {
     this.paint();
     this.detail(h.rows[h.active]);
     this.revision.refresh();
+    this.selectedFiles?.refresh();
     this.links?.refresh();
     this.signals.refresh();
     this.updateChanges();

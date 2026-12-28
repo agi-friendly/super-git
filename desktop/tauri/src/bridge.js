@@ -6,6 +6,7 @@
   let session, latest = 0, generation = 0;
   let changesGeneration = 0;
   let patchGeneration = 0;
+  let selectedGeneration = 0;
   const counters = {tracking:0, combined:0, links:0, overview:0, preview:0};
   const stop = (panel, generation) => invoke("stop_review", {session, generation, panel});
   function query(panel, command, request, signal) {
@@ -41,6 +42,20 @@
       }
       return query("links", "linked_work", request, signal);
     },
+    selectedFiles(request, signal) {
+      if (signal.aborted) return Promise.reject("Cancelled.");
+      const generation = ++selectedGeneration;
+      const send = request => invoke("selected_files", {session, generation, request});
+      const cancel = () => void send({kind:"cancel", dismiss:false}).catch(() => {});
+      if (request.kind === "inspect") {
+        const rows = request.rows.map(({offset, row}) => ({ticket:ticketAt(offset), row}));
+        request = {kind:"inspect", rows};
+      }
+      signal.addEventListener("abort", cancel, {once:true});
+      return send(request).finally(() => signal.removeEventListener("abort", cancel));
+    },
+    closeSelected: () => invoke("selected_files", {session, generation: ++selectedGeneration,
+      request:{kind:"cancel", dismiss:true}}),
     revision(generation, request) {
       if (request.kind === "open") {
         const {offset, ...rest} = request;

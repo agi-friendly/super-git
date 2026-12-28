@@ -14,6 +14,7 @@ fn main() {
         "dismiss",
         "remember",
         "inspect_revision",
+        "selected_files",
         "committed_patch",
         "cancel_panel",
         "log_signals",

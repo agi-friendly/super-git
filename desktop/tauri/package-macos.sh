@@ -5,7 +5,11 @@ test "$(uname -s)" = "Darwin"
 # Bind both launchers and verification to this exact release, even with a
 # contributor's custom Cargo target directory or an older local bundle.
 (cd web && npm run build)
-cargo build --release --locked --target-dir target
+if [ "${SG_SELECTED_FILES_LAB:-}" = 1 ]; then
+    cargo build --release --locked --target-dir target --features selected-files-lab
+else
+    cargo build --release --locked --target-dir target
+fi
 release=target/release
 bundle="$release/bundle/macos/Super Git Log.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"

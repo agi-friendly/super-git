@@ -69,6 +69,17 @@ rechecks the grant and regenerates the patch after the panel returns.
 The no-overwrite publisher never receives a Git command. See the
 [trial and verification steps](../desktop/tauri/README.md#save-one-committed-patch-on-macos).
 
+### Selected commit comparison
+
+The optional macOS [multi-commit Practice pane](../desktop/tauri/README.md#selected-files-in-macos-practice)
+uses the log inspector's window-local concurrency budget. The host freezes
+source-local page positions and the worker verifies the union of first-parent
+changes. The webview sees numbered paths and display labels. Only the
+worker handles raw Git path tokens. A second read validates the original
+selection before producing either a contiguous comparison or separate
+selected edges. Combined HEADs has distinct source walks without these
+page grants and remains outside this route.
+
 ### Local presentation and messages
 
 The primary Organizer serializes layout changes and reading hints without

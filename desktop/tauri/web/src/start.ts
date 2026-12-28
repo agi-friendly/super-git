@@ -5,7 +5,9 @@ async function launchLog() {
   if (!info.check) return;
   if (info.workspace && !info.practice && info.workspace_changes) await runWorkspaceChangesCheck(app);
   else if (info.workspace) await runManagerChecks(app);
-  else await runChecks(app);
+  else if (info.selected_example) {
+    await checkSelectedFiles(app);
+  } else await runChecks(app);
 }
 
 launchLog().catch(() => {

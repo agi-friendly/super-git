@@ -8,6 +8,10 @@ publish = false
 # Keep the desktop SDK out of the CLI workspace and its Rust-only CI.
 [workspace]
 
+[features]
+# Multi-commit inspection is available only to explicit Practice builds.
+selected-files-lab = []
+
 [build-dependencies]
 tauri-build = "=2.8.1"
 

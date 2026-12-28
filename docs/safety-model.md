@@ -34,6 +34,14 @@ family approval and subsequent linked metadata to its example root before
 following a pointer. Only the fixed Map checkout in that example profile
 supports working comparisons and disposable review.
 
+The optional [Selected Files check](../desktop/tauri/README.md#selected-files-in-macos-practice)
+accepts only page tickets and row numbers from a primary macOS Practice
+log. A bounded worker rechecks the checkout, scoped snapshot and selected
+commits. A new private ticket binds the positions and digest of the complete
+file union. A comparison rederives the exact raw path for the requested
+row only after the digest matches. A cancelled, stale, shallow or partial
+read cannot publish. This ticket grants no target, export or Git action.
+
 [Line attribution](../desktop/tauri/BLAME-INTEGRATION.md) requires a
 current regular text blob in Files. The webview can supply only the
 viewer ticket and optional bounds. The host holds the original path

@@ -65,6 +65,11 @@ enum Operation {
     Link(Box<crate::links::Check>),
     #[cfg(target_os = "macos")]
     Patch(Box<crate::patch_export::Plan>),
+    #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+    Selected {
+        rows: Vec<crate::revision::Anchor>,
+        comparison: Option<crate::session::selected::Comparison>,
+    },
     Revision {
         anchor: Box<crate::revision::Anchor>,
         action: crate::revision::Action,
@@ -144,6 +149,16 @@ pub fn patch(
     cancel: &AtomicBool,
 ) -> Result<crate::patch_export::Output, String> {
     invoke(source, Operation::Patch(Box::new(plan.clone())), cancel)
+}
+
+#[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+pub fn selected(
+    source: &Source,
+    rows: Vec<crate::revision::Anchor>,
+    comparison: Option<crate::session::selected::Comparison>,
+    cancel: &AtomicBool,
+) -> Result<crate::session::selected::Output, String> {
+    invoke(source, Operation::Selected { rows, comparison }, cancel)
 }
 
 pub fn revision(
@@ -744,6 +759,29 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
                 bound(&source, *id, &checkout.identity)
                     .and_then(|lib| crate::patch_export::inspect(&lib, *plan)),
             )
+        }
+        #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+        Operation::Selected { rows, comparison } => {
+            let first = rows.first().ok_or(FAILED)?;
+            match &source {
+                Source::Practice(_) => {}
+                Source::Member {
+                    checkout,
+                    boundary: Some(root),
+                    ..
+                } if practice_boundary(root)
+                    && checkout.path.starts_with(root)
+                    && checkout.git_dir.starts_with(root)
+                    && checkout
+                        .scope
+                        .as_ref()
+                        .is_none_or(|s| s.root.starts_with(root)) => {}
+                _ => return Err(FAILED.into()),
+            }
+            let library = bound(&source, first.repo, &first.identity)?;
+            reply(crate::session::selected::inspect(
+                &library, &rows, comparison,
+            ))
         }
         Operation::Revision { anchor, action } => reply(
             bound(&source, anchor.repo, &anchor.identity).and_then(|lib| {
