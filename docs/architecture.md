@@ -44,7 +44,10 @@ from the host, never a folder request, plan or preview. It shares the
 [conversion guard](adr/0021-desktop-filter-safety.md) and
 [per-side diff reader](adr/0026-changes.md) with AppKit.
 The native window has independent cancellation generations for the log,
-revision inspection and working comparisons. Verify the current authority
+revision inspection and working comparisons. A staged set uses one
+cancellable worktree reader for its ordered patches. The host resolves
+the saved draft after checking the original revision. The worker never
+receives its text. Verify the current authority
 again before publishing results. These operations do not invoke a writer.
 
 ### Local presentation and messages

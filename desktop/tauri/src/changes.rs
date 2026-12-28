@@ -32,6 +32,10 @@ pub enum Scope {
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Request {
     List {},
+    Staged {
+        snapshot: String,
+        rows: Vec<usize>,
+    },
     Diff {
         snapshot: String,
         row: usize,
@@ -49,12 +53,30 @@ pub enum Reply {
         snapshot: String,
         rows: Vec<FileChange>,
     },
+    Staged {
+        snapshot: String,
+        rows: Vec<usize>,
+        patches: Vec<String>,
+        head: Option<String>,
+        branch: Option<String>,
+        // Only the native host may attach a still-current saved message.
+        message: Option<String>,
+    },
     Diff {
         snapshot: String,
         row: usize,
         side: Side,
         patch: String,
     },
+}
+
+impl Reply {
+    pub fn bounded(self) -> Result<Self, String> {
+        if serde_json::to_vec(&self).map_err(|_| UNKNOWN)?.len() > MAX_BYTES {
+            return Err(LIMIT.into());
+        }
+        Ok(self)
+    }
 }
 
 pub fn check_scope(scope: Scope) -> Result<(), String> {
@@ -138,7 +160,7 @@ fn snapshot(pin: &Repository, rows: &[FileChange]) -> Result<String, String> {
     Ok(format!("{:x}", Sha256::digest(data)))
 }
 
-fn selected(mut rows: Vec<FileChange>, row: usize, side: Side) -> Result<FileChange, String> {
+fn selected(rows: &[FileChange], row: usize, side: Side) -> Result<FileChange, String> {
     let found = rows.get(row).ok_or(STALE)?;
     let missing = match side {
         Side::Staged => matches!(found.index, ' ' | '?'),
@@ -147,7 +169,56 @@ fn selected(mut rows: Vec<FileChange>, row: usize, side: Side) -> Result<FileCha
     if found.conflict || missing || rows.iter().filter(|r| r.path == found.path).count() != 1 {
         return Err(UNSUPPORTED.into());
     }
-    Ok(rows.swap_remove(row))
+    Ok(FileChange {
+        path: found.path.clone(),
+        original: found.original.clone(),
+        index: found.index,
+        worktree: found.worktree,
+        conflict: found.conflict,
+    })
+}
+
+fn patch(page: &log::LogPage, change: FileChange, side: Side) -> Result<String, String> {
+    let path = change.path.clone();
+    let result = working_diff::inspect(working_diff::Request {
+        path: page.path.clone(),
+        git_dir: page.git_dir.clone(),
+        family: page.family.clone(),
+        instance: page.instance.clone(),
+        member_id: page.member_id.clone(),
+        head: page.head.clone(),
+        branch: page.branch.clone(),
+        change,
+        side,
+    })
+    .map_err(|_| UNSUPPORTED)?;
+    if result.side != side || result.path != path || result.patch.is_empty() {
+        return Err(STALE.into());
+    }
+    Ok(result.patch)
+}
+
+fn staged(rows: &[FileChange], chosen: &[usize]) -> Result<Vec<FileChange>, String> {
+    // Each patch has its own Git-side recheck. Keep the whole review
+    // inside the same bounded, cancellable worker without partial replies.
+    // Kept and excluded rows are part of this comparison too. A second
+    // entry at any displayed path would make those lists ambiguous.
+    let mut seen = std::collections::BTreeSet::new();
+    if !(1..=8).contains(&chosen.len())
+        || rows
+            .iter()
+            .any(|r| r.conflict || !seen.insert(r.path.as_str()))
+    {
+        return Err(UNSUPPORTED.into());
+    }
+    let mut files = Vec::with_capacity(chosen.len());
+    for (pos, &row) in chosen.iter().enumerate() {
+        if chosen[..pos].contains(&row) {
+            return Err(STALE.into());
+        }
+        files.push(selected(rows, row, Side::Staged)?);
+    }
+    Ok(files)
 }
 
 /// The caller also checks that the window still owns this pin and request
@@ -159,7 +230,7 @@ pub fn read(
     request: Request,
 ) -> Result<Reply, String> {
     check_scope(scope)?;
-    if scope != Scope::SyntheticLab {
+    if scope != Scope::SyntheticLab || matches!(request, Request::Staged { .. }) {
         return Err(UNKNOWN.into());
     }
     compare(library, pin, request, None)
@@ -213,8 +284,8 @@ fn compare(
     if index.is_none() {
         check_lab(&target)?;
     }
-    let page = status(&target, pin, true)?;
-    let rows = page.changes.ok_or(UNKNOWN)?;
+    let mut page = status(&target, pin, true)?;
+    let rows = page.changes.take().ok_or(UNKNOWN)?;
     let mut snapshot = snapshot(pin, &rows)?;
     if let Some(index) = index {
         // The same MM row can describe two different index versions.
@@ -239,28 +310,47 @@ fn compare(
             if expected != snapshot {
                 return Err(STALE.into());
             }
-            let change = selected(rows, row, side)?;
-            let path = change.path.clone();
-            let result = working_diff::inspect(working_diff::Request {
-                path: page.path,
-                git_dir: page.git_dir,
-                family: page.family,
-                instance: page.instance,
-                member_id: page.member_id,
-                head: page.head,
-                branch: page.branch,
-                change,
-                side,
-            })
-            .map_err(|_| UNSUPPORTED)?;
-            if result.side != side || result.path != path {
-                return Err(STALE.into());
-            }
+            let change = selected(&rows, row, side)?;
             Reply::Diff {
                 snapshot,
                 row,
                 side,
-                patch: result.patch,
+                patch: patch(&page, change, side)?,
+            }
+        }
+        Request::Staged {
+            snapshot: expected,
+            rows: chosen,
+        } => {
+            if index.is_none() || expected != snapshot {
+                return Err(STALE.into());
+            }
+            let files = staged(&rows, &chosen)?;
+            let mut patches = Vec::with_capacity(files.len());
+            let mut budget = 2 * 1024 * 1024usize;
+            for file in files {
+                // Each comparison is an independent read. Do not publish
+                // a set assembled across two observed index versions.
+                #[cfg(target_os = "macos")]
+                if settings::preflight(&target)?.as_ref() != index {
+                    return Err(STALE.into());
+                }
+                let text = patch(&page, file, Side::Staged)?;
+                budget = budget.checked_sub(text.len()).ok_or(LIMIT)?;
+                patches.push(text);
+            }
+            // An external edit can change the displayed exclusions while the
+            // selected index entries remain identical. Drop the entire set.
+            if status(&target, pin, true)?.changes.as_ref() != Some(&rows) {
+                return Err(STALE.into());
+            }
+            Reply::Staged {
+                snapshot,
+                rows: chosen,
+                patches,
+                branch: page.branch,
+                head: page.head,
+                message: None,
             }
         }
     };
@@ -271,10 +361,7 @@ fn compare(
     if index.is_none() {
         check_lab(&target)?;
     }
-    if serde_json::to_vec(&reply).map_err(|_| UNKNOWN)?.len() > MAX_BYTES {
-        return Err(LIMIT.into());
-    }
-    Ok(reply)
+    reply.bounded()
 }
 
 #[cfg(test)]

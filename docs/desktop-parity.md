@@ -315,3 +315,12 @@ favorite shortcut. Keep the current layout as these flows evolve.
   Never widen access automatically or read the excluded sibling.
 - Give Organizer a native launcher independent of the Python broker terminal.
   Handle cancellation and Ctrl+C cleanly, without a traceback or orphaned workers.
+
+## Staged comparison in the primary macOS Organizer
+
+The [read-only staged set](../desktop/tauri/README.md#review-a-set-of-staged-versions)
+combines per-row staged diffs with a checked local draft. It uses no
+Commit or Stage operation. AppKit retains the reviewed execution flow.
+Check the packaged Organizer with a main checkout and a linked checkout,
+a hidden selection under a path filter, cancellation, two staged files
+and a draft pinned outside the viewed history.

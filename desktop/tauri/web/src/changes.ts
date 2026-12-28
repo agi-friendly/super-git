@@ -20,8 +20,20 @@ interface ChangeComparison {
   row: number;
   side: ChangeSide;
 }
-type ChangesRequest = { kind: "list" } | ChangeComparison;
-type ChangesReply = ChangeList | (ChangeComparison & { patch: string });
+interface StagedReview {
+  kind: "staged";
+  snapshot: string;
+  rows: number[];
+}
+interface StagedReply extends StagedReview {
+  patches: string[];
+  message: string | null;
+  head: string | null;
+  branch: string | null;
+}
+type ChangesRequest = { kind: "list" } | ChangeComparison | StagedReview;
+type ChangesReply = ChangeList | (ChangeComparison & { patch: string }) | StagedReply;
+type ChangesReader = (request: ChangesRequest, signal: AbortSignal) => Promise<ChangesReply>;
 
 type ChangesMode = "sample" | "workspace";
 
@@ -64,7 +76,7 @@ function changeTitle(file: ChangedPath): string {
 }
 
 class ChangesPane {
-  private readonly preview?: PreviewDialog;
+  private readonly preview: PreviewDialog;
   private opened?: { pin: WorkspaceEntry; revision: number };
   private readonly target = changeNode("strong", "changes-target");
   private readonly search = changeNode("input");
@@ -94,7 +106,7 @@ class ChangesPane {
 
   constructor(
     private readonly root: HTMLElement,
-    private readonly read: (request: ChangesRequest, signal: AbortSignal) => Promise<ChangesReply>,
+    private readonly read: ChangesReader,
     private readonly back: () => void,
     private readonly workspace: () => WorkspaceSnapshot | null,
     private readonly mode: ChangesMode,
@@ -113,11 +125,10 @@ class ChangesPane {
     this.layout.id = "changes-layout";
     this.search.id = "changes-search";
     heading.append(leave, this.target);
-    if (mode === "sample") {
-      this.preview = new PreviewDialog(window.sg.preview);
-      heading.append(this.preview.button);
-    }
-    heading.append(refresh, this.cancel);
+    this.preview = new PreviewDialog(mode === "sample"
+      ? { mode, read: window.sg.preview }
+      : { mode, read, currentPin: () => this.currentPin() });
+    heading.append(this.preview.button, refresh, this.cancel);
     this.search.type = "search";
     this.search.placeholder = "Filter paths";
     this.search.setAttribute("aria-label", "Filter changed paths");
@@ -198,12 +209,13 @@ class ChangesPane {
 
   async settled() {
     while (this.jobs.size) await Promise.all(this.jobs);
-    await this.preview?.settled();
+    await this.preview.settled();
   }
 
   private stop() {
     this.pending?.abort();
     this.pending = undefined;
+    this.preview.comparing(false);
     this.cancel.hidden = true;
   }
 
@@ -235,7 +247,7 @@ class ChangesPane {
   private clearList() {
     this.clearSelection();
     this.list = undefined;
-    this.preview?.setList(undefined);
+    this.preview.setList(undefined);
     this.duplicates.clear();
     this.target.textContent = "";
     this.target.title = "";
@@ -261,7 +273,7 @@ class ChangesPane {
       if (list.kind !== "list" || list.name !== pin.name || !Array.isArray(list.rows) ||
           !/^[a-f0-9]{64}$/.test(list.snapshot)) throw Error();
       this.list = list;
-      this.preview?.setList(list);
+      this.preview.setList(list);
       // Git names the entire family after the primary checkout. Show the
       // linked directory as well, without using the label to resolve a file.
       const folder = !pin.main && pin.path ? pin.path.slice(pin.path.lastIndexOf("/") + 1) : "";
@@ -370,6 +382,7 @@ class ChangesPane {
     const file = selected && this.list?.rows[selected.row];
     if (!selected || !file || !changeVersion(file, side)) return;
     const current = this.begin();
+    this.preview.comparing(true);
     const request = this.selected = { ...selected, side };
     this.staged.setAttribute("aria-pressed", String(side === "staged"));
     this.working.setAttribute("aria-pressed", String(side === "unstaged"));
@@ -390,6 +403,7 @@ class ChangesPane {
     } finally {
       if (this.pending === current) {
         this.pending = undefined;
+        this.preview.comparing(false);
         this.cancel.hidden = true;
       }
     }
