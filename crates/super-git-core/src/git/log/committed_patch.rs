@@ -121,6 +121,7 @@ pub fn display_error(error: crate::SuperGitError) -> &'static str {
 mod unix {
     use super::{Artifact, Format, Request, EMPTY, LIMIT, MAX_PATCH_BYTES, STALE, UNSUPPORTED};
     use crate::config::store::repository_id;
+    use crate::git::command::trace::TraceCommand;
     use crate::git::log::{full_id, invalid, read_member_generation, refs, repository_instance};
     use crate::Result;
     use sha2::{Digest, Sha256};
@@ -168,7 +169,7 @@ mod unix {
         deadline: Instant,
     ) -> Result<Vec<u8>> {
         check_time(deadline)?;
-        let mut child = command
+        let (mut child, execution) = command
             .stdin(if input.is_some() {
                 Stdio::piped()
             } else {
@@ -176,7 +177,7 @@ mod unix {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .spawn()?;
+            .measured_spawn()?;
         let mut err = child.stderr.take().ok_or_else(|| invalid(UNSUPPORTED))?;
         let stdout = child.stdout.take().ok_or_else(|| invalid(UNSUPPORTED))?;
         let warnings = thread::spawn(move || io::copy(&mut err, &mut io::sink()));
@@ -200,6 +201,7 @@ mod unix {
             }
             thread::sleep(Duration::from_millis(5));
         };
+        drop(execution);
         // All commands are fixed builtins with external helpers disabled.
         // Still do not wait indefinitely for inherited pipes on an unexpected
         // subprocess. The native host tears down the whole worker group.

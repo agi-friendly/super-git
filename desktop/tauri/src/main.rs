@@ -18,6 +18,7 @@ mod research;
 mod revision;
 mod session;
 mod signals;
+mod timing;
 mod tracking;
 mod worker;
 mod workspace;
@@ -370,8 +371,11 @@ fn create_view(app: &AppHandle, secondary: bool) -> tauri::Result<()> {
         .on_navigation(internal_url)
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_download(|_, _| false)
-        .on_permission_request(|_, _| PermissionResponse::Deny)
-        .initialization_script(include_str!("bridge.js"));
+        .on_permission_request(|_, _| PermissionResponse::Deny);
+    if !secondary && timing::active() {
+        builder = builder.initialization_script(include_str!("manager_timing.js"));
+    }
+    builder = builder.initialization_script(include_str!("bridge.js"));
     if host.check {
         builder = builder
             .decorations(false)
@@ -443,6 +447,13 @@ fn report(
     if !host.check || data.len() > 64 * 1024 {
         return Err(DENIED.into());
     }
+    if let Some(frame) = data.strip_prefix("SGM1 ") {
+        return if window.label() == "primary" && timing::web(frame) {
+            Ok(())
+        } else {
+            Err(DENIED.into())
+        };
+    }
     let mut reports = host.reports.lock().map_err(|_| DENIED)?;
     let slot = &mut reports[index(window.label())?];
     let value: Value = serde_json::from_str(&data).map_err(|_| DENIED)?;
@@ -457,6 +468,7 @@ fn report(
             json!({"ok":ok,"primary":reports[0],"secondary":reports[1]})
         );
         io::stdout().flush().map_err(|_| DENIED)?;
+        timing::note("report", if ok { "ok" } else { "error" });
         app.exit(if ok { 0 } else { 1 });
     }
     Ok(())
@@ -512,6 +524,7 @@ fn run() -> Result<(), String> {
     if !allowed_entry(mode) {
         return Err(DENIED.into());
     }
+    timing::enable(check, mode, ISOLATED_LAB || SELECTION_TRIAL);
     if let Some(worker @ ("--worker" | "--family-observer" | "--worktree-reader")) = mode {
         return if !check && !test && args.next().is_none() {
             worker::serve(worker == "--family-observer", worker == "--worktree-reader")
@@ -578,12 +591,14 @@ fn run() -> Result<(), String> {
         (Some(mode @ ("--organizer" | "--manager-practice")), Some(path), None)
             if !test && (!check || mode == "--manager-practice" || cfg!(target_os = "macos")) =>
         {
+            let span = timing::Span::start("host", "open");
             let manager = organizer::Organizer::open(
                 std::path::Path::new(&path),
                 mode == "--manager-practice",
                 check,
-            )?;
-            (None, Some(Arc::new(manager)))
+            );
+            span.end(if manager.is_ok() { "ok" } else { "error" });
+            (None, Some(Arc::new(manager?)))
         }
         _ => return Err(START.into()),
     };
@@ -609,9 +624,11 @@ fn run() -> Result<(), String> {
     if check {
         std::thread::spawn(|| {
             std::thread::sleep(Duration::from_secs(120));
+            timing::note("watchdog", "timeout");
             eprintln!("The hidden window check timed out.");
             std::process::exit(1);
         });
+        timing::note("watchdog", "start");
     }
     #[cfg(all(
         target_os = "macos",
@@ -677,7 +694,9 @@ fn run() -> Result<(), String> {
             inspection::inspect_changes
         ])
         .setup(|app| {
+            timing::note("setup", "mark");
             create_view(app.handle(), false)?;
+            timing::note("ready", "mark");
             Ok(())
         })
         .build(tauri::generate_context!())

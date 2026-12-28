@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use super::{
     bounded_read, full_id, invalid, parse_log, LogCommit, LogRequest, LOG_FORMAT, PAGE_SIZE,
 };
-use crate::git::command::Git;
+use crate::git::command::{trace::TraceCommand, Git};
 use crate::Result;
 
 #[cfg(all(test, unix))]
@@ -295,6 +295,7 @@ pub(super) fn catalog(input: &RefRequest) -> Result<(Vec<Reference>, Option<[u8;
         "--format=%(refname)%00%(symref)%00%(objectname)%00%(objecttype)%00%(committerdate:unix)%00%(subject)%00%(*objectname)%00%(*objecttype)%00%(*committerdate:unix)%00%(*subject)",
         "--", "refs/heads/", "refs/remotes/", "refs/tags/",
     ])?;
+    let _parse = crate::git::command::metrics::start(crate::git::command::metrics::Kind::Parsing);
     let text = std::str::from_utf8(&raw).map_err(|_| invalid("Non-UTF-8 reference metadata."))?;
     let mut refs = Vec::new();
     for record in text.split_terminator('\n') {
@@ -479,7 +480,7 @@ fn walk_output<T>(
     ids: String,
     read: impl FnOnce(std::process::ChildStdout) -> io::Result<T>,
 ) -> Result<T> {
-    let mut child = Git::default()
+    let (mut child, execution) = Git::default()
         .read_command()
         .arg("-C")
         .arg(path)
@@ -491,7 +492,7 @@ fn walk_output<T>(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()?;
+        .measured_spawn()?;
     let mut stdin = child.stdin.take().expect("piped input");
     let mut stderr = child.stderr.take().expect("piped diagnostics");
     let writer = std::thread::spawn(move || stdin.write_all(ids.as_bytes()));
@@ -501,6 +502,7 @@ fn walk_output<T>(
         let _ = child.kill();
     }
     let status = child.wait()?;
+    drop(execution);
     let written = writer.join();
     let warned = warnings.join();
     // Preserve an explicit reader limit even when stopping Git early

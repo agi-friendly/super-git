@@ -1,7 +1,9 @@
 (() => {
   // Neither a checkout path nor an arbitrary page offset can be passed to
   // native history. A continuation always spends a ticket from this window.
-  const invoke = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);
+  const raw = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);
+  const invoke = window.__managerWrap ? window.__managerWrap(raw) : raw;
+  delete window.__managerWrap;
   const pages = new Map();
   let session, latest = 0, generation = 0;
   let changesGeneration = 0, fetchGeneration = 0, writerGeneration = 0;

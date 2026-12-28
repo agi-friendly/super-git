@@ -249,6 +249,12 @@ impl Proposal {
 }
 
 fn exchange(prompt: &[u8]) -> Result<Vec<u8>, String> {
+    let name = if prompt.starts_with(b"SG_VERIFY") {
+        "verify"
+    } else {
+        "picker"
+    };
+    let _span = crate::timing::Span::start("host", name);
     {
         let mut out = io::stdout().lock();
         out.write_all(prompt)

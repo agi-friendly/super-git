@@ -207,7 +207,9 @@ impl Task {
         repo: &Repository,
         display_id: &str,
     ) -> Result<Reply, String> {
+        let waiting = crate::timing::Span::start("host", "history-slot");
         let _guard = view.worker.lock().map_err(|_| CANCELED)?;
+        drop(waiting);
         if self.cancel.load(Ordering::Acquire) {
             return Err(CANCELED.into());
         }

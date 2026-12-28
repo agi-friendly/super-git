@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::overview::{inspect_history, OverviewRequest};
 use super::refs::{self, RefRequest, Scope};
 use super::{full_id, invalid, read_log, LogRequest, PAGE_SIZE};
-use crate::git::command::Git;
+use crate::git::command::{trace::TraceCommand, Git};
 use crate::Result;
 
 #[cfg(all(test, unix))]
@@ -301,7 +301,7 @@ fn diff_tree(input: &CuesRequest) -> Scan<Vec<u8>> {
 
     // --always gives even a commit with no changes a full ID frame.
     // --no-renames exposes both names of a move as distinct paths.
-    let mut child = git
+    let (mut child, execution) = git
         .read_command()
         .arg("-C")
         .arg(&input.path)
@@ -335,7 +335,7 @@ fn diff_tree(input: &CuesRequest) -> Scan<Vec<u8>> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
+        .measured_spawn()
         .map_err(|_| UNAVAILABLE)?;
     let mut stdin = child.stdin.take().ok_or(UNAVAILABLE)?;
     let stdout = child.stdout.take().ok_or(UNAVAILABLE)?;
@@ -364,6 +364,7 @@ fn diff_tree(input: &CuesRequest) -> Scan<Vec<u8>> {
             }
         }
     };
+    drop(execution);
     let bytes = reader.join().ok().and_then(|r| r.ok()).ok_or(UNAVAILABLE)?;
     if bytes.len() as u64 > MAX_BATCH {
         return Err("Git path records exceed 16 MiB. Matches unknown.");

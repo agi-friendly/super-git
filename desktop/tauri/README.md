@@ -635,6 +635,12 @@ tree, and rejects hard-linked files there. Many loose objects can exceed
 these limits. In standalone mode working status is unavailable on both hosts. A launch reads
 neither draft state nor status to infer a clean working tree.
 
+## Diagnose a hidden Manager check
+
+[Manager check timing](MANAGER-TIMING.md) records fixed operation names
+and monotonic timings during an explicitly requested synthetic check.
+An ordinary launch or an uninstrumented check creates no timing trace.
+
 ## Verify
 
 On macOS the Organizer check always creates a new disposable catalog
