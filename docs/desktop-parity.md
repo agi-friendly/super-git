@@ -229,6 +229,33 @@ on the same Mac before removing AppKit.
 This is a retirement gate. There is no legacy importer in the initial
 workspace delivery.
 
+#### Repeat the limited copy rehearsal on macOS
+
+Use a non-root account with a new private external
+`SUPER_GIT_DOGFOOD_ROOT`. Build the AppKit test driver with
+`desktop/build.sh --tests` and the [Tauri release](../desktop/tauri/README.md#build).
+From the repository root run
+
+```sh
+python3 -IB desktop/tauri/tests/verify_legacy_handoff.py
+```
+
+The script creates its own disposable family and accepts no profile
+arguments. It closes a hidden AppKit session, checks a private copy
+against the packaged Tauri reader and runs an opt-in macOS test binary
+against the native workspace store. A separate process reopens the
+Organizer model. It checks two saved orders, an independent live tab
+order, the pinned draft message and three selected history positions.
+The mixed file choice stays in AppKit. No approval or tracking scope
+transfers. Unsupported fields stop this rehearsal. A second copy verifies
+AppKit fallback while the original remains closed.
+
+An interruption before publication and a real temporary-file creation
+failure exercise the last good bytes. Retry saves the same prepared state
+with a Git sentinel on PATH. This covers native persistence only. User
+import controls, WebView recovery, abrupt termination during replacement,
+other profile shapes and Windows remain separate retirement checks.
+
 ## Tauri follow-up through 337c0ba
 
 Frozen at `337c0ba960203a7da2a606c04b65adbcea62a2cf`. The tables above
