@@ -191,6 +191,31 @@ def check_saved(state, report):
     assert reading["scope"] == "HEAD" and reading["first"] == report["reading"]["first"]
 
 
+def check_draft_pin(saved, report, heads, original_draft):
+    # Two siblings share the same Git commit. Only review-1 was chosen,
+    # and its reference belongs to the saved Map draft outside those tabs.
+    book = saved["bookmarks"]["data"]
+    draft, = saved["drafts"]["records"]
+    if report["restart"]:
+        assert draft == original_draft
+        assert book["pin_revision"] == 2 and book.get("pins", []) == []
+        return
+    pin, = book["pins"]
+    assert book["pin_revision"] == 1 and pin["target"] == report["target"] == draft["target"]
+    assert pin["owner"] and pin["owner"] == draft["reference_id"]
+    assert pin["binding"] == book["marks"][0]["key"]["binding"]
+    mark = pin["mark"]
+    assert mark["status"] == "saved" and mark["id"] not in {row["id"] for row in book["marks"]}
+    # The earlier bookmark test selected a seven-day default. The reference
+    # still has its own initial 24-hour deadline.
+    assert mark["expires"] - mark["created"] == 86_400_000
+    assert mark["created"] <= book["high_water_ms"] < mark["expires"]
+    key = mark["key"]
+    assert key["repo"] == report["ids"][3] != pin["target"]
+    assert key["binding"] != pin["binding"] and key["sha"] == heads[3] == heads[4]
+    assert key["scope"] == "HEAD" and key["branch"] == "review-1"
+
+
 def check_rejection(env, state):
     # Keep the valid profile for inspection. Only the disposable QA session
     # gets an invalid document, and a failed launch must not replace it.
@@ -238,6 +263,7 @@ def verify():
     expected = oracle(profile, home)
     reports = []
     original_bookmark = None
+    original_draft = None
     flags = ["--timing"] if sys.argv[1:] == ["--timing"] else []
     for restart in (False, True):
         # The setup and corrupt-profile control stay unchanged. Make the
@@ -260,9 +286,11 @@ def verify():
         persisted = json.loads(state.read_bytes())
         if "--selected-files" in sys.argv or "--branches" in sys.argv:
             assert reports[-1]["bookmark"] is None and "bookmarks" not in persisted
+            assert "reference_id" not in persisted["drafts"]["records"][0]
         else:
             section = persisted["bookmarks"]
-            assert section["version"] == 2
+            assert section["version"] == 3
+            check_draft_pin(persisted, reports[-1], expected[1], original_draft)
             book = section["data"]
             assert book["default_duration"] == "7d"
             permanent, mark = book["marks"]
@@ -284,6 +312,7 @@ def verify():
             else:
                 assert book["revision"] == 6
                 original_bookmark = book["marks"]
+                original_draft, = persisted["drafts"]["records"]
     first, restored = reports
     for field in ("ids", "tabs", "spaces", "target", "viewing", "reading"):
         assert first[field] == restored[field], field

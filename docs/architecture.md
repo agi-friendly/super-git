@@ -194,6 +194,29 @@ Bookmark changes leave the layout revision and reading hints alone.
 An explicit successful visit uses ordinary single-row selection and its
 usual reading hint.
 
+### Draft references
+
+The existing primary bookmark channel also accepts explicit draft pin
+requests. The two lists share the clock and the private profile transaction.
+Version 3 adds a separate pin revision and a bounded list of references.
+Ordinary bookmark defaults and revisions do not change on pin operations.
+Versions 1 and 2 keep their previous encodings until the first pin.
+
+A renderer supplies an existing page ticket, row number and the editor
+token from a fresh draft preview. Target slot and layout revision are
+equality checks against the current native pin. The host checks the
+loaded row and separately reads the pinned member's metadata, with
+the same Organizer-to-window lock order around both worker calls.
+An explicit attachment creates a per-draft UUID in the same atomic
+replacement as its first reference. The original edit token excludes
+this ID, so attaching cannot change the message editor revision. Ordinary
+edits retain the UUID. Discard and changed-basis restore end that association.
+
+The draft editor reads a temporary list on request and compares the saved
+draft token before and after that read. It never replaces the message with
+a refreshed copy. The editor cannot navigate to a source. The separate
+list can locate a currently loaded source only after another live check.
+
 ### Reference positions and tab comparisons
 
 The primary Organizer retains at most 32 recent scope hints per granted

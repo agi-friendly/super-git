@@ -1,6 +1,9 @@
 //! Explicit references to a displayed row, separate from reading hints,
 //! link membership, review checkpoints and the pinned editor.
 mod clock;
+mod pins;
+pub(crate) use pins::publish_pin;
+use pins::{Pin, PinItem};
 #[cfg(test)]
 mod tests;
 pub(crate) use clock::{Clock, Sample};
@@ -13,6 +16,19 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 const LIMIT: usize = 128;
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+fn uuid(value: &str) -> bool {
+    Uuid::parse_str(value).is_ok_and(|id| {
+        id.get_version_num() == 4
+            && id.get_variant() == uuid::Variant::RFC4122
+            && id.to_string() == value
+    })
+}
+
 const INVALID: &str = "Cannot verify saved bookmarks. The original profile was preserved.";
 const STALE: &str = "Bookmarks or the active checkout changed. Reopen Bookmarks.";
 const CLOCK: &str = "Clock changed. Check the system time before saving a bookmark.";
@@ -74,6 +90,28 @@ pub struct Row {
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Request {
     List {},
+    Pins {},
+    Attach {
+        revision: u64,
+        row: Row,
+        layout: u64,
+        target: usize,
+        token: String,
+    },
+    #[serde(rename = "visitPin")]
+    VisitPin {
+        revision: u64,
+        id: String,
+        row: Row,
+        layout: u64,
+        target: usize,
+        token: String,
+    },
+    #[serde(rename = "removePin")]
+    RemovePin {
+        revision: u64,
+        id: String,
+    },
     Save {
         revision: u64,
         row: Row,
@@ -101,9 +139,11 @@ pub enum Request {
 impl Request {
     pub fn row(&self) -> Option<&Row> {
         match self {
-            Self::Save { row, .. } | Self::Visit { row, .. } | Self::Retention { row, .. } => {
-                Some(row)
-            }
+            Self::Save { row, .. }
+            | Self::Visit { row, .. }
+            | Self::Retention { row, .. }
+            | Self::Attach { row, .. }
+            | Self::VisitPin { row, .. } => Some(row),
             _ => None,
         }
     }
@@ -207,6 +247,12 @@ pub struct Bookmarks {
     // v2 always stores an explicit default, even when it is 24 hours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     default_duration: Option<Period>,
+    // Share the clock across both lists, but never change bookmark defaults,
+    // quota or revision when attaching to a draft (or vice versa).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pin_revision: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pins: Vec<Pin>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -228,6 +274,7 @@ pub struct Reply {
     observed: u64,
     result: &'static str,
     marks: Vec<Item>,
+    pins: Vec<PinItem>,
     #[serde(rename = "defaultDuration")]
     default_duration: Period,
 }
@@ -264,7 +311,9 @@ impl Bookmarks {
     }
 
     fn version(&self) -> u8 {
-        if self.default_duration.is_some() {
+        if self.pin_revision > 0 {
+            3
+        } else if self.default_duration.is_some() {
             2
         } else {
             1
@@ -291,13 +340,10 @@ impl Bookmarks {
         {
             return Err(INVALID.into());
         }
-        for m in &self.marks {
-            if Uuid::parse_str(&m.id).ok().is_none_or(|id| {
-                id.get_version_num() != 4
-                    || id.get_variant() != uuid::Variant::RFC4122
-                    || id.to_string() != m.id
-            }) || !ids.insert(&m.id)
-                || !keys.insert(m.key.label())
+        self.validate_pins()?;
+        for m in self.records() {
+            if !uuid(&m.id)
+                || !ids.insert(&m.id)
                 || !m.key.valid()
                 || m.created == 0
                 || m.created > self.high_water_ms
@@ -309,12 +355,26 @@ impl Bookmarks {
                 return Err(INVALID.into());
             }
         }
+        for m in &self.marks {
+            if !keys.insert(m.key.label()) {
+                return Err(INVALID.into());
+            }
+        }
         Ok(())
+    }
+
+    fn records(&self) -> impl Iterator<Item = &Mark> {
+        self.marks.iter().chain(self.pins.iter().map(|p| &p.mark))
     }
 
     fn check(&self, request: &Request, key: Option<&Key>) -> Result<(), String> {
         let revision = match request {
-            Request::List {} => return Ok(()),
+            Request::List {} | Request::Pins {} => return Ok(()),
+            Request::Attach { revision, .. }
+            | Request::VisitPin { revision, .. }
+            | Request::RemovePin { revision, .. } => {
+                return self.check_pin(request, *revision, key);
+            }
             Request::Save { revision, .. }
             | Request::Visit { revision, .. }
             | Request::Retention { revision, .. }
@@ -350,8 +410,7 @@ impl Bookmarks {
     }
 
     fn next_deadline(&self) -> Option<u64> {
-        self.marks
-            .iter()
+        self.records()
             .filter(|m| m.status != Status::Expired)
             .filter_map(|m| m.expires)
             .min()
@@ -359,7 +418,11 @@ impl Bookmarks {
 
     fn observe(&mut self, sample: &clock::Sample) {
         self.high_water_ms = sample.high_water_ms;
-        for mark in &mut self.marks {
+        for mark in self
+            .marks
+            .iter_mut()
+            .chain(self.pins.iter_mut().map(|p| &mut p.mark))
+        {
             // Expiry and loss of clock evidence survive a later clock reset.
             if mark.expires.is_some_and(|end| sample.now_ms >= end) {
                 mark.status = Status::Expired;
@@ -379,6 +442,10 @@ impl Bookmarks {
         self.observe(sample);
         match request {
             Request::List {} => Ok("listed"),
+            Request::Pins {}
+            | Request::Attach { .. }
+            | Request::VisitPin { .. }
+            | Request::RemovePin { .. } => Err(STALE.into()),
             Request::Save { .. } => {
                 let key = key.ok_or(STALE)?;
                 if let Some(mark) = self.marks.iter().find(|m| m.key == key) {
@@ -458,39 +525,38 @@ impl Bookmarks {
         }
     }
 
+    fn item(model: &Workspace, m: &Mark) -> Item {
+        let key = &m.key;
+        let bound = model
+            .entry(key.repo)
+            .and_then(|entry| links::bookmark_binding(entry).ok());
+        let status = if m.status == Status::Saved && bound.as_ref() != Some(&key.binding) {
+            Status::Unavailable
+        } else {
+            m.status
+        };
+        Item {
+            id: m.id.clone(),
+            repo: key.repo,
+            scope: key.scope.clone(),
+            branch: key.branch.clone(),
+            sha: key.sha.clone(),
+            created: m.created,
+            expires: m.expires,
+            duration: m.duration,
+            status,
+        }
+    }
+
     fn reply(&self, model: &Workspace, result: &'static str, observed: u64) -> Reply {
-        let marks = self
-            .marks
-            .iter()
-            .map(|m| {
-                let key = &m.key;
-                let bound = model
-                    .entry(key.repo)
-                    .and_then(|entry| links::bookmark_binding(entry).ok());
-                let status = if m.status == Status::Saved && bound.as_ref() != Some(&key.binding) {
-                    Status::Unavailable
-                } else {
-                    m.status
-                };
-                Item {
-                    id: m.id.clone(),
-                    repo: key.repo,
-                    scope: key.scope.clone(),
-                    branch: key.branch.clone(),
-                    sha: key.sha.clone(),
-                    created: m.created,
-                    expires: m.expires,
-                    duration: m.duration,
-                    status,
-                }
-            })
-            .collect();
+        let marks = self.marks.iter().map(|m| Self::item(model, m)).collect();
         Reply {
             revision: self.revision,
             observed,
             result,
             default_duration: self.default_duration.unwrap_or_default(),
             marks,
+            pins: Vec::new(),
         }
     }
 }
@@ -500,16 +566,21 @@ impl Bookmarks {
 pub fn preflight(model: &mut Workspace, request: &Request, key: &Key) -> Result<(), String> {
     let mut state = model.bookmarks()?;
     state.check(request, Some(key))?;
+    let pin = state.check_destination(model, request, key)?;
     let sample = model.bookmark_time(state.high_water_ms)?;
     state.observe(&sample);
-    let terminal = state
-        .marks
-        .iter()
-        .any(|m| m.key == *key && m.status != Status::Saved);
+    let terminal = if request.pin_target().is_some() {
+        pin.is_some_and(|index| state.pins[index].mark.status != Status::Saved)
+    } else {
+        state
+            .marks
+            .iter()
+            .any(|m| m.key == *key && m.status != Status::Saved)
+    };
     // A different bookmark may have expired. Cancellation or a failed
     // verification can skip publish entirely. Commit both the observed
     // UTC floor and any elapsed-time-only transitions before dispatch.
-    if !state.marks.is_empty() {
+    if !state.marks.is_empty() || !state.pins.is_empty() {
         let deadline = state.next_deadline();
         model.set_bookmarks(state)?;
         let after = model.bookmark_time(sample.high_water_ms)?;
@@ -517,9 +588,7 @@ pub fn preflight(model: &mut Workspace, request: &Request, key: &Key) -> Result<
             return Err(if after.rollback { CLOCK } else { STALE }.into());
         }
     }
-    if sample.rollback
-        || (terminal && matches!(request, Request::Visit { .. } | Request::Retention { .. }))
-    {
+    if sample.rollback || (terminal && !matches!(request, Request::Save { .. })) {
         return Err(if sample.rollback { CLOCK } else { STALE }.into());
     }
     Ok(())
@@ -530,6 +599,9 @@ pub fn publish(
     request: &Request,
     key: Option<Key>,
 ) -> Result<Reply, String> {
+    if request.is_pin() {
+        return pins::local(model, request);
+    }
     let mut state = model.bookmarks()?;
     state.check(request, key.as_ref())?;
     let sample = model.bookmark_time(state.high_water_ms)?;
@@ -542,7 +614,7 @@ pub fn publish(
     );
     // A passive list must not upgrade a legacy or empty profile. Once a
     // bookmark exists the durable clock floor is part of the same save.
-    if state.revision != 0 {
+    if state.revision != 0 || state.pin_revision != 0 {
         model.set_bookmarks(state)?;
     }
     result?;

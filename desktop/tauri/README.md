@@ -174,6 +174,40 @@ The first explicit period or default change upgrades the bookmark section
 to version 2. An older app may reject it even after the last removal.
 For rollback, keep a separate closed copy from before the change.
 
+## Pin to Draft
+
+Use the primary window of the standard **Organizer** or **Manager Practice**.
+Save a nonblank message in **Draft** for the pinned Work Target. You can
+then switch to another tab or space, even one without the target.
+
+1. Select one loaded commit in Work and click **Pin to Draft…**.
+2. Check the source checkout, scope and full commit ID against the target
+   folder, branch, HEAD and saved message excerpt. Close to cancel or
+   click **Pin for 24 hours** to attach a local reference.
+3. In the message editor, **Show pins** reads the active references for
+   this saved draft. It leaves unsaved text and the selection alone. Edits
+   or the first expiry hide the displayed snapshot. Read it again as needed.
+4. **Draft Pins…** lists all local references. To use **Verify & Go**,
+   return to the original target and load the exact source row in its
+   original scope. **Remove** deletes just that reference.
+
+Each reference lasts 24 hours from the first pin. Editing, reopening,
+repeating a pin or changing the Bookmark default never moves the deadline.
+This first version has a separate 64-reference limit including expired
+and unavailable records. It has no period setting. A clock reversal can
+block a pin just as it can a bookmark.
+
+Saving new text in the same draft keeps the references. Discarding and
+recreating the message, or explicitly restoring it on a changed branch or
+HEAD, leaves the old pins unavailable. They remain removable. Pinning a
+commit never inserts text, changes Work Target, adds a Linked Work entry
+or grants access to another log. The standard build has no commit action.
+
+**Compatibility.** Before a first pin keep a closed profile copy for
+rollback. Pinning adds an identity to the saved draft. Older builds can
+refuse the **entire profile**, even after the last pin is removed. Keep
+the two profiles separate.
+
 ## Selected Files in macOS Practice
 
 This opt-in build supports the primary Practice and Manager Practice logs.

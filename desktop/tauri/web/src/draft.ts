@@ -57,6 +57,9 @@ class DraftEditor {
   private readonly retry = managerButton("Retry Open", () => this.submit("open"), "", "draft-retry");
   private readonly back = managerButton("Cancel", () => this.resume(), "", "draft-back");
   private readonly confirm = managerButton("", () => this.accept(), "", "draft-confirm");
+  private readonly showPins = managerButton("Show pins", () => this.togglePins(), "", "draft-show-pins");
+  private readonly references = managerNode("div");
+  private pinRead?: AbortController;
   private message = managerNode("textarea");
   private view?: DraftReply;
   private pin?: number;
@@ -71,6 +74,7 @@ class DraftEditor {
     private readonly dialog: HTMLDialogElement,
     private readonly workspace: () => WorkspaceSnapshot | null,
     private readonly request: (intent: DraftRequest) => Promise<DraftReply>,
+    private readonly pins?: DraftPins,
   ) {
     const title = managerNode("h2", "", "Commit message draft");
     title.id = "draft-title";
@@ -78,11 +82,23 @@ class DraftEditor {
       "Save Draft stores plain text in this profile only. Git and working files stay unchanged.");
     this.status.setAttribute("role", "status");
     this.status.id = "draft-status";
+    if (pins) {
+      this.references.id = "draft-references";
+      this.references.hidden = true;
+      this.references.setAttribute("role", "status");
+      this.showPins.setAttribute("aria-controls", this.references.id);
+      this.showPins.setAttribute("aria-expanded", "false");
+      // Reading the references with a mouse must not take the text caret.
+      this.showPins.onmousedown = event => event.preventDefault();
+      this.actions.append(this.showPins);
+      window.addEventListener("blur", () => this.clearPins());
+    }
     this.actions.append(this.discard, this.cancel, this.restore, this.retry, this.save);
     this.question.append(this.back, this.confirm);
     dialog.setAttribute("aria-labelledby", title.id);
     dialog.append(title, this.target, this.path, this.basis, this.current, this.message,
       note, this.status, this.actions, this.question);
+    if (pins) dialog.append(this.references);
     // Handle plain Escape ourselves. An IME's native cancel must never
     // dismiss the editor or confirm a destructive choice.
     dialog.oncancel = event => event.preventDefault();
@@ -134,20 +150,59 @@ class DraftEditor {
     field.onkeydown = event => {
       const pending = ime.pending;
       const disposition = ime.keyDown(event, this.composing);
+      if (disposition === "native") this.clearPins();
       // Enter otherwise remains a normal multiline editor key.
       if (disposition === "consume" && (pending || event.key === "Escape")) event.preventDefault();
     };
     field.onkeyup = event => ime.keyUp(event, this.composing);
     field.addEventListener("compositionstart", () => {
+      this.clearPins();
       this.composing = true;
       ime.start();
       this.paint();
     });
     field.addEventListener("compositionend", () => { this.composing = false; this.paint(); });
     field.onblur = () => { this.composing = false; ime.reset(); this.paint(); };
-    field.oninput = () => { ime.input(); this.paint(); };
+    field.oninput = () => { this.clearPins(); ime.input(); this.paint(); };
     this.message.replaceWith(field);
     this.message = field;
+  }
+
+  private clearPins() {
+    if (!this.pinRead) return;
+    this.pinRead.abort();
+    this.pinRead = undefined;
+    this.references.hidden = true;
+    this.references.replaceChildren();
+    this.showPins.textContent = "Show pins";
+    this.showPins.setAttribute("aria-expanded", "false");
+  }
+
+  private togglePins() {
+    if (this.pinRead) return this.clearPins();
+    const {pins, view} = this;
+    if (!pins || !view || !this.isOpen || this.showPins.hidden || this.showPins.disabled ||
+        this.workspace()?.target !== view.target || this.message.readOnly) return;
+    const read = new AbortController();
+    this.pinRead = read;
+    this.references.hidden = false;
+    this.references.textContent = "Checking saved references…";
+    this.showPins.textContent = "Hide pins";
+    this.showPins.setAttribute("aria-expanded", "true");
+    const clear = () => { if (this.pinRead === read) this.clearPins(); };
+    this.job = pins.references(view, read.signal, clear).then(({rows, remaining}) => {
+      if (read.signal.aborted) return;
+      const ms = remaining();
+      if (!this.isOpen || view !== this.view || !(ms > 0)) return clear();
+      this.references.replaceChildren(...rows);
+      if (!rows.length) this.references.textContent = "No active references for this saved draft.";
+      if (Number.isFinite(ms)) {
+        const timeout = window.setTimeout(clear, ms);
+        read.signal.addEventListener("abort", () => window.clearTimeout(timeout), {once: true});
+      }
+    }).catch(() => {
+      if (!read.signal.aborted) this.references.textContent = "References unavailable. Check the saved draft and Work Target.";
+    });
   }
 
   private get dirty() {
@@ -216,6 +271,9 @@ class DraftEditor {
     const legacy = view?.message.includes("\r");
     this.message.readOnly = !!pending || !!confirmation || moved || !!legacy || view?.mode !== "editable";
     this.message.hidden = !view;
+    this.showPins.hidden = this.message.readOnly || !!this.failed || !view?.saved || !view.message.trim();
+    this.showPins.disabled = this.composing;
+    if (this.showPins.hidden || this.composing) this.clearPins();
     this.actions.hidden = !!confirmation;
     this.question.hidden = !confirmation;
     this.cancel.disabled = !!pending && pending !== "open";
@@ -278,6 +336,7 @@ class DraftEditor {
   }
 
   private close() {
+    this.clearPins();
     ++this.generation;
     this.dialog.close();
     this.view = this.pin = this.confirmation = this.pending = this.failed = undefined;

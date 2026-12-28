@@ -11,6 +11,11 @@ const save = {kind:"save", revision:0, row:{offset:0, row:99}};
 const visit = {kind:"visit", revision:1, id, row:{offset:100, row:0}};
 const retention = {...visit, kind:"retention", duration:"24h", setDefault:false};
 const remove = {kind:"remove", revision:1, id};
+const pins = {kind:"pins"};
+const token = "a0".repeat(32);
+const attach = {kind:"attach", revision:0, row:save.row, layout:0, target:0, token};
+const visitPin = {kind:"visitPin", revision:1, id, row:visit.row, layout:Number.MAX_SAFE_INTEGER, target:8191, token};
+const removePin = {kind:"removePin", revision:1, id};
 
 async function setup(bookmarks = true) {
   const catalog = {key:"primary", bookmarks};
@@ -33,7 +38,8 @@ async function setup(bookmarks = true) {
   await sg.read(1, {mode:"page", offset:0});
   await sg.read(2, {mode:"page", offset:100, snapshot:"original"});
   const send = (request, controller = new AbortController()) => sg.bookmarks(request, controller.signal);
-  return {sg, catalog, calls, send};
+  const pin = (request, controller = new AbortController()) => sg.draftPins(request, controller.signal);
+  return {sg, catalog, calls, send, pin};
 }
 
 test("only native row tickets cross the bookmark bridge, including a one-row final page", async () => {
@@ -194,4 +200,112 @@ test("retention replies cannot outlive their signal, log, generation or window",
   calls[5].resolve("old session");
   await assert.rejects(waiting, /Cancelled/);
   assert.equal(calls.length, 6);
+});
+
+test("draft pins use the current native page and pass only the explicit draft proof", async () => {
+  const {calls, pin} = await setup();
+  assert.equal(calls.length, 0);
+  for (const [request, mapped] of [
+    [pins, pins],
+    [attach, {...attach, row:{ticket:"first", row:99}}],
+    [visitPin, {...visitPin, row:{ticket:"tail", row:0}}],
+    [removePin, removePin]
+  ]) {
+    const reply = pin(request);
+    const call = calls.at(-1);
+    assert.equal(call.name, "commit_bookmarks");
+    assert.deepEqual(call.args, {session:"primary", generation:calls.length, request:mapped});
+    call.resolve({revision:2});
+    assert.deepEqual(await reply, {revision:2});
+  }
+});
+
+test("a draft pin cannot borrow another role or a bookmark operation", async () => {
+  const disabled = await setup(false);
+  const {calls, pin, send} = await setup();
+  for (const request of [pins, attach, visitPin, removePin]) {
+    await assert.rejects(disabled.pin(request), /unavailable/);
+    await assert.rejects(send(request));
+  }
+  for (const request of [list, save, visit, retention, remove]) await assert.rejects(pin(request));
+  assert.equal(disabled.calls.length, 0);
+  assert.equal(calls.length, 0);
+});
+
+test("the pin bridge denies raw metadata, unchecked rows and malformed destination proofs before IPC", async () => {
+  const {calls, pin} = await setup();
+  for (const request of [
+    null, {}, [], {kind:"pin"}, {...pins, revision:1}, {...pins, path:"folder"},
+    {...attach, sha:"0".repeat(40)}, {...attach, path:"file"}, {...attach, message:"text"},
+    {...attach, scope:"HEAD"}, {...attach, id}, {...attach, duration:"forever"},
+    {...attach, [Symbol("field")]:1}, {...attach, row:{...save.row, ticket:"forged"}},
+    {...attach, row:null}, {...attach, row:{offset:0, row:100}},
+    {...visitPin, row:{offset:100, row:1}}, {...visitPin, row:{offset:200, row:0}},
+    {...visitPin, id:id.toUpperCase()}, {...visitPin, id:null}, {...visitPin, revision:"1"},
+    {...removePin, row:save.row}, {...removePin, token}, {...removePin, id:"unknown"},
+    {...removePin, revision:-1}, {...removePin, revision:2 ** 53},
+  ]) await assert.rejects(pin(request));
+  for (const field of ["layout", "target", "token", "revision", "row"]) {
+    const incomplete = {...attach};
+    delete incomplete[field];
+    await assert.rejects(pin(incomplete));
+  }
+  for (const value of [-1, null, "0", 0.5, 2 ** 53, NaN, Infinity]) {
+    await assert.rejects(pin({...attach, layout:value}));
+    await assert.rejects(pin({...visitPin, target:value}));
+  }
+  await assert.rejects(pin({...attach, target:8192}));
+  for (const value of [token.toUpperCase(), token.slice(1), token + "0", token + "\n", "z".repeat(64), [token], null]) {
+    await assert.rejects(pin({...attach, token:value}));
+  }
+  assert.equal(calls.length, 0);
+});
+
+test("draft pins and bookmarks supersede each other only in the same window", async () => {
+  const {calls, pin, send} = await setup();
+  const other = await setup();
+  const first = pin(attach), separate = other.pin(pins), second = send(list), current = pin(visitPin);
+  assert.deepEqual(calls.map(call => call.args.generation), [1, 2, 3]);
+  assert.equal(other.calls[0].args.generation, 1);
+  calls[2].resolve("current");
+  assert.equal(await current, "current");
+  other.calls[0].resolve("separate");
+  assert.equal(await separate, "separate");
+  calls[1].resolve("stale bookmarks");
+  await assert.rejects(second, /Cancelled/);
+  calls[0].resolve("stale draft");
+  await assert.rejects(first, /Cancelled/);
+});
+
+test("a cancelled draft pin stops only its original session and a stale reply cannot navigate", async () => {
+  const {calls, pin, catalog, sg} = await setup();
+  const previous = pin(visitPin);
+  await sg.read(3, {mode:"page", offset:0});
+  calls[0].resolve("same offset, old log");
+  await assert.rejects(previous, /Cancelled/);
+  await assert.rejects(pin(visitPin), /Reopen/);
+
+  const old = pin(attach);
+  catalog.key = "replacement";
+  await sg.info();
+  calls[1].resolve("old session");
+  await assert.rejects(old, /Cancelled/);
+  await assert.rejects(pin(attach), /Reopen/);
+
+  const controller = new AbortController();
+  const waiting = pin(removePin, controller);
+  catalog.key = "new session";
+  await sg.info();
+  controller.abort();
+  assert.deepEqual(calls[3], {name:"stop_review", args:{session:"replacement", generation:3, panel:"bookmarks"}});
+  calls[2].resolve("cancelled");
+  await assert.rejects(waiting, /Cancelled/);
+  await assert.rejects(pin(pins, controller), /Cancelled/);
+
+  const revoked = pin(pins);
+  catalog.bookmarks = false;
+  await sg.info();
+  calls[4].resolve("revoked");
+  await assert.rejects(revoked, /Cancelled/);
+  assert.equal(calls.length, 5);
 });

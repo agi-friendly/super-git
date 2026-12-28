@@ -353,6 +353,32 @@ an older profile copy or arbitrary clock changes while offline are outside
 this guarantee. Expiry blocks use while the entry remains until removal.
 Keep older profile copies separate for rollback.
 
+### Pin to Draft
+
+Only a saved, editable, nonblank draft on the actual pinned checkout can
+receive a commit reference. Use the primary Organizer bookmark gate and
+the same source proof as a visit. Resolve the destination from the native
+Work Target, including one outside the current tabs. Verify the layout,
+source ticket, target generation, branch, HEAD, draft token and pin revision.
+Reject a changed grant, stale request, canceled worker or a different saved
+draft, even when the displayed text and commit ID match. The two Git reads
+are independent observations. They do not lock external editors or refs.
+
+The host owns the ID, clock and 24-hour deadline. Pin records share the
+bookmark time floor, cancellation checks and offline clock limits.
+Keep them separate from commit lines, reading hints, marked links,
+stage decisions and receipts. Nothing about a commit result renews
+a pin. Repeating a pin cannot extend or revive it. Removal uses the
+record ID and pin revision without opening Git. A reference may remain
+visible as expired, detached or unavailable. Only the exact loaded row
+may become a navigation target.
+
+The profile contains local plaintext metadata. The first attachment
+adds a field to the draft and a versioned reference list. Old versions
+may reject the whole profile. Use separate pre-pin copies for rollback.
+A corrupt reference list blocks its use without preventing recovery of
+the saved message. No automatic migration of existing profiles takes place.
+
 ### Browsing references
 
 Changing the displayed history cannot select a write target. Resolve full

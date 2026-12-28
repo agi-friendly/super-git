@@ -171,6 +171,23 @@ function bookmarkEditor(item: BookmarkItem, preference: BookmarkDuration, refres
   return {element, select, update};
 }
 
+function bindBookmarkContext(log: LogHistory, state: WorkspaceSnapshot,
+                             workspace: () => WorkspaceSnapshot | null, inWork: () => boolean) {
+  const {repo, revision, snapshot, scope, branch, head, active, rows, offset} = log;
+  const identity = repo?.identity;
+  const workspaceRevision = state.revision;
+  const viewing = state.viewing;
+  const query = ui<HTMLInputElement>("search").value;
+  const selection = logSelection(log);
+  const count = log.selected.size;
+  return () => inWork() && !log.busy && workspace() === state && state.revision === workspaceRevision &&
+    state.viewing === viewing && log.repo === repo && log.repo?.identity === identity &&
+    log.revision === revision && log.snapshot === snapshot &&
+    log.scope === scope && log.branch === branch && log.head === head && log.active === active &&
+    log.rows === rows && log.offset === offset && ui<HTMLInputElement>("search").value === query &&
+    (selection ? !!sameLogSelection(selection, logSelection(log)) : log.selected.size === count);
+}
+
 class CommitBookmarks {
   private readonly save = revisionButton("Bookmark", () => this.start("save"), "bookmark-save");
   private readonly list = revisionButton("Bookmarks…", () => this.start("list"), "bookmark-list");
@@ -213,23 +230,6 @@ class CommitBookmarks {
       !document.querySelector("dialog[open]:not(#bookmark-dialog):not([data-space])");
   }
 
-  private bind(state: WorkspaceSnapshot) {
-    const log = this.log;
-    const {repo, revision, snapshot, scope, branch, head, active, rows, offset} = log;
-    const identity = repo?.identity;
-    const workspaceRevision = state.revision;
-    const viewing = state.viewing;
-    const query = ui<HTMLInputElement>("search").value;
-    const selection = logSelection(log);
-    const count = log.selected.size;
-    return () => this.inWork() && !log.busy && this.workspace() === state && state.revision === workspaceRevision &&
-      state.viewing === viewing && log.repo === repo && log.repo?.identity === identity &&
-      log.revision === revision && log.snapshot === snapshot &&
-      log.scope === scope && log.branch === branch && log.head === head && log.active === active &&
-      log.rows === rows && log.offset === offset && ui<HTMLInputElement>("search").value === query &&
-      (selection ? !!sameLogSelection(selection, logSelection(log)) : log.selected.size === count);
-  }
-
   refresh() {
     if (this.current && !this.current()) this.reset();
     this.save.disabled = !!this.pending || !bookmarkSelection(this.log, this.workspace());
@@ -261,7 +261,7 @@ class CommitBookmarks {
     const state = this.workspace();
     if (!state || this.pending || this.dialog.open || this.log.busy || !this.inWork()) return;
     if (kind === "save" && !bookmarkSelection(this.log, state)) return;
-    this.current = this.bind(state);
+    this.current = bindBookmarkContext(this.log, state, this.workspace, () => this.inWork());
     this.feedback.textContent = "";
     if (kind === "list") this.dialog.showModal();
     this.task = this.submit(kind);
