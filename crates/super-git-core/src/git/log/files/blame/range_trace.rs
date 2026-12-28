@@ -1,6 +1,7 @@
 //! Conservative Git line-change trace, NOT full selected-range ancestry.
 //! No rename following or merge history is inferred. This is deliberately
-//! separate from Blame attribution and is not exposed by any desktop IPC.
+//! separate from Blame attribution. Only a local example grant can reach
+//! it through the desktop revision reader.
 use super::*;
 
 const MAX_ANCESTORS: usize = 200;
@@ -24,7 +25,7 @@ pub struct Edge {
     pub parent: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Boundary {
     RootCommit,
@@ -32,12 +33,16 @@ pub enum Boundary {
     TypeChange,
     GitStoppedEarlier,
 }
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Trace {
     pub selection: String,
     pub token: String,
     pub label: String,
     pub range: LineRange,
+    // Private worker evidence. Bind even a one-line trace to the complete
+    // text the user saw, including CRLF and a possible final LF.
+    pub total_lines: usize,
+    pub text_sha256: Option<[u8; 32]>,
     pub changes: Vec<Edge>,
     pub boundary: Option<Boundary>,
     pub notice: String,
@@ -84,6 +89,8 @@ pub fn inspect(input: TraceRequest) -> Result<Trace> {
         token: input.token,
         label: display(&path),
         range: input.range,
+        total_lines: 0,
+        text_sha256: None,
         changes: Vec::new(),
         boundary: None,
         notice: String::new(),
@@ -104,6 +111,8 @@ pub fn inspect(input: TraceRequest) -> Result<Trace> {
                 )
                 .into());
             }
+            result.total_lines = count;
+            result.text_sha256 = Some(Sha256::digest(text.as_bytes()).into());
             if guard_objects(&objects)? != stamp {
                 return Err(invalid(OBJECTS).into());
             }
@@ -127,18 +136,39 @@ pub fn inspect(input: TraceRequest) -> Result<Trace> {
             git.args(["rev-list", "--parents", "--max-count=201", &selection]);
             let raw = bounded_command_until(git, deadline)?;
             match linear_chain(&raw, &selection)? {
-                None => result.notice = "Range trace unavailable: history is non-linear or exceeds 200 commits. No merge ancestry inferred.".into(),
+                None => {
+                    result.notice = if raw.iter().filter(|&&byte| byte == b'\n').count() > MAX_ANCESTORS {
+                        "Range trace unavailable. The selected revision has more than 200 commits in its history."
+                    } else {
+                        "Range trace unavailable. A merge makes this history non-linear. No parent was chosen."
+                    }.into();
+                }
                 Some(chain) => {
                     // Confirm a regular file at each exact ancestor path
                     // until first absence or type change. No historic link
                     // target or previous path is used as the selected file.
-                    let (end, boundary) = path_boundary(&bare, &chain, &path, &entry.oid, deadline)?;
-                    let mut line_arg = std::ffi::OsString::from(format!("{},{}:", input.range.first, input.range.last));
+                    let (end, boundary) =
+                        path_boundary(&bare, &chain, &path, &entry.oid, deadline)?;
+                    let mut line_arg = std::ffi::OsString::from(format!(
+                        "{},{}:",
+                        input.range.first, input.range.last
+                    ));
                     line_arg.push(argument(&path)?.as_os_str());
                     let mut git = bare.command();
-                    git.args(["log", "--no-patch", "--no-renames", "--no-ext-diff", "--no-textconv",
-                        "--no-notes", "--no-show-signature", "--diff-algorithm=myers", "--format=%H %P", "-L"])
-                        .arg(line_arg).arg(&selection);
+                    git.args([
+                        "log",
+                        "--no-patch",
+                        "--no-renames",
+                        "--no-ext-diff",
+                        "--no-textconv",
+                        "--no-notes",
+                        "--no-show-signature",
+                        "--diff-algorithm=myers",
+                        "--format=%H %P",
+                        "-L",
+                    ])
+                    .arg(line_arg)
+                    .arg(&selection);
                     if let Some(edge) = chain.get(end) {
                         git.arg(format!("^{}", edge.revision));
                     }
@@ -150,7 +180,7 @@ pub fn inspect(input: TraceRequest) -> Result<Trace> {
                         Boundary::GitStoppedEarlier
                     });
                     result.available = true;
-                    result.notice = "Git diff-based change trace for the selected lines, same path only. Rename/copy ancestry is not followed; repeated lines may be ambiguous. Not a complete semantic edit history.".into();
+                    result.notice = "Git compares the selected lines at this path only. Rename/copy ancestry is not followed. Repeated lines can make matching ambiguous.".into();
                 }
             }
         } else {

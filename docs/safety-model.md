@@ -41,6 +41,15 @@ token and validates the anchor, scope, range and committed text again
 before rotating the ticket. A displayed origin ID never grants permission
 to browse a different object or change a checkout.
 
+The separate [line trace](../desktop/tauri/RANGE-TRACE-PREWORK.md)
+requires a bounded example grant and a ticket for committed text in a
+main checkout. The revision worker rechecks that grant. It rejects a
+merge or history beyond 200 commits and stops at a path or type boundary.
+The host compares the full text digest and line count with the preview.
+Unknown history never becomes an empty successful comparison. Ordinary
+folders remain excluded pending stronger object isolation and resource
+limits.
+
 For ordinary macOS Organizer Changes the launcher supplies the account
 home and optional XDG directory only to a dedicated local worker.
 Check the local volume of the selected checkout and its admin directory

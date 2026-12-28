@@ -6,6 +6,7 @@ type RevisionRequest =
   | { kind: "browse" | "compare"; ticket: string; index: number }
   | { kind: "ancestor"; ticket: string; depth: number }
   | { kind: "blame"; ticket: string; range: BlameRange | null }
+  | { kind: "trace"; ticket: string; range: BlameRange }
   | { kind: "history"; ticket: string; index: number | null };
 
 interface RevisionDetails {
@@ -41,6 +42,7 @@ interface RevisionEdge {
 
 interface RevisionFiles {
   blame_available: boolean;
+  trace_available: boolean;
   kind: "files";
   action: "tree" | "blob" | "history" | "diff";
   entries: RevisionEntry[];
@@ -58,7 +60,7 @@ type RevisionReply = {
   source: string;
   scope: string;
   selection: string;
-} & (RevisionFiles | { kind: "details"; details: RevisionDetails } | { kind: "blame"; blame: BlameView });
+} & (RevisionFiles | { kind: "details"; details: RevisionDetails } | { kind: "blame"; blame: BlameView } | TraceView);
 
 function blameLineCount(item: RevisionEntry | undefined, files: RevisionFiles): number | null {
   if (!files.blame_available || item?.kind !== "blob" || !["100644", "100755"].includes(item.mode) ||
@@ -134,6 +136,7 @@ class RevisionPanel {
   private anchor?: { repo: number; scope: string; sha: string; selection?: LogSelection; forCopy: boolean };
   private depth = 0;
   private selected = -1;
+  private traceSource?: { label: string; total: number };
   private items: RevisionEntry[] = [];
   private commit?: RevisionDetails;
   private sections: HTMLElement[] = [];
@@ -259,6 +262,7 @@ class RevisionPanel {
     this.commit = undefined;
     this.items = [];
     this.selected = -1;
+    this.traceSource = undefined;
     this.sections = [];
     this.edges = [];
     this.list.replaceChildren();
@@ -307,6 +311,11 @@ class RevisionPanel {
         if (request.kind !== "blame" || result.kind !== "blame" || selected !== this.selected ||
             request.ticket !== this.ticket || !blameMatches(result.blame, result.selection, request.range)) throw Error();
       }
+      if (request.kind === "trace" || result.kind === "trace") {
+        if (request.kind !== "trace" || result.kind !== "trace" || selected !== this.selected ||
+            request.ticket !== this.ticket || !this.traceSource || result.ticket === request.ticket ||
+            !traceMatches(result, result.selection, request.range, this.traceSource)) throw Error();
+      }
       this.ticket = result.ticket;
       this.status.textContent = "";
       this.area.inert = this.path.inert = false;
@@ -319,12 +328,18 @@ class RevisionPanel {
         if (!selection || result.details.sha !== result.selection || result.details.verified ||
             !sameLogSelection(selection, logSelection(this.log))) throw Error();
         this.showDetails(result.details, selection, forCopy);
-      } else if (result.kind === "blame") {
+      } else if (result.kind === "blame" || result.kind === "trace") {
         const container = revisionNode("div", "", "revision-attribution");
-        renderBlame(container, result.blame, this.chooseBlame());
+        if (result.kind === "trace") {
+          const rows = this.log.repo?.id === result.repo ? this.log.rows : [];
+          renderTrace(container, result, rows, this.chooseBlame(), this.chooseBlame("trace"));
+        } else {
+          renderBlame(container, result.blame, this.chooseBlame(), this.traceSource ? this.chooseBlame("trace") : undefined);
+        }
         this.body.replaceChildren(container);
         this.focusPreview();
       } else {
+        this.traceSource = undefined;
         switch (result.action) {
           case "tree": this.showFolder(result); break;
           case "blob":
@@ -343,7 +358,10 @@ class RevisionPanel {
       // A previous patch cannot stand in for a comparison that failed.
       this.reset();
       this.source.textContent = "Read unavailable";
-      if (request.kind === "blame") {
+      if (request.kind === "trace") {
+        this.alert.textContent = "Cannot verify this range. Reopen Files on a regular committed file in Practice. " +
+          "Trace requires complete linear history of at most 200 commits and bounded local objects.";
+      } else if (request.kind === "blame") {
         this.alert.textContent = "Blame requires a standalone checkout and verifiable line origins. " +
           "Linked worktrees are unsupported. For a large file, reopen Files and try a smaller range.";
       } else {
@@ -487,6 +505,7 @@ class RevisionPanel {
       this.sections[index]?.scrollIntoView({ block: "start" });
     } else if (this.selected !== index) {
       this.selected = index;
+      this.traceSource = undefined;
       this.edges = [];
       const item = this.items[index];
       this.body.replaceChildren(revisionNode("pre", item.name + "\n" +
@@ -518,7 +537,8 @@ class RevisionPanel {
     if (!files.blame_available && this.items[this.selected]?.kind === "blob" && files.text !== null) {
       this.body.append(revisionNode("p", "Blame is unavailable for linked worktrees."));
     } else if (total !== null && total > 0 && total <= 2000) {
-      this.body.append(blameControls(total, null, this.chooseBlame()));
+      if (files.trace_available) this.traceSource = { label: files.label, total };
+      this.body.append(blameControls(total, null, this.chooseBlame(), this.traceSource ? this.chooseBlame("trace") : undefined));
     } else if (total !== null) {
       this.body.append(revisionNode("p", total ? "Blame supports up to 2,000 lines." : "Empty file."));
     }
@@ -532,14 +552,18 @@ class RevisionPanel {
     this.body.focus({ preventScroll: true });
   }
 
-  private chooseBlame() {
+  private chooseBlame(kind: "blame" | "trace" = "blame") {
     // A row change may keep the same directory ticket. Never attach the
     // previous preview's action to a newly highlighted file.
     const ticket = this.ticket, selected = this.selected, generation = this.generation;
     return (range: BlameRange | null) => {
       if (!this.dialog.open || this.area.inert || generation !== this.generation ||
           selected !== this.selected || ticket !== this.ticket) return;
-      this.request({ kind: "blame", ticket, range });
+      if (kind === "trace") {
+        if (range && this.traceSource) this.request({ kind, ticket, range });
+      } else {
+        this.request({ kind, ticket, range });
+      }
     };
   }
 

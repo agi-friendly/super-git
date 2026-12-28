@@ -218,6 +218,10 @@ fn worker_cannot_substitute_the_same_sha_in_another_member_or_another_read() {
 }
 
 fn show_blob(viewer: &mut Viewer, kind: &str, available: bool) -> String {
+    show_blob_with_trace(viewer, kind, available, false)
+}
+
+fn show_blob_with_trace(viewer: &mut Viewer, kind: &str, available: bool, trace: bool) -> String {
     let mut root = directory();
     root["entries"][0]["kind"] = kind.into();
     let plan = viewer.plan(&open(Mode::Files), Some(source())).unwrap();
@@ -239,12 +243,138 @@ fn show_blob(viewer: &mut Viewer, kind: &str, available: bool) -> String {
         .plan(&Request::Browse { ticket, index: 0 }, None)
         .unwrap();
     let blob = json!({"selection":source().selection,"token":plan.action.token(),"label":"file","blame_available":available,
+        "trace_available":trace,
         "entries":[],"history":[],"text":"First\nsecond\n","notice":null,"size":13,"partial":false});
     let reply = respond(viewer, plan, blob).unwrap();
     serde_json::to_value(reply).unwrap()["ticket"]
         .as_str()
         .unwrap()
         .to_owned()
+}
+
+#[test]
+fn trace_requires_an_example_blob_ticket_and_explicit_bounds() {
+    let mut viewer = Viewer::default();
+    let range = LineRange { first: 2, last: 2 };
+    for (kind, available, trace) in [
+        ("symlink", true, true),
+        ("blob", false, true),
+        ("blob", true, false),
+    ] {
+        let ticket = show_blob_with_trace(&mut viewer, kind, available, trace);
+        assert!(viewer
+            .plan(&Request::Trace { ticket, range }, None)
+            .is_err());
+    }
+    let ticket = show_blob_with_trace(&mut viewer, "blob", true, true);
+    for (first, last) in [(0, 1), (1, 3), (2, 1)] {
+        let request = Request::Trace {
+            ticket: ticket.clone(),
+            range: LineRange { first, last },
+        };
+        assert!(viewer.plan(&request, None).is_err());
+    }
+    for invalid in [
+        json!({"kind":"trace","ticket":ticket,"range":range,"path":"file"}),
+        json!({"kind":"trace","ticket":ticket,"range":range,"token":"41"}),
+        json!({"kind":"trace","ticket":ticket,"range":range,"selection":source().selection}),
+        json!({"kind":"trace","ticket":ticket,"range":{"first":1,"last":2,"parent":"HEAD"}}),
+        json!({"kind":"trace","ticket":ticket,"range":null}),
+        json!({"kind":"trace","ticket":ticket}),
+    ] {
+        assert!(serde_json::from_value::<Request>(invalid).is_err());
+    }
+}
+
+#[test]
+fn trace_binds_the_whole_displayed_text_then_rotates_without_granting_navigation() {
+    use sha2::{Digest, Sha256};
+    let mut viewer = Viewer::default();
+    let ticket = show_blob_with_trace(&mut viewer, "blob", true, true);
+    let range = LineRange { first: 2, last: 2 };
+    let request = Request::Trace { ticket, range };
+    let make = |viewer: &Viewer| {
+        let plan = viewer.plan(&request, None).unwrap();
+        let trace = range_trace::Trace {
+            selection: source().selection,
+            token: plan.action.token().into(),
+            label: "file".into(),
+            range,
+            total_lines: 2,
+            text_sha256: Some(Sha256::digest(b"First\nsecond\n").into()),
+            changes: vec![range_trace::Edge {
+                revision: "d".repeat(40),
+                parent: None,
+            }],
+            boundary: Some(range_trace::Boundary::RootCommit),
+            available: true,
+            notice: "Same path only.".into(),
+        };
+        let output = Output {
+            anchor: source(),
+            action: plan.action.clone(),
+            source: "Example".into(),
+            snapshot: source().snapshot,
+            body: Body::Trace(Box::new(trace)),
+        };
+        (plan, output)
+    };
+    for bad in 0..12 {
+        let (plan, mut out) = make(&viewer);
+        let Body::Trace(ref mut result) = out.body else {
+            unreachable!()
+        };
+        match bad {
+            0 => result.token = "another".into(),
+            1 => result.selection = "b".repeat(40),
+            2 => result.total_lines = 3,
+            3 => result.range.first = 1,
+            4 => result.text_sha256 = Some(Sha256::digest(b"Other\nsecond\n").into()),
+            5 => result.changes[0].revision = "0".repeat(40),
+            6 => result.boundary = None,
+            7 => result.changes[0].parent = Some("d".repeat(40)),
+            8 => result.available = false,
+            9 => result.label = "elsewhere".into(),
+            10 => out.anchor.identity = "another".into(),
+            _ => out.snapshot = "stale".into(),
+        }
+        assert!(viewer.publish(plan, out).is_err());
+    }
+    let (late, expired) = make(&viewer);
+    let (plan, output) = make(&viewer);
+    let wire = serde_json::to_value(viewer.publish(plan, output).unwrap()).unwrap();
+    assert_eq!(wire["boundary"], "root_commit");
+    assert_eq!(wire["changes"][0]["revision"], "d".repeat(40));
+    for private in [
+        "token",
+        "3c7363726970743e",
+        "text_sha256",
+        "private identity",
+        "member_id",
+    ] {
+        assert!(!wire.to_string().contains(private));
+    }
+    assert!(viewer.publish(late, expired).is_err());
+    assert!(viewer.plan(&request, None).is_err());
+    let ticket = wire["ticket"].as_str().unwrap().to_owned();
+    assert!(viewer
+        .plan(
+            &Request::Compare {
+                ticket: ticket.clone(),
+                index: 0
+            },
+            None
+        )
+        .is_err());
+    assert!(viewer
+        .plan(
+            &Request::Blame {
+                ticket,
+                range: None
+            },
+            None
+        )
+        .is_ok());
 }
 
 #[test]

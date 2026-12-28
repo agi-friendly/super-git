@@ -1,48 +1,56 @@
-# Selected-line change trace (internal only)
+# Selected-line change trace in Practice
 
-This distinct operation is experimentally verified Git line-log, not Blame
-attribution and not semantic line ancestry. No IPC, renderer or native route
-is activated. The previous Blame integration instructions are unchanged.
+**Trace changes** runs Git line-log on the inclusive selection in an
+eligible committed blob. In contrast, **Blame** gives one origin per
+line. Neither promises unique semantic line ancestry.
 
-Core API:
+The existing revision IPC takes only a current viewer ticket and line
+bounds. Both the viewer and worker require a main checkout in a Practice
+grant. The reply is bound to the same selection, scope, checkout identity,
+page snapshot, path token, line count and SHA-256 of the complete UTF-8
+text, including line endings. The host drops private proof fields before
+display. The operation shares the window's revision cancellation generation
+and worker deadline. Success and verified stop notices rotate the ticket,
+retaining only the original preview's navigation rights.
+
+The Rust entry point is
 `git::log::files::blame::range_trace::inspect(TraceRequest { query, member_id, token, range })`.
-The query, member ID and raw token come only from native Files state; range
+The query, member ID and raw token come only from native Files state. Range
 contains inclusive 1-based integer bounds for the selected committed blob.
 Never turn a returned commit SHA into a navigation grant.
 
 The trace accepts only a complete linear ancestry of at most 200 commits,
-with exact full parent IDs. A merge anywhere in that ancestry is unsupported
-rather than silently choosing a parent. This intentionally rejects many real
-repositories and is an internal foundation, not IntelliJ parity.
+with exact full parent IDs. A merge anywhere in that ancestry stops the
+read. No parent is selected automatically.
 
 It verifies the exact raw path in each ancestor tree until root, absence,
-or a nonregular type; then uses Git `log -L` with `--no-renames`, no patch,
+or a nonregular type. It uses Git `log -L` with `--no-renames`, no patch,
 no external diff, no textconv, private bare config and a single full selected
 revision. A generated excluded boundary SHA prevents including earlier
 nonregular/absent paths. Returned SHA/parent pairs must appear in order in
 the already verified linear chain. They are Git's change commits for the
 selected line range, not semantic identities for every prior line.
 
-Boundary enum:
+The viewer distinguishes four stopping points.
 
-- `root_commit`: trace includes the applicable root.
-- `path_introduction`: exact path was absent in the preceding commit;
-  creation vs rename or copy is not inferred.
-- `type_change`: preceding path was not a regular stored file.
-- `git_stopped_earlier`: Git stopped tracing before the verified chain/path
-  boundary; no invented coordinates or reason.
+- `root_commit` includes the applicable root.
+- `path_introduction` means the exact path was absent in the preceding
+  commit. Creation, rename and copy cannot be distinguished.
+- `type_change` means the preceding path was not a regular stored file.
+- `git_stopped_earlier` means Git stopped tracing before the verified
+  chain or path boundary. The reason is unknown.
 
 Repeated lines, delete/replace, and diff algorithm choices can be ambiguous.
 The output carries this limitation explicitly. Actual Git fixture evidence
 shows default `-L` omits pure rename and merge commits, so neither is silently
 presented as fully mapped history.
 
-Resource preflight: whole local object-store declared sizes using bounded
-Git cat-file; 16 MiB max historical blob, 4 MiB metadata object, 512 MiB
-aggregate declared object bytes, 4 MiB command output. One shared 15s
-deadline for declared-size preflight, ancestor walk, exact ancestor tree
+The reader bounds the whole local object store by declared sizes from
+Git cat-file. Limits are 16 MiB per historical blob, 4 MiB per metadata
+object, 512 MiB total declared object bytes and 4 MiB of command output.
+One 15-second deadline covers size preflight, ancestor walk, exact tree
 checks and line-log. Existing Files/log verification and object namespace
-walk add their own deadlines; native worker must enclose the full operation.
+walk add their own deadlines. The worker enforces a 45-second overall limit.
 This refuses known oversized historical blobs before the line-log. It is
 not a hard process address-space limit or a filesystem sandbox. Existing
 path-based object namespace checks can detect ordinary drift, not defeat an
@@ -50,8 +58,11 @@ adversarial concurrent owner replacing and restoring names. A future
 ordinary-repository public gate needs stronger object-store isolation and
 native process resource enforcement.
 
-M5 tests cover an actual Unicode/colon path rename, repeated lines, exact
-old revision with changed working copy, independent Git line-log comparison,
-merge refusal, type change boundary, invalid member/range/change row,
-ancestor limit and oversized historical blob refusal. Windows native
-execution remains unverified.
+The core tests cover a Unicode path containing a colon, a rename, repeated
+lines, an old revision with a changed working copy, merge refusal, type
+change, stale or malformed requests, ancestry and historical blob limits.
+The [packaged checks](README.md#verify) compare six traces with Git and
+verify unchanged fingerprints. The hidden Manager Practice check opens
+the root, returns to Blame, declines an overlong history and cancels a
+pending trace without moving the pin or the reading position. Verify the
+packaged webview separately on each host.
