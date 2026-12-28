@@ -36,6 +36,12 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     field.dispatchEvent(new Event("input", { bubbles: true }));
   }
 
+  function tabKey(key: string, options: KeyboardEventInit = {}) {
+    const event = new KeyboardEvent("keydown", { key, code: key, bubbles: true, cancelable: true, ...options });
+    control("#tab-search").dispatchEvent(event);
+    return event.defaultPrevented;
+  }
+
   function candidates() {
     const rows = [...document.querySelectorAll<HTMLInputElement>("input[data-candidate]:enabled")];
     expect(rows.every(row => !row.checked));
@@ -185,8 +191,30 @@ async function runManagerChecks(app: LogApp): Promise<void> {
 
       for (const id of ids) {
         stage = "open checkout " + opened.length;
-        if (!app.manager.visible) await click("#manager-toggle");
-        await click(`button[data-open="${id}"]`);
+        if (id === north) {
+          await click("#tab-add");
+          expect(!app.manager.visible && control("#tab-search") === document.activeElement);
+          await click("#tab-manager");
+          expect(app.manager.visible);
+        }
+        if (id === one) {
+          stage = "tab chooser · composition and exact linked checkout";
+          await shortcut("KeyT");
+          const field = control("#tab-search");
+          field.dispatchEvent(new Event("compositionstart"));
+          input("#tab-search", "기록 하나".normalize("NFD"));
+          field.dispatchEvent(new Event("compositionend"));
+          expect(tabKey("f", { code: "KeyF", ctrlKey: true }) && tabKey("Enter"));
+          expect(control("#tab-search") === field && state().viewing === south);
+          expect(document.querySelectorAll('#tab-choices [role="option"]').length === 1);
+          expect(control("#tab-choice-" + one).textContent?.includes("review-1"));
+          field.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", code: "Enter" }));
+          expect(tabKey("Enter"));
+          await app.settled();
+        } else {
+          if (!app.manager.visible) await click("#manager-toggle");
+          await click(`button[data-open="${id}"]`);
+        }
         opened.push(work(id, map));
       }
       expect(sameMembers(state().tabs, ids));
@@ -239,6 +267,23 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     expect(state().entries.every(row => row.starred === [north, one, two].includes(row.id)));
     expect(state().active === all.id && sameMembers(state().tabs, day));
     const reading = position(map);
+    stage = "tab chooser · same names, cancellation and current reading";
+    await click("#tab-add");
+    expect(!document.querySelector("#tab-choices [data-star]"));
+    input("#tab-search", "Garden");
+    const gardens = [...document.querySelectorAll<HTMLElement>('#tab-choices [role="option"]')];
+    // Linked entries share their family's name. The checkout path, not
+    // the number of text hits, distinguishes siblings and same-name clones.
+    for (const row of rows.slice(1)) {
+      expect(control("#tab-choice-" + row.id).textContent?.includes(row.path!));
+    }
+    expect(tabKey("ArrowDown"));
+    expect(control("#tab-search").getAttribute("aria-activedescendant") === gardens[1].id);
+    expect(tabKey("Escape") && !document.querySelector("#tab-chooser[open]"));
+    expect(position(map).sha === reading.sha);
+    await shortcut("KeyT");
+    await click("#tab-choice-" + map);
+    expect(position(map).sha === reading.sha && sameMembers(state().tabs, day));
     stage = "view outside target";
     await switchTo(both);
     work(restart ? one : three, map);
@@ -258,8 +303,12 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     await shortcut("KeyT", true);
     work(three, map);
     expect(sameMembers(state().tabs, pair));
-    await click(`button[data-repo="${one}"]`);
+    stage = "tab chooser · reuse open tab outside target";
+    await click("#tab-add");
+    input("#tab-search", "REVIEW-1");
+    await click("#tab-choice-" + one);
     work(one, map);
+    expect(sameMembers(state().tabs, pair) && sameMembers(state().spaces[0].members, pair));
     stage = "return to saved reading";
     await switchTo(all);
     const restored = position(map);
@@ -292,7 +341,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     const saved = state();
     return {
       ok: true, tracking: app.info.native_signals, preview: app.info.sample_changes, overview: true, refs: true, linked: true, combined: true, signals: true, checkpoint: app.info.native_signals, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
-      patchPreview: app.info.patch_export,
+      patchPreview: app.info.patch_export, tabChooser: true,
       tabs: saved.tabs, spaces: saved.spaces.map(space => space.members),
       viewing: saved.viewing, target: saved.target,
     };

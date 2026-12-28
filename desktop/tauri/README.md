@@ -152,7 +152,15 @@ review. Confirm that a fresh ordinary `Organizer.cmd` profile offers
 In the primary Organizer, **Open Folder** or Command/Ctrl+O starts a
 native selection. A successful choice opens the review in Manager with
 no checked rows. Cancel to keep your previous log. Command/Ctrl+Shift+M
-opens Manager. **Show Target** returns to the pinned checkout even
+opens Manager.
+
+From Work, use **+** or Command/Ctrl+T to search registered worktrees
+by name, alias, branch or path. Click a match or use ↑/↓ and Enter.
+An open tab is reused. Escape keeps the current log. Choosing a worktree
+leaves the existing pin and saved space membership alone. Choose
+**Repo Manager…** to register other folders or recheck unavailable ones.
+
+**Show Target** returns to the pinned checkout even
 when its tab is closed. It does not change the pin. A full tab strip
 requires a free slot first.
 
