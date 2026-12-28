@@ -10,6 +10,8 @@ pub struct Viewer {
     ticket: String,
     #[cfg(target_os = "macos")]
     details_row: Option<(String, usize)>,
+    #[cfg(target_os = "macos")]
+    pub(super) details_paths: Option<super::statistics::FirstParent>,
     anchor: Option<Anchor>,
     directory: String,
     children: Vec<Child>,
@@ -140,6 +142,7 @@ impl Viewer {
     #[cfg(target_os = "macos")]
     pub fn revoke_details(&mut self) {
         self.details_row = None;
+        self.details_paths = None;
     }
 
     // Only a live Details reply can refer back to the page that opened it.
@@ -306,6 +309,11 @@ impl Viewer {
                     return Err(INVALID.into());
                 }
                 *self = Self::default();
+                #[cfg(target_os = "macos")]
+                {
+                    self.details_paths =
+                        Some(super::statistics::FirstParent::from_details(&details));
+                }
                 View::Details { details }
             }
             Body::Files(files) => {

@@ -93,6 +93,7 @@ struct AppInfo {
     workspace_changes: bool,
     native_signals: bool,
     patch_export: bool,
+    file_statistics: bool,
 }
 
 #[tauri::command]
@@ -118,6 +119,7 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
         direct_finder: example && cfg!(windows),
         native_signals: i == 0 && host.organizer.is_some() && cfg!(target_os = "macos"),
         patch_export: example && cfg!(target_os = "macos"),
+        file_statistics: example && cfg!(target_os = "macos"),
         workspace_changes: i == 0
             && host.organizer.as_ref().is_some_and(|m| !m.practice())
             && cfg!(target_os = "macos")
@@ -502,6 +504,8 @@ fn run() -> Result<(), String> {
             inspection::inspect_revision,
             #[cfg(target_os = "macos")]
             session::patch::committed_patch,
+            #[cfg(target_os = "macos")]
+            inspection::file_statistics,
             inspection::cancel_panel,
             save_columns,
             draft,

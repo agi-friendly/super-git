@@ -263,7 +263,7 @@ block the comparison. Windows reports this capability as unavailable.
 
 ## Inspect a committed revision
 
-Choose a single row and use **Details** for the verified message, parents,
+Choose a single row and use **Details & Changed Files** for the verified message, parents,
 changed paths and patch. **Files** opens that committed tree. **HEAD Files**
 uses the actual checkout tip even when viewing a cached remote ref. Browse
 a folder or preview a blob. Open file or folder history and choose a parent
@@ -271,11 +271,38 @@ comparison. A partial history is labeled. A binary, unsupported or oversized
 blob has no invented preview. Close the dialog to return to the original
 log. Use the second log window for independent navigation.
 
+### Compare changed files in one commit
+
+Double-click one log row. **Tree** groups the changed paths by folder.
+**List** shows basenames with a directory cue for duplicates. Hover for
+the full path. Selecting a file jumps to its section when the first-parent
+patch can be matched. The view preference lasts for this window.
+
+**Table** is available in the primary macOS Manager Practice window.
+Only this view requests line counts. Select **Lines added** or **Lines
+removed** to sort numerically, then select again to reverse. A zero is a
+real count. An em dash means Git supplied no text count or the row is a
+submodule. Large counts alone cannot establish an encoding or line-ending
+change. A verified identical move appears as one R100 row, while the
+patch, Tree and List retain the deletion and addition.
+
+For a merge, explicitly select the parent in Table. Only rows for
+parent 1 can jump to the adjacent first-parent patch. The comparison is
+empty tree to commit for a root. Details still requires a UTF-8 patch
+within 1 MiB. The statistics worker limits the table to 4,096 rows, 8 MiB
+per blob and a 2 MiB response. An unavailable comparison stays unavailable.
+
+To try a fresh example, run `./ManagerPractice.command --fresh`, add
+**north/Garden**, and use its local branch **file-statistics**. The
+latest commit includes two guides, a large addition, an empty file, an
+image and a moved note. The preceding merge shows a different file for
+each parent. Previously created example checkouts remain unchanged.
+
 ### Save one committed patch on macOS
 
 Run `ManagerPractice.command`. In the primary window open Map 1k and
 select its oldest commit. Most later commits in this synthetic history
-deliberately share the same tree. Open **Details**, then **Create Patch…**.
+deliberately share the same tree. Open **Details & Changed Files**, then **Create Patch…**.
 
 - **Raw Patch** compares the selected commit to its parent, or an empty
   tree for a root. For a merge, explicitly choose one numbered parent.
@@ -468,6 +495,10 @@ For patch checks on macOS, use `cargo test --release --locked patch`,
 applies both outputs to independent synthetic repositories and compares
 the resulting Git trees. The hidden webview checks both
 formats and an untrusted click. Its host always cancels a save request.
+The same Organizer check also compares displayed Table counts with Git
+on a separate example branch. It verifies zero statistics requests in Tree
+and List, independent sort keys, explicit merge comparisons and rejection
+of a stale Details ticket.
 Rust tests substitute the native choice in a disposable directory and
 exercise actual artifact generation, filesystem checks, replay denial,
 head drift, Git apply and mail application. The macOS system Save panel

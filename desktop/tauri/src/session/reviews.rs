@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub enum Panel {
     Tracking,
     Preview,
+    #[cfg(target_os = "macos")]
+    Statistics,
     Overview,
     Signals,
     Combined,
@@ -26,6 +28,8 @@ pub(super) struct Reviews {
     pub(super) tracking: Inspector,
     pub(super) pending_scope: Option<super::tracking::Pending>,
     preview: Inspector,
+    #[cfg(target_os = "macos")]
+    pub(super) statistics: Inspector,
     cues: Inspector,
     linked: Inspector,
     overview: Inspector,
@@ -38,6 +42,8 @@ impl Reviews {
         self.pending_scope = None;
         self.tracking.stop();
         self.preview.stop();
+        #[cfg(target_os = "macos")]
+        self.statistics.stop();
         self.cues.stop();
         self.linked.stop();
         self.overview.stop();
@@ -75,12 +81,64 @@ impl View {
                 }
             }
             Panel::Preview => state.reviews.preview.cancel(generation),
+            #[cfg(target_os = "macos")]
+            Panel::Statistics => state.reviews.statistics.cancel(generation),
             Panel::Overview => state.reviews.overview.cancel(generation),
             Panel::Signals => state.reviews.cues.cancel(generation),
             Panel::Combined => state.reviews.combined.cancel(generation),
             Panel::Links => state.reviews.linked.cancel(generation),
         }
         Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn file_statistics(
+        &self,
+        manager: &Organizer,
+        key: &str,
+        generation: u64,
+        request: crate::revision::statistics::Request,
+    ) -> Result<crate::revision::statistics::Reply, String> {
+        if !manager.practice() {
+            return Err(INVALID.into());
+        }
+        let revision = manager.snapshot()?.revision;
+        let (job, plan) = {
+            let mut state = self.review_state(key)?;
+            let plan = state.viewer.statistics_plan(&state.navigation, &request)?;
+            let job = state
+                .reviews
+                .statistics
+                .reserve(generation, &self.pending)?;
+            (job, plan)
+        };
+        let id = plan.anchor.repo;
+        let grant = manager.grant(id)?;
+        if grant.repo.identity != plan.anchor.identity {
+            return Err(INVALID.into());
+        }
+        let _permit = self.worker.lock().map_err(|_| CANCELED)?;
+        if job.cancel.load(Ordering::Acquire) {
+            return Err(CANCELED.into());
+        }
+        manager.current(id, &plan.anchor.identity, true)?;
+        manager.verify_sample()?;
+        let output = worker::statistics(&grant.source, &plan, &job.cancel)?;
+        manager.verify_sample()?;
+        manager.with_layout(revision, |model| {
+            let mut state = self.review_state(key)?;
+            state.reviews.statistics.complete(&job)?;
+            if model.snapshot().viewing != Some(id)
+                || model
+                    .entry(id)
+                    .is_none_or(|e| e.identity != plan.anchor.identity)
+            {
+                return Err(INVALID.into());
+            }
+            state
+                .viewer
+                .publish_statistics(&state.navigation, &request, output)
+        })
     }
 
     pub fn preview(

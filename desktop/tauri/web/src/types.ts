@@ -59,6 +59,23 @@ interface Page {
   refs: Reference[];
 }
 
+interface FileStatistic {
+  status: string;
+  label: string;
+  original_label: string | null;
+  index: number | null;
+  original_index: number | null;
+  added: number | null;
+  removed: number | null;
+}
+
+interface FileStatistics {
+  commit: string;
+  parent: string | null;
+  parent_count: number;
+  rows: FileStatistic[];
+}
+
 interface AppInfo {
   repos: Repository[];
   practice: boolean;
@@ -71,6 +88,7 @@ interface AppInfo {
   workspace_changes: boolean;
   native_signals: boolean;
   patch_export: boolean;
+  file_statistics: boolean;
 }
 
 interface Window {
@@ -84,6 +102,8 @@ interface Window {
     revision(generation: number, request: RevisionRequest): Promise<RevisionReply>;
     cancelRevision(generation: number): Promise<void>;
     patch(request: PatchRequest): Promise<PatchReply>;
+    statisticsRequests(): number;
+    statistics(request: { ticket: string; parent: number | null }, signal: AbortSignal): Promise<FileStatistics>;
     changes(request: ChangesRequest, signal: AbortSignal): Promise<ChangesReply>;
     saveColumns(layout: LogColumnLayout | null): Promise<LogColumnLayout | null>;
     draft(request: DraftRequest): Promise<DraftReply>;

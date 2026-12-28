@@ -409,3 +409,61 @@ fn changed_profile_cannot_publish_or_replay_a_save() {
     assert!(c.call(3, save(&file), |_| panic!()).is_err());
     assert_eq!(fs::read(state).unwrap(), b"external change");
 }
+
+#[test]
+fn statistics_require_the_same_live_details_page_and_never_enable_an_ordinary_read() {
+    use crate::revision::statistics;
+    let request = |ticket: &str, parent: Option<usize>| {
+        serde_json::from_value::<statistics::Request>(json!({"ticket":ticket, "parent":parent}))
+            .unwrap()
+    };
+    let ordinary = Case::profile(false);
+    assert!(ordinary
+        .view
+        .file_statistics(
+            &ordinary.manager,
+            &ordinary.session,
+            1,
+            request(&ordinary.ticket, None)
+        )
+        .is_err());
+
+    let c = Case::new();
+    let source = c.manager.grant(0).unwrap().source;
+    let worker::Source::Member {
+        id,
+        checkout,
+        boundary,
+    } = source
+    else {
+        panic!()
+    };
+    let library = Library::checkout_bound(&checkout, id, boundary.as_deref()).unwrap();
+    let mut state = c.view.window.lock().unwrap();
+    let live = request(&c.ticket, None);
+    assert!(state
+        .viewer
+        .statistics_plan(&state.navigation, &request(&c.ticket, Some(1)))
+        .is_err());
+    let plan = state
+        .viewer
+        .statistics_plan(&state.navigation, &live)
+        .unwrap();
+    let read = || statistics::inspect(&library, plan.clone()).unwrap();
+    let valid = state
+        .viewer
+        .publish_statistics(&state.navigation, &live, read())
+        .unwrap();
+    let shown = serde_json::to_value(valid).unwrap();
+    assert_eq!(shown["rows"][0]["added"], 1);
+    assert_eq!(shown["rows"][0]["removed"], 0);
+    assert_eq!(shown["rows"][0]["index"], 0);
+    assert_eq!(shown["parent"], Value::Null);
+    assert!(!shown.to_string().contains("identity"));
+    let output = read();
+    state.viewer.revoke_details();
+    assert!(state
+        .viewer
+        .publish_statistics(&state.navigation, &live, output)
+        .is_err());
+}

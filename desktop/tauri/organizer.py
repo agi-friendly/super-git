@@ -54,6 +54,38 @@ def examples(profile, env):
         git(linked.parent / "Garden", "worktree", "add", "-q", "-b", f"review-{index}", linked)
 
 
+def statistics_history(tree, env):
+    # Keep HEAD and every linked checkout untouched. The extra branch gives
+    # the changed-files viewer a real merge and a mix of small and large edits.
+    data = bytearray()
+
+    def commit(mark, title, parents, edits):
+        data.extend((
+            f"commit refs/heads/file-statistics\nmark :{mark}\n"
+            f"committer Builder <build@example.invalid> {1700100100 + mark} +0000\n"
+            f"data {len(title) + 1}\n{title}\nfrom {parents}\n"
+        ).encode())
+        for name, content in edits.items():
+            data.extend(f"M 100644 inline {name}\ndata {len(content)}\n".encode())
+            data.extend(content + b"\n")
+        data.extend(b"\n")
+
+    commit(1, "Add two guides", "refs/heads/main", {
+        "src/guide.txt": b"old\n", "docs/guide.txt": b"red\nblue\n", "old.txt": b"kept\n",
+    })
+    commit(2, "Mark the west route", ":1", {"west.txt": b"west\n"})
+    commit(3, "Mark the east route", ":1", {"east.txt": b"east\n"})
+    commit(4, "Merge the routes", ":2\nmerge :3", {"east.txt": b"east\n"})
+    commit(5, "Update the guides and move a note", ":4\nR old.txt new.txt", {
+        "src/guide.txt": b"new\n", "docs/guide.txt": b"green\n", "empty": b"",
+        "image.bin": b"\x00\xff", "generated.txt": b"item\n" * 4096, "안내.txt": b"map\n",
+    })
+    data.extend(b"done\n")
+    subprocess.run([practice.git_executable(env["PATH"]), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+                    "fast-import", "--quiet", "--done"], input=data, cwd=tree, env=env,
+                   check=True, timeout=60, stdout=subprocess.DEVNULL)
+
+
 def private(directory):
     info = practice.external_path(directory).lstat()
     if not practice.WINDOWS and (info.st_uid != os.getuid() or info.st_mode & 0o077):
@@ -95,7 +127,10 @@ def prepare(base, demo, check, fresh):
     if new:
         repos.mkdir(mode=0o700)
         with tempfile.TemporaryDirectory(dir=base) as home:
-            examples(profile, practice.isolated(home))
+            env = practice.isolated(home)
+            examples(profile, env)
+            if sys.platform == "darwin":
+                statistics_history(members(profile)[1], env)
         with stamp.open("x", encoding="ascii") as stream:
             stream.write(digest(repos))
     info = stamp.lstat()

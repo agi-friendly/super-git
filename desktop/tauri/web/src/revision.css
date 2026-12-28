@@ -95,3 +95,36 @@
 #revision-attribution td:nth-child(-n+2), #revision-attribution code {
   font: 12px/1.5 var(--mono); white-space: pre; tab-size: 4;
 }
+
+#revision-modes { display: flex; gap: 4px; }
+#revision-modes button { flex: 1; }
+#revision-modes [aria-pressed="true"] { background: var(--selected); }
+#revision-list details { margin-inline-start: 10px; }
+#revision-list summary {
+  cursor: pointer; padding: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#revision-list small {
+  color: var(--muted); overflow: hidden; text-overflow: ellipsis; margin-left: auto;
+}
+#revision-area:has(#statistics-table) {
+  grid-template-columns: minmax(400px, 46%) minmax(0,1fr);
+}
+#statistics-parent { width: 100%; text-overflow: ellipsis; }
+#statistics-status { color: var(--muted); font-size: 12px; }
+#statistics-status:empty { display: none; }
+#statistics-table {
+  table-layout: fixed; width: 100%; min-width: 390px; border-spacing: 0;
+  font-size: 12px; text-align: left; font-variant-numeric: tabular-nums;
+}
+#statistics-table th, #statistics-table td {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; unicode-bidi: isolate;
+  border-bottom: 1px solid var(--line); padding: 4px;
+}
+#statistics-table th { position: sticky; top: 0; background: var(--toolbar); }
+#statistics-table :is(th,td):nth-child(2) { width: 52px; }
+#statistics-table :is(th,td):nth-child(n+3) { width: 110px; text-align: right; }
+#statistics-table th button { background: transparent; padding: 0; justify-content: flex-end; }
+#statistics-table td:has(button) { padding: 0; }
+#statistics-table tr:has(button[data-revision-entry]) { cursor: pointer; }
+#statistics-table tr:has([aria-pressed="true"]) { background: var(--selected); }
+#statistics-table tr:has(button[data-revision-entry]):hover { background: var(--faint); }

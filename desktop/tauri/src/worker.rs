@@ -65,6 +65,8 @@ enum Operation {
     Link(Box<crate::links::Check>),
     #[cfg(target_os = "macos")]
     Patch(Box<crate::patch_export::Plan>),
+    #[cfg(target_os = "macos")]
+    Statistics(Box<crate::revision::statistics::Plan>),
     Revision {
         anchor: Box<crate::revision::Anchor>,
         action: crate::revision::Action,
@@ -146,6 +148,19 @@ pub fn patch(
     invoke(source, Operation::Patch(Box::new(plan.clone())), cancel)
 }
 
+#[cfg(target_os = "macos")]
+pub fn statistics(
+    source: &Source,
+    plan: &crate::revision::statistics::Plan,
+    cancel: &AtomicBool,
+) -> Result<crate::revision::statistics::Output, String> {
+    invoke(
+        source,
+        Operation::Statistics(Box::new(plan.clone())),
+        cancel,
+    )
+}
+
 pub fn revision(
     source: &Source,
     plan: &crate::revision::Plan,
@@ -188,6 +203,36 @@ pub(crate) fn practice_boundary(root: &Path) -> bool {
                     .iter()
                     .any(|p| name == *p || name.starts_with(&format!("{p}-")))
             })
+}
+
+#[cfg(target_os = "macos")]
+fn check_committed_example(
+    source: &Source,
+    anchor: &crate::revision::Anchor,
+) -> Result<(), String> {
+    let Source::Member {
+        id,
+        checkout,
+        boundary: Some(root),
+    } = source
+    else {
+        return Err(FAILED.into());
+    };
+    if !practice_boundary(root)
+        || !checkout.path.starts_with(root)
+        || !checkout.git_dir.starts_with(root)
+        || checkout
+            .scope
+            .as_ref()
+            .is_some_and(|scope| !scope.root.starts_with(root))
+        || *id != anchor.repo
+        || checkout.identity != anchor.identity
+    {
+        return Err(FAILED.into());
+    }
+    crate::changes::settings::require_local(&checkout.path).map_err(|_| FAILED)?;
+    crate::changes::settings::require_local(&checkout.git_dir).map_err(|_| FAILED)?;
+    Ok(())
 }
 
 fn sample_library(source: &Source) -> Result<(Library, Repository), String> {
@@ -521,7 +566,8 @@ fn invoke_checked<T: DeserializeOwned>(
     let workspace = matches!(operation, Operation::Changes { .. })
         && matches!(source, Source::Member { boundary: None, .. });
     #[cfg(target_os = "macos")]
-    let local_scratch = workspace || matches!(operation, Operation::Patch(_));
+    let local_scratch =
+        workspace || matches!(operation, Operation::Patch(_) | Operation::Statistics(_));
     let data = serde_json::to_vec(&(source, operation)).map_err(|_| FAILED)?;
     if data.len() > if tracking { FAMILY_INPUT } else { INPUT } {
         return Err(LIMIT.into());
@@ -718,31 +764,20 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
     match operation {
         #[cfg(target_os = "macos")]
         Operation::Patch(plan) => {
-            let Source::Member {
-                id,
-                checkout,
-                boundary: Some(root),
-            } = &source
-            else {
-                return Err(FAILED.into());
-            };
-            if !practice_boundary(root)
-                || !checkout.path.starts_with(root)
-                || !checkout.git_dir.starts_with(root)
-                || checkout
-                    .scope
-                    .as_ref()
-                    .is_some_and(|scope| !scope.root.starts_with(root))
-                || *id != plan.anchor().repo
-                || checkout.identity != plan.anchor().identity
-            {
-                return Err(FAILED.into());
-            }
-            crate::changes::settings::require_local(&checkout.path).map_err(|_| FAILED)?;
-            crate::changes::settings::require_local(&checkout.git_dir).map_err(|_| FAILED)?;
+            let anchor = plan.anchor();
+            check_committed_example(&source, anchor)?;
             reply(
-                bound(&source, *id, &checkout.identity)
-                    .and_then(|lib| crate::patch_export::inspect(&lib, *plan)),
+                bound(&source, anchor.repo, &anchor.identity)
+                    .and_then(|library| crate::patch_export::inspect(&library, *plan)),
+            )
+        }
+        #[cfg(target_os = "macos")]
+        Operation::Statistics(plan) => {
+            let anchor = &plan.anchor;
+            check_committed_example(&source, anchor)?;
+            reply(
+                bound(&source, anchor.repo, &anchor.identity)
+                    .and_then(|library| crate::revision::statistics::inspect(&library, *plan)),
             )
         }
         Operation::Revision { anchor, action } => reply(

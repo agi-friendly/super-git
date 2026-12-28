@@ -37,6 +37,11 @@ across merges or renames remain separate work. Write approvals require
 separate platform gates for identity, locks and recovery. AppKit remains
 available throughout the transition.
 
+[Single-commit changed paths](../desktop/tauri/README.md#compare-changed-files-in-one-commit)
+support Tree and List views. Table-only line counts require the primary
+macOS Manager Practice window. Ordinary workspace and Windows statistics
+remain separate validation steps.
+
 The primary macOS Manager Practice window offers [single-commit patch export](../desktop/tauri/README.md#save-one-committed-patch-on-macos)
 for examples only. Manual validation of the native Save panel is pending.
 Windows export still needs an independently verified native destination

@@ -1,4 +1,4 @@
-"""Compare packaged worker bytes with Git in private local checkouts.
+"""Compare packaged patch bytes and line counts with Git in private local checkouts.
 
 The native chooser never runs. The webview control and one-shot cancellation
 are exercised separately by verify_organizer.py.
@@ -75,11 +75,20 @@ def verify():
         anchor = dict(repo=5, identity=identity_key, scope="HEAD", offset=0, selection=head,
                       snapshot=page["snapshot"], branch="main", head=head)
         plan = dict(anchor=anchor, nonce="native", ticket="row", row=0, parent=None)
+        stats = dict(anchor=anchor, parents=[parent], parent=None)
         # Keep the same valid row and checkout. An ordinary grant, arbitrary
         # containing folder or sibling practice area cannot request a patch.
         for rejected in [None, str(qa.root), str(boundary.parents[1] / "practice-v1" / "repos")]:
             other = {"Member": dict(grant["Member"], boundary=rejected)}
             worker(other, {"Patch": dict(plan, format="raw")}, bad_grant=True)
+            worker(other, {"Statistics": stats}, bad_grant=True)
+
+        table = worker(grant, {"Statistics": stats})["result"]
+        assert (table["commit"], table["parent"], table["parent_count"]) == (head, parent, 1)
+        assert [(row["label"], row["added"], row["removed"]) for row in table["rows"]] == [
+            ("binary", None, None), ("map", 1, 1)]
+        for wrong in [dict(parent=1), dict(parents=[]), dict(parents=[head])]:
+            worker(grant, {"Statistics": {**stats, **wrong}}, denied=True)
         for mode in ["raw", "email"]:
             body = worker(grant, {"Patch": dict(plan, format=mode)})
             artifact = body["artifact"]
@@ -99,16 +108,19 @@ def verify():
 
         for changed in [dict(snapshot="f" * 64), dict(selection="a" * 40)]:
             worker(grant, {"Patch": dict(plan, format="raw", anchor={**anchor, **changed})}, denied=True)
+            worker(grant, {"Statistics": dict(stats, anchor={**anchor, **changed})}, denied=True)
         fake = {**anchor, "identity": "0" * 64}
         worker(grant, {"Patch": dict(plan, format="raw", anchor=fake)}, bad_grant=True)
+        worker(grant, {"Statistics": dict(stats, anchor=fake)}, bad_grant=True)
         worker(grant, {"Patch": dict(plan, format="raw", parent=2)}, denied=True)
     qa.git(tree, *identity, "commit", "-qm", "Move the branch")
     with qa.protect(tree, "head moved"):
         worker(grant, {"Patch": dict(plan, format="raw")}, denied=True)
+        worker(grant, {"Statistics": stats}, denied=True)
     result = dict(binary=hashlib.sha256(qa.binary.read_bytes()).hexdigest(),
-                  patches=proofs, refusals=8, unchanged=qa.unchanged)
+                  patches=proofs, refusals=8, statistics=table, statistics_refusals=10, unchanged=qa.unchanged)
     (qa.root / "patch.json").write_text(json.dumps(result, indent=2) + "\n")
-    print("Verified raw and email patches, exact trees, eight refusals and unchanged Git state.")
+    print("Verified raw and email patches, exact trees, eight export and ten statistics refusals, and unchanged Git state.")
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ fn main() {
         "remember",
         "inspect_revision",
         "committed_patch",
+        "file_statistics",
         "cancel_panel",
         "log_signals",
         "track_family",

@@ -4,7 +4,7 @@
 //! Save dialog before constructing NativeChoice. Never deserialize a save path.
 use crate::{
     navigation::Navigation,
-    reader::{Library, ReadRequest},
+    reader::{Checkout, Library, ReadRequest},
     revision::Anchor,
 };
 use serde::{Deserialize, Serialize};
@@ -123,13 +123,12 @@ fn parent_id(
     }
 }
 
-// Called inside the same private worker boundary as revision::inspect.
-// Only an approved Library can provide the real checkout coordinates.
-pub fn inspect(library: &Library, plan: Plan) -> Result<Output, String> {
-    if !cfg!(target_os = "macos") {
-        return Err(UNAVAILABLE.into());
-    }
-    let anchor = &plan.anchor;
+// Export and line counts must both prove the native page and ordered
+// parents before the core starts its bounded object-store inspection.
+pub(crate) fn checked_row(
+    library: &Library,
+    anchor: &Anchor,
+) -> Result<(Checkout, refs::RefRequest, Vec<String>), String> {
     let checkout = library.location(anchor.repo)?;
     if anchor.identity.is_empty()
         || anchor.identity != checkout.identity
@@ -166,20 +165,29 @@ pub fn inspect(library: &Library, plan: Plan) -> Result<Output, String> {
         .find(|row| row.sha == anchor.selection)
         .ok_or(DENIED)?
         .parents;
+    query.selection = Some(anchor.selection.clone());
+    Ok((checkout, query, parents))
+}
+
+// Called inside the same private worker boundary as revision::inspect.
+// Only an approved Library can provide the real checkout coordinates.
+pub fn inspect(library: &Library, plan: Plan) -> Result<Output, String> {
+    if !cfg!(target_os = "macos") {
+        return Err(UNAVAILABLE.into());
+    }
+    let anchor = &plan.anchor;
+    let (checkout, query, parents) = checked_row(library, anchor)?;
     let artifact = match parent_id(&parents, plan.parent, plan.format, anchor.selection.len())? {
         None => None,
-        Some(parent) => {
-            query.selection = Some(anchor.selection.clone());
-            Some(
-                committed_patch::create(committed_patch::Request {
-                    query,
-                    member_id: checkout.member_id.clone(),
-                    parent,
-                    format: plan.format,
-                })
-                .map_err(|e| committed_patch::display_error(e).to_owned())?,
-            )
-        }
+        Some(parent) => Some(
+            committed_patch::create(committed_patch::Request {
+                query,
+                member_id: checkout.member_id.clone(),
+                parent,
+                format: plan.format,
+            })
+            .map_err(|e| committed_patch::display_error(e).to_owned())?,
+        ),
     };
     if library.location(anchor.repo)? != checkout {
         return Err(DENIED.into());

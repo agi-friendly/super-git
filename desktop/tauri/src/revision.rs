@@ -9,6 +9,8 @@ use super_git_core::git::{
 };
 
 mod blame;
+#[cfg(target_os = "macos")]
+pub mod statistics;
 #[cfg(test)]
 mod tests;
 mod viewer;

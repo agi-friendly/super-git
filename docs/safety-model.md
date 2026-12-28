@@ -41,6 +41,14 @@ token and validates the anchor, scope, range and committed text again
 before rotating the ticket. A displayed origin ID never grants permission
 to browse a different object or change a checkout.
 
+Line counts accept only a live Details ticket and a numbered merge parent
+in the primary macOS Manager Practice window. Verify the exact example
+grant, original page and ordered parents before enumerating object stores.
+Recheck the example, layout, session and row before publication. The
+worker uses the committed tree, isolated Git metadata and the same process
+deadline and cancellation as patch inspection. Never match decoded labels
+to assign counts or grant save permission from a statistics request.
+
 Only the primary macOS Manager Practice window can prepare an export
 preview or save a patch from an example checkout. **Create Patch** requires a
 live Details ticket. The host retains the page, exact checkout, commit and

@@ -160,6 +160,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     const day = [map, north, south, one, three, two];
     const pair = [three, one];
     const opened = [];
+    let fileStatistics = null;
 
     if (!restart) {
       stage = "search folded family";
@@ -216,6 +217,16 @@ async function runManagerChecks(app: LogApp): Promise<void> {
           await click(`button[data-open="${id}"]`);
         }
         opened.push(work(id, map));
+        if (id === north && app.info.file_statistics) {
+          stage = "changed files";
+          try {
+            fileStatistics = await checkFileStatistics(app);
+          } catch (error) {
+            if (error instanceof Error && error.message.startsWith("Statistics ")) stage = error.message;
+            throw error;
+          }
+          work(id, map);
+        }
       }
       expect(sameMembers(state().tabs, ids));
       expect(control(`button[data-repo="${north}"]`).textContent !== control(`button[data-repo="${south}"]`).textContent);
@@ -341,7 +352,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     const saved = state();
     return {
       ok: true, tracking: app.info.native_signals, preview: app.info.sample_changes, overview: true, refs: true, linked: true, combined: true, signals: true, checkpoint: app.info.native_signals, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
-      patchPreview: app.info.patch_export, tabChooser: true,
+      patchPreview: app.info.patch_export, fileStatistics, tabChooser: true,
       tabs: saved.tabs, spaces: saved.spaces.map(space => space.members),
       viewing: saved.viewing, target: saved.target,
     };
