@@ -229,10 +229,58 @@ def broker(child, profile, expected, check, home):
     return report
 
 
+def changes_settings(env, source):
+    # The GUI and history workers retain their private HOME. Pass only
+    # coordinates, and decline a shell-specific Git configuration rather
+    # than silently showing results under a different effective setup.
+    import pwd
+    home = source.get("HOME")
+    if not home or home != pwd.getpwuid(os.getuid()).pw_dir:
+        return
+    if any(key.startswith(("GIT_CONFIG", "GIT_ATTR_")) or key in (
+            "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE")
+           for key in source):
+        return
+    env.update(SG_CHANGES_MODE="native", SG_CHANGES_HOME=home)
+    if "XDG_CONFIG_HOME" in source:
+        env["SG_CHANGES_XDG"] = source["XDG_CONFIG_HOME"]
+
+
+def workspace_check(base):
+    # Never run the check driver against a person's catalog or settings.
+    root = Path(tempfile.mkdtemp(prefix="workspace-check-", dir=base))
+    profile, repos, home = root / "profile", root / "repos", root / "home"
+    for path in (profile, repos, home):
+        path.mkdir(mode=0o700)
+    env = practice.isolated(home)
+    examples(profile, env)
+    main, _, _, linked, _, filtered = members(profile)
+    (main / "ghost.ignore").write_text("Ignored through XDG\n", encoding="utf-8")
+    (linked / "garden.txt").write_bytes(b"Linked index\n")
+    subprocess.run([practice.git_executable(env["PATH"]), "add", "--", "garden.txt"],
+                   cwd=linked, env=env, stdin=subprocess.DEVNULL, check=True, timeout=30)
+    (linked / "garden.txt").write_bytes(b"Linked disk\n")
+    (filtered / ".gitattributes").write_bytes(b"garden.txt filter=example\n")
+    (filtered / "garden.txt").write_bytes(b"Inspect separately\n")
+    (home / ".gitconfig").write_bytes(b'[filter "example"]\n  clean = false\n')
+    xdg = root / "xdg" / "git"
+    xdg.mkdir(mode=0o700, parents=True)
+    (xdg / "ignore").write_bytes(b"ghost.ignore\n")
+    return profile
+
+
 def launch(profile, expected, check, home):
     mode = "--manager-practice" if expected is not None else "--organizer"
     flags = ["--check"] if check else []
-    with subprocess.Popen([practice.APP, *flags, mode, profile], cwd=home, env=practice.isolated(home),
+    env = practice.isolated(home)
+    if sys.platform == "darwin" and expected is None:
+        if check:
+            env.update(SG_CHANGES_MODE="fixture", SG_CHANGES_HOME=str(profile.parent / "home"),
+                       SG_CHANGES_XDG=str(profile.parent / "xdg"))
+        else:
+            changes_settings(env, os.environ)
+    with subprocess.Popen([practice.APP, *flags, mode, profile], cwd=home, env=env,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
         try:
             report = broker(child, profile, expected, check, home)
@@ -254,23 +302,34 @@ def main():
     parser.add_argument("mode", choices=("organizer", "practice"))
     parser.add_argument("--fresh", action="store_true", help="Use a new profile for this invocation only")
     parser.add_argument("--setup-only", action="store_true", help="Print the profile directory and exit")
-    parser.add_argument("--check", action="store_true", help="Check Manager Practice in a hidden window")
+    parser.add_argument("--check", action="store_true", help="Check a disposable catalog in a hidden window")
+    parser.add_argument("--check-changes", action="store_true",
+                        help="Test an empty macOS Organizer on new synthetic checkouts")
     args = parser.parse_args()
     demo = args.mode == "practice"
     if args.check and not demo:
         parser.error("--check requires Manager Practice.")
+    if args.check_changes and (demo or sys.platform != "darwin" or args.fresh or args.setup_only):
+        parser.error("--check-changes requires the macOS Organizer and its own fresh profile.")
     if not args.setup_only and (not practice.APP.is_file() or not os.access(practice.APP, os.X_OK)):
         raise SystemExit("Build the release app before running Organizer.")
     practice.git_executable(os.environ.get("PATH", ""))
     base = practice.external_path(practice.dogfood_root() / "organizer/v1")
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
     private(base)
-    profile, expected = prepare(base, demo, args.check, args.fresh)
+    if args.check_changes:
+        profile, expected = workspace_check(base), None
+        before = digest(profile.parent / "repos")
+    else:
+        profile, expected = prepare(base, demo, args.check, args.fresh)
     if args.setup_only:
         sys.stdout.buffer.write((str(profile) + "\n").encode("utf-8"))
         return 0
     with tempfile.TemporaryDirectory(dir=base) as home:
-        return launch(profile, expected, args.check, home)
+        result = launch(profile, expected, args.check or args.check_changes, home)
+        if args.check_changes and digest(profile.parent / "repos") != before:
+            raise ValueError("Workspace check changed its Git fixtures.")
+        return result
 
 
 if __name__ == "__main__":

@@ -10,8 +10,9 @@ extends it to individual file versions.
 Tauri Organizer supports searchable local refs, per-scope reading hints
 and a macOS local history overview. It can inspect a second HEAD alongside the viewed checkout,
 reopen explicit local links, and annotate loaded rows. Path cues and saved
-checkpoints require the macOS verification path. Work execution receipts,
-working status on regular folders and network actions remain separate gates.
+checkpoints require the macOS verification path. Explicit Changes inspection
+is available on verified pins in the primary macOS Organizer. Work execution
+receipts, Windows working status and network actions remain separate gates.
 
 
 [The first Tauri slice](adr/0028-tauri-log.md) targets macOS and Windows
@@ -19,8 +20,7 @@ with a shared read-only log. Verify both platform webviews and native
 input independently. The [Organizer](adr/0029-tauri-workspace.md) adds linked checkout grants,
 scoped macOS search, tabs, target and space persistence. The primary Organizer now saves column layouts and per-checkout messages.
 Temporary whole-file review choices are available in the sealed macOS sample.
-Git execution in Tauri, automatic family tracking and AppKit profile handoff remain separate. Committed Files and Details now use verified rows. Working comparisons
-are limited to a macOS synthetic sample. Working changes and write approvals require
+Git execution in Tauri, automatic family tracking and AppKit profile handoff remain separate. Committed Files and Details now use verified rows. Write approvals require
 separate platform gates for identity, locks and recovery. AppKit remains
 available throughout the transition.
 

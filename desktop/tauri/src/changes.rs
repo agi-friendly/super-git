@@ -10,6 +10,9 @@ use super_git_core::git::log::{
 
 use crate::reader::{Checkout, Library, Repository};
 
+#[cfg(target_os = "macos")]
+pub(crate) mod settings;
+
 const MAX_ROWS: usize = 4096;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const LIMIT: &str = "This checkout exceeds the Changes reader limits. Status unknown.";
@@ -55,10 +58,8 @@ pub enum Reply {
 }
 
 pub fn check_scope(scope: Scope) -> Result<(), String> {
-    // An empty HOME hides the user's global attributes and conversion rules.
-    // Only this lab was created under the same isolated Git settings.
-    if scope != Scope::SyntheticLab || !cfg!(target_os = "macos") {
-        return Err("Working status is available only in Manager Practice on macOS.".into());
+    if scope == Scope::Practice || !cfg!(target_os = "macos") {
+        return Err("Working status unavailable for this window.".into());
     }
     Ok(())
 }
@@ -158,6 +159,40 @@ pub fn read(
     request: Request,
 ) -> Result<Reply, String> {
     check_scope(scope)?;
+    if scope != Scope::SyntheticLab {
+        return Err(UNKNOWN.into());
+    }
+    compare(library, pin, request, None)
+}
+
+// Run only in the dedicated child, with standard configuration sources.
+// Never borrow the empty history HOME for a working-tree observation.
+#[cfg(target_os = "macos")]
+pub fn workspace(checkout: &Checkout, id: usize, request: Request) -> Result<Reply, String> {
+    let settings = settings::capture()?;
+    let library = Library::checkout_bound(checkout, id, None).map_err(|_| STALE)?;
+    let repos = library.catalog();
+    let [pin] = repos.as_slice() else {
+        return Err(STALE.into());
+    };
+    if pin.id != id || pin.identity != checkout.identity {
+        return Err(STALE.into());
+    }
+    let index = settings::index(checkout, pin.head.is_none())?;
+    let answer = compare(&library, pin, request, Some(&index))?;
+    if settings::index(checkout, pin.head.is_none())? != index || settings::capture()? != settings {
+        return Err(STALE.into());
+    }
+    library.location(id).map_err(|_| STALE)?;
+    Ok(answer)
+}
+
+fn compare(
+    library: &Library,
+    pin: &Repository,
+    request: Request,
+    index: Option<&[u8; 32]>,
+) -> Result<Reply, String> {
     if let Request::Diff { snapshot, row, .. } = &request {
         if snapshot.len() != 64 || *row >= MAX_ROWS {
             return Err(STALE.into());
@@ -167,10 +202,19 @@ pub fn read(
     if !pin.available || pin.identity.is_empty() || target.identity != pin.identity {
         return Err(STALE.into());
     }
-    check_lab(&target)?;
+    if index.is_none() {
+        check_lab(&target)?;
+    }
     let page = status(&target, pin, true)?;
     let rows = page.changes.ok_or(UNKNOWN)?;
-    let snapshot = snapshot(pin, &rows)?;
+    let mut snapshot = snapshot(pin, &rows)?;
+    if let Some(index) = index {
+        // The same MM row can describe two different index versions.
+        let mut hash = Sha256::new();
+        hash.update(snapshot.as_bytes());
+        hash.update(index);
+        snapshot = format!("{:x}", hash.finalize());
+    }
     let reply = match request {
         Request::List {} => Reply::List {
             name: target.name.clone(),
@@ -216,7 +260,9 @@ pub fn read(
     if library.location(pin.id).map_err(|_| STALE)? != target {
         return Err(STALE.into());
     }
-    check_lab(&target)?;
+    if index.is_none() {
+        check_lab(&target)?;
+    }
     if serde_json::to_vec(&reply).map_err(|_| UNKNOWN)?.len() > MAX_BYTES {
         return Err(LIMIT.into());
     }

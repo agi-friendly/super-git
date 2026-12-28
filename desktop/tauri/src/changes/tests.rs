@@ -25,7 +25,10 @@ fn mixed() -> FileChange {
 
 #[test]
 fn launch_capability_cannot_come_from_the_renderer() {
-    assert!(check_scope(Scope::Workspace).is_err());
+    assert_eq!(
+        check_scope(Scope::Workspace).is_ok(),
+        cfg!(target_os = "macos")
+    );
     assert!(check_scope(Scope::Practice).is_err());
     assert_eq!(
         check_scope(Scope::SyntheticLab).is_ok(),

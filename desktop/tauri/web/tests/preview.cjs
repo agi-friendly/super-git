@@ -9,7 +9,12 @@ const ts = require("typescript");
 
 function node(tag) {
   return {
-    tag, children: [], dataset: {}, attrs: {}, classList: { toggle() {} },
+    tag, children: [], dataset: {}, attrs: {}, value: "", classList: { add() {}, toggle() {} },
+    addEventListener() {},
+    querySelectorAll(selector) {
+      assert.equal(selector, ".changes-file");
+      return this.children.flatMap(item => item.className === "changes-file" ? item : item.querySelectorAll(selector));
+    },
     append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children = items; },
     setAttribute(name, value) { this.attrs[name] = value; },
@@ -23,8 +28,11 @@ const source = ["changes", "preview"].map(name =>
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.None },
 });
-const { PreviewDialog, previewMatches } = new vm.Script(outputText + "\n({PreviewDialog, previewMatches})")
-  .runInNewContext({ AbortController, document: { createElement: node, body: node("body") } });
+const { ChangesPane, changesMode, PreviewDialog, previewMatches } = new vm.Script(outputText +
+  "\n({ChangesPane, changesMode, PreviewDialog, previewMatches})").runInNewContext({
+    AbortController, Option: function() {}, window: { sg: {} },
+    document: { createElement: node, createDocumentFragment: () => node("fragment"), body: node("body") },
+  });
 
 function file(path, index, worktree) {
   return { path, index, worktree, conflict: false, original: null };
@@ -55,6 +63,127 @@ function choose(pane, title, checked = true) {
   box.onchange();
   return box;
 }
+
+// A real user's checkout can have the sample name. The pin can also be
+// outside Open Tabs while another checkout with the same name is visible.
+function changes(read, mode = "workspace") {
+  const state = { revision: 8, target: 0, viewing: 1, tabs: [1],
+    entries: [0, 1].map(id => ({ id, main: !id, name: "Map 1k", path: id + "/Map 1k" })) };
+  return { state, pane: new ChangesPane(node("section"), read, () => {}, () => state, mode) };
+}
+
+const observed = { ...list, kind: "list", name: "Map 1k" };
+
+test("working inspection needs an explicit primary Organizer capability and sample review stays separate", async () => {
+  const info = { workspace: {}, practice: false, secondary: false, sample_changes: false, workspace_changes: true };
+  assert.equal(changesMode(info), "workspace");
+  for (const overrides of [{ workspace: null }, { secondary: true }, { practice: true },
+    { sample_changes: true, workspace_changes: false }]) {
+    assert.equal(changesMode({ ...info, ...overrides }), null);
+  }
+  const mode = changesMode({ ...info, practice: true, sample_changes: true, workspace_changes: false });
+  assert.equal(mode, "sample");
+  let reads = 0;
+  const { pane, state } = changes(async () => { reads++; return observed; }, mode);
+  assert.ok(pane.preview);
+  state.target = 1;
+  await pane.open();
+  assert.ok(pane.root.hidden);
+  state.target = 0;
+  state.entries[0].name = "Another";
+  await pane.open();
+  assert.equal(reads, 0);
+  state.entries[0].name = observed.name;
+  await pane.open();
+  assert.equal(reads, 1);
+  assert.equal(pane.preview.button.disabled, false);
+});
+
+test("workspace inspection reads only on demand, never opens review, and compares exact mixed-file sides", async () => {
+  const requests = [];
+  const { pane, state } = changes(async request => {
+    requests.push({ ...request });
+    return request.kind === "list" ? observed : { ...request, patch: request.side };
+  });
+  assert.equal(pane.preview, undefined);
+  assert.equal(pane.pinned.id, 0);
+  await pane.refresh();
+  assert.equal(requests.length, 0);
+  const before = JSON.stringify(state);
+  await pane.open();
+  assert.match(pane.target.textContent, /Work Target #0/);
+  assert.match(pane.target.title, /0\/Map 1k/);
+  pane.search.value = "map";
+  pane.search.oninput();
+  pane.layout.onclick();
+  assert.deepEqual(requests, [{ kind: "list" }]);
+  pane.files.querySelectorAll(".changes-file")[0].onclick();
+  await pane.settled();
+  assert.equal(pane.patch.textContent, "staged");
+  pane.working.onclick();
+  await pane.settled();
+  assert.equal(pane.patch.textContent, "unstaged");
+  assert.deepEqual(requests.slice(1), ["staged", "unstaged"].map(side =>
+    ({ kind: "diff", snapshot: observed.snapshot, row: 1, side })));
+  assert.equal(JSON.stringify(state), before);
+});
+
+test("replaced or renewed pins discard late lists and patches, even for identical checkout names", async () => {
+  for (const phase of ["list", "diff"]) for (const update of [
+    state => { state.target = 1; },
+    state => { state.entries[0] = { ...state.entries[0] }; },
+    state => { state.revision++; },
+  ]) {
+    let finish;
+    const { pane, state } = changes(request => request.kind !== phase ? Promise.resolve(observed) :
+      new Promise(resolve => { finish = () => resolve(phase === "list" ? observed : { ...request, patch: "stale" }); }));
+    const opened = pane.open();
+    if (phase === "diff") {
+      await opened;
+      pane.files.querySelectorAll(".changes-file")[0].onclick();
+    }
+    update(state);
+    finish();
+    await pane.settled();
+    assert.ok(pane.root.hidden);
+    assert.equal(pane.files.children.length, 0);
+    assert.equal(pane.patch.textContent, "");
+  }
+});
+
+test("a verified empty list differs from a failed or malformed status read", async () => {
+  let reply = { ...observed, rows: [] };
+  const { pane } = changes(async () => {
+    if (!reply) throw Error("private diagnostic");
+    return reply;
+  });
+  await pane.open();
+  assert.match(pane.status.textContent, /No changes/);
+  for (reply of [{ ...observed, name: "Other" }, { ...observed, rows: null }, null]) {
+    await pane.refresh();
+    assert.match(pane.status.textContent, /status unknown/);
+    assert.doesNotMatch(pane.status.textContent, /private/);
+    assert.equal(pane.target.textContent, "");
+    assert.equal(pane.count.textContent, "");
+  }
+});
+
+test("a wrong side, row or snapshot and an empty patch cannot display as a verified comparison", async () => {
+  let override;
+  const { pane } = changes(async request => request.kind === "list" ? observed :
+    { ...request, patch: "staged", ...override });
+  await pane.open();
+  pane.files.querySelectorAll(".changes-file").find(button => button.dataset.row === "1").onclick();
+  await pane.settled();
+  assert.equal(pane.patch.textContent, "staged");
+  assert.equal(pane.working.disabled, false);
+  for (override of [{ side: "staged" }, { row: 0 }, { snapshot: "c".repeat(64) }, { patch: "" }]) {
+    pane.working.onclick();
+    await pane.settled();
+    assert.equal(pane.patch.textContent, "");
+    assert.match(pane.status.textContent, /Cannot verify/);
+  }
+});
 
 test("no implicit selection or execution, exact sorted row indices and independent whole-file versions", async () => {
   const requests = [];

@@ -31,6 +31,12 @@ The revision dialog obtains a grant from a verified log page, then uses
 short-lived native handles for tree entries and parent comparisons. The
 committed snapshot never falls back to the working filesystem. A separate
 worker operation checks the pinned synthetic sample for the Changes pane.
+The regular primary macOS Organizer uses a dedicated worktree reader
+only after a Changes request. Its launch mode restores the standard
+configuration locations for that read. It accepts a registered member
+from the host, never a folder request, plan or preview. It shares the
+[conversion guard](adr/0021-desktop-filter-safety.md) and
+[per-side diff reader](adr/0026-changes.md) with AppKit.
 The native window has independent cancellation generations for the log,
 revision inspection and working comparisons. Verify the current authority
 again before publishing results. These operations do not invoke a writer.

@@ -274,3 +274,16 @@ picking, clipboard, dragging, IME and accessibility separately.
 actual Stage and Commit, multi-repository execution and receipt recovery,
 Work History and all Fetch transports remain outside this revision.
 Keep AppKit available.
+
+## After the sample review
+
+The family observer in `d66ef71` is an explicit, bounded macOS check.
+The [macOS Organizer Changes](../desktop/tauri/README.md#inspect-a-pinned-checkout-on-macos)
+reader now covers registered primary and linked checkouts. It preserves
+the pin, draft and log selection across separate staged and working views.
+Run `./Organizer.command --check-changes` and the packaged
+`tests/verify_workspace_changes.py` suite. Test installation-specific
+settings separately. The ordinary Workspace single-folder launcher remains
+a standalone log. General Git writes, Windows working status and execution
+receipts are independent gates. Keep the legacy profile handoff rehearsal
+as a condition for retirement.

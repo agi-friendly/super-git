@@ -218,6 +218,31 @@ comparison. A partial history is labeled. A binary, unsupported or oversized
 blob has no invented preview. Close the dialog to return to the original
 log. Use the second log window for independent navigation.
 
+### Inspect a pinned checkout on macOS
+
+Start **Organizer.command** and register an exact main or linked checkout.
+Pin it in Open Tabs. In Work choose **Changes** or press Shift+Command+D
+with focus on the log. The heading identifies the pin, its checked-out
+branch and actual HEAD, even while a different log or ref is selected.
+A linked checkout shows the family and the folder. Switch between the
+tree and list or filter by path or version. A mixed file initially
+shows HEAD → Index. Choose Index → Working tree to see later edits.
+New files show raw text. Refresh after saving in another tool. Back to
+Log preserves the previous selection and position. No file choices,
+preview approvals or Git mutations result from inspecting these rows.
+
+Only this explicit read uses the trusted installation's system settings
+and the user's standard HOME and optional XDG locations. Use the launcher
+without custom Git environment overrides. Unknown means inspection failed.
+A global conversion driver may be installed, but active filter rules,
+external attributes, config includes, unsafe ignore paths, an index lock,
+a shared index or a replaced checkout can prevent inspection. A custom
+global ignore must be an exact private path below HOME or use `~/`.
+The limits include 1 MiB per settings or ignore file, 8 MiB for the
+index, 4,096 changed rows, 4 MiB per response and 1 MiB per patch.
+The comparison is an observation, not a filesystem lock. The standalone
+**Workspace** log, secondary windows and Windows have no working status.
+
 In the macOS Manager Practice profile, pin **Map 1k**, open another log
 and choose **Changes**. Compare the staged version of `map.txt` with
 its working version. The two patches use different starting points.
@@ -238,9 +263,9 @@ checkout remains unchanged. No execution token is returned. If the
 launcher reports a changed example, close it and start a separate
 `ManagerPractice.command --fresh`. Do not repair or reuse altered data.
 
-Outside this dedicated sample, working status remains unavailable. An
-isolated history reader cannot infer which global settings affect real
-files. The general Workspace and Windows capabilities stay closed.
+Review Files is confined to that example. The general macOS Organizer
+can display changes but cannot stage or commit them. Overview and
+ordinary history reads never collect working status.
 
 ## Choose data
 
@@ -268,6 +293,17 @@ neither draft state nor status to infer a clean working tree.
 
 ## Verify
 
+On macOS the Organizer check always creates a new disposable catalog
+and six real example checkouts. It drives the ordinary Organizer controls
+in a hidden window. The test broker supplies folders and synthetic HOME
+and XDG inputs. System settings are disabled for this test. Passing it
+does not certify a specific machine's settings or physical keyboard.
+The worker suite compares raw Git patches and records before/after
+fingerprints, refusals and the tested executable digest. On a stock Mac
+with empty system config and attribute locations, repeat the worker
+suite with `--apple-empty-system` to exercise the native system lookup
+under Apple Git with synthetic user settings.
+
 Build the same release first. In the nested Cargo workspace run
 
 ```sh
@@ -284,6 +320,8 @@ root for all commands and write the report outside a checkout.
 python3 -I -B tests/verify_ui.py --report "$SUPER_GIT_DOGFOOD_ROOT/check.json"
 ./Workspace.command --check
 python3 -I -B tests/verify_reader.py
+./Organizer.command --check-changes
+python3 -I -B tests/verify_workspace_changes.py
 ```
 
 For Windows set the root in the environment first. Use direct byte

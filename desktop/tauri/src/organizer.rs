@@ -103,6 +103,7 @@ impl Organizer {
             (true, true) => "practice-check",
             (true, false) => "practice-v1",
             (false, false) => "local",
+            (false, true) if cfg!(target_os = "macos") => "workspace-check",
             _ => return Err(INVALID.into()),
         };
         if dir.file_name() != Some("profile".as_ref())
@@ -110,6 +111,22 @@ impl Organizer {
             || !(name == allowed || name.starts_with(&format!("{allowed}-")))
         {
             return Err(INVALID.into());
+        }
+        #[cfg(target_os = "macos")]
+        if !practice {
+            let fixture =
+                std::env::var_os("SG_CHANGES_MODE").as_deref() == Some("fixture".as_ref());
+            if fixture != check
+                || check
+                    && (std::env::var_os("SG_CHANGES_HOME").as_deref()
+                        != Some(base.join("home").as_os_str())
+                        || std::env::var_os("SG_CHANGES_XDG").as_deref()
+                            != Some(base.join("xdg").as_os_str())
+                        || !matches!(std::fs::symlink_metadata(dir.join("workspace.json")),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound))
+            {
+                return Err(INVALID.into());
+            }
         }
         let model = Workspace::open(dir).map_err(|e| format!("{INVALID} {e}"))?;
         let examples = practice.then(|| base.join("repos"));
@@ -214,8 +231,8 @@ impl Organizer {
         })
     }
 
-    // A pin can outlive its tab. Verify it separately from viewing. The
-    // empty worker HOME does not represent ordinary users' conversion rules.
+    // Only the sealed example can reach the stage/commit preview.
+    // Read-only inspection of a real work target uses a different grant.
     pub fn verify_sample(&self) -> Result<(), String> {
         if self.examples.is_none() {
             return Err(UNAVAILABLE.into());
@@ -235,6 +252,22 @@ impl Organizer {
             return Err(UNAVAILABLE.into());
         }
         Ok(grant)
+    }
+
+    // A work pin can outlive its tab. The layout revision also catches a
+    // round trip through another pin while a slow comparison is in flight.
+    pub fn changes_target(&self) -> Result<(u64, ReadGrant), String> {
+        let layout = self.snapshot()?;
+        let id = layout.target.ok_or(UNAVAILABLE)?;
+        let grant = if self.practice() {
+            self.sample()?
+        } else {
+            self.grant(id)?
+        };
+        if id != grant.repo.id || self.snapshot()?.revision != layout.revision {
+            return Err(STALE.into());
+        }
+        Ok((layout.revision, grant))
     }
 
     pub fn save_columns(

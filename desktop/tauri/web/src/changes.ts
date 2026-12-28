@@ -23,6 +23,16 @@ interface ChangeComparison {
 type ChangesRequest = { kind: "list" } | ChangeComparison;
 type ChangesReply = ChangeList | (ChangeComparison & { patch: string });
 
+type ChangesMode = "sample" | "workspace";
+
+// The native host grants each capability separately. A local checkout
+// named like the example must never acquire the sample review controls.
+function changesMode(info: AppInfo): ChangesMode | null {
+  if (info.secondary || !info.workspace) return null;
+  if (info.practice) return info.sample_changes ? "sample" : null;
+  return info.workspace_changes ? "workspace" : null;
+}
+
 function changeNode<K extends keyof HTMLElementTagNameMap>(tag: K, style = "", text = "") {
   const node = document.createElement(tag);
   if (style) node.className = style;
@@ -54,7 +64,8 @@ function changeTitle(file: ChangedPath): string {
 }
 
 class ChangesPane {
-  readonly preview = new PreviewDialog(window.sg.preview);
+  private readonly preview?: PreviewDialog;
+  private opened?: { pin: WorkspaceEntry; revision: number };
   private readonly target = changeNode("strong", "changes-target");
   private readonly search = changeNode("input");
   private readonly filter = changeNode("select");
@@ -84,12 +95,14 @@ class ChangesPane {
   constructor(
     private readonly root: HTMLElement,
     private readonly read: (request: ChangesRequest, signal: AbortSignal) => Promise<ChangesReply>,
-    back: () => void,
+    private readonly back: () => void,
+    private readonly workspace: () => WorkspaceSnapshot | null,
+    private readonly mode: ChangesMode,
   ) {
     root.classList.add("changes-pane");
     root.setAttribute("aria-label", "Work target changes");
     const heading = changeNode("div", "changes-heading");
-    const leave = changeButton("Back to Log", () => { this.close(); back(); });
+    const leave = changeButton("Back to Log", () => { this.close(); this.back(); });
     const refresh = changeButton("Refresh Changes", () => void this.refresh());
     leave.id = "hide-changes";
     refresh.id = "refresh-changes";
@@ -99,7 +112,12 @@ class ChangesPane {
     this.filter.id = "changes-filter";
     this.layout.id = "changes-layout";
     this.search.id = "changes-search";
-    heading.append(leave, this.target, this.preview.button, refresh, this.cancel);
+    heading.append(leave, this.target);
+    if (mode === "sample") {
+      this.preview = new PreviewDialog(window.sg.preview);
+      heading.append(this.preview.button);
+    }
+    heading.append(refresh, this.cancel);
     this.search.type = "search";
     this.search.placeholder = "Filter paths";
     this.search.setAttribute("aria-label", "Filter changed paths");
@@ -134,17 +152,40 @@ class ChangesPane {
     this.close();
   }
 
+  get pinned() {
+    const state = this.workspace();
+    const entry = state?.entries.find(row => row.id === state.target);
+    if (this.mode === "sample" && (entry?.name !== "Map 1k" || !entry.main)) return undefined;
+    return entry;
+  }
+
   open() {
     this.close();
+    const state = this.workspace();
+    const pin = this.pinned;
+    if (!state || !pin) return;
+    this.opened = { pin, revision: state.revision };
     this.root.hidden = false;
     return this.refresh();
   }
 
   close() {
     this.root.hidden = true;
+    this.opened = undefined;
     this.search.value = "";
     this.filter.value = "all";
     this.clearList();
+  }
+
+  // A pin can stay outside the visible tabs. A new registration can
+  // reuse its ID, so discard observations when the grant is renewed.
+  private currentPin() {
+    const opened = this.opened;
+    if (!opened || this.root.hidden) return;
+    if (opened.pin === this.pinned && opened.revision === this.workspace()?.revision) return opened.pin;
+    this.close();
+    this.back();
+    return undefined;
   }
 
   // A superseded request may still be crossing the native cancellation
@@ -157,7 +198,7 @@ class ChangesPane {
 
   async settled() {
     while (this.jobs.size) await Promise.all(this.jobs);
-    await this.preview.settled();
+    await this.preview?.settled();
   }
 
   private stop() {
@@ -194,7 +235,7 @@ class ChangesPane {
   private clearList() {
     this.clearSelection();
     this.list = undefined;
-    this.preview.setList(undefined);
+    this.preview?.setList(undefined);
     this.duplicates.clear();
     this.target.textContent = "";
     this.target.title = "";
@@ -208,22 +249,26 @@ class ChangesPane {
   }
 
   private async readList() {
-    if (this.root.hidden) return;
+    const pin = this.currentPin();
+    if (!pin) return;
     const previous = this.selected;
     this.clearList();
     const current = this.begin();
     this.notice("Checking the pinned work target…");
     try {
       const list = await this.read({ kind: "list" }, current.signal);
-      if (this.pending !== current) return;
-      if (list.kind !== "list" || !/^[a-f0-9]{64}$/.test(list.snapshot)) throw Error();
-      this.pending = undefined;
-      this.cancel.hidden = true;
+      if (this.pending !== current || !this.currentPin()) return;
+      if (list.kind !== "list" || list.name !== pin.name || !Array.isArray(list.rows) ||
+          !/^[a-f0-9]{64}$/.test(list.snapshot)) throw Error();
       this.list = list;
-      this.preview.setList(list);
-      this.target.textContent = ["Work Target", changeLabel(list.name),
+      this.preview?.setList(list);
+      // Git names the entire family after the primary checkout. Show the
+      // linked directory as well, without using the label to resolve a file.
+      const folder = !pin.main && pin.path ? pin.path.slice(pin.path.lastIndexOf("/") + 1) : "";
+      const name = folder ? list.name + " / " + folder : list.name;
+      this.target.textContent = ["Work Target #" + pin.id, changeLabel(name),
         changeLabel(list.branch ?? "Detached HEAD"), list.head ?? "Unborn"].join(" · ");
-      this.target.title = this.target.textContent;
+      this.target.title = this.target.textContent + (pin.path ? "\n" + changeLabel(pin.path) : "");
       this.staged.textContent = list.head ? "HEAD → Index" : "Empty tree → Index";
       const seen = new Set<string>();
       for (const row of list.rows) {
@@ -232,9 +277,11 @@ class ChangesPane {
       }
       this.search.disabled = this.filter.disabled = this.layout.disabled = false;
       this.renderFiles();
+      this.pending = undefined;
+      this.cancel.hidden = true;
       if (previous?.snapshot === list.snapshot) await this.select(previous.row, previous.side);
     } catch {
-      if (this.pending !== current) return;
+      if (this.pending !== current || !this.currentPin()) return;
       this.clearList();
       this.notice("Working status unknown. Check the pinned target and refresh Changes.", true);
     }
@@ -318,6 +365,7 @@ class ChangesPane {
   }
 
   private async compare(side: ChangeSide) {
+    if (!this.currentPin()) return;
     const selected = this.selected;
     const file = selected && this.list?.rows[selected.row];
     if (!selected || !file || !changeVersion(file, side)) return;
@@ -329,14 +377,15 @@ class ChangesPane {
     this.notice("Reading the selected version…");
     try {
       const reply = await this.read(request, current.signal);
-      if (this.pending !== current) return;
+      if (this.pending !== current || !this.currentPin()) return;
       if (reply.kind !== "diff" || reply.snapshot !== request.snapshot ||
-          reply.row !== request.row || reply.side !== request.side) throw Error();
+          reply.row !== request.row || reply.side !== request.side ||
+          typeof reply.patch !== "string" || !reply.patch) throw Error();
       this.patch.textContent = reply.patch;
       this.patch.scrollTop = this.patch.scrollLeft = 0;
       this.notice("Read-only comparison. Refresh after external edits.");
     } catch {
-      if (this.pending !== current) return;
+      if (this.pending !== current || !this.currentPin()) return;
       this.notice("Cannot verify this version. Refresh Changes or inspect the file in Git.", true);
     } finally {
       if (this.pending === current) {

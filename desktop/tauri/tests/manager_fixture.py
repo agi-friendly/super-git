@@ -44,6 +44,8 @@ def main():
     assert len({local, manual, check, fresh}) == 4
     assert not any(local.iterdir()) and not (local.parent / "repos").exists()
     setup("organizer", "--check", reject=True)
+    setup("organizer", "--check-changes", reject=True)  # incompatible with setup-only
+    setup("practice", "--check-changes", reject=True)
     setup("practice", "--folder", str(home), reject=True)
     assert local == setup("organizer") and manual == setup("practice")
     assert check == setup("practice", "--check")

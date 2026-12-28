@@ -31,11 +31,23 @@ For Tauri revision inspection the host resolves a window-local page ticket
 and row, then verifies the exact source and scope. The native viewer retains
 path tokens and parent choices. Manager Practice limits direct selection,
 family approval and subsequent linked metadata to its example root before
-following a pointer. On macOS the only working comparison is the fixed
-synthetic Map checkout in that profile. Recheck the actual pinned member,
-HEAD, status records, file side and index independently of Viewing. Never
-treat that comparison as an approval or an ordinary checkout as clean
-under an isolated Git configuration.
+following a pointer. Only the fixed Map checkout in that example profile
+supports working comparisons and disposable review.
+
+For ordinary macOS Organizer Changes the launcher supplies the account
+home and optional XDG directory only to a dedicated local worker.
+The Git installation and its system configuration are trusted, including
+the initial lookup of the system Git config path. Reject unsupported
+shell overrides or missing settings context. Refuse config includes,
+redirected or oversized inputs and global attribute sources. Bind the
+settings and ignore files before and after inspection. Keep their bytes
+and digests private. Only the core's private Git directory may convert
+working content. Recheck the member, scope, branch, HEAD, file side,
+status records and index independently of Viewing. An index digest binds
+the selected row even when a new staged version has the same status.
+Working content is observed when the diff is read. Neither the observation
+nor the draft grants a preview or execution. Only a verified empty result
+means clean. Keep the standalone log and Windows working status unavailable.
 
 Organizer messages remain private plain text. A native request takes the
 current pin and rechecks its approved member, branch, full tip and draft
