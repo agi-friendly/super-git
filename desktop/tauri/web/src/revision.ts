@@ -138,9 +138,11 @@ class RevisionPanel {
   private commit?: RevisionDetails;
   private sections: HTMLElement[] = [];
   private edges: RevisionEdge[] = [];
+  private patch?: PatchDialog;
 
   constructor(private readonly log: LogHistory,
-              private readonly copyMessage: (event: MouseEvent, message: LogMessage) => void) {
+              private readonly copyMessage: (event: MouseEvent, message: LogMessage) => void,
+              private readonly canExport: boolean) {
     const controls = revisionNode("div", "", "revision-controls");
     this.details.title = "Read the full message and first-parent patch for one selected commit";
     this.files.title = "Browse files at one selected commit";
@@ -241,6 +243,7 @@ class RevisionPanel {
 
   async settled() {
     await this.pending;
+    await this.patch?.pending;
   }
 
   close() {
@@ -252,6 +255,8 @@ class RevisionPanel {
   }
 
   private reset() {
+    this.patch?.close();
+    this.patch = undefined;
     this.anchor = undefined;
     this.ticket = "";
     this.source.textContent = this.status.textContent = this.alert.textContent = "";
@@ -374,6 +379,17 @@ class RevisionPanel {
       this.copyMessage(event, { selection, text: details.message });
     };
     this.path.append(copy);
+    if (this.canExport) {
+      const ticket = this.ticket;
+      this.path.append(revisionButton("Create Patch…", () => {
+        if (this.patch?.open) return;
+        this.patch = new PatchDialog(ticket, details, () =>
+          this.dialog.open && this.ticket === ticket && this.commit === details &&
+          !!sameLogSelection(selection, logSelection(this.log)));
+      }, "revision-export"));
+    } else {
+      this.path.append(revisionNode("span", "Patch export requires the primary macOS Organizer."));
+    }
     if (forCopy) this.status.textContent = details.message
       ? "Review the message below, then choose Copy Full Message."
       : "This commit has no message to copy.";

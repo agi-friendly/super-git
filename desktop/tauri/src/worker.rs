@@ -61,6 +61,8 @@ enum Operation {
         action: crate::signals::Action,
     },
     Link(Box<crate::links::Check>),
+    #[cfg(target_os = "macos")]
+    Patch(Box<crate::patch_export::Plan>),
     Revision {
         anchor: Box<crate::revision::Anchor>,
         action: crate::revision::Action,
@@ -121,6 +123,15 @@ pub fn link(
     }
     check.accepts(checkout)?;
     invoke(source, Operation::Link(Box::new(check.clone())), cancel)
+}
+
+#[cfg(target_os = "macos")]
+pub fn patch(
+    source: &Source,
+    plan: &crate::patch_export::Plan,
+    cancel: &AtomicBool,
+) -> Result<crate::patch_export::Output, String> {
+    invoke(source, Operation::Patch(Box::new(plan.clone())), cancel)
 }
 
 pub fn revision(
@@ -446,6 +457,8 @@ fn invoke<T: DeserializeOwned>(
     let tracking = matches!(operation, Operation::Track(_));
     let workspace = matches!(operation, Operation::Changes { .. })
         && matches!(source, Source::Member { boundary: None, .. });
+    #[cfg(target_os = "macos")]
+    let local_scratch = workspace || matches!(operation, Operation::Patch(_));
     let data = serde_json::to_vec(&(source, operation)).map_err(|_| FAILED)?;
     if data.len() > if tracking { FAMILY_INPUT } else { INPUT } {
         return Err(LIMIT.into());
@@ -459,7 +472,7 @@ fn invoke<T: DeserializeOwned>(
     let temp = env::temp_dir().canonicalize().map_err(|_| FAILED)?;
     check_scratch(&temp)?;
     #[cfg(target_os = "macos")]
-    if workspace {
+    if local_scratch {
         crate::changes::settings::require_local(&temp)?;
     }
     let home = builder
@@ -628,6 +641,21 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
         return Err(FAILED.into());
     }
     match operation {
+        #[cfg(target_os = "macos")]
+        Operation::Patch(plan) => {
+            let Source::Member { id, checkout, .. } = &source else {
+                return Err(FAILED.into());
+            };
+            if *id != plan.anchor().repo || checkout.identity != plan.anchor().identity {
+                return Err(FAILED.into());
+            }
+            crate::changes::settings::require_local(&checkout.path).map_err(|_| FAILED)?;
+            crate::changes::settings::require_local(&checkout.git_dir).map_err(|_| FAILED)?;
+            reply(
+                bound(&source, *id, &checkout.identity)
+                    .and_then(|lib| crate::patch_export::inspect(&lib, *plan)),
+            )
+        }
         Operation::Revision { anchor, action } => reply(
             bound(&source, anchor.repo, &anchor.identity).and_then(|lib| {
                 let identity = anchor.identity.clone();

@@ -104,6 +104,13 @@ impl View {
         };
         let plan = state.viewer.plan(&request, opening)?;
         let job = state.files.reserve(generation, &self.pending)?;
+        #[cfg(target_os = "macos")]
+        {
+            // Do not let a still-visible old ticket initiate another export
+            // while the replacement Details or Files read is in flight.
+            state.viewer.revoke_details();
+            state.patch.reset();
+        }
         Ok(Inspection { job, plan })
     }
 
@@ -192,6 +199,8 @@ impl View {
         } else {
             if generation >= state.files.generation {
                 state.viewer = revision::Viewer::default();
+                #[cfg(target_os = "macos")]
+                state.patch.reset();
             }
             state.files.cancel(generation);
         }

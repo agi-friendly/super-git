@@ -1,6 +1,8 @@
 //! The two webviews share only the approved catalog. Selection, anchors and
 //! cancellation stay window-local, including when a closed window is reopened.
 mod inspector;
+#[cfg(target_os = "macos")]
+pub mod patch;
 mod reviews;
 pub mod tracking;
 use inspector::Inspector;
@@ -23,6 +25,8 @@ struct Window {
     files: Inspector,
     changes: Inspector,
     viewer: crate::revision::Viewer,
+    #[cfg(target_os = "macos")]
+    patch: patch::Panel,
     reviews: reviews::Reviews,
 }
 impl Window {
@@ -30,6 +34,8 @@ impl Window {
         self.stop();
         self.reviews.invalidate();
         self.files.stop();
+        #[cfg(target_os = "macos")]
+        self.patch.reset();
         self.changes.stop();
         self.viewer = Default::default();
     }
@@ -132,6 +138,8 @@ impl View {
             window.navigation.saved = saved;
             window.reviews.invalidate();
             window.files.stop();
+            #[cfg(target_os = "macos")]
+            window.patch.reset();
             window.viewer = Default::default();
         }
         let request = window.navigation.plan(action, repos)?;

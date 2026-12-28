@@ -41,6 +41,14 @@ impl Drop for Store {
 }
 
 impl Store {
+    #[cfg(target_os = "macos")]
+    pub(super) fn verified_directory(&self) -> Result<&Path, String> {
+        if self.observe()? != self.saved {
+            return Err(STALE.into());
+        }
+        Ok(&self.dir)
+    }
+
     pub fn open(dir: &Path) -> Result<Self, String> {
         let dir = platform::profile_path(dir)?;
         if dir

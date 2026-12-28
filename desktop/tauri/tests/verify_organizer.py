@@ -63,6 +63,7 @@ def check_report(proc, restart, expected):
     assert report["linked"] and report["combined"] and report["signals"]
     assert report["checkpoint"] is (sys.platform == "darwin")
     assert report["revision"] is True and report["changes"] is (sys.platform == "darwin")
+    assert report["patchPreview"] is (sys.platform == "darwin")
     ids = report["ids"]
     assert len(ids) == len(set(ids)) == 6
     atlas, north, south, one, two, three = ids
