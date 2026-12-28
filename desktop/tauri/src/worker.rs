@@ -419,7 +419,7 @@ fn bytes(input: impl Read, limit: usize) -> Result<Vec<u8>, String> {
 
 // A caller may set TMPDIR to a subdirectory of the very checkout we are
 // about to read. Refuse before creating even a transient worker home there.
-fn check_scratch(path: &Path) -> Result<(), String> {
+pub(crate) fn check_scratch(path: &Path) -> Result<(), String> {
     for parent in path.ancestors() {
         if parent
             .file_name()
@@ -617,9 +617,7 @@ fn reply(value: Result<impl Serialize, String>) -> Result<(), String> {
         .map_err(|_| FAILED.into())
 }
 
-/// Private child path, before GUI initialization. Only reader-owned display
-/// errors cross the pipe. Never serialize process diagnostics or OS errors.
-pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
+pub(crate) fn verify_environment(workspace: bool) -> Result<(), String> {
     let system = workspace && env::var_os("SG_CHANGES_MODE").as_deref() == Some("native".as_ref());
     if OFFLINE.iter().any(|(k, v)| {
         let expected = if system && matches!(*k, "GIT_CONFIG_NOSYSTEM" | "GIT_ATTR_NOSYSTEM") {
@@ -637,6 +635,13 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
     {
         return Err(FAILED.into());
     }
+    Ok(())
+}
+
+/// Private child path, before GUI initialization. Only reader-owned display
+/// errors cross the pipe. Never serialize process diagnostics or OS errors.
+pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
+    verify_environment(workspace)?;
     let input = bytes(
         io::stdin().lock(),
         if tracking { FAMILY_INPUT } else { INPUT },

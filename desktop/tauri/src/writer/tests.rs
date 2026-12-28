@@ -1,3 +1,5 @@
+mod observation;
+
 use super::*;
 
 #[test]

@@ -405,8 +405,21 @@ impl Organizer {
         &self,
         f: impl FnOnce(&mut Workspace) -> Result<T, String>,
     ) -> Result<T, String> {
+        if self.writer_profile.is_none() {
+            return Err(BUSY.into());
+        }
+        self.with_review_pin(f)
+    }
+
+    // Reading the same pin and saved message never confers the lab's
+    // separate launch, journal or native confirmation authority.
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    pub(crate) fn with_review_pin<T>(
+        &self,
+        f: impl FnOnce(&mut Workspace) -> Result<T, String>,
+    ) -> Result<T, String> {
         let mut state = self.lock()?;
-        if self.writer_profile.is_none()
+        if self.examples.is_some()
             || state.draft.is_some()
             || state.pending.is_some()
             || state.active.is_some()

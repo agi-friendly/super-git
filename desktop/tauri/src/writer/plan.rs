@@ -1,64 +1,20 @@
-//! All authority is reconstructed from the native pin and its saved draft.
-//! Selection numbers refer to one observed list, never to caller-supplied paths.
+//! Only the lab's native grant may turn an observation into a one-use
+//! request for a system confirmation. Ordinary profiles have no such grant.
 use super::*;
 use crate::{
-    changes::{self, settings},
-    preview::{self, witness, Version},
-    reader::{Library, Repository},
-    workspace::{DraftRequest, DraftView, Workspace},
+    preview::{self, Version},
+    workspace::Workspace,
 };
-use super_git_core::git::{
-    local_commit::{self, stage, CommitInput, CommitScope, ReconcileInput},
-    log,
-};
+use preflight::{Comparison, Observation, Pin, MESSAGE};
+use super_git_core::git::local_commit::{self, stage, ReconcileInput};
 
-const INELIGIBLE: &str =
-    "Cannot safely review these versions. Check the index, branch, locks and checkout settings.";
-const MESSAGE: &str =
-    "Save or restore the draft for the current branch and HEAD before committing.";
 const LIMIT: &str = "Choose a smaller review with ordinary text paths and no hidden characters.";
-
-struct Selection {
-    action: Kind,
-    rows: Vec<usize>,
-    snapshot: String,
-}
 
 pub(super) struct Review {
     pub intent: Intent,
     pub preview: Preview,
-    selection: Selection,
-    revision: u64,
-    repo: Repository,
-    draft: DraftView,
-    bytes: witness::Witness,
-    guard: guard::Guard,
-    settings: [u8; 32],
+    observed: Observation,
     issued: Instant,
-}
-
-fn target(workspace: &Workspace) -> Result<(u64, usize, Checkout), String> {
-    let snap = workspace.snapshot();
-    let id = snap.target.ok_or(STALE)?;
-    Ok((snap.revision, id, workspace.entry(id).ok_or(STALE)?.clone()))
-}
-
-fn digest(bytes: [u8; 32]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn inspect(writer: &Writer, c: &Checkout) -> Result<(guard::Guard, [u8; 32], String), String> {
-    validate_location(&writer.profile, c)?;
-    let settings = environment::context(&writer.profile, writer.check)?;
-    let held = guard::capture(c)?;
-    let index = digest(settings::preflight(c)?.ok_or(INELIGIBLE)?);
-    // Reading a catalog member never grants write authority.
-    if log::worktree_generation(&c.path, &c.git_dir).map_err(|_| STALE)? != c.member_id {
-        return Err(STALE.into());
-    }
-    environment::verify_objects(&c.path, writer)?;
-    held.recheck(c)?;
-    Ok((held, settings, index))
 }
 
 impl Review {
@@ -74,18 +30,17 @@ impl Review {
         snapshot: String,
         rows: Vec<usize>,
     ) -> Result<Self, String> {
-        if snapshot.len() != 64 || !(1..=128).contains(&rows.len()) {
-            return Err(STALE.into());
-        }
-        let selection = Selection {
-            action,
-            rows,
-            snapshot,
-        };
         Self::build(
             writer,
             manager,
-            selection,
+            preview::Request {
+                snapshot,
+                rows,
+                version: match action {
+                    Kind::Stage => Version::Working,
+                    Kind::Commit => Version::Staged,
+                },
+            },
             Uuid::new_v4().to_string(),
             Uuid::new_v4().to_string(),
         )
@@ -94,90 +49,36 @@ impl Review {
     fn build(
         writer: &Writer,
         manager: &Organizer,
-        selection: Selection,
+        selection: preview::Request,
         id: String,
         token: String,
     ) -> Result<Self, String> {
-        let (revision, repo_id, checkout) = manager.with_write_pin(|m| target(m))?;
-        let (guard, settings, index) = inspect(writer, &checkout)?;
-        let library = Library::checkout_bound(&checkout, repo_id, checkout.path.parent())
-            .map_err(|_| STALE)?;
-        let repos = library.catalog();
-        let [repo] = repos.as_slice() else {
-            return Err(STALE.into());
+        let pin = manager.with_write_pin(Pin::capture)?;
+        validate_location(&writer.profile, &pin.checkout)?;
+        let settings = environment::context(&writer.profile, writer.check)?;
+        let cancel = writer.cancellation()?;
+        let observed = Observation::read(pin, selection, &cancel)?;
+        let comparison = observed.compare(manager, Some(&id), &cancel)?;
+        let (action, plan) = match &comparison {
+            Comparison::Stage(p) => (Kind::Stage, p.plan_id.clone()),
+            Comparison::Commit(p, _) => (Kind::Commit, p.plan_id.clone()),
         };
-        let list = changes::workspace(
-            &checkout,
-            repo_id,
-            changes::Request::List {},
-            checkout.path.parent(),
-        )?;
-        let changes::Reply::List {
-            snapshot,
-            rows,
-            head,
-            branch,
-            ..
-        } = list
-        else {
-            return Err(STALE.into());
-        };
-        if selection.snapshot != snapshot
-            || !repo.available
-            || repo.identity != checkout.identity
-            || branch.as_ref() != Some(&checkout.branch)
-            || repo.branch != branch
-            || repo.head != head
-            || library.location(repo_id)? != checkout
-        {
-            return Err(STALE.into());
-        }
-        let version = match selection.action {
-            Kind::Stage => Version::Working,
-            Kind::Commit => Version::Staged,
-        };
-        let paths = preview::selected(
-            &preview::Request {
-                snapshot,
-                rows: selection.rows.clone(),
-                version,
-            },
-            &rows,
-        )?;
-        let bytes = witness::read(&checkout.path, &rows, version, &paths)?;
-        if bytes.index_hash() != index {
-            return Err(STALE.into());
-        }
-        let draft = manager.with_write_pin(|m| {
-            if target(m)? != (revision, repo_id, checkout.clone()) {
-                return Err(STALE.into());
-            }
-            m.draft(Some(repo), DraftRequest::Open {})
-        })?;
-        let mut intent = Intent {
+        let intent = Intent {
             id,
-            action: selection.action,
-            checkout,
-            head: head.ok_or(STALE)?,
-            plan: String::new(),
-            paths,
-            index,
+            action,
+            plan,
+            checkout: observed.pin.checkout.clone(),
+            head: observed.head.clone(),
+            paths: observed.paths.clone(),
+            index: observed.index_hash().to_owned(),
         };
-        let preview = match intent.action {
-            Kind::Stage => {
-                let plan = stage::preview(&intent.stage()).map_err(|_| INELIGIBLE)?;
-                let r = plan.review;
-                if !r.blockers.is_empty()
-                    || r.paths != intent.paths
-                    || r.head != intent.head
-                    || r.branch != intent.checkout.branch
-                {
-                    return Err(INELIGIBLE.into());
-                }
-                intent.plan = plan.plan_id;
+        let display = intent.display()?;
+        let preview = match comparison {
+            Comparison::Stage(p) => {
+                let r = p.review;
                 Preview {
                     token,
-                    display: intent.display()?,
+                    display,
                     patch: r.patch,
                     remaining_staged: r.remaining_staged,
                     overwrites: r.overwrites,
@@ -188,52 +89,29 @@ impl Review {
                     committer: None,
                 }
             }
-            Kind::Commit => {
-                let message = draft.review_message()?.ok_or(MESSAGE)?;
-                let plan =
-                    local_commit::preview(&intent.commit(message)).map_err(|_| INELIGIBLE)?;
-                let r = plan.review;
-                if !r.blockers.is_empty()
-                    || r.staged_paths != intent.paths
-                    || r.head != intent.head
-                    || r.branch != intent.checkout.branch
-                    || r.author.is_empty()
-                    || r.committer.is_empty()
-                    || r.index_hash != intent.index
-                {
-                    return Err(INELIGIBLE.into());
-                }
-                intent.plan = plan.plan_id;
+            Comparison::Commit(p, message) => {
+                let r = p.review;
                 Preview {
                     token,
-                    display: intent.display()?,
+                    display,
                     patch: r.staged_diff,
                     remaining_staged: r.remaining_staged,
                     overwrites: vec![],
                     excluded: r.excluded,
                     excluded_patch: r.unstaged_diff,
-                    message: Some(message.into()),
+                    message: Some(message),
                     author: Some(r.author),
                     committer: Some(r.committer),
                 }
             }
         };
-        let c = &intent.checkout;
-        if preview.patch.is_empty()
-            || bytes != witness::read(&c.path, &rows, version, &intent.paths)?
-        {
+        if environment::context(&writer.profile, writer.check)? != settings {
             return Err(STALE.into());
         }
         let proposal = Self {
             intent,
             preview,
-            selection,
-            revision,
-            repo: repo.clone(),
-            draft,
-            bytes,
-            guard,
-            settings,
+            observed,
             issued: Instant::now(),
         };
         proposal.confirmation()?;
@@ -242,18 +120,13 @@ impl Review {
     }
 
     fn matches(&self, writer: &Writer, m: &mut Workspace) -> Result<(), String> {
-        let c = &self.intent.checkout;
-        if self.issued.elapsed() >= TTL
-            || target(m)? != (self.revision, self.repo.id, c.clone())
-            || !m
-                .draft(Some(&self.repo), DraftRequest::Open {})?
-                .same_revision(&self.draft)
-            || environment::context(&writer.profile, writer.check)? != self.settings
-            || digest(settings::preflight(c)?.ok_or(STALE)?) != self.intent.index
-        {
+        if self.issued.elapsed() >= TTL {
             return Err(STALE.into());
         }
-        self.guard.recheck(c)
+        validate_location(&writer.profile, &self.intent.checkout)?;
+        environment::context(&writer.profile, writer.check)?;
+        self.observed.bind(m)?;
+        self.observed.verify_target()
     }
 
     pub(super) fn validate(&self, writer: &Writer, manager: &Organizer) -> Result<(), String> {
@@ -261,19 +134,13 @@ impl Review {
         let again = Self::build(
             writer,
             manager,
-            Selection {
-                action: self.selection.action,
-                rows: self.selection.rows.clone(),
-                snapshot: self.selection.snapshot.clone(),
-            },
+            self.observed.selection.clone(),
             self.intent.id.clone(),
             self.preview.token.clone(),
         )?;
         if again.intent != self.intent
             || again.preview != self.preview
-            || self.bytes != again.bytes
-            || !self.draft.same_revision(&again.draft)
-            || self.revision != again.revision
+            || !self.observed.same(&again.observed)
             || self.issued.elapsed() >= TTL
         {
             return Err(STALE.into());
@@ -295,7 +162,7 @@ impl Review {
             }
         };
         let mut text=format!("{}\n\nWork Target #{}\n{}\nBranch   {}\nHEAD   {}\nIndex   {}\n\nSelected\n{}\n\nReplaces existing staged versions\n{}\n\nStays staged\n{}",
-            label,self.repo.id,p.display.target,p.display.branch,p.display.head,self.intent.index,
+            label,self.observed.pin.id,p.display.target,p.display.branch,p.display.head,self.intent.index,
             names(&p.display.paths),names(&p.overwrites),names(&p.remaining_staged));
         if let (Some(author), Some(committer), Some(message)) =
             (&p.author, &p.committer, &p.message)
@@ -367,33 +234,7 @@ impl Review {
 
 impl Intent {
     fn stage(&self) -> stage::StageInput {
-        let c = &self.checkout;
-        stage::StageInput {
-            path: c.path.clone(),
-            git_dir: c.git_dir.clone(),
-            family: c.family.clone(),
-            instance: c.instance.clone(),
-            member_id: c.member_id.clone(),
-            head: self.head.clone(),
-            branch: c.branch.clone(),
-            selected: self.paths.clone(),
-        }
-    }
-    fn commit(&self, message: &str) -> CommitInput {
-        let c = &self.checkout;
-        CommitInput {
-            path: c.path.clone(),
-            git_dir: c.git_dir.clone(),
-            family: c.family.clone(),
-            instance: c.instance.clone(),
-            member_id: c.member_id.clone(),
-            head: self.head.clone(),
-            branch: c.branch.clone(),
-            selected: self.paths.clone(),
-            scope: CommitScope::Selected,
-            work_id: Some(self.id.clone()),
-            message: message.into(),
-        }
+        preflight::stage_input(&self.checkout, &self.head, &self.paths)
     }
 
     fn execute(&self, preview: &Preview) -> Result<Proof, String> {
@@ -418,7 +259,13 @@ impl Intent {
                 })
             }
             Kind::Commit => {
-                let input = self.commit(preview.message.as_deref().ok_or(MESSAGE)?);
+                let input = preflight::commit_input(
+                    &self.checkout,
+                    &self.head,
+                    &self.paths,
+                    preview.message.as_deref().ok_or(MESSAGE)?,
+                    Some(&self.id),
+                );
                 match local_commit::execute_with_outcome(&input, &self.plan, true) {
                     Ok(receipt) => Ok(Proof::Committed {
                         commit: receipt.commit,
@@ -435,7 +282,14 @@ impl Intent {
 
     pub(super) fn evidence(&self, writer: &Writer) -> Result<Proof, String> {
         let c = &self.checkout;
-        let (held, settings, index) = inspect(writer, c)?;
+        validate_location(&writer.profile, c)?;
+        crate::changes::settings::verify_member(c)?;
+        let settings = environment::context(&writer.profile, writer.check)?;
+        let held = guard::capture(c)?;
+        let index = preflight::index(c)?;
+        let cancel = writer.cancellation()?;
+        environment::verify_objects(&c.path, &cancel)?;
+        held.recheck(c)?;
         let proof = match self.action {
             Kind::Stage => {
                 let receipt = stage::reconcile_attempt(&self.stage(), &self.plan, &self.id)
@@ -479,10 +333,10 @@ impl Intent {
                 }
             }
         };
-        environment::verify_objects(&c.path, writer)?;
+        environment::verify_objects(&c.path, &cancel)?;
         held.recheck(c)?;
         if environment::context(&writer.profile, writer.check)? != settings
-            || digest(settings::preflight(c)?.ok_or(STALE)?) != index
+            || preflight::index(c)? != index
         {
             return Err(UNKNOWN.into());
         }

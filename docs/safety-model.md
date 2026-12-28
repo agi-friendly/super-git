@@ -117,6 +117,16 @@ a bounded preview and an independent system confirmation are all
 required. Only its generated local examples are eligible. The standard
 product has no execution handler for this operation.
 
+The internal preflight checks an ordinary Organizer model in isolated
+tests. It rejects a different profile even with identical tabs, target,
+draft and layout revision. Hold the checkout directories, compare the
+loose branch tip and index, and verify the object store before and after
+the comparison. Check the exact source index used by the temporary
+stage calculation. Re-read the full list and tracked changes, including
+exclusions. Bind the saved draft again before returning a result.
+These checks cannot detect every transient replacement. An observation
+does not authorize a write or stand in for the locked plan rebuild.
+
 A stage plan identifies content. Use the attempt-specific macOS API
 for installation and recovery. Require a one-use ID, a receipt bound to
 the target, the previous index backup and the actual installed index.

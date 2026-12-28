@@ -83,6 +83,28 @@ undo.
   preclude a concurrent uncooperative writer or a complete rollback of
   the local profile.
 
+## Ordinary Workspace preflight
+
+The feature build also exercises the native comparison adapter in a
+disposable Organizer test profile. No app launch option exposes it for
+an ordinary checkout. The test uses two real repositories and two
+profiles. Both profiles can pin the same checkout while reading the
+other one. A draft or observed file set cannot move between profiles.
+
+The input is a saved pin, version, status snapshot and selected row
+numbers. The adapter compares the working or staged version using the
+core preview and verifies the source index, branch tip, file bytes,
+exclusions and saved draft again. A refusal returns no partial patch.
+Objects and index candidates stay in private temporary storage.
+
+Before offering writes outside this lab, verify the account and effective
+settings in a dedicated native process. Require a one-use prompt on the
+owning window and retest both profiles across a competing index change.
+Bind the intent and receipt to that exact profile and target. Prove that
+an interrupted result can be checked without replaying Git or discarding
+a newer draft. There is no automatic rollback. Keep ordinary writes
+unavailable until those platform checks and physical consent tests pass.
+
 ## Verify
 
 Keep `TMPDIR` under the private external test directory. Build both

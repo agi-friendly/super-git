@@ -194,6 +194,35 @@ pub(super) fn context(profile: &Path, check: bool) -> Result<[u8; 32], String> {
     settings::capture()
 }
 
+// A normal Workspace can have valid read settings that the whole-file
+// planner cannot honor. Never use a private replacement HOME to make that
+// policy disappear. Only the launcher's isolated worktree context qualifies.
+pub(super) fn review_settings() -> Result<[u8; 32], String> {
+    worker::verify_environment(true)?;
+    let scratch = env::current_dir().map_err(|_| DENIED)?;
+    if env::var("PATH").as_deref() != Ok("/usr/bin")
+        || env::temp_dir() != scratch
+        || env::var_os("HOME") != env::var_os("SG_CHANGES_HOME")
+        || env::var_os("XDG_CONFIG_HOME") != env::var_os("SG_CHANGES_XDG")
+    {
+        return Err(DENIED.into());
+    }
+    worker::check_scratch(&scratch)?;
+    private(&scratch)?;
+    let digest = settings::capture()?;
+    let home = PathBuf::from(env::var_os("HOME").ok_or(DENIED)?);
+    let xdg = env::var_os("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), PathBuf::from);
+    missing(&home.join(".gitconfig"))?;
+    for name in ["config", "attributes", "ignore"] {
+        missing(&xdg.join("git").join(name))?;
+    }
+    if env::var("SG_CHANGES_MODE").as_deref() == Ok("native") {
+        missing(Path::new("/private/etc/gitconfig"))?;
+        missing(Path::new("/private/etc/gitattributes"))?;
+    }
+    Ok(digest)
+}
+
 // Called under Store's exclusive lock. The launcher creates this once,
 // outside the profile, so losing the workspace and journal together cannot
 // silently reopen a new session. Interrupted bootstrap requires --fresh.
@@ -255,7 +284,10 @@ pub(super) fn fresh(profile: &Path) -> Result<bool, String> {
 // Git may return bytes for a damaged loose object under its original
 // name. Rehash the small, guarded store and require a quiet, clean result.
 // No recovery flags, optional writes, fetches or shell interpreters.
-pub(super) fn verify_objects(path: &Path, writer: &super::Writer) -> Result<(), String> {
+pub(super) fn verify_objects(
+    path: &Path,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<(), String> {
     let diagnostics = tempfile::tempfile().map_err(|_| STALE)?;
     let mut command = Command::new("/usr/bin/git");
     command
@@ -277,14 +309,7 @@ pub(super) fn verify_objects(path: &Path, writer: &super::Writer) -> Result<(), 
         .stdin(Stdio::null())
         .stdout(diagnostics.try_clone().map_err(|_| STALE)?)
         .stderr(diagnostics.try_clone().map_err(|_| STALE)?);
-    let cancel = writer
-        .owner
-        .lock()
-        .map_err(|_| STALE)?
-        .active
-        .clone()
-        .ok_or(STALE)?;
-    if !worker::check_objects(command, &cancel)?
+    if !worker::check_objects(command, cancel)?
         || diagnostics.metadata().map_err(|_| STALE)?.len() != 0
     {
         return Err("Unable to verify the local Git objects. Nothing can be approved.".into());

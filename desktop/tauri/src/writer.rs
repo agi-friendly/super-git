@@ -4,6 +4,7 @@ mod environment;
 mod guard;
 mod journal;
 mod plan;
+mod preflight;
 mod prompt;
 #[cfg(test)]
 mod tests;
@@ -238,6 +239,15 @@ impl Writer {
             cancel_after_intent: AtomicBool::new(false),
             check,
         })
+    }
+
+    fn cancellation(&self) -> Result<Arc<AtomicBool>, String> {
+        self.owner
+            .lock()
+            .map_err(|_| STALE)?
+            .active
+            .clone()
+            .ok_or_else(|| STALE.to_owned())
     }
 
     pub fn busy(&self) -> bool {

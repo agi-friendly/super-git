@@ -57,6 +57,14 @@ pub struct StageReview {
     after_tree: String,
 }
 
+impl StageReview {
+    /// Bind a displayed status snapshot to the bytes that actually seeded
+    /// the private index, even if the live index has since changed back.
+    pub fn matches_source_index(&self, sha256: &str) -> bool {
+        !self.index_hash.is_empty() && self.index_hash == sha256
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct StagePreview {
     pub plan_id: String,

@@ -39,7 +39,7 @@ pub(super) struct Guard {
     branch: String,
     config: Option<[u8; 32]>,
     entries: usize,
-    branch_present: bool,
+    tip: Option<String>,
     index_present: bool,
 }
 
@@ -124,7 +124,7 @@ impl Guard {
             branch: checkout.branch.clone(),
             config: None,
             entries: 0,
-            branch_present: false,
+            tip: None,
             index_present: false,
         };
         guard.inspect_dir(checkout, dir, root, 0)?;
@@ -132,7 +132,7 @@ impl Guard {
             || !guard.held.contains_key(&checkout.git_dir.join("HEAD"))
             || !guard.held.contains_key(&checkout.git_dir.join("objects"))
             || !guard.index_present
-            || !guard.branch_present
+            || guard.tip.is_none()
         {
             return Err(LAYOUT);
         }
@@ -149,10 +149,15 @@ impl Guard {
         Ok(())
     }
 
+    pub(super) fn tip(&self) -> Option<&str> {
+        self.tip.as_deref()
+    }
+
     pub(super) fn recheck(&self, checkout: &Checkout) -> Result<(), String> {
         let fresh = capture(checkout)?;
         self.exact_paths()?;
         if self.branch != fresh.branch
+            || self.tip != fresh.tip
             || self.config != fresh.config
             || self.held.len() != fresh.held.len()
         {
@@ -273,10 +278,11 @@ impl Guard {
                     _ => {
                         // update-ref follows symbolic refs by default. A
                         // second pointer must never redirect publication.
-                        if !hex(text.strip_suffix('\n').ok_or(LAYOUT)?, 40) {
+                        let tip = text.strip_suffix('\n').ok_or(LAYOUT)?;
+                        if !hex(tip, 40) {
                             return Err(LAYOUT);
                         }
-                        self.branch_present = true;
+                        self.tip = Some(tip.to_owned());
                         return Ok(());
                     }
                 }
