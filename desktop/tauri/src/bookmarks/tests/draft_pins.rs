@@ -311,21 +311,65 @@ fn pin_expiry_and_clock_block_persist_through_canceled_bookmark_and_restart() {
             .is_some());
         drop(ws);
         let mut ws = Workspace::open(&dir).unwrap();
-        let visit = visit_pin(&mut ws, &repo, &old.id);
-        assert!(preflight(&mut ws, &visit, &key).is_err());
-        let retry = attach(&mut ws, &repo, 1);
-        assert!(preflight(&mut ws, &retry, &key).is_err());
-        let saved = ws.bookmarks().unwrap();
-        assert_eq!(saved.pin_revision, 1);
-        assert_eq!(saved.pins[0].mark.expires, Some(deadline));
-        assert_eq!(
-            saved.pins[0].mark.status,
-            if rollback {
-                Status::Clock
-            } else {
-                Status::Expired
+        // Inspect the durable result before a live preflight starts the
+        // process clock. In the rollback case only one millisecond remains.
+        let original_status = if rollback {
+            Status::Clock
+        } else {
+            Status::Expired
+        };
+        let assert_same_pin = |state: &Bookmarks| {
+            assert_eq!(state.pin_revision, 1);
+            assert_eq!(state.pins.len(), 1);
+            let mark = &state.pins[0].mark;
+            assert_eq!(mark.id, old.id);
+            assert_eq!(mark.key, old.key);
+            assert_eq!(mark.created, old.created);
+            assert_eq!(mark.expires, Some(deadline));
+            mark.status
+        };
+        let mut stored = ws.bookmarks().unwrap();
+        assert_eq!(assert_same_pin(&stored), original_status);
+        assert_eq!(stored.high_water_ms, at.high_water_ms);
+
+        if rollback {
+            // Simulate the two reads on this copy only. Elapsed time can
+            // cross the deadline while UTC is still below the saved floor.
+            let mut restart = Clock::default();
+            for (elapsed, expected) in [(0, Status::Clock), (1, Status::Expired)] {
+                let time = restart
+                    .sample_for_test(stored.high_water_ms, old.created, elapsed)
+                    .unwrap();
+                assert_eq!(time.now_ms, deadline - 1 + elapsed);
+                stored.observe(&time);
+                assert_eq!(assert_same_pin(&stored), expected);
             }
-        );
+            // A second restart with the wall clock reset cannot revive it.
+            stored = reopen(stored);
+            let reset = Clock::default()
+                .sample_for_test(stored.high_water_ms, old.created, 0)
+                .unwrap();
+            assert!(reset.now_ms < deadline);
+            stored.observe(&reset);
+            assert_eq!(assert_same_pin(&stored), Status::Expired);
+        }
+
+        let visit = visit_pin(&mut ws, &repo, &old.id);
+        let retry = attach(&mut ws, &repo, 1);
+        let mut previous = original_status;
+        for request in [visit, retry] {
+            assert!(preflight(&mut ws, &request, &key).is_err());
+            let current = assert_same_pin(&ws.bookmarks().unwrap());
+            // Profile I/O is not instantaneous. The only legal transition
+            // after a clock block is expiry, never the reverse.
+            assert!(
+                current == previous || (previous == Status::Clock && current == Status::Expired)
+            );
+            previous = current;
+        }
+        drop(ws);
+        let reopened = Workspace::open(&dir).unwrap();
+        assert_eq!(assert_same_pin(&reopened.bookmarks().unwrap()), previous);
     }
 }
 
