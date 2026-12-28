@@ -40,6 +40,10 @@ This directory contains the current product documentation for `super-git`.
 34. [Desktop setup, tabs, log selection, discovery, Repo Manager and verification](desktop.md)
 35. [Commit messages](contributing/commit-messages.md)
 
+## Desktop migration
+
+Use the [feature and verification matrix](desktop-parity.md) to compare the AppKit baseline with the shared desktop. Each release needs separate evidence for both supported platforms.
+
 ## Current Source Of Truth
 
 - `README.md` introduces the project for humans discovering it on GitHub.
