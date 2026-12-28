@@ -87,6 +87,9 @@ The original Practice and Workspace launchers keep their existing scope.
    On macOS a separate folder search can find checkouts below a root.
    Review each batch and use Rescan for an approved root. A family extending
    outside that root needs a separate direct choice.
+   Star the main worktree to see its whole registered family in Favorites.
+   If only linked worktrees are listed, register the main worktree to
+   change that family's star.
 2. Open more tabs, move them and save them as a named space. Create a
    second space with a shared member and a different order. Editing a space
    does not apply it to open tabs. Updating from open tabs is explicit.

@@ -771,6 +771,9 @@ class RepoManager {
         if (!groups.has(entry.family)) groups.set(entry.family, []);
         groups.get(entry.family)!.push(entry);
       }
+      // Reserve the disclosure column for standalone rows too, so stars
+      // line up and a child never starts to the left of its parent.
+      const reserveFold = !this.edit && groups.size < s.entries.length;
       [...groups.values()].forEach((family, index) => {
         const anchor = family.find(entry => entry.main) || family[0];
         if (source === "favorites" && !anchor.starred) return;
@@ -788,6 +791,8 @@ class RepoManager {
           toggle.setAttribute("aria-expanded", String(!closed));
           toggle.disabled = !!query;
           row.prepend(toggle);
+        } else if (reserveFold) {
+          row.prepend(managerNode("span", "mgr-fold-gap"));
         }
         if (!this.edit && !this.paused && !s.pathOrder && source === "all" && !query && groups.size > 1) {
           const move = (to: number) => this.apply({ kind: "moveFamily", repo: anchor.id, index: to });
@@ -797,6 +802,7 @@ class RepoManager {
         if (!closed) {
           for (const entry of children) {
             const linked = this.row(entry);
+            if (reserveFold) linked.prepend(managerNode("span", "mgr-fold-gap"));
             linked.classList.add("mgr-child");
             list.append(linked);
           }
@@ -853,11 +859,16 @@ class RepoManager {
       row.append(label);
       return row;
     }
-    const star = managerButton(entry.starred ? "★" : "☆", () => this.apply({ kind: "star", repo }),
-      (entry.starred ? "Remove family from Favorites" : "Add family to Favorites") + " · " + entry.name);
-    star.dataset.star = String(repo);
-    star.setAttribute("aria-pressed", String(entry.starred));
-    row.append(star, caption);
+    if (entry.main) {
+      const star = managerButton(entry.starred ? "★" : "☆", () => this.apply({ kind: "star", repo }),
+        (entry.starred ? "Remove family from Favorites" : "Add family to Favorites") + " · " + entry.name);
+      star.dataset.star = String(repo);
+      star.setAttribute("aria-pressed", String(entry.starred));
+      row.append(star);
+    } else {
+      row.append(managerNode("span", "mgr-star-gap"));
+    }
+    row.append(caption);
     const memberships = this.state.spaces.filter(space => space.members.includes(repo)).map(space => space.name);
     if (memberships.length) {
       const spaces = managerNode("span", "mgr-spaces", memberships.join(", "));

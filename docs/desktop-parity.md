@@ -297,3 +297,21 @@ opens Details for a single selection and needs a second, trusted gesture.
 No clipboard permission is added. The packaged Manager Practice check
 uses the actual readers and a scripted negative copy event. Verify the
 physical clipboard gesture separately on both supported hosts.
+
+## Organizer usability follow-up
+
+Favorites remain a family-level setting. Only a registered main worktree
+shows the star control. A linked checkout has neither a star nor a separate
+favorite shortcut. Keep the current layout as these flows evolve.
+
+- Check whether the count and existing Expand and Collapse hints are
+  discoverable in a large family before changing the disclosure control.
+- Let **+** in Work open a compact, searchable list of registered checkouts
+  with a direct route to Manager. Opening a tab must leave the pin and draft intact.
+- Consider one folder picker with two distinct permissions. **Add Folder**
+  reviews a checkout. Only an explicit **Find Repositories** starts a parent scan.
+- If a sibling falls outside the approved root, flag only its family for
+  review or exclusion. Continue checking unrelated candidates inside the root.
+  Never widen access automatically or read the excluded sibling.
+- Give Organizer a native launcher independent of the Python broker terminal.
+  Handle cancellation and Ctrl+C cleanly, without a traceback or orphaned workers.

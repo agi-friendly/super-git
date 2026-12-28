@@ -157,7 +157,19 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       input("#manager-search", "");
       await click(fold);
       stage = "family favorites";
-      await click(`button[data-star="${one}"]`);
+      const star = (id: number) => control(`button[data-star="${id}"]`);
+      const mainX = star(north).getBoundingClientRect().left;
+      expect([map, south].every(id => Math.abs(star(id).getBoundingClientRect().left - mainX) <= 1));
+      expect(document.querySelectorAll("[data-star]").length === 3);
+      await click(`button[data-star="${north}"]`);
+      expect(star(north).getAttribute("aria-pressed") === "true" && star(south).getAttribute("aria-pressed") === "false");
+      for (const id of [one, two, three]) {
+        const row = control(`[data-entry="${id}"]`);
+        expect(!row.querySelector('[data-star], [aria-label*="Favorites"]'));
+        const parent = id === three ? south : north;
+        expect(control(`[data-entry="${id}"] .mgr-caption`).getBoundingClientRect().left >
+          control(`[data-entry="${parent}"] .mgr-caption`).getBoundingClientRect().left);
+      }
       await click('button[data-browse="favorites"]');
       const favorites = [...document.querySelectorAll<HTMLElement>("[data-entry]")].map(row => Number(row.dataset.entry));
       expect(favorites.length === 3 && [north, one, two].every(id => favorites.includes(id)));
@@ -174,6 +186,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       stage = "pin and order tabs";
       await click("#manager-toggle");
       await click('button[data-browse="tabs"]');
+      expect(document.querySelectorAll("[data-star]").length === 3);
       await click(`button[data-pin="${one}"]`);
       expect(state().target === one && state().viewing === three);
       await click(`button[data-pin="${map}"]`);
