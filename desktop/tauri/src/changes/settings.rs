@@ -125,7 +125,7 @@ fn contents(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
 
 // No Git invocation (including the settings parser) may precede these
 // checks. Layout inspection can itself query Git for a scoped registration.
-pub(super) fn preflight(checkout: &Checkout) -> Result<Option<[u8; 32]>, String> {
+pub(crate) fn verify_member(checkout: &Checkout) -> Result<(), String> {
     require_local(&checkout.path)?;
     require_local(&checkout.git_dir)?;
     if super_git_core::git::log::read_member_generation(&checkout.path, &checkout.git_dir)
@@ -135,6 +135,11 @@ pub(super) fn preflight(checkout: &Checkout) -> Result<Option<[u8; 32]>, String>
     {
         return Err(UNKNOWN.into());
     }
+    Ok(())
+}
+
+pub(crate) fn preflight(checkout: &Checkout) -> Result<Option<[u8; 32]>, String> {
+    verify_member(checkout)?;
     super_git_core::git::desktop_index::fingerprint(&checkout.git_dir).map_err(|_| UNKNOWN.into())
 }
 
@@ -257,7 +262,7 @@ fn config(hash: &mut Sha256, path: &Path, home: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn capture() -> Result<[u8; 32], String> {
+pub(crate) fn capture() -> Result<[u8; 32], String> {
     let home = PathBuf::from(env::var_os("HOME").ok_or(UNKNOWN)?);
     let folder = local(&home, true)?.ok_or(UNKNOWN)?;
     if folder.metadata().map_err(|_| UNKNOWN)?.uid() != rustix::process::getuid().as_raw()

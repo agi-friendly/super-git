@@ -25,6 +25,18 @@ proofs. A proposal can grant only reviewed rows. The web UI can arrange
 saved IDs and switch the viewing scope. A saved position is restored
 only after matching the full SHA in a freshly verified history.
 
+The macOS [closed profile copy](../desktop/tauri/README.md#copy-a-closed-appkit-profile-on-this-mac)
+runs at launch before any webview is created. The trusted local launcher
+supplies an explicit source and a private Organizer base. Rust locks
+the original, parses a bounded in-memory copy and verifies the entire
+direct family using the existing isolated readers. A second confirmation
+precedes revalidation. Fresh workspace records, space IDs and draft
+versions go through the normal store. The host reopens and compares
+the saved state before publishing the directory with an exclusive rename.
+The ordinary Organizer can reopen it by ID. The host keeps that ID in
+the native state through ordinary edits and checks the locked document
+against the directory before returning a model. No renderer import API exists.
+
 ### Tauri inspection
 
 The revision dialog obtains a grant from a verified log page, then uses
@@ -133,6 +145,14 @@ status rows. The launcher checks its original example fingerprint,
 the worker verifies index and file evidence, and the host compares the
 pinned identity and saved draft again before publication. A preview
 operation cannot execute its plan.
+
+The optional macOS [Writer Lab](../desktop/tauri/WRITER-LAB.md)
+separates read-only input validation in `writer/preflight.rs` from
+authorization in `writer/plan.rs`. A native observation binds a profile
+generation, pinned checkout, draft revision, verified settings and status
+snapshot. Only the lab's independent grant can create an intent and ask
+for confirmation. The ordinary application has no route to that planner
+or executor.
 
 ### Family observation in Tauri
 

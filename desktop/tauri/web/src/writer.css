@@ -1,0 +1,19 @@
+#writer-dialog {
+  width: min(1000px, 94vw); height: min(700px, 92vh);
+  padding: 0; border: 1px solid var(--line); border-radius: 8px;
+  color: var(--text); background: var(--surface);
+}
+#writer-dialog[open] { display: flex; flex-direction: column; }
+#writer-dialog::backdrop { background: var(--text); opacity: .25; }
+#writer-title { margin: 0; font-size: 16px; }
+#writer-dialog .preview-target { max-height: 15vh; overflow-y: auto; }
+#writer-dialog .preview-sidebar { overflow-y: auto; }
+#writer-dialog .preview-files { min-height: 48px; }
+#writer-dialog .preview-body { grid-template-columns: clamp(270px, 35%, 380px) minmax(0, 1fr); }
+#writer-details pre { overflow-wrap: anywhere; unicode-bidi: plaintext; }
+#writer-preview, #writer-request { border-color: currentColor; color: var(--blue); }
+.writer-footer {
+  display: flex; align-items: center; gap: 6px; padding-right: 12px;
+  background: var(--toolbar);
+}
+#writer-status { flex: 1; min-width: 0; max-height: 16vh; overflow-y: auto; overflow-wrap: anywhere; }

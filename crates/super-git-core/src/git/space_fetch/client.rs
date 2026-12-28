@@ -8,7 +8,7 @@ use std::path::{Component, Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use super::{Source, Target};
+use super::{Source, SourcePolicy, Target};
 use crate::git::command::Git;
 use crate::git::log::{read_log, LogRequest};
 use crate::git::state::detect_operation;
@@ -22,6 +22,7 @@ const LAYOUT: &str = "Fetch needs a standard local clone with private, unlinked 
 const CONFIG: &str = "This checkout has unsupported Git settings. Use a standard local clone.";
 const SOURCE: &str =
     "Use a canonical local bare repository or a supported HTTPS URL ending in .git.";
+const HTTPS_ONLY: &str = "This review requires a supported HTTPS origin URL ending in .git.";
 const REFS: &str = "A branch or tracking reference is indirect, ambiguous or has changed.";
 const STALE: &str = "The checkout or upstream changed. Reload the overview and review again.";
 
@@ -59,7 +60,7 @@ fn sha1(value: &str) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-pub(super) fn inspect(target: &Target) -> Check<Client> {
+pub(super) fn inspect(target: &Target, policy: SourcePolicy) -> Check<Client> {
     if !valid_branch(&target.branch)
         || !sha1(&target.head)
         || target.upstream_tip.as_deref().is_some_and(|id| !sha1(id))
@@ -79,7 +80,7 @@ pub(super) fn inspect(target: &Target) -> Check<Client> {
     check_store(&common)?;
     let config = common.join("config");
     let raw = read_file(&config)?;
-    let (source, source_config) = source_from_config(&raw, &target.branch, branch)?;
+    let (source, source_config) = source_from_config(&raw, &target.branch, branch, policy)?;
     check_refs(&common, target)?;
 
     // Approval depends on identities and tips. Rebuilding two history
@@ -415,7 +416,12 @@ fn settings(raw: &[u8]) -> Check<String> {
     String::from_utf8(output.stdout).map_err(|_| CONFIG)
 }
 
-fn source_from_config(raw: &[u8], local: &str, branch: &str) -> Check<(Source, Vec<u8>)> {
+fn source_from_config(
+    raw: &[u8],
+    local: &str,
+    branch: &str,
+    policy: SourcePolicy,
+) -> Check<(Source, Vec<u8>)> {
     let text = settings(raw)?;
     let mut entries = BTreeMap::new();
     for record in text.split_terminator('\0') {
@@ -456,12 +462,27 @@ fn source_from_config(raw: &[u8], local: &str, branch: &str) -> Check<(Source, V
     {
         return Err(CONFIG);
     }
-    let url = *entries.get("remote.origin.url").ok_or(SOURCE)?;
-    if url.starts_with("https://") {
-        let demo = demo_origin()?;
-        validate_https(url, demo.as_deref())?;
+    // Apply the grant to the same bytes that identify this plan. Checking
+    // the report afterwards would already have probed a local sender.
+    let invalid_source = match policy {
+        SourcePolicy::Configured => SOURCE,
+        SourcePolicy::HttpsOnly => HTTPS_ONLY,
+    };
+    let url = *entries.get("remote.origin.url").ok_or(invalid_source)?;
+    if policy == SourcePolicy::HttpsOnly || url.starts_with("https://") {
+        let demo = match policy {
+            SourcePolicy::Configured => demo_origin()?,
+            SourcePolicy::HttpsOnly => None,
+        };
+        validate_https(url, demo.as_deref()).map_err(|_| invalid_source)?;
         return Ok((Source::Https(url.to_owned()), Vec::new()));
     }
+    local_source(url)
+}
+
+fn local_source(url: &str) -> Check<(Source, Vec<u8>)> {
+    #[cfg(test)]
+    tests::LOCAL_PROBES.set(tests::LOCAL_PROBES.get() + 1);
     let source = PathBuf::from(url);
     if url.contains(':') || !source.is_absolute() || source.parent().is_none() {
         return Err(SOURCE);
@@ -514,7 +535,7 @@ fn check_demo_source(source: &Path, root: &Path) -> Check<()> {
 
 // A partial test setup must never fall back to public HTTPS. The caller
 // validates the CA file separately when binding the review to its trust root.
-fn demo_origin() -> Check<Option<String>> {
+pub(super) fn demo_origin() -> Check<Option<String>> {
     let root = std::env::var_os("SUPER_GIT_DEMO_ROOT");
     let origin = std::env::var_os("SUPER_GIT_TEST_ORIGIN");
     let ca = std::env::var_os("SUPER_GIT_TEST_CA");

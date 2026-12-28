@@ -50,6 +50,7 @@ class LogApp {
   readonly columns: LogColumns;
   readonly signals: LogSignals;
   readonly overview: OverviewPane;
+  readonly fetchReview: FetchReview | null;
   readonly combined: CombinedPane | null;
   readonly links: LinkedWork | null;
   private destination: WorkspaceSnapshot | null = null;
@@ -72,7 +73,10 @@ class LogApp {
 
   constructor(readonly info: AppInfo) {
     this.composing = bindSearch(this.search, this.grid, () => this.findLocal());
-    ui("mode").textContent = info.practice ? "Practice" : "Local";
+    ui("mode").textContent = info.workspace_writer ? "Writer Lab" : info.fetch_example ? "Fetch Practice"
+      : info.selected_files ? "Selected Practice" : info.practice ? "Practice" : "Local";
+    // The two labs can update their generated fixtures after a native decision.
+    if (info.workspace_writer || info.fetch_example) ui("access").textContent = "Examples only";
     ui("second").hidden = info.secondary;
     ui("second").onclick = () => this.run(window.sg.second());
     this.workspace = info.workspace;
@@ -103,6 +107,16 @@ class LogApp {
         this.grid.focus({preventScroll: true});
       },
     });
+    this.fetchReview = info.fetch_review && !info.secondary && info.workspace ?
+      new FetchReview(() => this.workspace, window.sg.fetchReview, info.fetch_example) : null;
+    if (this.fetchReview) {
+      this.fetchReview.button.hidden = true;
+      this.fetchReview.button.onclick = () => {
+        if (!this.manager?.visible && !this.history.busy && ui("change-view").hidden &&
+            !ui<HTMLButtonElement>("manager-toggle").disabled) this.fetchReview?.open();
+      };
+      ui("show-overview").after(this.fetchReview.button);
+    }
     this.overview = new OverviewPane(() => this.workspace, window.sg.overview, info.native_signals);
     ui("show-overview").onclick = () => {
       if (!this.workspace || this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled) return;
@@ -142,7 +156,8 @@ class LogApp {
     };
     const mode = changesMode(info);
     this.changes = mode ? new ChangesPane(ui("change-view"), window.sg.changes,
-      () => this.leaveChanges(), () => this.workspace, mode) : null;
+      () => this.leaveChanges(), () => this.workspace, mode,
+      info.workspace_writer && mode === "workspace" && !info.secondary && !info.practice ? window.sg.writer : undefined) : null;
     ui("show-changes").setAttribute("aria-keyshortcuts", "Meta+Shift+D");
     ui("show-changes").onclick = () => {
       if (!this.changes?.pinned || this.history.busy || this.manager?.visible ||
@@ -155,6 +170,7 @@ class LogApp {
       ui<HTMLButtonElement>("manager-toggle").disabled = true;
       ui("show-draft").hidden = true;
       ui("show-overview").hidden = true;
+      if (this.fetchReview) this.fetchReview.button.hidden = true;
       ui("show-combined").hidden = true;
       ui("status-scope").textContent = mode === "sample" ? "Sample only · pinned target" : "Pinned target only";
       ui("show-changes").hidden = true;
@@ -257,6 +273,10 @@ class LogApp {
 
   private updateChanges() {
     ui("show-overview").hidden = !this.workspace?.tabs.length || !!this.manager?.visible || !ui("change-view").hidden;
+    if (this.fetchReview) {
+      this.fetchReview.button.hidden = ui("show-overview").hidden;
+      this.fetchReview.button.disabled = this.history.busy;
+    }
     const pair = this.workspace && this.workspace.viewing !== null && this.workspace.target !== null &&
       this.workspace.viewing !== this.workspace.target;
     ui("show-combined").hidden = !pair || !!this.manager?.visible || !ui("change-view").hidden;
@@ -310,7 +330,7 @@ class LogApp {
       return this.proposal;
     };
     return {
-      tracking: this.info.native_signals ? async (request, signal) => {
+      tracking: this.info.native_signals && !this.info.workspace_writer ? async (request, signal) => {
         const reply = await window.sg.track(request, signal);
         if (reply.workspace) this.workspace = reply.workspace;
         return reply;
@@ -334,8 +354,9 @@ class LogApp {
         return window.sg.dismiss();
       },
       scanAvailable: this.info.scan_available,
+      fixedExamples: this.info.fetch_example,
       work: visible => {
-        if (!visible) { ui("show-overview").hidden = true; ui("show-combined").hidden = true; ui("show-changes").hidden = true; ui("show-draft").hidden = true; }
+        if (!visible) { if (this.fetchReview) this.fetchReview.button.hidden = true; ui("show-overview").hidden = true; ui("show-combined").hidden = true; ui("show-changes").hidden = true; ui("show-draft").hidden = true; }
         else this.updateChanges();
         if (!visible) { this.quickLook?.invalidate(); this.selectedFiles?.close(); this.record(); }
         else {

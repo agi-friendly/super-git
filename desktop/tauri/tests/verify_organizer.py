@@ -23,7 +23,7 @@ def launch(env, *args):
     if practice.WINDOWS:
         command = [env["COMSPEC"], "/d", "/c", "ManagerPractice.cmd"]
     else:
-        command = [TAURI / "ManagerPractice.command"]
+        command = [TAURI / ("SpaceManager.command" if "--selected-files" in sys.argv else "ManagerPractice.command")]
     return subprocess.run([*command, "--check", *args], cwd=TAURI, env=env, stdin=subprocess.DEVNULL,
                           capture_output=True, timeout=210)
 
@@ -78,6 +78,7 @@ def check_report(proc, restart, expected):
     assert report["checkpoint"] is (sys.platform == "darwin")
     assert report["revision"] is True and report["changes"] is (sys.platform == "darwin")
     assert report["patchPreview"] is (sys.platform == "darwin")
+    assert report["selectedFiles"] is ("--selected-files" in sys.argv)
     ids = report["ids"]
     assert len(ids) == len(set(ids)) == 6
     atlas, north, south, one, two, three = ids
@@ -207,5 +208,7 @@ def verify():
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run without -O so all assertions are checked.")
+    if sys.argv[1:] and (sys.argv[1:] != ["--selected-files"] or sys.platform != "darwin"):
+        raise SystemExit("Only macOS supports the optional --selected-files check.")
     os.umask(0o077)
     verify()

@@ -17,7 +17,7 @@ const FLAGS: OFlags = OFlags::RDONLY
     .union(OFlags::NONBLOCK);
 
 #[derive(PartialEq)]
-pub(super) struct Witness {
+pub(crate) struct Witness {
     index: FileState,
     files: Vec<FileState>,
 }
@@ -30,7 +30,7 @@ struct FileState {
 }
 
 impl Witness {
-    pub(super) fn index_hash(&self) -> &str {
+    pub(crate) fn index_hash(&self) -> &str {
         &self.index.hash
     }
 }
@@ -96,7 +96,7 @@ fn file(root: &File, path: &str, budget: &mut u64) -> Result<FileState, String> 
     Err(UNSUPPORTED.into())
 }
 
-pub(super) fn read(
+pub(crate) fn read(
     path: &Path,
     rows: &[FileChange],
     version: Version,

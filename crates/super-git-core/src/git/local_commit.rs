@@ -16,7 +16,7 @@ mod review;
 pub mod stage;
 mod subset;
 pub use execute::{execute, execute_with_outcome, ExecuteFailure, Outcome, Receipt};
-pub use reconcile::{reconcile, ReconcileInput};
+pub use reconcile::{reconcile, reconcile_attempt, ReconcileInput};
 pub use review::{inspect, Review};
 
 // Older callers must continue to reconcile their choices with the whole index.

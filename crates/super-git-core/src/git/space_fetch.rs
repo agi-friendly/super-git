@@ -26,6 +26,12 @@ pub(super) enum Source {
     Https(String),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SourcePolicy {
+    Configured,
+    HttpsOnly,
+}
+
 #[derive(PartialEq, Eq, Serialize)]
 enum Binding {
     Local(u64, u64),
@@ -61,7 +67,7 @@ pub struct Target {
 }
 
 #[derive(Serialize)]
-pub(super) struct Transfer {
+pub struct Transfer {
     pub mode: &'static str,
     pub advertisement_bytes: u64,
     pub response_bytes: u64,
@@ -85,13 +91,63 @@ pub struct Report {
     transfer: Option<Transfer>,
 }
 
+impl Report {
+    pub fn plan_id(&self) -> &str {
+        &self.plan_id
+    }
+
+    pub fn origin_id(&self) -> &str {
+        &self.origin_id
+    }
+
+    /// Native review only. Never persist this value in an activity record.
+    pub fn source(&self) -> Option<&str> {
+        match &self.source {
+            Source::Local(path) => path.to_str(),
+            Source::Https(url) => Some(url),
+        }
+    }
+
+    pub fn transport(&self) -> &str {
+        self.transport
+    }
+
+    pub fn is_demo(&self) -> bool {
+        self.demo
+    }
+
+    pub fn remote(&self) -> &str {
+        &self.remote
+    }
+
+    pub fn state(&self) -> &str {
+        self.state
+    }
+
+    pub fn updates(&self) -> &[Update] {
+        &self.updates
+    }
+
+    pub fn incremental(&self) -> bool {
+        self.incremental
+    }
+
+    pub fn base_saved(&self) -> bool {
+        self.base_saved
+    }
+
+    pub fn transfer(&self) -> Option<&Transfer> {
+        self.transfer.as_ref()
+    }
+}
+
 #[derive(Serialize)]
-struct Update {
-    upstream: String,
-    before: Option<String>,
-    after: String,
-    count: u64,
-    commits: Vec<LogCommit>,
+pub struct Update {
+    pub upstream: String,
+    pub before: Option<String>,
+    pub after: String,
+    pub count: u64,
+    pub commits: Vec<LogCommit>,
 }
 
 #[derive(Serialize)]
@@ -142,6 +198,10 @@ fn verify_members(targets: &[Target]) -> Result<(), &'static str> {
 }
 
 fn plan(targets: &[Target]) -> Result<Plan, &'static str> {
+    plan_with_policy(targets, SourcePolicy::Configured)
+}
+
+fn plan_with_policy(targets: &[Target], policy: SourcePolicy) -> Result<Plan, &'static str> {
     if !(1..=4).contains(&targets.len()) {
         return Err("Review between one and four worktrees.");
     }
@@ -168,7 +228,7 @@ fn plan(targets: &[Target]) -> Result<Plan, &'static str> {
         if !seen.insert(&target.git_dir) {
             return Err("A worktree was supplied twice.");
         }
-        let client = client::inspect(target)?;
+        let client = client::inspect(target, policy)?;
         for existing in &branches {
             client::check_spelling(existing, &client.branch)?;
         }
@@ -264,6 +324,15 @@ fn plan(targets: &[Target]) -> Result<Plan, &'static str> {
 
 pub fn preview(targets: &[Target]) -> Result<Report, Failure> {
     Ok(plan(targets)?.report)
+}
+
+/// Offline review for a checkout-only grant in an isolated desktop worker.
+/// The grant does not cover a local sender or a demo trust directory.
+pub fn preview_https(targets: &[Target]) -> Result<Report, Failure> {
+    if !matches!(client::demo_origin(), Ok(None)) {
+        return Err("Test trust settings are unavailable in this review.".into());
+    }
+    Ok(plan_with_policy(targets, SourcePolicy::HttpsOnly)?.report)
 }
 
 fn review_again(targets: &[Target], approval: &str) -> Result<Plan, &'static str> {

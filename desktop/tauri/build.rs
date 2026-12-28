@@ -1,10 +1,36 @@
+// Every trial has its own launch protocol, permissions and profile scope.
+#[cfg(any(
+    all(feature = "workspace-write-lab", feature = "fetch-practice"),
+    all(
+        feature = "selected-files-lab",
+        any(feature = "workspace-write-lab", feature = "fetch-practice")
+    )
+))]
+compile_error!("Build each isolated trial separately.");
+
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        build_save_panel();
+        build_panel("src/patch_export/picker.m", "patch-save.o");
+        if cfg!(feature = "fetch-practice") {
+            build_panel("native/FetchConsent.m", "fetch-consent.o");
+        }
+        if cfg!(feature = "workspace-write-lab") {
+            build_panel("native/WriterConsent.m", "writer-consent.o");
+        }
+    } else if cfg!(any(
+        feature = "workspace-write-lab",
+        feature = "fetch-practice",
+        feature = "selected-files-lab"
+    )) {
+        panic!("The isolated trials require macOS.");
     }
     println!("cargo:rerun-if-changed=web/dist");
     println!("cargo:rerun-if-changed=permissions/log.toml");
     let manifest = tauri_build::AppManifest::new().commands(&[
+        #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
+        "fetch_review",
+        #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+        "write_review",
         "catalog",
         "history",
         "cancel",
@@ -35,15 +61,15 @@ fn main() {
 
 // Compile only the system AppKit boundary. No shell, script evaluator or
 // file-dialog plugin is exposed to the webview.
-fn build_save_panel() {
+fn build_panel(source: &str, name: &str) {
     use std::{env, path::PathBuf, process::Command};
-    let object = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("patch-save.o");
+    let object = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join(name);
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("aarch64") => "arm64",
         Ok("x86_64") => "x86_64",
         _ => panic!("Unsupported macOS build architecture"),
     };
-    println!("cargo:rerun-if-changed=src/patch_export/picker.m");
+    println!("cargo:rerun-if-changed={source}");
     let status = Command::new("/usr/bin/xcrun")
         .args([
             "--sdk",
@@ -52,14 +78,16 @@ fn build_save_panel() {
             "-arch",
             arch,
             "-fobjc-arc",
+            "-fblocks",
+            "-Werror",
             "-c",
-            "src/patch_export/picker.m",
+            source,
             "-o",
         ])
         .arg(&object)
         .status()
-        .expect("Compile the native macOS Save panel");
-    assert!(status.success(), "Could not compile the macOS Save panel");
+        .expect("Compile the native macOS panel");
+    assert!(status.success(), "Could not compile {source}");
     println!("cargo:rustc-link-arg={}", object.display());
     println!("cargo:rustc-link-lib=framework=AppKit");
 }

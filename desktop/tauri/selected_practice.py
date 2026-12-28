@@ -11,6 +11,9 @@ import tempfile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import practice
 
+SELECTED_APP = (Path(__file__).resolve().parents[2] / "target/selected-files-build/release/bundle/macos"
+                / "Super Git Selected Practice.app/Contents/MacOS/super-git-log")
+
 
 def sample(tree, env):
     executable = practice.git_executable(env["PATH"])
@@ -49,8 +52,8 @@ def main():
     options = argparse.ArgumentParser(allow_abbrev=False)
     options.add_argument("--check", action="store_true", help="Exercise the hidden Practice webview")
     args = options.parse_args()
-    if sys.platform != "darwin" or not practice.APP.is_file():
-        raise SystemExit("Build the macOS package with SG_SELECTED_FILES_LAB=1 first.")
+    if sys.platform != "darwin" or not SELECTED_APP.is_file():
+        raise SystemExit("Build the macOS package with --selected-files-lab first.")
     base = practice.external_path(practice.dogfood_root() / "demos")
     base.mkdir(mode=0o700, parents=True, exist_ok=True)
     # Never amend the original Practice datasets, marker or profile.
@@ -68,7 +71,7 @@ def main():
         marker = json.dumps(dict(version=1, digest=before)).encode()
         (root / practice.MARKER).write_bytes(marker)
         flags = ["--check"] if args.check else []
-        status = subprocess.run([practice.APP, *flags, "--selected-practice", root], cwd=home, env=env,
+        status = subprocess.run([SELECTED_APP, *flags, "--selected-practice", root], cwd=home, env=env,
                                 timeout=180 if args.check else None)
         if practice.fingerprint(root) != before or (root / practice.MARKER).read_bytes() != marker:
             raise SystemExit("The example repositories changed.")

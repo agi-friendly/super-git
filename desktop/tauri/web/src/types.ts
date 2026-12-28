@@ -85,7 +85,10 @@ interface AppInfo {
   scan_available: boolean;
   direct_finder: boolean;
   sample_changes: boolean;
+  fetch_review: boolean;
+  fetch_example: boolean;
   workspace_changes: boolean;
+  workspace_writer: boolean;
   native_signals: boolean;
   patch_export: boolean;
   selected_files: boolean;
@@ -113,8 +116,10 @@ interface Window {
     draft(request: DraftRequest): Promise<DraftReply>;
     signals(generation: number, request: SignalRequest): Promise<SignalReply>;
     cancelSignals(generation: number): Promise<void>;
+    writer: WriterBridge;
     preview(request: PreviewRequest, signal: AbortSignal): Promise<PreviewReply>;
     track: TrackingSend;
+    fetchReview: FetchBridge;
     overview(request: OverviewRequest, signal: AbortSignal): Promise<OverviewSummary>;
     combined(request: CombinedRequest, signal: AbortSignal): Promise<CombinedReply>;
     links(request: LinkRequest, signal: AbortSignal): Promise<{ reply: LinkReply; workspace: WorkspaceSnapshot | null }>;

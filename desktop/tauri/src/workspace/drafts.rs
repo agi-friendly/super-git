@@ -32,7 +32,7 @@ pub struct DraftView {
     basis: Option<Basis>,
     current: Option<Basis>,
     mode: Mode,
-    token: String,
+    pub(super) token: String,
 }
 
 impl DraftView {

@@ -17,7 +17,7 @@ use crate::{
 #[cfg(test)]
 mod tests;
 #[cfg(unix)]
-mod witness;
+pub(crate) mod witness;
 
 pub(crate) const HEAD: &str = "f47942f0d2e597549611eefa2accb3b69471cf6c";
 const STALE: &str = "The example, its index or its files changed. Refresh Changes.";
@@ -67,7 +67,7 @@ fn status(library: &Library, pin: &Repository, expected: &str) -> Result<Vec<Fil
     }
 }
 
-fn selected(request: &Request, rows: &[FileChange]) -> Result<Vec<String>, String> {
+pub(crate) fn selected(request: &Request, rows: &[FileChange]) -> Result<Vec<String>, String> {
     // A status row can represent a rename or share a path with another
     // state. Never turn a partial choice into an implicit second path.
     let mut names = BTreeSet::new();

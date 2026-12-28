@@ -33,6 +33,8 @@ pub struct Organizer {
     // unread reply for a subsequent user choice after cancellation.
     picker: Mutex<()>,
     examples: Option<PathBuf>,
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    pub(crate) writer_profile: Option<PathBuf>,
 }
 
 struct State {
@@ -131,6 +133,21 @@ impl Organizer {
     pub fn open(dir: &Path, practice: bool, check: bool) -> Result<Self, String> {
         let base = dir.parent().ok_or(INVALID)?;
         let name = base.file_name().and_then(|s| s.to_str()).ok_or(INVALID)?;
+        if base
+            .parent()
+            .is_some_and(|p| p.ends_with("fetch-lab/organizer/v1"))
+            && !cfg!(all(target_os = "macos", feature = "fetch-practice"))
+        {
+            return Err(INVALID.into());
+        }
+        let is_writer = base
+            .parent()
+            .is_some_and(|p| p.ends_with("writer-lab/organizer/v1"));
+        if is_writer
+            && (!cfg!(all(target_os = "macos", feature = "workspace-write-lab")) || practice)
+        {
+            return Err(INVALID.into());
+        }
         let allowed = match (practice, check) {
             (true, true) => "practice-check",
             (true, false) => "practice-v1",
@@ -165,6 +182,8 @@ impl Organizer {
         let result = Self {
             picker: Mutex::new(()),
             examples,
+            #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+            writer_profile: is_writer.then(|| dir.to_owned()),
             state: Mutex::new(State {
                 model,
                 pending: None,
@@ -189,6 +208,32 @@ impl Organizer {
         Ok(result)
     }
 
+    #[cfg(all(target_os = "macos", feature = "fetch-practice"))]
+    pub(crate) fn fetch_fixture(
+        dir: &Path,
+        root: &Path,
+        entries: Vec<Checkout>,
+    ) -> Result<Self, String> {
+        let mut manager = Self::open(dir, false, false)?;
+        // Constrain every later viewer grant, including a second window.
+        manager.examples = Some(root.to_owned());
+        let mut state = manager.lock()?;
+        if !state.model.snapshot().entries.is_empty() || entries.len() != 4 {
+            return Err(INVALID.into());
+        }
+        for entry in &entries {
+            manager.allow_checkout(entry)?;
+        }
+        let ids = state.model.register(0, entries)?;
+        for id in ids {
+            let revision = state.model.snapshot().revision;
+            state.model.apply(revision, Action::Open { repo: id })?;
+        }
+        state.model.verify_current()?;
+        drop(state);
+        Ok(manager)
+    }
+
     pub fn practice(&self) -> bool {
         self.examples.is_some()
     }
@@ -205,7 +250,19 @@ impl Organizer {
         self.state.lock().map_err(|_| STALE.into())
     }
 
+    fn family_root(&self) -> Option<PathBuf> {
+        #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+        if let Some(dir) = &self.writer_profile {
+            return Some(dir.parent()?.join("repos"));
+        }
+        self.examples.clone()
+    }
+
     fn allow_path(&self, path: &Path) -> Result<(), String> {
+        #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+        if self.writer_profile.is_some() && !path.starts_with(self.family_root().ok_or(INVALID)?) {
+            return Err(INVALID.into());
+        }
         if let Some(root) = &self.examples {
             if !path.starts_with(root) {
                 #[cfg(windows)]
@@ -223,6 +280,10 @@ impl Organizer {
     }
 
     fn allow_checkout(&self, c: &Checkout) -> Result<(), String> {
+        #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+        if let Some(dir) = &self.writer_profile {
+            crate::writer::validate_location(dir, c)?;
+        }
         self.allow_path(&c.path)?;
         self.allow_path(&c.git_dir)?;
         if let Some(scope) = &c.scope {
@@ -259,7 +320,7 @@ impl Organizer {
             source: Source::Member {
                 id,
                 checkout: Box::new(entry.clone()),
-                boundary: self.examples.clone(),
+                boundary: self.family_root(),
             },
             repo: Repository {
                 id,
@@ -277,6 +338,9 @@ impl Organizer {
     // Recheck the sealed example before using Practice-only operations.
     // Read-only inspection of a real work target uses a different grant.
     pub fn verify_sample(&self) -> Result<(), String> {
+        if crate::ISOLATED_LAB {
+            return Err(UNAVAILABLE.into());
+        }
         if self.examples.is_none() {
             return Err(UNAVAILABLE.into());
         }
@@ -413,6 +477,36 @@ impl Organizer {
         }
         apply(&mut state.model)?;
         Ok(state.snapshot())
+    }
+
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    pub(crate) fn with_write_pin<T>(
+        &self,
+        f: impl FnOnce(&mut Workspace) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if self.writer_profile.is_none() {
+            return Err(BUSY.into());
+        }
+        self.with_review_pin(f)
+    }
+
+    // Reading the same pin and saved message never confers the lab's
+    // separate launch, journal or native confirmation authority.
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    pub(crate) fn with_review_pin<T>(
+        &self,
+        f: impl FnOnce(&mut Workspace) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut state = self.lock()?;
+        if self.examples.is_some()
+            || state.draft.is_some()
+            || state.pending.is_some()
+            || state.active.is_some()
+        {
+            return Err(BUSY.into());
+        }
+        state.model.verify_current()?;
+        f(&mut state.model)
     }
 
     pub fn with_layout<T>(
@@ -658,6 +752,15 @@ impl Organizer {
         cancel: &AtomicBool,
         #[cfg(windows)] finder: finder::Job<'_>,
     ) -> Result<Prepared, String> {
+        #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+        if self.writer_profile.is_some()
+            && matches!(
+                request,
+                Request::Pick { scan: true } | Request::Rescan { .. } | Request::More { .. }
+            )
+        {
+            return Err(INVALID.into());
+        }
         match request {
             #[cfg(windows)]
             Request::Find {} | Request::FindMore { .. } | Request::ReviewDirect { .. } => {
@@ -697,7 +800,7 @@ impl Organizer {
                     if *scan {
                         Some(Proposal::scan(worker::scan(path, None, None, cancel)?)?)
                     } else {
-                        let entries = worker::family(path.clone(), self.examples.clone(), cancel)?;
+                        let entries = worker::family(path.clone(), self.family_root(), cancel)?;
                         for entry in &entries {
                             self.allow_checkout(entry)?;
                         }
@@ -744,7 +847,7 @@ impl Organizer {
                 worker::verify(
                     review.root.as_ref(),
                     &selected,
-                    self.examples.as_deref(),
+                    self.family_root().as_deref(),
                     cancel,
                 )?;
                 return Ok(Prepared::Register(selected));

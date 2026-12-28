@@ -12,6 +12,9 @@ publish = false
 # Multi-commit inspection is available only to explicit Practice builds.
 selected-files-lab = []
 
+fetch-practice = []
+workspace-write-lab = []
+
 [build-dependencies]
 tauri-build = "=2.8.1"
 

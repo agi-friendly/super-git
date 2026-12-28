@@ -112,7 +112,7 @@ pub async fn file_statistics(
     request: revision::statistics::Request,
 ) -> Result<revision::statistics::Reply, String> {
     let manager = host.manager(&window, &session)?;
-    if !manager.practice() {
+    if crate::ISOLATED_LAB || !manager.practice() {
         return Err(DENIED.into());
     }
     let view = host.views[0].clone();

@@ -9,11 +9,11 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verify_reader import Checks, practice
-from selected_practice import sample
+from selected_practice import SELECTED_APP, sample
 
 
 def verify():
-    qa = Checks(practice.APP)
+    qa = Checks(SELECTED_APP)
     root = qa.root / "organizer/v1/practice-check-selected/repos"
     root.mkdir(parents=True)
     tree = root / "Map 1k"

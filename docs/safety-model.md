@@ -27,6 +27,22 @@ a checkout. It grants no Git operation. Workspace files never import
 the AppKit registry or approvals. Reject stale, locked and malformed
 state without replacing it.
 
+Only the separate macOS [profile copy command](../desktop/tauri/README.md#copy-a-closed-appkit-profile-on-this-mac)
+can read a chosen closed AppKit session. Require a private local directory
+and an exclusive lock on the existing AppKit lock file. Fail on additional
+sidecars, unknown fields, missing identities and stale selections.
+Review the exact paths before offline family reads. Recreate only direct
+grants after comparing the authoritative checkout, admin directory,
+member generation, family, instance and branch. Leave picks, operations
+and approvals in AppKit. The only publication is a fresh sibling under
+the Organizer data root, with no overwrite or automatic retry.
+Match the host-issued copy ID inside the saved state against its directory
+before showing a workspace or saving an edit. Never adopt an unbound
+profile as a copy. This detects mixed-up copies but does not authenticate
+files edited by another process with the same access.
+These checks detect changes at their boundaries. They cannot freeze a
+checkout or protect against a malicious process with the same user rights.
+
 For Tauri revision inspection the host resolves a window-local page ticket
 and row, then verifies the exact source and scope. The native viewer retains
 path tokens and parent choices. Manager Practice limits direct selection,
@@ -164,6 +180,35 @@ a cancelled generation cannot authorize a late held result. A published
 pin retains its original snapshot. The momentary view is inert and
 cannot request copy or export. Neither presentation changes the checkout,
 working target, draft or saved membership.
+
+### Workspace writer experiment
+
+The [Writer Lab](../desktop/tauri/WRITER-LAB.md) has separate packaging,
+a separate private catalog and a primary-window-only command. A fresh
+checkout grant, the native worktree generation, a verified profile lock,
+a bounded preview and an independent system confirmation are all
+required. Only its generated local examples are eligible. The standard
+product has no execution handler for this operation.
+
+The internal preflight checks an ordinary Organizer model in isolated
+tests. It rejects a different profile even with identical tabs, target,
+draft and layout revision. Hold the checkout directories, compare the
+loose branch tip and index, and verify the object store before and after
+the comparison. Check the exact source index used by the temporary
+stage calculation. Re-read the full list and tracked changes, including
+exclusions. Bind the saved draft again before returning a result.
+These checks cannot detect every transient replacement. An observation
+does not authorize a write or stand in for the locked plan rebuild.
+
+A stage plan identifies content. Use the attempt-specific macOS API
+for installation and recovery. Require a one-use ID, a receipt bound to
+the target, the previous index backup and the actual installed index.
+The commit attempt requires a matching UUID, current branch and tip,
+and the current worktree-generation binding. Only a conclusive outcome
+may finish a recorded intent. An interrupted profile write grants no
+new attempt. Verification is independent of Git execution. Close and
+retry controls may cancel reads but must never terminate a live Git
+write or issue it a second time.
 
 ## Principles
 
@@ -629,6 +674,24 @@ Cues do not hide rows, assert issue membership, assign importance or
 publish links. Pressing Return still uses the ordinary verified detail
 reader. Opening the patch can focus a matched file without excluding
 other changes. See [the decision](adr/0012-interest-cues.md).
+
+### Tauri Fetch review
+
+A standard macOS Organizer checks HTTPS readiness through the isolated
+reader. Resolve all Open Tabs from native workspace IDs and approved
+checkout generations. Reject an outside local sender before a probe.
+The webview gets group members, validated host names and local ref
+observations. The standard binary cannot deserialize an execution request.
+
+[Fetch Practice](../desktop/tauri/FETCH.md) has its own launcher, identity
+and fresh private workspace. Bind the exact local bare path or the
+disposable loopback endpoint, certificate and approved family to a
+one-use review. Only a decision from the native primary owner can
+authorize one group. Check the same inputs again, synchronize private
+intent before dispatch and report only verified tracking updates. An
+unconfirmed operation blocks additional transfers. A generated login
+belongs only to the designated loopback test group. Never transfer a
+login or approval to another group, profile or process invocation.
 
 ### Reviewed local fetch
 

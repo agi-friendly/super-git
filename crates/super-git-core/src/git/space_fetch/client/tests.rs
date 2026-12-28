@@ -3,6 +3,15 @@ use std::process::Command;
 
 use super::*;
 use crate::git::log::overview::{inspect_history, OverviewRequest};
+use crate::git::space_fetch::{preview, preview_https};
+
+thread_local! {
+    pub(super) static LOCAL_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn inspect(target: &Target) -> Check<Client> {
+    super::inspect(target, SourcePolicy::Configured)
+}
 
 fn git(root: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -390,10 +399,15 @@ fn https_review_binds_the_exact_url_and_rejects_transport_overrides() {
     assert!(matches!(first.source, Source::Https(ref url) if url == initial));
     let config = main.git_dir.join("config");
     let original = fs::read_to_string(&config).unwrap();
-    assert!(source_from_config(original.as_bytes(), "main", "main")
-        .unwrap()
-        .1
-        .is_empty());
+    assert!(source_from_config(
+        original.as_bytes(),
+        "main",
+        "main",
+        SourcePolicy::Configured
+    )
+    .unwrap()
+    .1
+    .is_empty());
     for change in [
         "https://other.example.com/Team/tools.v1.git",
         "https://code.example.com/team/tools.v1.git",
@@ -414,6 +428,96 @@ fn https_review_binds_the_exact_url_and_rejects_transport_overrides() {
     ] {
         fs::write(&config, format!("{original}\n{extra}\n")).unwrap();
         assert_eq!(inspect(&main).err(), Some(CONFIG));
+    }
+}
+
+#[test]
+fn checkout_only_review_never_probes_a_local_sender_even_after_config_drift() {
+    let (_temp, main) = setup();
+    let local = git(&main.path, &["config", "remote.origin.url"]);
+    let targets = std::slice::from_ref(&main);
+    LOCAL_PROBES.set(0);
+    let report = preview(targets).unwrap_or_else(|error| panic!("{}", error.message));
+    assert_eq!(report.source(), Some(local.as_str()));
+    assert_eq!(LOCAL_PROBES.get(), 1);
+
+    // A transport pre-check on its own would miss the change back to local.
+    let remote = "https://code.example.com/Team/tools.git";
+    git(&main.path, &["config", "remote.origin.url", remote]);
+    assert!(super::inspect(&main, SourcePolicy::HttpsOnly).is_ok());
+    for url in [
+        local.as_str(),
+        "file:///example.git",
+        "https://127.0.0.1:8443/demo.git",
+        "https://user@code.example.com/private.git",
+        "https://code.example.com/private.git?query",
+    ] {
+        git(&main.path, &["config", "remote.origin.url", url]);
+        assert_eq!(preview_https(targets).err().unwrap().message, HTTPS_ONLY);
+    }
+    git(&main.path, &["config", "remote.origin.url", remote]);
+    git(
+        &main.path,
+        &["config", "credential.helper", "!touch helper-ran"],
+    );
+    assert_eq!(preview_https(targets).err().unwrap().message, CONFIG);
+    assert!(!main.path.join("helper-ran").exists());
+    assert_eq!(LOCAL_PROBES.get(), 1);
+}
+
+// The ordinary transport binds the installed macOS CA bytes even offline.
+#[cfg(target_os = "macos")]
+#[test]
+fn checkout_only_https_review_preserves_the_existing_plan_and_tracking_identity() {
+    let (_temp, main) = setup();
+    let url = "https://code.example.com/Team/tools.git";
+    git(&main.path, &["config", "remote.origin.url", url]);
+    let config = fs::read(main.git_dir.join("config")).unwrap();
+    let index = fs::read(main.git_dir.join("index")).unwrap();
+    let refs = git(&main.path, &["for-each-ref"]);
+    let targets = std::slice::from_ref(&main);
+    let expected = preview(targets).unwrap_or_else(|error| panic!("{}", error.message));
+    let actual = preview_https(targets).unwrap_or_else(|error| panic!("{}", error.message));
+    assert_eq!(actual.plan_id(), expected.plan_id());
+    assert_eq!(actual.origin_id(), expected.origin_id());
+    assert_eq!(actual.incremental(), expected.incremental());
+    assert_eq!(actual.source(), Some(url));
+    assert_eq!(actual.remote(), "origin");
+    assert_eq!(actual.transport(), "https");
+    assert_eq!(actual.state(), "ready");
+    assert!(!actual.is_demo() && !actual.base_saved());
+    assert!(actual.updates().is_empty() && actual.transfer().is_none());
+    assert_eq!(config, fs::read(main.git_dir.join("config")).unwrap());
+    assert_eq!(index, fs::read(main.git_dir.join("index")).unwrap());
+    assert_eq!(refs, git(&main.path, &["for-each-ref"]));
+}
+
+#[test]
+fn checkout_only_review_refuses_even_partial_test_trust_before_reading_paths() {
+    const CHILD: &str = "SG_TEST_CHECKOUT_ONLY";
+    if std::env::var_os(CHILD).is_some() {
+        assert_eq!(
+            preview_https(&[]).err().unwrap().message,
+            "Test trust settings are unavailable in this review."
+        );
+        return;
+    }
+    // Do not change process-wide environment while other tests are running.
+    let keys = [
+        "SUPER_GIT_DEMO_ROOT",
+        "SUPER_GIT_TEST_ORIGIN",
+        "SUPER_GIT_TEST_CA",
+    ];
+    for selected in [&keys[..1], &keys[1..2], &keys[2..], &keys[..]] {
+        let run = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env_clear()
+            .env(CHILD, "1")
+            .envs(selected.iter().map(|key| (key, "unavailable")))
+            .output()
+            .unwrap();
+        assert!(run.status.success());
+        assert!(String::from_utf8_lossy(&run.stdout).contains("1 passed"));
     }
 }
 

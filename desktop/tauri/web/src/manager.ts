@@ -92,6 +92,7 @@ interface ManagerHost {
   };
   tracking?: TrackingSend;
   action(action: WorkspaceAction): Promise<WorkspaceSnapshot>;
+  readonly fixedExamples?: boolean;
   pick(scan: boolean): Promise<CatalogProposal | null>;
   rescan(root: number): Promise<CatalogProposal>;
   more(): Promise<CatalogProposal>;
@@ -317,7 +318,7 @@ class RepoManager {
     folder.title = "Choose a checkout to review in Manager (⌘O or Ctrl+O)";
     folder.setAttribute("aria-keyshortcuts", "Meta+O Control+O");
     folder.onclick = event => this.pickFromWork(event);
-    this.main.querySelector(".toolbar")!.prepend(folder);
+    if (!host.fixedExamples) this.main.querySelector(".toolbar")!.prepend(folder);
     const show = managerButton("Show Target", () => this.showTarget(), "Show Work Target log (⌥⌘T or Ctrl+Alt+T)", "show-target");
     show.setAttribute("aria-keyshortcuts", "Meta+Alt+T Control+Alt+T");
     ui("pinned").after(show);
@@ -433,6 +434,7 @@ class RepoManager {
   }
 
   private pickFromWork(event: Event) {
+    if (this.host.fixedExamples) return;
     if (!event.isTrusted || this.inFlight || this.main.inert || this.visible || document.querySelector("dialog[open]:not([data-space])")) return;
     // The picker can fail or be dismissed. Only a real proposal should
     // cover the current log, and no checkout in the family starts checked.
@@ -799,7 +801,8 @@ class RepoManager {
           this.drawManager();
         }), managerButton("Discard Edits", () => { this.paused = undefined; this.drawManager(); }));
     } else {
-      actions.append(managerButton("Add Folder…", () => this.pick(false), "", "manager-add"));
+      if (this.host.fixedExamples) actions.append(managerNode("span", "mgr-muted", "Fetch Practice · Only the four generated worktrees are available."));
+      else actions.append(managerButton("Add Folder…", () => this.pick(false), "", "manager-add"));
       const finder = this.host.finder;
       if (finder) {
         actions.append(managerButton("Find Repositories…", () => this.check(() => finder.search()),
@@ -820,7 +823,7 @@ class RepoManager {
       }
     }
     panel.append(actions);
-    if (this.source === "all" && !this.host.scanAvailable && !this.host.finder) {
+    if (this.source === "all" && !this.host.fixedExamples && !this.host.scanAvailable && !this.host.finder) {
       panel.append(managerNode("span", "mgr-muted", "Folder discovery unavailable. Add an exact checkout folder."));
     }
     const tools = managerNode("div", "mgr-line");
