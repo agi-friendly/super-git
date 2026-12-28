@@ -2,6 +2,7 @@
 //! exactly once. No web request or persisted record can provide that consent.
 mod environment;
 mod guard;
+pub(crate) mod history;
 mod journal;
 mod plan;
 mod preflight;
@@ -190,6 +191,7 @@ struct Owner {
 pub struct Writer {
     profile: PathBuf,
     journal: Mutex<Journal>,
+    history: history::Browser,
     owner: Mutex<Owner>,
     busy: AtomicBool,
     check: bool,
@@ -231,6 +233,7 @@ impl Writer {
         Ok(Self {
             profile,
             journal: Mutex::new(journal),
+            history: history::Browser::default(),
             owner: Mutex::default(),
             busy: AtomicBool::new(false),
             #[cfg(test)]
@@ -255,6 +258,7 @@ impl Writer {
     }
 
     pub fn revoke(&self) {
+        self.history.revoke();
         if let Ok(mut owner) = self.owner.lock() {
             if let Some(active) = &owner.active {
                 active.store(true, Ordering::Release);
@@ -444,6 +448,9 @@ impl Writer {
                     proof: proof.clone(),
                 },
             )?;
+            // The v1 journal did not distinguish recovery. Only label a
+            // completion we witnessed during this process.
+            self.history.recovered(&intent.id);
         }
         record(intent, Some(&proof), None, true)
     }

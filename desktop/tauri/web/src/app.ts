@@ -51,6 +51,7 @@ class LogApp {
   readonly signals: LogSignals;
   readonly overview: OverviewPane;
   readonly fetchReview: FetchReview | null;
+  readonly workHistory: WorkHistory | null;
   readonly combined: CombinedPane | null;
   readonly links: LinkedWork | null;
   private destination: WorkspaceSnapshot | null = null;
@@ -81,6 +82,9 @@ class LogApp {
     ui("second").hidden = info.secondary;
     ui("second").onclick = () => this.run(window.sg.second());
     this.workspace = info.workspace;
+    this.workHistory = info.workspace_writer && !info.secondary && this.workspace ?
+      new WorkHistory(window.sg.workHistory, () => {void window.sg.closeWorkHistory().catch(() => {});}) : null;
+    if (this.workHistory) ui("show-changes").before(this.workHistory.button);
     this.quickLook = this.selectedFiles ? new LogPreview(this.history, this.grid, this.revision,
       this.selectedFiles, () => this.composing(), info.check) : null;
     this.following = this.quickLook ? new FollowChanges(this.history, info.file_statistics, () => {

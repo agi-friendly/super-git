@@ -216,6 +216,17 @@ new attempt. Verification is independent of Git execution. Close and
 retry controls may cancel reads but must never terminate a live Git
 write or issue it a second time.
 
+The separate [Writer Lab history reader](../desktop/tauri/WRITER-LAB.md#work-history)
+accepts a page offset or an expiring page ticket and ordinal. It checks
+the profile generation, journal seals, registered member and receipt.
+A stage also needs the original index backup and exact live installation.
+A commit requires a v2 receipt for the exact work UUID and plan, matching
+parent, tree and full SHA, current reachability, matching changed paths
+and successful checks of the entire restricted Git object store. An
+unresolved intent cannot become a success by reading it. The browser
+has no path to confirmation, journal completion or automatic recovery.
+The journal is local evidence, not an authenticated audit service.
+
 ## Principles
 
 ### JSON First

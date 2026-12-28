@@ -4,7 +4,7 @@
   "app": {
     "security": {
       "capabilities": [
-        { "identifier": "lab", "windows": ["primary"], "local": true, "permissions": ["read-history", "open-history", "allow-write-review"] },
+        { "identifier": "lab", "windows": ["primary"], "local": true, "permissions": ["read-history", "open-history", "allow-write-review", "allow-work-history"] },
         { "identifier": "independent", "windows": ["secondary"], "local": true, "permissions": ["read-history"] }
       ]
     }

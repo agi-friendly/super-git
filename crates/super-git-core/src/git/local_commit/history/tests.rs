@@ -2,7 +2,9 @@ use std::fs;
 use std::process::Command;
 
 use super::*;
-use crate::git::local_commit::{execute, preview, reconcile, CommitInput, CommitScope};
+use crate::git::local_commit::{
+    execute, hash, preview, reconcile, CommitInput, CommitScope, Receipt,
+};
 
 mod incoming;
 
@@ -137,10 +139,7 @@ fn merge_uses_first_parent_and_nul_delimited_names() {
     assert!(!result.patch.contains("Only main"));
 }
 
-#[test]
-fn an_advanced_branch_allows_verified_history_but_never_reconciliation() {
-    let temp = setup();
-    let path = temp.path();
+fn work_receipt(path: &Path) -> (HistoryRequest, ReconcileInput, Receipt, String) {
     let mut target = request(path);
     let work_id = "735ca080-5936-437c-ada9-8a750204cb18";
     fs::write(path.join("guide"), "New route\n").unwrap();
@@ -170,11 +169,7 @@ fn an_advanced_branch_allows_verified_history_but_never_reconciliation() {
         branch: input.branch,
         plan_id: plan.plan_id,
     };
-    assert_eq!(reconcile(&recovery).unwrap(), receipt);
-    git(path, &["commit", "--allow-empty", "-qm", "Later work"]);
-    assert!(reconcile(&recovery).is_err());
     target.sha = receipt.commit.clone();
-    assert!(!inspect(target.clone()).unwrap().verified);
     target.proof = Some(WorkProof {
         work_id: work_id.into(),
         plan_id: receipt.plan_id.clone(),
@@ -182,6 +177,68 @@ fn an_advanced_branch_allows_verified_history_but_never_reconciliation() {
         tree: receipt.tree.clone(),
         branch: receipt.branch.clone(),
     });
+    (target, recovery, receipt, input.member_id)
+}
+
+#[test]
+fn member_history_requires_the_exact_generation_and_a_current_binding() {
+    let temp = setup();
+    let (target, recovery, receipt, member) = work_receipt(temp.path());
+    let dir = target.git_dir.join("super-git-commits");
+    let record = dir.join(format!("{}.json", receipt.plan_id));
+    let binding = dir.join(format!("{}.binding", receipt.plan_id));
+    let bytes = fs::read(&record).unwrap();
+    let index = fs::read(target.git_dir.join("index")).unwrap();
+    let log = fs::read(target.git_dir.join("logs/HEAD")).unwrap();
+
+    let result = inspect_member(target.clone(), &member).unwrap();
+    assert!(result.verified);
+    assert_eq!(result.sha, receipt.commit);
+    assert!(inspect_member(target.clone(), "").is_err());
+    assert!(inspect_member(target.clone(), "replaced").is_err());
+    let mut unbound = target.clone();
+    unbound.proof = None;
+    assert!(inspect_member(unbound, &member).is_err());
+
+    let mut changed = serde_json::from_slice::<Receipt>(&bytes).unwrap();
+    changed.tree.clone_from(&receipt.parent);
+    fs::write(&record, serde_json::to_vec(&changed).unwrap()).unwrap();
+    assert!(inspect_member(target.clone(), &member).is_err());
+    fs::write(&record, &bytes).unwrap();
+    assert!(inspect_member(target.clone(), &member).unwrap().verified);
+
+    // A legacy record is still valid on its original route but cannot
+    // prove which generation of the checkout produced a native attempt.
+    let legacy = serde_json::to_vec(&(
+        "super-git.work-commit-binding.v1",
+        &target.path,
+        &target.git_dir,
+        &target.family,
+        &target.instance,
+        recovery.work_id.as_deref().unwrap(),
+        &receipt,
+    ))
+    .unwrap();
+    fs::write(&binding, hash(&legacy)).unwrap();
+    assert!(inspect(target.clone()).unwrap().verified);
+    assert!(inspect_member(target.clone(), &member).is_err());
+    assert_eq!(fs::read(record).unwrap(), bytes);
+    assert_eq!(fs::read(target.git_dir.join("index")).unwrap(), index);
+    assert_eq!(fs::read(target.git_dir.join("logs/HEAD")).unwrap(), log);
+}
+
+#[test]
+fn an_advanced_branch_allows_verified_history_but_never_reconciliation() {
+    let temp = setup();
+    let path = temp.path();
+    let (mut target, recovery, receipt, member) = work_receipt(path);
+    assert_eq!(reconcile(&recovery).unwrap(), receipt);
+    git(path, &["commit", "--allow-empty", "-qm", "Later work"]);
+    assert!(reconcile(&recovery).is_err());
+    let mut ordinary = target.clone();
+    ordinary.proof = None;
+    assert!(!inspect(ordinary).unwrap().verified);
+    assert!(inspect_member(target.clone(), &member).unwrap().verified);
     let result = inspect(target.clone()).unwrap();
     assert!(result.verified);
     assert_eq!(result.tree, receipt.tree);
@@ -195,6 +252,7 @@ fn an_advanced_branch_allows_verified_history_but_never_reconciliation() {
     // The object and receipt still exist after the ref moves away. There
     // must be no replacement lookup by title or time.
     git(path, &["update-ref", "HEAD", &receipt.parent]);
+    assert!(inspect_member(target.clone(), &member).is_err());
     assert!(inspect(target.clone()).is_err());
     target.proof = None;
     assert!(inspect(target).is_err());

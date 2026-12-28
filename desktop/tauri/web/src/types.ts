@@ -120,6 +120,8 @@ interface Window {
     draft(request: DraftRequest): Promise<DraftReply>;
     signals(generation: number, request: SignalRequest): Promise<SignalReply>;
     cancelSignals(generation: number): Promise<void>;
+    workHistory(request:WorkHistoryRequest, signal:AbortSignal): Promise<WorkHistoryReply>;
+    closeWorkHistory(): Promise<void>;
     writer: WriterBridge;
     preview(request: PreviewRequest, signal: AbortSignal): Promise<PreviewReply>;
     track: TrackingSend;

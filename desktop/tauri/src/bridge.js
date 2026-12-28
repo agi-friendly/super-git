@@ -5,7 +5,7 @@
   const pages = new Map();
   let session, latest = 0, generation = 0;
   let changesGeneration = 0, fetchGeneration = 0, writerGeneration = 0;
-  let patchGeneration = 0;
+  let patchGeneration = 0, historyGeneration = 0;
   let selectedGeneration = 0;
   let followGeneration = 0, followTicket, followSingle = false;
   let followReads = 0, followStats = 0;
@@ -61,6 +61,22 @@
     },
     cancelSignals: generation => stop("signals", generation),
     fetchReview: request => invoke("fetch_review", {session, generation: ++fetchGeneration, request}),
+    async workHistory(request, signal) {
+      if (signal.aborted) throw Error("Cancelled.");
+      const generation = ++historyGeneration, owner = session;
+      const send = request => invoke("work_history", {session:owner, generation, request});
+      const cancel = () => void send({kind:"cancel", dismiss:false}).catch(() => {});
+      signal.addEventListener("abort", cancel, {once:true});
+      try {
+        const reply = await send(request);
+        if (owner !== session || signal.aborted || generation !== historyGeneration) throw Error("Cancelled.");
+        return reply;
+      } finally {
+        signal.removeEventListener("abort", cancel);
+      }
+    },
+    closeWorkHistory: () => invoke("work_history", {session, generation:++historyGeneration,
+      request:{kind:"cancel",dismiss:true}}),
     writer: request => invoke("write_review", {session, generation: ++writerGeneration, request}),
     preview: (request, signal) => query("preview", "sample_preview", request, signal),
     track: (request, signal) => query("tracking", "track_family", request, signal),

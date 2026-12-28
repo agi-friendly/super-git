@@ -31,6 +31,8 @@ fn main() {
         "fetch_review",
         #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
         "write_review",
+        #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+        "work_history",
         "catalog",
         "history",
         "cancel",

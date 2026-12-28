@@ -46,6 +46,39 @@ fresh pair. A canceled commit never rolls back an earlier staging.
 There is no push, hunk selection, unstage, automatic retry or automatic
 undo.
 
+## Work History
+
+Use **Work History** in the primary Writer Lab window. The newest 50
+attempts appear first. Use Older and Newer to change pages. Filter the
+current page by example repository, branch, full commit ID, attempt ID
+or recorded outcome. Select a row to check its evidence. Merely opening
+or filtering the list does not read Git. The current log, tabs, draft
+and Work Target stay where they were.
+
+- **Recorded only** describes the profile record. A cancellation before
+  approval has no intent and leaves no row. An operation stopped after
+  the intent was saved can have a **Not applied** record. A missing
+  result remains **Pending**. Do not retry it from another checkout.
+- **Commit verified** shows the actual commit message, changed paths,
+  parent, full SHA, tree, author, author date and patch. The branch may
+  have advanced, but the original commit must still be reachable from
+  the same checkout. A commit date is not a time of approval.
+- **Staged index verified** requires the exact current installation and
+  its backup. A later commit or index update can leave a valid old record
+  whose live result is no longer verifiable.
+- **Verification unavailable** preserves the recorded outcome without
+  claiming that Git confirms it. This includes a missing checkout,
+  changed identity, damaged objects, a lock or an unreadable receipt.
+  A corrupt journal can make the entire list unavailable.
+
+This is an inspection surface. There is no retry, write, rollback or
+automatic recovery. Only the existing **Check Record** flow can record
+the completion of a matching unresolved attempt. A recovery observed
+during this process is marked **Recovered this session**. The original
+journal stores neither that distinction nor operation timestamps,
+command traces or a copy of the draft. History never infers them. It
+does not import AppKit runs or include Fetch or multi-repository runs.
+
 ## Boundaries
 
 - Launch and read grants are independent from a write. The native
@@ -116,6 +149,7 @@ transaction in disposable workspaces and reopens the result.
 ./package-macos.sh
 ./package-macos.sh --workspace-write-lab
 python3 -I -B tests/verify_writer_launch.py
+python3 -I -B tests/verify_work_history.py
 export TAURI_CONFIG="$(cat writer-config.json)"
 cargo test --offline --release --locked --features workspace-write-lab --target-dir ../../target/workspace-writer-build
 ```
@@ -125,3 +159,12 @@ for independent Git inspection. Automated tests do not certify physical
 sheet interaction. On a visible trial verify focus, cancellation by
 Return and Escape, explicit replacement, window closure, long patches
 and a stale review after an external change before enabling user data.
+
+The history verifier uses a separate native test binary to prepare a
+new synthetic workspace, two Git receipts, one stopped attempt and one
+unresolved intent. The packaged check opens the records, checks a
+committed patch while viewing a different repository and closes a
+pending read. It compares the original journal, seals, refs, index,
+objects and working files. The test producer takes no existing checkout
+as input. The ordinary Writer Lab cancellation check still requires an
+empty journal. No webview or command-line flag can approve a write.

@@ -84,6 +84,60 @@ async function runWriterCheck(app: LogApp): Promise<void> {
     expect(!dialog.hasAttribute("open"));
   }
 
+  async function checkHistory() {
+    const history = app.workHistory;
+    expect(history);
+    phase = "history list";
+    control("#show-work-history").click();
+    await history.settled();
+    const rows = () => [...control("#work-history-rows").querySelectorAll<HTMLButtonElement>("button")];
+    const close = () => control("#work-history-close").click();
+    if (!rows().length) {
+      expect(text("#work-history-status").includes("No attempts"));
+      close();
+      return false;
+    }
+
+    // Only the isolated external verifier provides a prepopulated journal.
+    // Checks have no approval route and never fill in an unfinished attempt.
+    expect(rows().map(row => row.dataset.outcome).join() === "pending,notApplied,committed,staged");
+    const inspect = async (n: number, expected: string) => {
+      rows()[n].click();
+      await history.settled();
+      expect(control("#work-history-detail").dataset.verified === expected);
+    };
+    phase = "history unknown";
+    await inspect(0, "recorded");
+    expect(text("#work-history-detail").includes("Outcome unknown") && !document.getElementById("work-history-patch"));
+    phase = "history stopped";
+    await inspect(1, "recorded");
+    expect(text("#work-history-detail").includes("Not applied"));
+    phase = "history stage superseded";
+    await inspect(3, "unavailable");
+    phase = "history commit";
+    await inspect(2, "commit");
+    const patch = text("#work-history-patch");
+    expect(text("#work-history-message").trim() === "Record selected version\n\n별도 검증" &&
+      text("#work-history-paths") === "map.txt" && patch.includes("-base\n+staged") &&
+      !patch.includes("+working") && !patch.includes("extra.txt"));
+    const filter = control<HTMLInputElement>("#work-history-filter");
+    filter.value = "committed";
+    filter.dispatchEvent(new Event("input"));
+    expect(rows().length === 1 && rows()[0].dataset.row === "2");
+    filter.value = "";
+    filter.dispatchEvent(new Event("input"));
+    phase = "history close during read";
+    rows()[2].click();
+    close();
+    await history.settled();
+    expect(!document.getElementById("work-history-patch"));
+    control("#show-work-history").click();
+    await history.settled();
+    expect(rows().length === 4 && rows()[0].dataset.outcome === "pending");
+    close();
+    return true;
+  }
+
   async function exercise() {
     expect(app.info.check && !app.info.practice && !app.info.secondary && app.info.workspace_writer &&
       app.info.workspace_changes && !app.info.sample_changes && app.manager?.visible &&
@@ -111,6 +165,14 @@ async function runWriterCheck(app: LogApp): Promise<void> {
     const reading = app.evidence();
     expect(state().target === atlas.id && state().viewing === garden.id &&
       reading.repo === garden.id && reading.active && reading.snapshot);
+    if (await checkHistory()) {
+      const after = app.evidence();
+      expect(state().target === atlas.id && state().viewing === garden.id &&
+        sameMembers(state().tabs, [atlas.id, garden.id]) && after.active === reading.active &&
+        after.snapshot === reading.snapshot && JSON.stringify(after.selected) === JSON.stringify(reading.selected));
+      return {ok:true, writer:true, history:true, committed:true, pending:true, notApplied:true,
+        superseded:true, retained:true, cancelledRead:true};
+    }
     await click("#show-changes");
     const row = control('.changes-file[title^="map.txt · Both"]').dataset.row;
     expect(row && text(".changes-target").includes(head) && text(".changes-count") === "4 / 4");
@@ -119,6 +181,7 @@ async function runWriterCheck(app: LogApp): Promise<void> {
 
     phase = "preserve pin, draft and viewing";
     await click("#hide-changes");
+    expect(!await checkHistory());
     await click("#show-draft");
     expect(text(".draft-target").includes("Atlas") && text("#draft-status") === "Saved locally" &&
       control<HTMLTextAreaElement>("#draft-message").value === message);
@@ -128,7 +191,7 @@ async function runWriterCheck(app: LogApp): Promise<void> {
       sameMembers(state().tabs, [atlas.id, garden.id]) && after.repo === reading.repo &&
       after.snapshot === reading.snapshot && after.active === reading.active &&
       JSON.stringify(after.selected) === JSON.stringify(reading.selected));
-    return { ok: true, writer: true, stage: true, commit: true, cancelled: 2, retained: true };
+    return { ok: true, writer: true, stage: true, commit: true, cancelled: 2, retained: true, emptyHistory:true };
   }
 
   const result = await exercise().catch(() => ({ ok: false, reason: phase }));

@@ -58,6 +58,30 @@ pub struct View {
     pending: Arc<AtomicUsize>,
 }
 impl View {
+    // A receipt read shares this window's single Git worker. It never
+    // acquires a write permit or takes a pending confirmation.
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    pub(crate) fn history_slot(
+        &self,
+        stop: &AtomicBool,
+    ) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+        use std::{
+            sync::TryLockError,
+            time::{Duration, Instant},
+        };
+        // Give the superseded inspector time to terminate its child. No
+        // profile, journal or approval lock is held while we wait.
+        let start = Instant::now();
+        while !stop.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(2) {
+            match self.worker.try_lock() {
+                Ok(slot) => return Ok(slot),
+                Err(TryLockError::Poisoned(_)) => break,
+                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+        Err(CANCELED.into())
+    }
+
     pub fn begin(&self) -> Result<String, String> {
         let mut window = self.window.lock().map_err(|_| CANCELED)?;
         window.revoke();

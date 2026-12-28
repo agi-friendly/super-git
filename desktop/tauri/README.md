@@ -8,6 +8,8 @@ The standard build has no Git write or network controls. On macOS
 Fetch Practice app can transfer only its generated examples.
 [Writer Lab](WRITER-LAB.md) is an optional macOS build with its own
 disposable workspaces and a separate native confirmation step.
+Its [Work History](WRITER-LAB.md#work-history) browser checks recorded
+evidence without replaying an operation.
 Build each app separately. Each lab requires its own launcher and
 will reject imports, other workspaces and the other lab’s requests.
 
