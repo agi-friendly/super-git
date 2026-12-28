@@ -174,6 +174,20 @@ fn run(
         &AtomicBool,
     ) -> Result<crate::patch_export::Output, String>,
 ) -> Result<Reply, String> {
+    if matches!(request, Request::Cancel {}) {
+        // Revoking a ticket must work even if all read slots are occupied
+        // or the workspace cannot provide a fresh snapshot.
+        let mut state = view.window.lock().map_err(|_| CANCELED)?;
+        if session.is_empty() || session != state.key {
+            return Err(CANCELED.into());
+        }
+        let patch = &mut state.patch;
+        patch.inspector.check_next(generation)?;
+        patch.exporter.cancel("primary", session, generation)?;
+        patch.inspector.cancel(generation);
+        patch.reset();
+        return Ok(Reply::Cancelled);
+    }
     let revision = manager.snapshot()?.revision;
     let (job, step) = {
         let mut state = view.window.lock().map_err(|_| CANCELED)?;
@@ -188,11 +202,7 @@ fn run(
         } = &mut *state;
         let job = patch.inspector.reserve(generation, &view.pending)?;
         let step = match request {
-            Request::Cancel {} => {
-                patch.exporter.cancel("primary", session, generation)?;
-                patch.reset();
-                return Ok(Reply::Cancelled);
-            }
+            Request::Cancel {} => unreachable!("cancel does not reserve a read"),
             Request::Preview {
                 ticket,
                 parent,

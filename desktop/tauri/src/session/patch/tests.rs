@@ -261,6 +261,31 @@ fn real_head_move_while_picking_refuses_stale_bytes_even_if_the_view_did_not_rel
 }
 
 #[test]
+fn cancellation_is_not_a_read_and_cannot_revoke_a_newer_preview() {
+    let c = Case::new();
+    let first = c.preview(1);
+    c.view.pending.store(8, Ordering::Release);
+    assert_eq!(
+        c.call(2, Request::Cancel {}, |_| panic!()).unwrap()["kind"],
+        "cancelled"
+    );
+    assert_eq!(c.view.pending.swap(0, Ordering::AcqRel), 8);
+    assert!(c.call(3, save(&first), |_| panic!()).is_err());
+
+    let current = c.preview(5);
+    for stale in [4, 5, u64::MAX] {
+        assert!(c.call(stale, Request::Cancel {}, |_| panic!()).is_err());
+    }
+    let mut opened = false;
+    c.call(6, save(&current), |_| {
+        opened = true;
+        None
+    })
+    .unwrap();
+    assert!(opened);
+}
+
+#[test]
 fn cancel_before_worker_return_and_new_inspection_revoke_current_details() {
     let c = Case::new();
     let output = c.root.join("cancel.patch");
@@ -283,7 +308,12 @@ fn cancel_before_worker_return_and_new_inspection_revoke_current_details() {
             };
             let library = Library::checkout_bound(checkout, *id, boundary.as_deref())?;
             let read = patch_export::inspect(&library, plan.clone())?;
-            c.call(3, Request::Cancel {}, |_| panic!())?;
+            // Saturate the other slots while this approved save rechecks Git.
+            // Closing the panel must revoke publication even under backpressure.
+            assert_eq!(c.view.pending.swap(8, Ordering::AcqRel), 1);
+            let result = c.call(3, Request::Cancel {}, |_| panic!());
+            assert_eq!(c.view.pending.swap(1, Ordering::AcqRel), 8);
+            assert_eq!(result.unwrap()["kind"], "cancelled");
             Ok(read)
         }
     )
