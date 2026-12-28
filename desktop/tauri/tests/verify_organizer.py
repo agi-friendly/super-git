@@ -23,7 +23,8 @@ def launch(env, *args):
     if practice.WINDOWS:
         command = [env["COMSPEC"], "/d", "/c", "ManagerPractice.cmd"]
     else:
-        command = [TAURI / ("SpaceManager.command" if "--selected-files" in sys.argv else "ManagerPractice.command")]
+        name = "SpaceManager.command" if "--selected-files" in sys.argv else "ManagerPractice.command"
+        command = [TAURI / ("ManagerBranches.command" if "--branches" in sys.argv else name)]
     return subprocess.run([*command, "--check", *args], cwd=TAURI, env=env, stdin=subprocess.DEVNULL,
                           capture_output=True, timeout=210)
 
@@ -69,6 +70,7 @@ def check_report(proc, restart, expected):
     report = data["primary"]
     assert proc.returncode == 0 and data["ok"] is True and report["ok"] is True, report.get("reason")
     assert data["secondary"] is None and report["restart"] is restart
+    assert ("branches" in report) == ("--branches" in sys.argv)
     assert report["roots"] == (0 if practice.WINDOWS else 1)
     assert report["tracking"] is (sys.platform == "darwin")
     assert report["preview"] is (sys.platform == "darwin")
@@ -220,7 +222,7 @@ def verify():
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run without -O so all assertions are checked.")
-    if sys.argv[1:] and (sys.argv[1:] != ["--selected-files"] or sys.platform != "darwin"):
-        raise SystemExit("Only macOS supports the optional --selected-files check.")
+    if sys.argv[1:] and (sys.argv[1:] not in (["--selected-files"], ["--branches"]) or sys.platform != "darwin"):
+        raise SystemExit("Only macOS supports the optional --selected-files or --branches check.")
     os.umask(0o077)
     verify()

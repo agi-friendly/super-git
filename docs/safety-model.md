@@ -25,6 +25,12 @@ before and after inspection and rejects stale or outside family metadata.
 A missing checkout or failed status is never treated as clean. Neither
 tip age nor reachability confers permission to modify or remove anything.
 
+The optional [Branch Manager build](../desktop/tauri/MANAGER-BRANCHES.md)
+restricts inspection to complete registered families inside its sealed
+examples. Resolve each comparison from the issued row ticket. Reject
+changed layout, scope, membership or tips. Never turn an unverified
+status or reachability result into permission to modify a worktree.
+
 The [Organizer](adr/0029-tauri-workspace.md) adds explicit local checkout
 and family review. The launcher handles native choices. The application
 revalidates scoped grants, their directory generations and selected

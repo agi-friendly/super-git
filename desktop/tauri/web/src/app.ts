@@ -342,6 +342,8 @@ class LogApp {
       return this.proposal;
     };
     return {
+      branches: this.info.manager_branches && this.info.practice && !this.info.secondary
+        ? window.sg.branches : undefined,
       tracking: this.info.native_signals && !this.info.workspace_writer ? async (request, signal) => {
         const reply = await window.sg.track(request, signal);
         if (reply.workspace) this.workspace = reply.workspace;

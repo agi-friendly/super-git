@@ -49,6 +49,8 @@ impl Source {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 enum Operation {
+    #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+    Branches(Box<crate::session::branches::Plan>),
     Catalog,
     #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
     WorkHistory(Box<crate::writer::history::ProofRead>),
@@ -114,6 +116,15 @@ enum Operation {
         identity: String,
         request: ReadRequest,
     },
+}
+
+#[cfg(all(target_os = "macos", feature = "manager-branches"))]
+pub fn branches(
+    source: &Source,
+    plan: crate::session::branches::Plan,
+    cancel: &AtomicBool,
+) -> Result<super_git_core::git::log::branches::Snapshot, String> {
+    invoke(source, Operation::Branches(Box::new(plan)), cancel)
 }
 
 pub fn track(
@@ -967,6 +978,8 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
         return Err(FAILED.into());
     }
     match operation {
+        #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+        Operation::Branches(plan) => reply(plan.read(&source)),
         #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
         Operation::WorkHistory(query) => reply(crate::writer::history::read_proof(&source, *query)),
         #[cfg(target_os = "macos")]

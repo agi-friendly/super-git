@@ -1,4 +1,4 @@
-//! A merge label describes reachability from the reviewed local main tip only.
+//! Reachability is relative to one verified local branch and its exact tip.
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -6,7 +6,6 @@ use super::super::{bounded_read, full_id, invalid, parse_log, refs, LogCommit, L
 use crate::git::command::Git;
 use crate::Result;
 
-const MAIN: &str = "refs/heads/main";
 const CHANGED: &str = "Branch tips changed or could not be verified. Refresh the review.";
 
 pub(super) struct Tip {
@@ -33,14 +32,26 @@ impl Tip {
     }
 }
 
-pub(super) fn read(root: &Path, refs: &[refs::Reference], base_sha: &str) -> Result<Vec<Tip>> {
+fn local_base(refs: &[refs::Reference], name: &str, sha: &str) -> bool {
+    !name.is_empty()
+        && full_id(sha)
+        && refs.iter().any(|r| {
+            r.name.strip_prefix("refs/heads/") == Some(name)
+                && r.kind == "local"
+                && r.symbolic.is_none()
+                && r.object == sha
+                && r.tip.as_deref() == Some(sha)
+        })
+}
+
+pub(super) fn read(
+    root: &Path,
+    refs: &[refs::Reference],
+    base: &str,
+    base_sha: &str,
+) -> Result<Vec<Tip>> {
     let git = Git::default();
-    if !full_id(base_sha)
-        || !refs
-            .iter()
-            .any(|r| r.name == MAIN && r.object == base_sha && r.kind == "local")
-        || refs::graph_boundary(&git, root)?.is_some()
-    {
+    if !local_base(refs, base, base_sha) || refs::graph_boundary(&git, root)?.is_some() {
         return Err(invalid(CHANGED).into());
     }
 
@@ -220,6 +231,21 @@ mod tests {
             timestamp: None,
             symbolic: None,
         }
+    }
+
+    #[test]
+    fn base_must_be_a_direct_local_branch_at_the_exact_tip() {
+        let name = "topic/한글";
+        let mut refs = [local(name, B), local("main", A)];
+        assert!(local_base(&refs, name, B));
+        assert!(!local_base(&refs, name, A));
+        assert!(!local_base(&refs, name, &B[..12]));
+        assert!(!local_base(&refs, "refs/heads/topic/한글", B));
+        refs[0].symbolic = Some("refs/heads/other".into());
+        assert!(!local_base(&refs, name, B));
+        refs[0].symbolic = None;
+        refs[0].name = format!("refs/tags/{name}");
+        assert!(!local_base(&refs, name, B));
     }
 
     #[test]

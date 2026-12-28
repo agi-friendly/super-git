@@ -10,6 +10,10 @@ Fetch Practice app can transfer only its generated examples.
 macOS inspector for a generated local family. It compares tip subjects,
 dates, worktree status and reachability without opening an existing folder.
 
+[Branch Manager Practice](MANAGER-BRANCHES.md) brings the table into the
+existing Manager for a separate set of generated macOS examples. Pick a
+local comparison base without moving a tab, checkout or Work Target.
+
 [Writer Lab](WRITER-LAB.md) is an optional macOS build with its own
 disposable workspaces and a separate native confirmation step.
 Its [Work History](WRITER-LAB.md#work-history) browser checks recorded

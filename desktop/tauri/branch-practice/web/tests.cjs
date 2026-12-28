@@ -6,6 +6,7 @@ const vm = require("node:vm");
 
 const ui = { window: { addEventListener() {} } };
 vm.runInNewContext(readFileSync(join(__dirname, "dist/app.js"), "utf8"), ui);
+Object.assign(ui, ui.BranchTable);
 const row = {
   branch: "topic/1", upstream: null, sha: "ab".repeat(20), subject: "별빛 정원",
   committedAt: "2025-02-02T01:00:00+09:00", authoredAt: "2025-02-01T15:00:00+00:00",

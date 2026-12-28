@@ -136,8 +136,8 @@ pub async fn committed_patch(
     generation: u64,
     request: Request,
 ) -> Result<Reply, String> {
-    // Neither lab has the Manager Practice stamp needed for export.
-    if crate::ISOLATED_LAB {
+    // The branch trial can exercise cancellation in a hidden check only.
+    if crate::ISOLATED_LAB || (crate::BRANCH_TRIAL && !host.check) {
         return Err(DENIED.into());
     }
     let manager = host.manager(&window, &session)?;

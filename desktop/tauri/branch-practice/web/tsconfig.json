@@ -12,5 +12,5 @@
     "newLine": "lf",
     "outFile": "dist/app.js"
   },
-  "files": ["model.ts", "check.ts", "app.ts"]
+  "files": ["../../web/src/branch_table.ts", "model.ts", "check.ts", "app.ts"]
 }

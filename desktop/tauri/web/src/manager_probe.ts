@@ -375,10 +375,15 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       if (error instanceof Error && /^(tracking |Preview check failed|overview |refs |column |revision |Changes check failed|Draft check failed|signals |links )/.test(error.message)) stage = error.message;
       throw error;
     }
+    stage = "branches";
+    const branches = app.info.manager_branches ? await checkManagerBranches(app).catch(error => {
+      if (error instanceof Error && error.message.startsWith("branches ")) stage = error.message;
+      throw error;
+    }) : undefined;
     const saved = state();
     return {
       ok: true, tracking: app.info.native_signals, preview: app.info.sample_changes, overview: true, refs: true, linked: true, combined: true, signals: true, checkpoint: app.info.native_signals, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
-      patchPreview: app.info.patch_export, fileStatistics, tabChooser: true,
+      branches, patchPreview: app.info.patch_export, fileStatistics, tabChooser: true,
       selectedFiles: app.info.selected_files && app.selectedFiles !== null && app.quickLook !== null,
       tabs: saved.tabs, spaces: saved.spaces.map(space => space.members),
       viewing: saved.viewing, target: saved.target,

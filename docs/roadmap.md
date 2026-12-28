@@ -20,8 +20,10 @@ transfers, work execution receipts and Windows working status remain gated.
 
 
 [Branch Practice](../desktop/tauri/branch-practice/README.md) evaluates a
-local branch and worktree table on synthetic macOS data. Adoption in a
-regular workspace and Windows validation remain open.
+local branch and worktree table on synthetic macOS data. The optional
+[Manager integration](../desktop/tauri/MANAGER-BRANCHES.md) adds a
+registered family view and a local base selector in the same UI.
+Ordinary workspace adoption and Windows validation remain open.
 
 [The first Tauri slice](adr/0028-tauri-log.md) targets macOS and Windows
 with a shared read-only log. Verify both platform webviews and native

@@ -178,7 +178,11 @@ impl Workspace {
         Ok(Self { store, state })
     }
 
-    #[cfg(any(feature = "fetch-practice", feature = "workspace-write-lab"))]
+    #[cfg(any(
+        feature = "fetch-practice",
+        feature = "workspace-write-lab",
+        feature = "manager-branches"
+    ))]
     pub(crate) fn verify_current(&self) -> Result<(), String> {
         self.store.verified_generation().map(|_| ())
     }

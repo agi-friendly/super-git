@@ -44,6 +44,7 @@ use tauri::{
 };
 use worker::Source;
 
+const BRANCH_TRIAL: bool = cfg!(all(target_os = "macos", feature = "manager-branches"));
 const SELECTION_TRIAL: bool = cfg!(feature = "selected-files-lab");
 const ISOLATED_LAB: bool = cfg!(any(
     feature = "fetch-practice",
@@ -108,6 +109,7 @@ struct AppInfo {
     workspace_changes: bool,
     workspace_writer: bool,
     native_signals: bool,
+    manager_branches: bool,
     patch_export: bool,
     selected_files: bool,
     selected_example: bool,
@@ -152,6 +154,7 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
         fetch_example: cfg!(feature = "fetch-practice") && i == 0,
         workspace_writer: cfg!(feature = "workspace-write-lab") && i == 0,
         direct_finder: example && cfg!(windows),
+        manager_branches: BRANCH_TRIAL && example,
         native_signals: !cfg!(feature = "fetch-practice")
             && i == 0
             && host.organizer.is_some()
@@ -160,7 +163,9 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
         selected_files: i == 0
             && host.practice()
             && cfg!(all(target_os = "macos", feature = "selected-files-lab")),
-        patch_export: example && cfg!(target_os = "macos"),
+        // The opt-in branch viewer never opens a save panel. The hidden
+        // regression may still exercise the existing cancel-only probe.
+        patch_export: example && cfg!(target_os = "macos") && (!BRANCH_TRIAL || host.check),
         file_statistics: example && cfg!(target_os = "macos"),
         workspace_changes: i == 0
             && host.organizer.as_ref().is_some_and(|m| !m.practice())
@@ -351,7 +356,9 @@ fn internal_url(url: &tauri::Url) -> bool {
 fn create_view(app: &AppHandle, secondary: bool) -> tauri::Result<()> {
     let host = app.state::<Host>();
     let label = if secondary { "secondary" } else { "primary" };
-    let title = if cfg!(all(target_os = "macos", feature = "fetch-practice")) {
+    let title = if BRANCH_TRIAL {
+        "Super Git · Branch Manager Practice · Local examples only"
+    } else if cfg!(all(target_os = "macos", feature = "fetch-practice")) {
         "Super Git · Fetch Practice · Isolated examples"
     } else if !secondary && cfg!(feature = "workspace-write-lab") {
         "Super Git · Writer Lab · Local examples only"
@@ -492,7 +499,14 @@ fn probe(source: &Source) -> Result<Value, String> {
 // Validate the launcher before opening any profile, including the copy tools.
 // Each lab owns a different stdin protocol and cannot use the other broker.
 fn allowed_entry(mode: Option<&str>) -> bool {
+    if BRANCH_TRIAL {
+        return matches!(
+            mode,
+            Some("--manager-branches" | "--worker" | "--family-observer")
+        );
+    }
     match mode {
+        Some("--manager-branches") => false,
         Some("--worker") => true,
         Some("--selected-practice") => SELECTION_TRIAL,
         Some("--family-observer" | "--manager-practice") => !ISOLATED_LAB,
@@ -575,6 +589,20 @@ fn run() -> Result<(), String> {
         }
         (Some("--practice"), Some(path), None) => (Some(Source::Practice(path.into())), None),
         (Some("--folder"), Some(path), None) if !check => (Some(Source::Folder(path.into())), None),
+        (Some("--manager-branches"), Some(path), None) if BRANCH_TRIAL && !test => {
+            let profile = std::path::Path::new(&path);
+            if !profile
+                .ancestors()
+                .nth(2)
+                .is_some_and(|base| base.ends_with("branch-manager/organizer/v1"))
+            {
+                return Err(DENIED.into());
+            }
+            (
+                None,
+                Some(Arc::new(organizer::Organizer::open(profile, true, check)?)),
+            )
+        }
         (Some(mode @ ("--organizer" | "--manager-practice")), Some(path), None)
             if !test && (!check || mode == "--manager-practice" || cfg!(target_os = "macos")) =>
         {
@@ -670,6 +698,8 @@ fn run() -> Result<(), String> {
             research::log_signals,
             research::track_family,
             research::overview_tab,
+            #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+            session::branches::manager_branches,
             research::combined_history,
             research::linked_work,
             research::stop_review,
@@ -731,18 +761,21 @@ mod tests {
         ] {
             assert_eq!(
                 allowed_entry(Some(mode)),
-                !ISOLATED_LAB && !SELECTION_TRIAL,
+                !ISOLATED_LAB && !SELECTION_TRIAL && !BRANCH_TRIAL,
                 "{mode}"
             );
         }
         assert_eq!(allowed_entry(Some("--selected-practice")), SELECTION_TRIAL);
-        for mode in ["--manager-practice", "--family-observer"] {
-            assert_eq!(allowed_entry(Some(mode)), !ISOLATED_LAB, "{mode}");
-        }
+        assert_eq!(allowed_entry(Some("--manager-branches")), BRANCH_TRIAL);
+        assert_eq!(
+            allowed_entry(Some("--manager-practice")),
+            !ISOLATED_LAB && !BRANCH_TRIAL
+        );
+        assert_eq!(allowed_entry(Some("--family-observer")), !ISOLATED_LAB);
         assert!(allowed_entry(Some("--worker")));
         assert_eq!(
             allowed_entry(Some("--worktree-reader")),
-            !SELECTION_TRIAL && !cfg!(feature = "fetch-practice")
+            !SELECTION_TRIAL && !BRANCH_TRIAL && !cfg!(feature = "fetch-practice")
         );
         assert_eq!(
             allowed_entry(Some("--fetch-practice")),

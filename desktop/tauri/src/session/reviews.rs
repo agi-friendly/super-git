@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Panel {
+    #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+    Branches,
     Tracking,
     Preview,
     #[cfg(target_os = "macos")]
@@ -25,6 +27,8 @@ pub struct LinkReply {
 
 #[derive(Default)]
 pub(super) struct Reviews {
+    #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+    pub(super) branches: super::branches::Panel,
     pub(super) tracking: Inspector,
     pub(super) pending_scope: Option<super::tracking::Pending>,
     #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
@@ -43,6 +47,8 @@ pub(super) struct Reviews {
 }
 impl Reviews {
     pub(super) fn invalidate(&mut self) {
+        #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+        self.branches.invalidate();
         self.pending_scope = None;
         self.tracking.stop();
         #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
@@ -78,6 +84,8 @@ impl View {
     pub fn stop_review(&self, key: &str, generation: u64, panel: Panel) -> Result<(), String> {
         let mut state = self.review_state(key)?;
         match panel {
+            #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+            Panel::Branches => state.reviews.branches.cancel(generation),
             Panel::Tracking => {
                 state.reviews.tracking.cancel(generation);
                 if state

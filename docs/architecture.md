@@ -25,6 +25,12 @@ checks branch tips in batches and pairs them with verified worktree
 records. The renderer receives an immutable snapshot. Its only other
 command reports the hidden interaction check as a boolean.
 
+The [Manager integration](../desktop/tauri/MANAGER-BRANCHES.md) reuses
+the standalone table's search and sort model and the core's batch reader.
+An opt-in primary window keeps a separate inspector generation and one
+short-lived ticket. The host resolves a base from a previously verified
+row and checks layout and family membership again before publication.
+
 ### Tauri Organizer
 
 [ADR 0029](adr/0029-tauri-workspace.md) adds a primary-window catalog.
