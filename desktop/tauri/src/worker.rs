@@ -166,6 +166,24 @@ fn invoke<T: DeserializeOwned>(
     exchange(child, data, cancel)
 }
 
+// Only used after termination, when no further group signal will be sent.
+// Let normal cancellations reap locally, including when spawning an I/O
+// thread failed. A slow OS teardown must not block the window indefinitely.
+fn reap_stopped(mut child: Child) -> Result<(), String> {
+    for _ in 0..10 {
+        match child.try_wait() {
+            Ok(Some(_)) => return Ok(()),
+            Ok(None) => thread::sleep(Duration::from_millis(5)),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(FAILED.into()),
+        }
+    }
+    thread::Builder::new()
+        .spawn(move || child.wait())
+        .map(|_| ())
+        .map_err(|_| FAILED.into())
+}
+
 fn exchange<T: DeserializeOwned>(
     mut child: Child,
     data: Vec<u8>,
@@ -176,45 +194,71 @@ fn exchange<T: DeserializeOwned>(
         Ok(tree) => tree,
         Err(error) => {
             let _ = child.kill();
-            let _ = child.wait();
+            reap_stopped(child)?;
             return Err(error);
         }
     };
     let mut input = child.stdin.take().expect("piped stdin");
     let output = child.stdout.take().expect("piped stdout");
-    let response = thread::scope(|threads| {
-        // Either pipe can exceed OS capacity. Keep the supervising thread
-        // free to stop an unresponsive reader even during the initial write.
-        let writer = threads.spawn(move || input.write_all(&data));
-        let reader = threads.spawn(move || bytes(output, OUTPUT));
-        let started = Instant::now();
-        loop {
-            let abort = if cancel.load(Ordering::Acquire) {
-                CANCELLED
-            } else if started.elapsed() >= TIMEOUT {
-                "History request timed out. Retry or choose a narrower branch."
-            } else {
-                match child.try_wait() {
-                    Ok(Some(status)) if status.success() => break,
-                    Ok(Some(_)) => return Err(FAILED.to_string()),
-                    Ok(None) => {
-                        thread::sleep(Duration::from_millis(5));
-                        continue;
-                    }
-                    Err(_) => FAILED,
-                }
-            };
-            // The group leader is still ours and has not been reaped.
-            tree.stop();
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(abort.to_string());
+    // A descendant can keep either pipe open after the worker has exited.
+    // Never tie the deadline to an implicit scope join on an inherited handle.
+    let started = Instant::now();
+    let writer = thread::Builder::new().spawn(move || input.write_all(&data));
+    let reader = thread::Builder::new().spawn(move || bytes(output, OUTPUT));
+    let abort = || {
+        if cancel.load(Ordering::Acquire) {
+            Some(CANCELLED)
+        } else if started.elapsed() >= TIMEOUT {
+            Some("History request timed out. Retry or choose a narrower branch.")
+        } else {
+            None
         }
-        writer.join().map_err(|_| FAILED)?.map_err(|_| FAILED)?;
-        reader.join().map_err(|_| FAILED)?
-    })?;
-    if cancel.load(Ordering::Acquire) {
-        return Err(CANCELLED.into());
+    };
+    let pause = Duration::from_millis(5);
+    loop {
+        let exited = match tree.exited(&mut child) {
+            Ok(done) => done,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => false,
+            // In particular, ECHILD is not proof that this PID is still ours.
+            Err(_) => return Err(FAILED.into()),
+        };
+        let failure = abort().or_else(|| (writer.is_err() || reader.is_err()).then_some(FAILED));
+        if exited || failure.is_some() {
+            // A successful worker has no legitimate background work either.
+            // Release the group/job before reaping or joining either pipe.
+            let stopped = tree.stop(exited);
+            if !exited {
+                if stopped.is_err() {
+                    let _ = child.kill();
+                }
+                reap_stopped(child)?;
+                stopped?;
+                return Err(failure.unwrap_or(FAILED).into());
+            }
+            let status = child.wait().map_err(|_| FAILED)?;
+            stopped?;
+            if let Some(reason) = failure {
+                return Err(reason.into());
+            }
+            if !status.success() {
+                return Err(FAILED.into());
+            }
+            break;
+        }
+        thread::sleep(pause);
+    }
+    let writer = writer.map_err(|_| FAILED)?;
+    let reader = reader.map_err(|_| FAILED)?;
+    while !writer.is_finished() || !reader.is_finished() {
+        if let Some(reason) = abort() {
+            return Err(reason.into());
+        }
+        thread::sleep(pause);
+    }
+    writer.join().map_err(|_| FAILED)?.map_err(|_| FAILED)?;
+    let response = reader.join().map_err(|_| FAILED)??;
+    if let Some(reason) = abort() {
+        return Err(reason.into());
     }
     serde_json::from_slice::<Result<T, String>>(&response).map_err(|_| FAILED)?
 }
@@ -271,7 +315,7 @@ pub fn serve() -> Result<(), String> {
 #[cfg(unix)]
 mod platform {
     use super::*;
-    use rustix::process::{kill_process_group, Pid, Signal};
+    use rustix::process::{kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions};
     use std::os::unix::process::CommandExt;
 
     pub fn trusted_git(dir: &Path) -> bool {
@@ -300,8 +344,24 @@ mod platform {
             Ok(Self(Pid::from_child(child)))
         }
 
-        pub fn stop(&self) {
-            let _ = kill_process_group(self.0, Signal::KILL);
+        pub fn exited(&self, _: &mut Child) -> io::Result<bool> {
+            // Child::try_wait would reap the leader, releasing its numeric
+            // PID before we can safely address the private process group.
+            let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+            Ok(waitid(WaitId::Pid(self.0), options)?.is_some())
+        }
+
+        pub fn stop(self, _exited: bool) -> Result<(), String> {
+            match kill_process_group(self.0, Signal::KILL) {
+                // The unreaped leader can already be the only group member.
+                Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+                // Darwin can also return EPERM for a group containing only
+                // its zombie leader. Never excuse this for a live worker.
+                // Success still requires a clean exit and complete pipes.
+                #[cfg(target_os = "macos")]
+                Err(rustix::io::Errno::PERM) if _exited => Ok(()),
+                Err(_) => Err(FAILED.into()),
+            }
         }
     }
 }
@@ -397,11 +457,19 @@ mod platform {
             }
         }
 
-        pub fn stop(&self) {
+        pub fn exited(&self, child: &mut Child) -> io::Result<bool> {
+            // The owned job handle does not depend on a numeric PID.
+            Ok(child.try_wait()?.is_some())
+        }
+
+        pub fn stop(self, _exited: bool) -> Result<(), String> {
+            // Consuming the last job handle also applies KILL_ON_JOB_CLOSE
+            // before any wait on inherited pipes, even if termination fails.
             // SAFETY: the owned job stays open for the entire call.
-            unsafe {
-                TerminateJobObject(self.0.as_raw_handle(), 1);
+            if unsafe { TerminateJobObject(self.0.as_raw_handle(), 1) } == 0 {
+                return Err(FAILED.into());
             }
+            Ok(())
         }
     }
 }
@@ -475,5 +543,80 @@ mod tests {
             assert_eq!(result.unwrap_err(), CANCELLED);
         });
         assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn normal_worker_with_no_descendant_returns_its_reply() {
+        let home = tempfile::tempdir().unwrap();
+        let mut command = Command::new("/usr/bin/printf");
+        command
+            .arg(r#"{"Ok":"ready"}"#)
+            .current_dir(home.path())
+            .env_clear()
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        platform::configure(&mut command, home.path()).unwrap();
+        let child = command.spawn().unwrap();
+        let reply: String = exchange(child, vec![], &AtomicBool::new(false)).unwrap();
+        assert_eq!(reply, "ready");
+    }
+
+    #[test]
+    fn failed_worker_cannot_leave_a_pipe_holder() {
+        // All three processes are copies of this test. The descendant owns
+        // stdout, even though the worker that created it has already exited.
+        const ROLE: &str = "SUPER_GIT_TEST_PIPE_HOLDER";
+        let mut command = Command::new(env::current_exe().unwrap());
+        command.args([
+            "--exact",
+            "worker::tests::failed_worker_cannot_leave_a_pipe_holder",
+        ]);
+        match env::var(ROLE).as_deref() {
+            Ok("worker") => {
+                // As in serve(), wait for the host to install the job before
+                // allowing a descendant to inherit either pipe.
+                let mut data = Vec::new();
+                io::stdin().read_to_end(&mut data).unwrap();
+                assert_eq!(data, b"start");
+                let mut sleeper = command
+                    .env(ROLE, "descendant")
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::inherit())
+                    .spawn()
+                    .unwrap();
+                let start = Instant::now();
+                while !Path::new("ready").exists() {
+                    assert!(start.elapsed() < Duration::from_secs(5));
+                    assert!(sleeper.try_wait().unwrap().is_none());
+                    thread::sleep(Duration::from_millis(5));
+                }
+                std::process::exit(7);
+            }
+            Ok("descendant") => {
+                std::fs::File::create_new("ready").unwrap();
+                thread::sleep(Duration::from_millis(1000));
+                std::fs::File::create_new("survived").unwrap();
+                std::process::exit(0);
+            }
+            _ => {}
+        }
+        let home = tempfile::tempdir().unwrap();
+        command
+            .current_dir(home.path())
+            .env(ROLE, "worker")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        platform::configure(&mut command, home.path()).unwrap();
+        let child = command.spawn().unwrap();
+        let result: Result<String, _> = exchange(child, b"start".to_vec(), &AtomicBool::new(false));
+        assert_eq!(result.unwrap_err(), FAILED);
+        assert!(home.path().join("ready").exists());
+        // Returning an error early without stopping the descendant would
+        // appear just as fast. Give it time to produce the independent marker.
+        thread::sleep(Duration::from_millis(1150));
+        assert!(!home.path().join("survived").exists());
     }
 }
