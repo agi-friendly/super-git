@@ -107,7 +107,7 @@ class DraftEditor {
   open() {
     const state = this.workspace();
     const entry = state?.entries.find(row => row.id === state.target);
-    if (!state || !entry || this.isOpen || document.querySelector("dialog[open]")) return;
+    if (!state || !entry || this.isOpen || document.querySelector("dialog[open]:not([data-space])")) return;
     this.pin = entry.id;
     const target = ["Work Target", entry.alias, entry.name, "#" + entry.id].filter(Boolean).join(" · ");
     const position = !state.tabs.includes(entry.id) ? "Outside tabs" : state.viewing !== entry.id ? "Different from Viewing" : "";

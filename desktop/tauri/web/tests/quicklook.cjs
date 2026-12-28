@@ -276,3 +276,21 @@ test("custom threshold is honored; no panel or request mutates captured selectio
   assert.equal(f.loads[0].panel.capture.anchor.grant,"session|repo1|HEAD|snapshot1|rowA");
   f.up();assert.equal(f.loads[0].signal.aborted,true);
 });
+
+test("a published pin remains closable when the new selection is ineligible", async () => {
+  const f = setup();
+  f.tap();
+  await flush();
+  f.resolve(0);
+  await flush();
+  f.switchTo(null);
+  assert.equal(f.machine.mode, "pinned");
+  assert.equal(f.down(), true);
+  f.advance(350);
+  f.up();
+  assert.equal(f.machine.mode, "pinned");
+  f.tap();
+  assert.equal(f.machine.mode, null);
+  assert.equal(f.down(), false);
+  assert.equal(f.loads.length, 1);
+});

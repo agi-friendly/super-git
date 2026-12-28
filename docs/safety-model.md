@@ -155,6 +155,16 @@ verified parent boundary before any endpoint inspection. Stop on a
 changed approval or missing registration and keep outside locations
 private. Tracking cannot authorize registration or mutation.
 
+### Space preview
+
+The selection trial can open an inline view using existing native
+revision or selection tickets. It adds no IPC command. Only log focus
+can start a press. A release, lost focus, session or scope switch and
+a cancelled generation cannot authorize a late held result. A published
+pin retains its original snapshot. The momentary view is inert and
+cannot request copy or export. Neither presentation changes the checkout,
+working target, draft or saved membership.
+
 ## Principles
 
 ### JSON First

@@ -433,14 +433,14 @@ class RepoManager {
   }
 
   private pickFromWork(event: Event) {
-    if (!event.isTrusted || this.inFlight || this.main.inert || this.visible || document.querySelector("dialog[open]")) return;
+    if (!event.isTrusted || this.inFlight || this.main.inert || this.visible || document.querySelector("dialog[open]:not([data-space])")) return;
     // The picker can fail or be dismissed. Only a real proposal should
     // cover the current log, and no checkout in the family starts checked.
     this.run(async () => {
       const proposal = await this.host.pick(false);
       if (!proposal) return;
       // A window-local dialog can take focus while Git checks the folder.
-      if (this.main.inert || document.querySelector("dialog[open]")) {
+      if (this.main.inert || document.querySelector("dialog[open]:not([data-space])")) {
         await this.host.cancel();
         return;
       }
@@ -451,7 +451,7 @@ class RepoManager {
 
   private showTarget() {
     const { target, tabs } = this.state;
-    if (this.main.inert || this.visible || this.inFlight || target === null || document.querySelector("dialog[open]")) return;
+    if (this.main.inert || this.visible || this.inFlight || target === null || document.querySelector("dialog[open]:not([data-space])")) return;
     if (tabs.length >= 32 && !tabs.includes(target)) {
       this.message("Close a tab before opening the Work Target. All 32 tabs are in use.");
       return;
@@ -476,7 +476,7 @@ class RepoManager {
   private key(event: KeyboardEvent) {
     if (document.getElementById?.("change-view")?.hidden === false) return;
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key === "Process" ||
-        (event.metaKey && event.ctrlKey) || document.querySelector("dialog[open]")) return;
+        (event.metaKey && event.ctrlKey) || document.querySelector("dialog[open]:not([data-space])")) return;
     const mod = event.metaKey || event.ctrlKey;
     if (this.visible && mod && !event.altKey && !event.shiftKey && (event.key.toLowerCase() === "f" || event.code === "KeyF")) {
       event.preventDefault();
@@ -531,7 +531,7 @@ class RepoManager {
   }
 
   private addTab() {
-    if (this.inFlight || this.visible || this.main.inert || document.querySelector("dialog[open]")) return;
+    if (this.inFlight || this.visible || this.main.inert || document.querySelector("dialog[open]:not([data-space])")) return;
     // Filter the approved snapshot locally. Only opening an exact member
     // goes through the host's normal scope, identity and branch checks.
     const snapshot = this.state;

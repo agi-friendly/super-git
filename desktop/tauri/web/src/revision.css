@@ -128,3 +128,15 @@
 #statistics-table tr:has(button[data-revision-entry]) { cursor: pointer; }
 #statistics-table tr:has([aria-pressed="true"]) { background: var(--selected); }
 #statistics-table tr:has(button[data-revision-entry]):hover { background: var(--faint); }
+
+/* Only the opt-in log preview lives inside the split view. Its pinned
+   counterpart remains interactive without hiding the originating log. */
+main > #revision-view[open][data-space] {
+  position: static; margin: 0; max-width: none; width: 100%; min-height: 160px;
+  flex: 0 0 42vh; height: auto; border: none; border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+main > #revision-view[data-space="held"] { pointer-events: none; }
+main > #revision-view[data-space="held"] #revision-close { display: none; }
+main:has(> #revision-view[data-space]) #details { flex: none; padding-block: 5px; }
+main:has(> #revision-view[data-space]) #details dl { display: none; }

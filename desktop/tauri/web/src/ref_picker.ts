@@ -104,7 +104,7 @@ class RefPicker {
           event.key === "Process" || event.altKey || !event.shiftKey || event.metaKey === event.ctrlKey ||
           !(event.code === "KeyB" || event.key.toLowerCase() === "b") ||
           (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) ||
-          !this.ready() || document.querySelector("dialog[open]")) return;
+          !this.ready() || document.querySelector("dialog[open]:not([data-space])")) return;
       event.preventDefault();
       this.open();
     });
@@ -179,7 +179,7 @@ class RefPicker {
   }
 
   private open() {
-    if (!this.ready() || document.querySelector("dialog[open]")) return;
+    if (!this.ready() || document.querySelector("dialog[open]:not([data-space])")) return;
     const h = this.log;
     this.revision = h.revision;
     this.catalog = refCatalog(h.refs);

@@ -29,6 +29,7 @@ interface LogColumnsHost {
   repaint(): void;
   save(layout: LogColumnLayout | null): void;
   details?(action: "details" | "message"): void;
+  pinChangedFiles?(): void;
   check: boolean;
 }
 
@@ -478,6 +479,17 @@ class LogColumns {
       add(single ? "Copy Worktree Path & Full SHA" : "Copy Worktree Paths & Full SHAs", "paths");
     }
     if (single && this.host.details) add("Details…", "details");
+    if (this.host.pinChangedFiles && selected.rows.length <= 32 &&
+        (single || !this.history.shallow) && event.type !== "click") {
+      const pin = columnButton("Pin Changed Files", () => {
+        this.actions.close();
+        this.grid.focus({preventScroll: true});
+        if (sameLogSelection(selected, logSelection(this.history))) this.host.pinChangedFiles?.();
+        else this.status.textContent = "Selection changed. Choose the commits again.";
+      });
+      pin.id = "pin-changed-files";
+      this.actions.append(pin);
+    }
     this.actions.append(columnButton("Cancel", () => this.actions.close()));
     this.popup(this.actions, event);
   }
@@ -500,7 +512,7 @@ class LogColumns {
 
   private focused() {
     return document.activeElement === this.grid && !this.grid.closest("[hidden],[inert]") &&
-      !document.querySelector("dialog[open]") && !this.host.composing() && !window.getSelection()?.toString();
+      !document.querySelector("dialog[open]:not([data-space])") && !this.host.composing() && !window.getSelection()?.toString();
   }
 
   copyMessage(event: MouseEvent, message: LogMessage) {

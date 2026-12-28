@@ -90,6 +90,7 @@ function quickLookSpace(event: QuickLookKey): boolean {
 interface QuickLookPress<Anchor> {
   capture: QuickLookCapture<Anchor>;
   started: number;
+  closeOnly?: number;
   long: boolean;
   cancelTimer: () => void;
 }
@@ -138,10 +139,14 @@ class QuickLookMachine<Anchor, Result> {
     // tracked press, so the native browser cannot scroll while we hold it.
     if (event.repeat) return !!this.press;
     this.focusLost(); // recover from a missed physical release
-    const capture = this.capture();
+    // An empty or oversized selection cannot start a new read. It must
+    // still be possible to dismiss the exact pin already on the screen.
+    const selected = this.capture();
+    const closing = !selected && this.mode === "pinned" ? this.view?.panel : undefined;
+    const capture = selected ?? closing?.capture;
     if (!capture) return false;
     const press: QuickLookPress<Anchor> = {
-      capture, started: this.clock.now(), long: false, cancelTimer: () => {},
+      capture, closeOnly: closing?.generation, started: this.clock.now(), long: false, cancelTimer: () => {},
     };
     this.press = press;
     press.cancelTimer = this.clock.after(this.holdMs, () => this.threshold(press));
@@ -158,7 +163,7 @@ class QuickLookMachine<Anchor, Result> {
       this.closeHeld();
       return false;
     }
-    if (!this.current(press.capture)) {
+    if (!this.validPress(press)) {
       this.closeHeld();
       return true;
     }
@@ -215,7 +220,7 @@ class QuickLookMachine<Anchor, Result> {
   // to its earlier snapshot; an in-flight pin or any held preview cannot
   // publish with an obsolete selection.
   selectionChanged(): void {
-    if (this.press && !this.current(this.press.capture)) this.focusLost();
+    if (this.press && !this.validPress(this.press)) this.focusLost();
     const view = this.view;
     if (view && (view.panel.mode === "held" || !view.ready) && !this.current(view.panel.capture)) {
       this.closeView();
@@ -238,6 +243,11 @@ class QuickLookMachine<Anchor, Result> {
     return this.host.capture()?.key === capture.key;
   }
 
+  private validPress(press: QuickLookPress<Anchor>): boolean {
+    return press.closeOnly === undefined ? this.current(press.capture) :
+      this.mode === "pinned" && this.view?.panel.generation === press.closeOnly;
+  }
+
   private releasePress(): void {
     const press = this.press;
     this.press = undefined;
@@ -246,7 +256,7 @@ class QuickLookMachine<Anchor, Result> {
 
   private threshold(press: QuickLookPress<Anchor>): void {
     if (this.press !== press) return;
-    if (!this.host.canHold() || !this.current(press.capture)) {
+    if (!this.host.canHold() || !this.validPress(press)) {
       this.focusLost();
       return;
     }

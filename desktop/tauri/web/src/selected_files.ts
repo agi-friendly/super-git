@@ -44,7 +44,16 @@ function selectedMatches(capture: SelectedCapture, report: SelectedReport) {
 
 class SelectedFiles {
   private ticket = "";
-  private source?: SelectedCapture;
+  onPreviewClose?: () => void;
+  beforeButtonOpen?: () => void;
+  buttonOpened?: () => void;
+  matchesPreview(selection: LogSelection) {
+    const source = this.source;
+    return !!this.ticket && !!source && this.sameHistory(source) &&
+      source.repo === selection.repo && source.commits.length === selection.rows.length &&
+      source.commits.every((commit, i) => selection.rows[i] === commit);
+  }
+  private source?: SelectedCapture & { opening: SelectedOpening };
   private job?: AbortController;
   private readonly button = revisionButton("Selected Files…", () => this.toggle(), "selected-open");
   private readonly notice = revisionNode("span", "", "selected-notice");
@@ -58,12 +67,20 @@ class SelectedFiles {
     this.refresh();
   }
 
+  get isOpen(): boolean { return !!this.source; }
+
+  openFromLog(momentary: boolean): void {
+    if (!this.isOpen) this.open(momentary ? "momentary" : "pinned");
+  }
+
   refresh() {
     const h = this.log;
-    // Once shown, the panel stays pinned while browsing the same history.
-    // Only an in-flight selection follows changes to the selected rows.
-    if (this.source && (!this.sameHistory(this.source) || (this.job && !this.sameSelection(this.source)))) {
-      this.close();
+    // Space previews follow the live selection only while held. Published
+    // pinned panels remain independent of navigation in this same history.
+    const source = this.source;
+    if (source && (!this.sameHistory(source) ||
+        ((this.job || source.opening === "momentary") && !this.sameSelection(source)))) {
+      return this.close();
     }
     const multi = h.selected.size > 1;
     this.button.hidden = !multi;
@@ -86,42 +103,53 @@ class SelectedFiles {
   }
 
   private dismiss() {
+    const wasOpen = !!this.source;
     this.job?.abort();
     this.job = this.source = undefined;
     this.ticket = "";
     this.notice.textContent = "";
     void window.sg.closeSelected().catch(() => {});
+    if (wasOpen) this.onPreviewClose?.();
   }
 
-  close() {
+  close(): void {
     this.panel.close();
     if (this.source) this.dismiss();
+    this.notice.textContent = "";
     this.refresh();
   }
 
   private toggle() {
     if (this.job) return this.close();
+    this.beforeButtonOpen?.();
+    this.open("button");
+  }
+
+  private open(opening: SelectedOpening) {
     const capture = selectedCapture(this.log);
     if (!capture) return;
     this.close();
-    this.source = capture;
+    this.source = {...capture, opening};
     const job = this.job = new AbortController();
     this.refresh();
-    this.pending = this.load(capture, job);
+    this.pending = this.load(capture, job, opening);
   }
 
-  private async load(capture: SelectedCapture, job: AbortController) {
+  private async load(capture: SelectedCapture, job: AbortController, opening: SelectedOpening) {
     try {
       const result = await window.sg.selectedFiles({kind:"inspect", rows:capture.positions}, job.signal);
-      if (this.job !== job || !this.sameHistory(capture) || !this.sameSelection(capture)) return;
+      if (this.job !== job) return;
+      if (!this.sameHistory(capture) || !this.sameSelection(capture)) return this.close();
       if (result.kind !== "files" || !result.ticket || !selectedMatches(capture, result.report)) throw Error();
       this.ticket = result.ticket;
-      this.panel.show(result.report);
+      this.panel.show(result.report, opening);
+      if (opening === "button") this.buttonOpened?.();
     } catch {
       if (this.job === job) {
-        this.dismiss();
-        this.notice.textContent = "Unavailable · reload or select fewer commits";
-        this.refresh();
+        this.close();
+        if (opening !== "momentary" && this.sameHistory(capture) && this.sameSelection(capture)) {
+          this.notice.textContent = "Unavailable · reload or select fewer commits";
+        }
       }
     } finally {
       if (this.job === job) {
@@ -133,7 +161,7 @@ class SelectedFiles {
 
   private async readDiff(row: number, signal: AbortSignal) {
     const ticket = this.ticket;
-    if (!ticket || !this.source || !this.sameHistory(this.source)) throw Error();
+    if (!ticket || !this.source || this.source.opening === "momentary" || !this.sameHistory(this.source)) throw Error();
     const reply = await window.sg.selectedFiles({kind:"diff", ticket, row}, signal);
     if (signal.aborted || reply.kind !== "diff" || ticket !== this.ticket ||
         !this.source || !this.sameHistory(this.source)) throw Error();

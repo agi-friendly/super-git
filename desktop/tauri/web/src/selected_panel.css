@@ -19,6 +19,9 @@ main:has(> #selected-panel:not([hidden])) #subject { margin: 0; }
   background: var(--toolbar); border-bottom: 1px solid var(--line);
 }
 #selected-tools button { height: 24px; }
+#selected-panel[inert] :is(#selected-tools button, #selected-show-diff, #selected-resize) {
+  display: none;
+}
 #selected-status { color: var(--muted); font-size: 12px; margin-right: auto; }
 #selected-area { flex: 1; display: grid; grid-template-columns: 40% minmax(0, 1fr); min-height: 0; }
 #selected-list, #selected-details { overflow: auto; overscroll-behavior: contain; outline-offset: -2px; }

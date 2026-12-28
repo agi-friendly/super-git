@@ -51,6 +51,10 @@ async function checkSelectedFiles(app: LogApp) {
   async function exercise() {
     expect(app.info.practice && app.info.check && !app.info.secondary && !app.workspace && files);
     expect(!ui("revision-files").hidden && ui("selected-open").hidden);
+    const space = await checkSpacePreview(app).catch(error => {
+      if (error instanceof Error && /^space [a-z ]+$/.test(error.message)) stage = error.message;
+      throw error;
+    });
     click("second");
     await app.settled();
     const head = app.row(0)!.sha;
@@ -144,7 +148,7 @@ async function checkSelectedFiles(app: LogApp) {
     tab.click();
     await app.settled();
     expect(ui("selected-panel").hidden && await reject(0, late));
-    return {ok:true, selectedFiles:{head, revert:true, contiguous:true, skipped:true, rename:true,
+    return {ok:true, space, selectedFiles:{head, revert:true, contiguous:true, skipped:true, rename:true,
       modes:3, literal:true, crossPage:true, cancelled:true, denied:4, switched:true}};
   }
 

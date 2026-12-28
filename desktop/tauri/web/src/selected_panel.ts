@@ -24,6 +24,7 @@ type SelectedDiff =
 
 type SelectedPath = SelectedReport["rows"][number];
 type SelectedLayout = "tree" | "list" | "table";
+type SelectedOpening = "button" | "pinned" | "momentary";
 
 function selectedNode<T extends keyof HTMLElementTagNameMap>(tag: T, text = "", id = "") {
   const node = document.createElement(tag);
@@ -177,20 +178,21 @@ class SelectedPanel {
     document.querySelector("main")!.append(this.root);
   }
 
-  show(report: SelectedReport) {
+  show(report: SelectedReport, opening: SelectedOpening = "button") {
     this.cancelDiff();
     this.report = report;
+    this.root.inert = opening === "momentary";
     this.root.hidden = false;
     this.current = undefined;
-    this.status.textContent = "Pinned snapshot · " + report.selected.length +
+    const mode = this.root.inert ? "Preview · release Space to close" : "Pinned snapshot";
+    this.status.textContent = mode + " · " + report.selected.length +
       " commits · " + report.rows.length + (report.rows.length === 1 ? " path" : " paths");
     const current = this.layout(this.mode);
     if (!current) {
       this.details.replaceChildren(selectedNode("p", "No paths changed in these commits against their first parents or the empty tree."));
-      this.dismiss.focus({ preventScroll: true });
-    } else {
-      current.focus({ preventScroll: true });
     }
+    // The grid must receive the matching Space keyup, even for empty results.
+    if (opening === "button") (current ?? this.dismiss).focus({ preventScroll: true });
   }
 
   close() {
@@ -198,6 +200,7 @@ class SelectedPanel {
     this.cancelDiff();
     const restore = this.root.contains(document.activeElement);
     this.root.hidden = true;
+    this.root.inert = false;
     this.current = undefined;
     this.report = undefined;
     this.list.replaceChildren();
@@ -358,7 +361,7 @@ class SelectedPanel {
 
   private async compare(button: HTMLButtonElement, row: SelectedPath) {
     const report = this.report;
-    if (!report || button !== this.current || this.comparison || report.rows[row.id] !== row) return;
+    if (this.root.inert || !report || button !== this.current || this.comparison || report.rows[row.id] !== row) return;
     const request = this.comparison = new AbortController();
     const back = selectedAction("Back to Changes", "selected-diff-back", () => {
       if (request === this.comparison) this.back();

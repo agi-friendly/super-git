@@ -132,6 +132,22 @@ class RevisionPanel {
   private readonly head = revisionButton("HEAD Files", () => this.open("head"), "revision-head");
   private ticket = "";
   private generation = 0;
+  private previewMode?: QuickLookMode;
+  onPreviewClose?: () => void;
+  beforeModal?: () => void;
+
+  closePreview() {
+    if (this.previewMode) this.close();
+  }
+
+  openFromLog(mode: QuickLookMode) {
+    this.open("details", false, mode);
+  }
+
+  matchesPreview(selection: LogSelection) {
+    return !!this.previewMode && this.dialog.open && !!this.ticket &&
+      this.commit?.sha === selection.rows[0].sha && !!sameLogSelection(selection, this.anchor?.selection);
+  }
   private pending = Promise.resolve();
   private anchor?: { repo: number; scope: string; sha: string; selection?: LogSelection; forCopy: boolean };
   private depth = 0;
@@ -184,6 +200,13 @@ class RevisionPanel {
     };
     this.dialog.addEventListener("keydown", event => {
       if (event.isComposing || event.keyCode === 229 || event.key === "Process") return;
+      if (this.previewMode && event.key === "Escape" && !event.defaultPrevented &&
+          !event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey &&
+          !quickLookInteractive(event.target, true)) {
+        event.preventDefault();
+        this.close();
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
           (event.code === "KeyF" || event.key.toLowerCase() === "f")) {
         event.preventDefault();
@@ -257,9 +280,19 @@ class RevisionPanel {
   close() {
     if (!this.dialog.open) return;
     const previous = this.generation++;
-    this.dialog.close();
+    const inline = this.previewMode;
+    const restore = inline && this.dialog.contains(document.activeElement);
+    if (inline) {
+      this.previewMode = undefined;
+      this.dialog.open = false;
+      this.dialog.inert = false;
+      delete this.dialog.dataset.space;
+      document.body.append(this.dialog);
+    } else this.dialog.close();
     this.reset();
     void window.sg.cancelRevision(previous).catch(() => {});
+    if (inline) this.onPreviewClose?.();
+    if (restore) ui("history").focus({preventScroll: true});
   }
 
   private reset() {
@@ -287,7 +320,8 @@ class RevisionPanel {
     this.open("details", forCopy);
   }
 
-  private open(mode: RevisionMode, forCopy = false) {
+  private open(mode: RevisionMode, forCopy = false, preview?: QuickLookMode) {
+    if (!preview) this.beforeModal?.();
     const h = this.log;
     if (h.busy || !h.repo || this.dialog.open) return;
     const atHead = mode === "head";
@@ -299,7 +333,15 @@ class RevisionPanel {
     this.reset();
     this.anchor = { repo: h.repo.id, scope: atHead ? "HEAD" : h.scope, sha, selection, forCopy };
     this.source.textContent = h.repo.name + " · " + sha;
-    this.dialog.showModal();
+    if (preview) {
+      // Inline presentation deliberately skips the browser's dialog
+      // autofocus so Space-up is still delivered to the original log.
+      this.previewMode = preview;
+      this.dialog.dataset.space = preview;
+      this.dialog.inert = preview === "held";
+      document.querySelector("main")!.append(this.dialog);
+      this.dialog.open = true;
+    } else this.dialog.showModal();
     const absolute = h.offset + index;
     this.request({ kind: "open", mode, offset: absolute - absolute % 100, row: absolute % 100 });
   }
@@ -389,35 +431,39 @@ class RevisionPanel {
     const comparison = details.parents.length > 1 ? "Merge · First parent → commit"
       : details.parents.length ? "Parent → commit" : "Empty tree → root commit";
     this.path.textContent = comparison + " · Git object only";
-    // A completed read may arrive after another copy. Only a new user gesture
-    // can publish the exact text from this still-current, reviewed selection.
-    const copy = revisionNode("button", "Copy Full Message", "revision-copy");
-    copy.disabled = !details.message;
-    copy.onclick = event => {
-      if (!event.isTrusted || !this.dialog.open || this.commit !== details) return;
-      if (!sameLogSelection(selection, logSelection(this.log))) {
-        copy.disabled = true;
-        this.alert.textContent = "Selection changed. Reopen Details to copy this message.";
-        return;
-      }
-      this.close();
-      this.copyMessage(event, { selection, text: details.message });
-    };
-    this.path.append(copy);
-    if (this.canExport) {
-      const ticket = this.ticket;
-      this.path.append(revisionButton("Create Patch…", () => {
-        if (this.patch?.open) return;
-        this.patch = new PatchDialog(ticket, details, () =>
-          this.dialog.open && this.ticket === ticket && this.commit === details &&
-          !!sameLogSelection(selection, logSelection(this.log)));
-      }, "revision-export"));
+    if (this.previewMode) {
+      this.path.append(this.previewMode === "held" ? " · Release Space to close" : " · Pinned snapshot");
     } else {
-      this.path.append(revisionNode("span", "Patch export is available only in the main macOS Manager Practice window."));
+      // A completed read may arrive after another copy. Only a new user gesture
+      // can publish the exact text from this still-current, reviewed selection.
+      const copy = revisionNode("button", "Copy Full Message", "revision-copy");
+      copy.disabled = !details.message;
+      copy.onclick = event => {
+        if (!event.isTrusted || !this.dialog.open || this.commit !== details) return;
+        if (!sameLogSelection(selection, logSelection(this.log))) {
+          copy.disabled = true;
+          this.alert.textContent = "Selection changed. Reopen Details to copy this message.";
+          return;
+        }
+        this.close();
+        this.copyMessage(event, { selection, text: details.message });
+      };
+      this.path.append(copy);
+      if (this.canExport) {
+        const ticket = this.ticket;
+        this.path.append(revisionButton("Create Patch…", () => {
+          if (this.patch?.open) return;
+          this.patch = new PatchDialog(ticket, details, () =>
+            this.dialog.open && this.ticket === ticket && this.commit === details &&
+            !!sameLogSelection(selection, logSelection(this.log)));
+        }, "revision-export"));
+      } else {
+        this.path.append(revisionNode("span", "Patch export is available only in the main macOS Manager Practice window."));
+      }
+      if (forCopy) this.status.textContent = details.message
+        ? "Review the message below, then choose Copy Full Message."
+        : "This commit has no message to copy.";
     }
-    if (forCopy) this.status.textContent = details.message
-      ? "Review the message below, then choose Copy Full Message."
-      : "This commit has no message to copy.";
     const meta = revisionNode("pre", "Author   " + details.author + " · " + details.date +
       "\nTree     " + details.tree + "\nParents  " + (details.parents.join("  ") || "None"));
     const message = revisionNode("pre", details.message, "revision-message");
@@ -462,14 +508,16 @@ class RevisionPanel {
       this.changed = new ChangedFiles({
         details, ticket, available: this.canReadStatistics,
         // Copy Full Message must never start a line-count request.
-        preference: forCopy ? { mode: "tree" } : this.filePreference,
+        preference: forCopy || this.previewMode === "held" ? { mode: "tree" } : this.filePreference,
         current: () => this.dialog.open && this.ticket === ticket && this.commit === details &&
-          !!sameLogSelection(selection, logSelection(this.log)),
+          (this.previewMode === "pinned" ?
+            this.log.repo === selection.repo && this.log.snapshot === selection.snapshot &&
+            this.log.scope === selection.scope : !!sameLogSelection(selection, logSelection(this.log))),
         jump: index => this.sections[index]?.scrollIntoView({ block: "start" }),
         filter: this.filter, list: this.list, count: this.count,
       });
     } else this.renderList();
-    this.filter.focus();
+    if (!this.previewMode) this.filter.focus();
   }
 
   private renderList() {

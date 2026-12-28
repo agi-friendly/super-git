@@ -303,3 +303,41 @@ test("Table shows real statuses for every path, never infers the latest state or
   assert.equal(get("list").dataset.mode, "table");
   assert.equal(get("list").querySelectorAll("td")[1].textContent, "Modified, Added");
 });
+
+test("Space leaves focus in the log for a populated or empty pane; a button still focuses the result", () => {
+  for (const report of [linear(), {...linear(), rows:[]}]) {
+    for (const mode of ["momentary", "pinned"]) {
+      const {panel, document, get, history, rows} = setup();
+      history.focus();
+      panel.show(report, mode);
+      assert.equal(document.activeElement, history);
+      assert.equal(get("panel").inert, mode === "momentary");
+      assert.match(get("status").textContent, mode === "momentary" ? /release Space/ : /Pinned snapshot/);
+      panel.close();
+      assert.equal(document.activeElement, history);
+      assert(!get("panel").inert);
+      panel.show(report);
+      assert.equal(document.activeElement, rows()[0] ?? get("close"));
+    }
+  }
+});
+
+test("a held preview cannot start comparisons or display a cancelled pinned comparison", async () => {
+  const requests = [];
+  const {panel, history, document, get, rows} = setup((row, signal) =>
+    new Promise((resolve, reject) => requests.push({signal, resolve, reject})));
+  history.focus();
+  panel.show(linear(), "pinned");
+  rows()[0].ondblclick();
+  assert.equal(requests.length, 1);
+  panel.close();
+  assert(requests[0].signal.aborted);
+  panel.show(linear(), "momentary");
+  requests[0].reject(Error("late comparison failure"));
+  rows()[0].ondblclick();
+  get("show-diff").click();
+  await tick();
+  assert.equal(requests.length, 1);
+  assert(!get("diff"));
+  assert.equal(document.activeElement, history);
+});

@@ -106,6 +106,29 @@ ordinary Practice data and Organizer profile stay intact.
    Select rows 3 and 5 to skip an unrelated edit and see **By Commit**.
    No unselected revision is silently added to the selection.
 
+### Space preview in the selection trial
+
+Focus the log before using Space. Tap for a pinned changed-file view.
+Tap again or press Escape to close it. Hold for 300 ms to preview the
+files without leaving the log. Release to dismiss. Holding on an
+existing pin leaves that pin intact. The row context menu also offers
+**Pin Changed Files**.
+
+A single row shows the verified commit and its changed paths. A
+selection of 2–32 rows uses the same verified union and comparison
+rules as **Selected Files…**. A ready pin follows its original
+snapshot while you highlight other rows. Switching logs closes it.
+Pending reads are cancelled if the selection changes. Switching
+windows or focusing another control cancels an undecided or held
+gesture. Text inputs and IME composition keep their own Space events.
+
+The momentary view cannot accept focus or file actions. The inline
+single-commit preview omits copying and patch export. Open normal
+Details to use its separate actions. Only the primary macOS practice
+window in the opt-in selection build recognizes this shortcut.
+The hidden check uses DOM events inside the packaged webview. Verify
+physical key repeat, input methods and accessibility separately.
+
 A net diff requires every commit on one first-parent chain. It compares
 the oldest selected commit's first parent with the newest selected commit.
 A gap, a fork or a rename of that path uses individual comparisons.

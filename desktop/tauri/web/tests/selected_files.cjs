@@ -13,13 +13,13 @@ function setup() {
   };
   const sg = {
     selectedFiles(req, signal) {
-      return new Promise(resolve => calls.push({req,signal,resolve}));
+      return new Promise((resolve,reject) => calls.push({req,signal,resolve,reject}));
     },
     closeSelected: () => Promise.resolve(),
   };
   class SelectedPanel {
     constructor(close, compare) { this.dismiss = close; this.compare = compare; }
-    show(result) { shown.push(result); this.visible = true; }
+    show(result, opening) { shown.push(result); this.visible = true; this.opening = opening; }
     close() { if (this.visible) { this.visible = false; this.dismiss(); } }
   }
   const source = readFileSync(join(__dirname, "../src/selected_files.ts"),"utf8");
@@ -121,4 +121,80 @@ test("bridge substitutes native tickets only and cancels with the same request g
     {session:"primary",generation:1,request:{kind:"inspect",rows:[{ticket:"front",row:99},{ticket:"back",row:0}]}},
     {session:"primary",generation:1,request:{kind:"cancel",dismiss:false}}
   ]);
+});
+
+test("Space is open while pending, and releasing it discards late success and failure without replacing a pin", async () => {
+  for (const reject of [false, true]) {
+    const {files, calls, reply, shown, ui} = setup();
+    assert(!files.isOpen);
+    files.openFromLog(true);
+    assert(files.isOpen);
+    const held = files.pending;
+    files.openFromLog(true);
+    assert.equal(calls.length, 1);
+    files.close();
+    assert(!files.isOpen && calls[0].signal.aborted);
+    files.openFromLog(false);
+    calls[1].resolve({...reply, ticket:"new"});
+    await files.pending;
+    if (reject) calls[0].reject(Error("late"));
+    else calls[0].resolve(reply);
+    await held;
+    assert(files.isOpen && files.panel.visible);
+    assert.equal(files.panel.opening, "pinned");
+    assert.equal(files.ticket, "new");
+    assert.equal(shown.length, 1);
+    assert.equal(ui("selected-notice").textContent, "");
+    files.close();
+    assert(!files.isOpen && !files.panel.visible);
+  }
+});
+
+test("momentary preview is read-only and follows selection only while held", async () => {
+  const {files,h,calls,reply} = setup();
+  files.openFromLog(true);
+  calls[0].resolve(reply);
+  await files.pending;
+  assert.equal(files.panel.opening, "momentary");
+  assert(files.isOpen);
+  await assert.rejects(files.panel.compare(0,new AbortController().signal));
+  assert.equal(calls.length,1);
+  h.selected = new Set([h.rows[3].sha, h.rows[4].sha]);
+  files.refresh();
+  assert(!files.isOpen && !files.panel.visible);
+});
+
+test("pending Space selection drift drops grants even if delivery arrives before repaint", async () => {
+  for (const held of [true, false]) {
+    for (const reject of [true, false]) {
+      const {files,h,calls,reply,shown,ui} = setup();
+      files.openFromLog(held);
+      h.selected.delete(h.rows[99].sha);
+      if (reject) calls[0].reject(Error("stale"));
+      else calls[0].resolve(reply);
+      await files.pending;
+      assert(!files.isOpen && !shown.length);
+      assert.equal(ui("selected-notice").textContent, "");
+    }
+  }
+});
+
+test("pinned keyboard snapshot keeps its ticket while browsing, and the original button remains an explicit replacement", async () => {
+  const {files,h,calls,reply,open} = setup();
+  files.openFromLog(false);
+  calls[0].resolve(reply);
+  await files.pending;
+  h.selected = new Set([h.rows[4].sha]);
+  files.refresh();
+  assert(files.isOpen);
+  const diff = files.panel.compare(0,new AbortController().signal);
+  assert.equal(calls[1].req.ticket, reply.ticket);
+  files.close();
+  calls[1].resolve({kind:"diff",diff:{}});
+  await assert.rejects(diff);
+  h.selected = new Set([h.rows[100].sha, h.rows[99].sha]);
+  open();
+  calls[2].resolve(reply);
+  await files.pending;
+  assert.equal(files.panel.opening, "button");
 });

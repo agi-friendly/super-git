@@ -58,6 +58,7 @@ class LogApp {
   readonly revision = new RevisionPanel(this.history, (event, message) => this.columns.copyMessage(event, message),
     this.info.patch_export, this.info.file_statistics);
   readonly selectedFiles = this.info.selected_files ? new SelectedFiles(this.history) : null;
+  readonly quickLook: LogPreview | null;
   readonly changes: ChangesPane | null;
   workspace: WorkspaceSnapshot | null;
   private proposal: CatalogProposal | null = null;
@@ -75,6 +76,12 @@ class LogApp {
     ui("second").hidden = info.secondary;
     ui("second").onclick = () => this.run(window.sg.second());
     this.workspace = info.workspace;
+    this.quickLook = this.selectedFiles ? new LogPreview(this.history, this.grid, this.revision,
+      this.selectedFiles, () => this.composing(), info.check) : null;
+    if (this.quickLook) {
+      this.grid.setAttribute("aria-keyshortcuts", "Space Escape");
+      this.grid.title = "Space pins changed files. Hold for a preview. Escape closes.";
+    }
     this.columns = new LogColumns(this.history, {
       workspace: () => this.workspace,
       refs: sha => this.labels.get(sha) ?? [],
@@ -82,6 +89,7 @@ class LogApp {
       repaint: () => { this.visible.clear(); this.space.replaceChildren(); this.paint(); },
       save: layout => this.saveColumns(layout),
       details: action => this.revision.openDetails(action === "message"),
+      pinChangedFiles: this.quickLook ? () => this.quickLook?.pin() : undefined,
       check: info.check,
     }, this.workspace?.columns);
     this.signals = new LogSignals(this.history, {
@@ -140,6 +148,7 @@ class LogApp {
       if (!this.changes?.pinned || this.history.busy || this.manager?.visible ||
           ui<HTMLButtonElement>("manager-toggle").disabled || !ui("change-view").hidden) return;
       this.record();
+      this.quickLook?.invalidate();
       this.selectedFiles?.close();
       document.querySelector("main")!.inert = true;
       ui("repos").inert = true;
@@ -328,7 +337,7 @@ class LogApp {
       work: visible => {
         if (!visible) { ui("show-overview").hidden = true; ui("show-combined").hidden = true; ui("show-changes").hidden = true; ui("show-draft").hidden = true; }
         else this.updateChanges();
-        if (!visible) { this.selectedFiles?.close(); this.record(); }
+        if (!visible) { this.quickLook?.invalidate(); this.selectedFiles?.close(); this.record(); }
         else {
           this.grid.focus({ preventScroll: true });
           this.paint();
@@ -403,6 +412,7 @@ class LogApp {
   }
 
   private open(repo: Repository, scope = "HEAD", reading?: WorkspaceReading | null) {
+    this.quickLook?.invalidate();
     this.search.value = "";
     this.query = "";
     this.auxiliaryError = "";
@@ -474,7 +484,7 @@ class LogApp {
   }
 
   private key(event: KeyboardEvent) {
-    if (event.isComposing || this.composing() || event.keyCode === 229 || event.altKey) return;
+    if (event.defaultPrevented || event.isComposing || this.composing() || event.keyCode === 229 || event.altKey) return;
     const h = this.history;
     const shortcut = event.metaKey || event.ctrlKey;
     if (event.metaKey && !event.ctrlKey && event.shiftKey && event.code === "KeyD" &&
@@ -678,6 +688,7 @@ class LogApp {
     }
     this.paint();
     this.detail(h.rows[h.active]);
+    this.quickLook?.refresh();
     this.revision.refresh();
     this.selectedFiles?.refresh();
     this.links?.refresh();
