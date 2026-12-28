@@ -213,16 +213,19 @@ function navigation() {
     append(...items) { this.children.push(...items); }
     prepend(...items) { this.children.unshift(...items); }
     replaceChildren(...items) { this.children = items; }
-    querySelector() { return null; }
+    querySelector(selector) {
+      return selector === ".mgr-caption" ? this.children.find(el => el.className === "mgr-caption") : null;
+    }
     closest() { return this.editable; }
     setAttribute(name, value) { this.attributes[name] = value; }
-    removeAttribute() {}
+    removeAttribute(key) { delete this.attributes[key]; }
     add() {}
     addEventListener() {}
-    focus() {}
+    focus() { doc.activeElement = this; }
+    scrollIntoView() {}
     remove() {}
-    showModal() { doc.modal = this; }
-    close() { doc.modal = null; }
+    showModal() { this.open = true; doc.modal = this; }
+    close() { this.open = false; doc.modal = null; }
   }
   const nodes = {};
   const ui = id => nodes[id] ??= new Element();
@@ -284,9 +287,112 @@ test("only registered main worktrees control Favorites, including a linked-only 
   mgr.source = "favorites";
   mgr.rows(list);
   assert.deepEqual(list.children.map(row => row.dataset.entry), ["0", "1", "2", "6"]);
+  assert.match(list.children[3].querySelector(".mgr-caption").children.at(-1).textContent, /Register the main/);
   stars[1].onclick();
   await mgr.settled();
   assert.deepEqual(sent, [{ kind: "star", repo: 3 }]);
+});
+
+function chooser(doc) {
+  const dialog = doc.modal;
+  assert.equal(dialog.id, "tab-chooser");
+  const [, field, list, , actions] = dialog.children;
+  assert.equal(doc.activeElement, field);
+  const input = value => { field.value = value; field.oninput({}); };
+  const press = (key, details) => field.onkeydown({key, code: key, preventDefault() {}, ...details});
+  return { field, list, actions, input, press };
+}
+
+test("Work + searches exact registrations without navigating or adding permissions on cancel", () => {
+  const { mgr, doc, key, sent, state } = navigation();
+  const entries = [...grouped([3, 3]).values()].flat();
+  state.entries = entries.map(row => ({ ...row, alias: "별빛", branch: row.main ? "main" : row.branch }));
+  mgr.drawTabs();
+  mgr.tabs.children[2].onclick();
+  const { field, list, input, press } = chooser(doc);
+  input("별빛".normalize("NFD"));
+  assert.equal(list.childElementCount, 6);
+  assert.ok(list.children.every(row => row.querySelector(".mgr-caption").title.includes("별빛")));
+  input("main");
+  assert.deepEqual(list.children.map(row => row.id), ["tab-choice-0", "tab-choice-3"]);
+  input("MISSING");
+  assert.equal(field.attributes["aria-activedescendant"], undefined);
+  press("Enter");
+  assert.ok(doc.modal);
+  press("Escape");
+  assert.equal(doc.modal, null);
+  assert.equal(mgr.visible, false);
+  assert.deepEqual(sent, []);
+  key("KeyT");
+  chooser(doc).actions.children[1].onclick();
+  assert.equal(mgr.visible, true);
+  assert.deepEqual(sent, [{visible: false}]);
+});
+
+test("tab search includes every batch and uses an exact stored ID for equal labels", async () => {
+  const { mgr, doc, key, sent, state } = navigation();
+  state.entries = [...grouped([128]).values()].flat();
+  key("KeyT", { ctrlKey: false, metaKey: true });
+  const { field, list, input, press } = chooser(doc);
+  assert.ok(list.childElementCount < state.entries.length);
+  for (let n = 0; n < 127; n++) press("ArrowDown");
+  assert.equal(field.attributes["aria-activedescendant"], "tab-choice-127");
+  press("ArrowUp");
+  assert.equal(field.attributes["aria-activedescendant"], "tab-choice-126");
+  input("정원 127".normalize("NFD"));
+  assert.equal(list.childElementCount, 1);
+  press("Enter", {isComposing: true});
+  press("Enter");
+  assert.deepEqual(sent, []);
+  field.onkeyup({key: "Enter"});
+  press("Enter");
+  await mgr.settled();
+  assert.deepEqual(sent, [{kind: "open", repo: 127}, {visible: true}]);
+  assert.equal(state.target, 0);
+  assert.deepEqual(state.spaces[0].members, [2, 3]);
+});
+
+test("unavailable rows and the 32-tab cap cannot open new members or evict another tab", async () => {
+  const { mgr, doc, key, sent, state } = navigation();
+  state.entries = [...grouped([34]).values()].flat();
+  state.entries[2].available = false;
+  state.tabs = Array.from({length: 32}, (_, i) => i);
+  key("KeyT");
+  const { list, input, press } = chooser(doc);
+  for (const id of [2, 33]) {
+    input("review-" + id);
+    assert.equal(list.children[0].attributes["aria-disabled"], "true");
+    list.children[0].onclick();
+    press("Enter");
+    assert.deepEqual(sent, []);
+  }
+  input("review-30");
+  list.children[0].onclick();
+  await mgr.settled();
+  assert.deepEqual(sent, [{kind: "select", repo: 30}, {visible: true}]);
+  assert.equal(state.tabs.length, 32);
+});
+
+test("a replaced snapshot or a denied fresh check leaves Work and its pin intact", async () => {
+  const { mgr, doc, key, sent, state, ManagerNotice } = navigation();
+  key("KeyT");
+  const original = chooser(doc);
+  mgr.refresh({ ...state, revision: state.revision + 1 });
+  original.list.children[5].onclick();
+  assert.match(mgr.alert.textContent, /catalog changed/);
+  assert.deepEqual(sent, []);
+  key("KeyT");
+  mgr.host.action = async action => {
+    assert.deepEqual({...action}, {kind: "open", repo: 5});
+    throw new ManagerNotice("Unavailable · retry verification");
+  };
+  chooser(doc).list.children[5].onclick();
+  await mgr.settled();
+  assert.match(mgr.alert.textContent, /Unavailable/);
+  assert.equal(mgr.state.viewing, 3);
+  assert.equal(mgr.state.target, 0);
+  assert.deepEqual(mgr.state.tabs, [3, 2, 1]);
+  assert.deepEqual(sent, []);
 });
 
 test("Work folder proposals wait for a trusted pick and never navigate on cancel or error", async () => {

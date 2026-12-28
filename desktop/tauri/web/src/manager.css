@@ -94,6 +94,13 @@ main[inert] ~ footer #show-target { display: none; }
 #manager > .mgr-panel > .mgr-list > .mgr-caption { padding: 6px; border-bottom: 1px solid var(--faint); }
 #manager > .mgr-panel > .mgr-list > button { margin: 6px; }
 #manager-confirm, #manager-register, #manager-save { color: var(--blue); border-color: var(--blue); }
+#tab-chooser { width: min(600px, 90vw); }
+#tab-choices { height: 44vh; }
+#tab-choices .mgr-row { flex-wrap: nowrap; }
+#tab-choices [aria-disabled=false] { cursor: pointer; }
+#tab-choices [aria-selected=true] { background: var(--selected); }
+#tab-choices .mgr-branch { flex: none; max-width: 40%; }
+#tab-choices .mgr-path { -webkit-user-select: none; user-select: none; }
 @media (max-width: 1080px) {
   .mgr-row { flex-wrap: wrap; }
   .mgr-caption, .mgr-check { flex-basis: 180px; }

@@ -176,7 +176,8 @@ function managerButton(text: string, press: () => void, label = "", id = "") {
   return button;
 }
 
-function managerText(input: HTMLInputElement, change: () => void, enter: () => void) {
+function managerText(input: HTMLInputElement, change: () => void, enter: () => void,
+                     navigate?: (event: KeyboardEvent) => void) {
   // Keep the same composition boundary as the log. Confirming a syllable
   // must not submit a name or open the first matching repository.
   const guard = new SearchImeGuard();
@@ -200,7 +201,7 @@ function managerText(input: HTMLInputElement, change: () => void, enter: () => v
     if (disposition === "consume" || event.key === "Enter") {
       event.preventDefault();
       if (disposition === "normal") enter();
-    }
+    } else navigate?.(event);
   };
 }
 
@@ -513,10 +514,125 @@ class RepoManager {
   }
 
   private addTab() {
-    if (this.inFlight) return;
-    this.source = "all";
-    this.search = "";
-    this.switchMode(true);
+    if (this.inFlight || this.visible || this.main.inert || document.querySelector("dialog[open]")) return;
+    // Filter the approved snapshot locally. Only opening an exact member
+    // goes through the host's normal scope, identity and branch checks.
+    const snapshot = this.state;
+    const dialog = managerNode("dialog", "mgr-dialog");
+    dialog.id = "tab-chooser";
+    dialog.setAttribute("aria-label", "Open a registered worktree");
+    const field = managerInput("tab-search", "Find by name, alias, branch or path", "");
+    field.maxLength = 256;
+    field.setAttribute("role", "combobox");
+    field.setAttribute("aria-autocomplete", "list");
+    field.setAttribute("aria-expanded", "true");
+    const list = managerNode("div", "mgr-members");
+    list.id = "tab-choices";
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", "Registered worktrees");
+    field.setAttribute("aria-controls", list.id);
+    const count = managerNode("span", "mgr-muted");
+    count.setAttribute("role", "status");
+    const actions = managerNode("div", "mgr-actions");
+    const close = () => { dialog.close(); dialog.remove(); };
+    const manager = managerButton("Repo Manager…", () => {
+      close();
+      this.source = "all";
+      this.search = "";
+      this.switchMode(true);
+    }, "", "tab-manager");
+    const full = snapshot.tabs.length >= 32;
+    const allowed = (entry: WorkspaceEntry) => entry.available && (!full || snapshot.tabs.includes(entry.id));
+    const choose = (entry: WorkspaceEntry) => {
+      if (!dialog.open || !matches.includes(entry) || !allowed(entry)) return;
+      close();
+      if (this.state !== snapshot) {
+        this.message("The catalog changed. Open the tab chooser again.");
+        return;
+      }
+      this.open(entry.id);
+    };
+    let matches: WorkspaceEntry[] = [];
+    let active = -1;
+    // An approved catalog can have thousands of entries. Draw only a
+    // small batch, but search every folder, including collapsed children.
+    const append = () => {
+      const start = list.childElementCount;
+      for (const entry of matches.slice(start, start + 40)) {
+        const row = managerNode("div", "mgr-row");
+        row.id = "tab-choice-" + entry.id;
+        row.setAttribute("role", "option");
+        row.setAttribute("aria-selected", "false");
+        row.setAttribute("aria-disabled", String(!allowed(entry)));
+        const tab = snapshot.tabs.indexOf(entry.id);
+        const action = !entry.available ? "Unavailable" : tab >= 0 ? "Tab " + (tab + 1) : full ? "Tab limit" : "Open";
+        row.append(this.caption(entry), managerNode("span", "mgr-muted", action));
+        row.onmousedown = event => event.preventDefault();
+        row.onclick = () => choose(entry);
+        list.append(row);
+      }
+    };
+    list.onscroll = () => {
+      if (list.scrollHeight - list.scrollTop - list.clientHeight < 120) append();
+    };
+    const highlight = (index: number) => {
+      if (!matches.length || index < 0 || index >= matches.length) return;
+      if (index >= list.childElementCount) append();
+      list.children[active]?.setAttribute("aria-selected", "false");
+      active = index;
+      const row = list.children[index];
+      row.setAttribute("aria-selected", "true");
+      field.setAttribute("aria-activedescendant", row.id);
+      row.scrollIntoView({ block: "nearest" });
+    };
+    const filter = () => {
+      const query = logSearchKey(field.value.trim());
+      matches = snapshot.entries.filter(entry => managerMatch(entry, query));
+      list.replaceChildren();
+      list.scrollTop = 0;
+      active = -1;
+      field.removeAttribute("aria-activedescendant");
+      count.textContent = matches.length + " of " + snapshot.entries.length;
+      if (!matches.length) {
+        list.append(managerNode("p", "mgr-note", snapshot.entries.length ?
+          "No matching worktrees." : "Add a folder in Repo Manager to get started."));
+        return;
+      }
+      append();
+      highlight(0);
+    };
+    // Find must not reset a pending IME confirmation or focus the log.
+    dialog.addEventListener("keydown", event => {
+      if (event.metaKey === event.ctrlKey || event.altKey || event.shiftKey ||
+          (event.code !== "KeyF" && event.key.toLowerCase() !== "f")) return;
+      event.preventDefault();
+      if (document.activeElement !== field && !event.isComposing && event.keyCode !== 229) field.focus();
+    }, true);
+    managerText(field, filter, () => {
+      if (matches[active]) choose(matches[active]);
+    }, event => {
+      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close();
+      } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        event.preventDefault();
+        highlight(active + (event.key === "ArrowDown" ? 1 : -1));
+      }
+    });
+    // A native composition cancellation must not also dismiss the dialog.
+    dialog.oncancel = event => {
+      if (document.activeElement === field) event.preventDefault();
+    };
+    dialog.onclose = () => dialog.remove();
+    actions.append(count, manager, managerButton("Cancel", close, "", "tab-cancel"));
+    dialog.append(managerNode("h2", "", "Open a registered worktree"), field, list,
+      managerNode("p", "mgr-muted", full ? "All 32 tabs are open. Switch tabs or close one first." :
+        "↑ ↓ Choose · Enter to open · Esc to cancel · Check unavailable folders in Manager."), actions);
+    document.body.append(dialog);
+    dialog.showModal();
+    field.focus();
+    filter();
   }
 
   private render() {
@@ -563,7 +679,9 @@ class RepoManager {
       managerDrag(tab, index, to => this.apply({ kind: "moveTab", repo: id, index: to }));
       strip.append(tab);
     });
-    const add = managerButton("+", () => this.addTab(), "Add tab from Repo Manager", "tab-add");
+    const add = managerButton("+", () => this.addTab(), "Open a registered worktree (⌘T or Ctrl+T)", "tab-add");
+    add.setAttribute("aria-keyshortcuts", "Meta+T Control+T");
+    add.setAttribute("aria-haspopup", "dialog");
     this.tabs.replaceChildren(picker, strip, add);
     strip.querySelector<HTMLElement>('[aria-current="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
     const target = s.target === null ? null : this.entry(s.target);
@@ -780,6 +898,10 @@ class RepoManager {
         const children = family.filter(entry => entry !== anchor && matches(entry));
         if (!matches(anchor) && !children.length) return;
         const row = this.row(anchor);
+        if (anchor.starred && !anchor.main) {
+          row.querySelector(".mgr-caption")?.append(managerNode("span", "mgr-muted",
+            "Register the main worktree to change this family’s favorite."));
+        }
         const closed = this.collapsed.has(anchor.family) && !query;
         if (children.length) {
           const toggle = managerButton((closed ? "▸ " : "▾ ") + children.length, () => {
