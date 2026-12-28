@@ -66,6 +66,7 @@ interface AppInfo {
   workspace: WorkspaceSnapshot | null;
   scan_available: boolean;
   sample_changes: boolean;
+  native_signals: boolean;
 }
 
 interface Window {
@@ -81,6 +82,10 @@ interface Window {
     changes(request: ChangesRequest, signal: AbortSignal): Promise<ChangesReply>;
     saveColumns(layout: LogColumnLayout | null): Promise<LogColumnLayout | null>;
     draft(request: DraftRequest): Promise<DraftReply>;
+    signals(generation: number, request: SignalRequest): Promise<SignalReply>;
+    cancelSignals(generation: number): Promise<void>;
+    combined(request: CombinedRequest, signal: AbortSignal): Promise<CombinedReply>;
+    links(request: LinkRequest, signal: AbortSignal): Promise<{ reply: LinkReply; workspace: WorkspaceSnapshot | null }>;
     second(): Promise<void>;
     report(data: string): Promise<void>;
   };

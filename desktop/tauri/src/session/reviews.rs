@@ -1,0 +1,184 @@
+//! Keep each investigation independent from the Work log's primary cursor.
+//! Host lock order is Organizer -> window. Workers run outside both locks.
+use super::*;
+use crate::{combined, links, organizer::Organizer, signals, workspace::Snapshot};
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Panel {
+    Signals,
+    Combined,
+    Links,
+}
+
+#[derive(Serialize)]
+pub struct LinkReply {
+    reply: links::Reply,
+    workspace: Option<Snapshot>,
+}
+
+#[derive(Default)]
+pub(super) struct Reviews {
+    cues: Inspector,
+    linked: Inspector,
+    combined: Inspector,
+    comparison: signals::Viewer,
+    pair: combined::Pair,
+}
+impl Reviews {
+    pub(super) fn invalidate(&mut self) {
+        self.cues.stop();
+        self.linked.stop();
+        self.combined.stop();
+        self.comparison = Default::default();
+        self.pair = Default::default();
+    }
+}
+
+const INVALID: &str = "The current checkout or review changed. Open this view again.";
+
+impl View {
+    fn review_state(&self, key: &str) -> Result<std::sync::MutexGuard<'_, Window>, String> {
+        let state = self.window.lock().map_err(|_| CANCELED)?;
+        if key.is_empty() || key != state.key {
+            return Err(CANCELED.into());
+        }
+        Ok(state)
+    }
+    pub fn stop_review(&self, key: &str, generation: u64, panel: Panel) -> Result<(), String> {
+        let mut state = self.review_state(key)?;
+        match panel {
+            Panel::Signals => state.reviews.cues.cancel(generation),
+            Panel::Combined => state.reviews.combined.cancel(generation),
+            Panel::Links => state.reviews.linked.cancel(generation),
+        }
+        Ok(())
+    }
+
+    pub fn signals(
+        &self,
+        manager: &Organizer,
+        key: &str,
+        generation: u64,
+        request: signals::Request,
+    ) -> Result<signals::Reply, String> {
+        let snapshot = manager.snapshot()?;
+        let records = manager.with_layout(snapshot.revision, |model| Ok(model.checkpoints()))?;
+        let (job, plan) = {
+            let mut w = self.review_state(key)?;
+            let anchor = w.navigation.signal_anchor(request.ticket())?;
+            if snapshot.viewing != Some(anchor.row.repo) {
+                return Err(INVALID.into());
+            }
+            let job = w.reviews.cues.reserve(generation, &self.pending)?;
+            let plan = w.reviews.comparison.plan(&request, anchor, &records)?;
+            (job, plan)
+        };
+        let grant = manager.grant(plan.anchor.row.repo)?;
+        if grant.repo.identity != plan.anchor.row.identity {
+            return Err(INVALID.into());
+        }
+        let output = {
+            let _permit = self.worker.lock().map_err(|_| CANCELED)?;
+            worker::signals(&grant.source, &plan, &job.cancel)?
+        };
+        manager.with_layout(snapshot.revision, |model| {
+            let mut w = self.review_state(key)?;
+            w.reviews.cues.complete(&job)?;
+            if w.navigation.anchor(request.ticket(), 0)? != plan.anchor.row {
+                return Err(INVALID.into());
+            }
+            let (reply, next) = w
+                .reviews
+                .comparison
+                .publish(plan, output, &model.checkpoints())?;
+            if let Some(next) = next {
+                model.set_checkpoints(next)?;
+            }
+            Ok(reply)
+        })
+    }
+
+    pub fn combined(
+        &self,
+        manager: &Organizer,
+        key: &str,
+        generation: u64,
+        request: combined::Request,
+    ) -> Result<combined::Reply, String> {
+        let layout = manager.snapshot()?;
+        let viewer = manager.grant(layout.viewing.ok_or(INVALID)?)?;
+        let target = manager.grant(layout.target.ok_or(INVALID)?)?;
+        let (job, pair) = {
+            let mut w = self.review_state(key)?;
+            let job = w.reviews.combined.reserve(generation, &self.pending)?;
+            (job, w.reviews.pair.clone())
+        };
+        let (next, reply) = {
+            let _permit = self.worker.lock().map_err(|_| CANCELED)?;
+            pair.advance(request, &viewer, &target, &job.cancel)?
+        };
+        manager.with_layout(layout.revision, |_| {
+            let mut w = self.review_state(key)?;
+            w.reviews.combined.complete(&job)?;
+            w.reviews.pair = next;
+            Ok(reply)
+        })
+    }
+
+    pub fn links(
+        &self,
+        manager: &Organizer,
+        key: &str,
+        generation: u64,
+        request: links::Request,
+    ) -> Result<LinkReply, String> {
+        let layout = manager.snapshot()?;
+        let (job, plan) = manager.with_layout(layout.revision, |model| {
+            let mut w = self.review_state(key)?;
+            let selected = if let Some((ticket, row)) = request.row() {
+                let anchor = w.navigation.anchor(ticket, row)?;
+                if Some(anchor.repo) != layout.viewing {
+                    return Err(INVALID.into());
+                }
+                let checkout = model.entry(anchor.repo).ok_or(INVALID)?;
+                if checkout.identity != anchor.identity {
+                    return Err(INVALID.into());
+                }
+                Some((anchor, checkout))
+            } else {
+                None
+            };
+            let job = w.reviews.linked.reserve(generation, &self.pending)?;
+            Ok((job, model.links()?.plan(request, selected)?))
+        })?;
+        let mut results = Vec::new();
+        for check in &plan.checks {
+            let source = manager.grant(check.repo)?.source;
+            let _permit = self.worker.lock().map_err(|_| CANCELED)?;
+            results.push(worker::link(&source, check, &job.cancel)?);
+        }
+        let (reply, workspace) = manager.publish_link(layout.revision, |model| {
+            let mut w = self.review_state(key)?;
+            w.reviews.linked.complete(&job)?;
+            let (reply, next, jump) = model.links()?.publish(plan, results)?;
+            let jumped = match (next, jump) {
+                (Some(state), None) => {
+                    model.set_links(state)?;
+                    false
+                }
+                (None, Some(to)) => {
+                    model.jump(to)?;
+                    w.revoke();
+                    w.navigation = Navigation::default();
+                    true
+                }
+                (None, None) => false,
+                _ => return Err(INVALID.into()),
+            };
+            Ok((reply, jumped))
+        })?;
+        Ok(LinkReply { reply, workspace })
+    }
+}

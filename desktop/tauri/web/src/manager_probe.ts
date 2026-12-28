@@ -224,6 +224,11 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     expect(ui("pinned").textContent?.includes("Outside tabs"));
     if (!restart) await click(`button[data-repo="${one}"]`);
     work(one, map);
+    stage = "combined history";
+    try { await checkCombined(app); } catch (error) {
+      if (error instanceof Error && error.message.startsWith("Combined check failed")) stage = error.message;
+      throw error;
+    }
     stage = "temporary background close";
     await click(`button[data-close="${three}"]`);
     work(one, map);
@@ -246,13 +251,18 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       stage = "pinned changes";
       if (app.info.sample_changes) await checkChanges(app);
       await checkDraft(app, restart);
+      stage = "linked work";
+      expect(app.links);
+      await checkLinks(app, app.links, restart);
+      stage = "signals";
+      await checkSignals(app, restart);
     } catch (error) {
-      if (error instanceof Error && /^(column |revision |Changes check failed|Draft check failed)/.test(error.message)) stage = error.message;
+      if (error instanceof Error && /^(column |revision |Changes check failed|Draft check failed|signals |links )/.test(error.message)) stage = error.message;
       throw error;
     }
     const saved = state();
     return {
-      ok: true, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
+      ok: true, linked: true, combined: true, signals: true, checkpoint: app.info.native_signals, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
       tabs: saved.tabs, spaces: saved.spaces.map(space => space.members),
       viewing: saved.viewing, target: saved.target,
     };

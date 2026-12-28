@@ -15,13 +15,17 @@ impl Inspector {
             c.store(true, Ordering::Release);
         }
     }
-    fn cancel(&mut self, generation: u64) {
+    pub(super) fn cancel(&mut self, generation: u64) {
         if generation >= self.generation {
             self.generation = generation;
             self.stop();
         }
     }
-    fn reserve(&mut self, generation: u64, pending: &Arc<AtomicUsize>) -> Result<Job, String> {
+    pub(super) fn reserve(
+        &mut self,
+        generation: u64,
+        pending: &Arc<AtomicUsize>,
+    ) -> Result<Job, String> {
         if generation <= self.generation || generation > 9_007_199_254_740_991 {
             return Err(CANCELED.into());
         }
@@ -37,7 +41,7 @@ impl Inspector {
             pending: pending.clone(),
         })
     }
-    fn complete(&mut self, job: &Job) -> Result<(), String> {
+    pub(super) fn complete(&mut self, job: &Job) -> Result<(), String> {
         if self
             .request
             .as_ref()
@@ -50,8 +54,8 @@ impl Inspector {
     }
 }
 
-struct Job {
-    cancel: Arc<AtomicBool>,
+pub(super) struct Job {
+    pub(super) cancel: Arc<AtomicBool>,
     pending: Arc<AtomicUsize>,
 }
 impl Drop for Job {
@@ -138,6 +142,7 @@ impl View {
     }
     pub fn unpin(&self) {
         if let Ok(mut state) = self.window.lock() {
+            state.reviews.invalidate();
             state.changes.stop();
         }
     }

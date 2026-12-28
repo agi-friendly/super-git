@@ -106,6 +106,19 @@ fn validate_page(page: &Page) -> Result<Grant, String> {
 }
 
 impl Navigation {
+    pub fn signal_anchor(&self, ticket: &str) -> Result<crate::signals::Anchor, String> {
+        let row = self.anchor(ticket, 0)?;
+        let grant = self
+            .current
+            .as_ref()
+            .and_then(|h| h.grants.get(&row.offset))
+            .ok_or(INVALID)?;
+        Ok(crate::signals::Anchor {
+            row,
+            rows: grant.rows.clone(),
+        })
+    }
+
     pub fn anchor(&self, ticket: &str, row: usize) -> Result<crate::revision::Anchor, String> {
         let history = self.current.as_ref().ok_or(INVALID)?;
         let (&offset, grant) = history

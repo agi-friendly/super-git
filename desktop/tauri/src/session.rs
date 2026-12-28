@@ -1,7 +1,9 @@
 //! The two webviews share only the approved catalog. Selection, anchors and
 //! cancellation stay window-local, including when a closed window is reopened.
 mod inspector;
+mod reviews;
 use inspector::Inspector;
+pub use reviews::{LinkReply, Panel};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Mutex,
@@ -20,10 +22,12 @@ struct Window {
     files: Inspector,
     changes: Inspector,
     viewer: crate::revision::Viewer,
+    reviews: reviews::Reviews,
 }
 impl Window {
     fn revoke(&mut self) {
         self.stop();
+        self.reviews.invalidate();
         self.files.stop();
         self.changes.stop();
         self.viewer = Default::default();
@@ -125,6 +129,7 @@ impl View {
         }
         window.navigation.saved = saved;
         if matches!(action, Action::Open { .. }) {
+            window.reviews.invalidate();
             window.files.stop();
             window.viewer = Default::default();
         }

@@ -57,6 +57,8 @@ def check_report(proc, restart, expected):
     assert data["secondary"] is None and report["restart"] is restart
     assert report["roots"] == (0 if practice.WINDOWS else 1)
     assert report["columns"] and report["drafts"]
+    assert report["linked"] and report["combined"] and report["signals"]
+    assert report["checkpoint"] is (sys.platform == "darwin")
     assert report["revision"] is True and report["changes"] is (sys.platform == "darwin")
     ids = report["ids"]
     assert len(ids) == len(set(ids)) == 6
@@ -86,6 +88,18 @@ def check_saved(state, report):
     assert draft["target"] == saved["target"]
     sample = "  길 안내\n<draft> · " + unicodedata.normalize("NFD", "한글") + "\n"
     assert draft["message"] == sample and draft["basis"]["head"] == practice.HEADS["Map 1k"]
+    linked = saved["linked"]
+    group, = linked["groups"]
+    assert linked["pending"] is None and len(group["members"]) == 2
+    by_repo = {member["repo"]: member["sha"] for member in group["members"]}
+    assert by_repo[report["viewing"]] == report["reading"]["sha"]
+    assert set(by_repo) == {report["ids"][0], report["ids"][3]}
+    if report["checkpoint"]:
+        record, = saved["checkpoints"]["entries"]
+        root, = record["stamp"]["roots"]
+        assert root["tip"] == practice.HEADS["Map 1k"] and root["name"] == "HEAD"
+    else:
+        assert "checkpoints" not in saved
     pair, day = saved["spaces"]
     assert [pair["members"], day["members"]] == report["spaces"]
     assert saved["active"] == day["id"] and pair["id"] != day["id"]

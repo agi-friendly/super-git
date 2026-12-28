@@ -1,13 +1,17 @@
 //! The trusted launcher owns profile and folder selection. A webview can
 //! request native review, but cannot supply a checkout path or authorize Git writes.
 mod changes;
+mod combined;
 mod discovery;
 mod inspection;
+mod links;
 mod navigation;
 mod organizer;
 mod reader;
+mod research;
 mod revision;
 mod session;
+mod signals;
 mod worker;
 mod workspace;
 
@@ -80,6 +84,7 @@ struct AppInfo {
     workspace: Option<workspace::Snapshot>,
     scan_available: bool,
     sample_changes: bool,
+    native_signals: bool,
 }
 
 #[tauri::command]
@@ -99,6 +104,7 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
     Ok(AppInfo {
         workspace: if i == 0 { workspace } else { None },
         scan_available: cfg!(target_os = "macos"),
+        native_signals: i == 0 && host.organizer.is_some() && cfg!(target_os = "macos"),
         sample_changes: i == 0
             && host.organizer.as_ref().is_some_and(|m| m.practice())
             && cfg!(target_os = "macos"),
@@ -211,8 +217,7 @@ async fn remember(
     let manager = host.manager(&window, &session)?;
     let view = host.views[0].clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let (id, reading) = view.reading(&session, &ticket, row, first, pixel)?;
-        manager.remember(id, reading)
+        manager.remember(&view, &session, &ticket, row, first, pixel)
     })
     .await
     .map_err(|_| DENIED)?
@@ -458,6 +463,10 @@ fn run() -> Result<(), String> {
             inspection::cancel_panel,
             save_columns,
             draft,
+            research::log_signals,
+            research::combined_history,
+            research::linked_work,
+            research::stop_review,
             inspection::sample_changes
         ])
         .setup(|app| {

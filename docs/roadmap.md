@@ -7,6 +7,12 @@ extends it to individual file versions.
 
 ## Current Position
 
+Tauri Organizer can inspect a second HEAD alongside the viewed checkout,
+reopen explicit local links, and annotate loaded rows. Path cues and saved
+checkpoints require the macOS verification path. Work execution receipts,
+working status on regular folders and network actions remain separate gates.
+
+
 [The first Tauri slice](adr/0028-tauri-log.md) targets macOS and Windows
 with a shared read-only log. Verify both platform webviews and native
 input independently. The [Organizer](adr/0029-tauri-workspace.md) adds linked checkout grants,

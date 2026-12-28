@@ -47,6 +47,12 @@ struct Root {
 pub(super) struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) columns: Option<super::ColumnLayout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) checkpoints: Option<crate::signals::State>,
+    // A corrupt optional link index must not prevent access to a draft.
+    // Validate this opaque section only when explicitly entering Linked Work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) linked: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Drafts::is_initial")]
     drafts: Drafts,
     version: u8,
@@ -536,6 +542,9 @@ impl State {
             || self.spaces.len() > MAX_SPACES
         {
             return Err(INVALID.into());
+        }
+        if let Some(state) = &self.checkpoints {
+            state.validate()?;
         }
         self.drafts.validate(|id| self.entry(id))?;
         if let Some(layout) = &self.columns {

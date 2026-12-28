@@ -44,6 +44,21 @@ checks the pin before and after a fresh metadata read. The UI sends an
 edit token and text. A draft is keyed by member generation and local
 repository identity, independent of the visible tabs and their order.
 
+### Local history investigations
+
+A combined view holds two independent HEAD walks and validates both
+responses before publishing the pair. The primary Organizer retains
+the full page coordinates and current grants for explicit Linked Work
+membership. Jumps persist the resolved checkout and exact reading hint
+in one profile update. A group cannot grant access to a checkout.
+A malformed link index is unavailable independently of draft text.
+
+Text cues use the current rows. The macOS Organizer resolves each path
+request to a native page and ordered SHA list. Checkpoints require a
+separate one-use review, fresh comparison and acknowledged local save.
+These operations have separate cancellation generations. No selection
+is a mutation approval.
+
 ## Trial entry point
 
 The native [profile chooser](adr/0015-unified-trial.md) runs before session

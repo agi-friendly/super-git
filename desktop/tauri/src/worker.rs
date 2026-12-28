@@ -47,6 +47,11 @@ enum Operation {
         boundary: Option<PathBuf>,
     },
     ReviewFamily,
+    Signals {
+        anchor: Box<crate::signals::Anchor>,
+        action: crate::signals::Action,
+    },
+    Link(Box<crate::links::Check>),
     Revision {
         anchor: Box<crate::revision::Anchor>,
         action: crate::revision::Action,
@@ -66,6 +71,35 @@ enum Operation {
         identity: String,
         request: ReadRequest,
     },
+}
+
+pub fn signals(
+    source: &Source,
+    plan: &crate::signals::Plan,
+    cancel: &AtomicBool,
+) -> Result<crate::signals::Output, String> {
+    invoke(
+        source,
+        Operation::Signals {
+            anchor: Box::new(plan.anchor.clone()),
+            action: plan.action.clone(),
+        },
+        cancel,
+    )
+}
+pub fn link(
+    source: &Source,
+    check: &crate::links::Check,
+    cancel: &AtomicBool,
+) -> Result<crate::links::Output, String> {
+    let Source::Member { id, checkout, .. } = source else {
+        return Err(FAILED.into());
+    };
+    if *id != check.repo {
+        return Err(FAILED.into());
+    }
+    check.accepts(checkout)?;
+    invoke(source, Operation::Link(Box::new(check.clone())), cancel)
 }
 
 pub fn revision(
@@ -508,6 +542,27 @@ pub fn serve() -> Result<(), String> {
                 Ok(output)
             }),
         ),
+        Operation::Signals { anchor, action } => {
+            let row = &anchor.row;
+            let identity = row.identity.clone();
+            reply(
+                bound(&source, row.repo, &identity)
+                    .and_then(|lib| crate::signals::inspect(&lib, &identity, *anchor, action)),
+            )
+        }
+        Operation::Link(check) => {
+            let Source::Member { id, checkout, .. } = &source else {
+                return Err(FAILED.into());
+            };
+            if *id != check.repo {
+                return Err(FAILED.into());
+            }
+            check.accepts(checkout)?;
+            reply(
+                bound(&source, *id, &checkout.identity)
+                    .and_then(|lib| crate::links::inspect(&lib, *check)),
+            )
+        }
         Operation::Changes { request } => reply(compare_sample(&source, request)),
         Operation::Catalog => reply(
             match source {

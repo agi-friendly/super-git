@@ -174,6 +174,43 @@ impl Workspace {
         self.state.snapshot()
     }
 
+    pub fn checkpoints(&self) -> crate::signals::State {
+        self.state.checkpoints.clone().unwrap_or_default()
+    }
+    pub fn set_checkpoints(&mut self, checkpoints: crate::signals::State) -> Result<(), String> {
+        let mut next = self.state.clone();
+        next.checkpoints = Some(checkpoints);
+        self.persist(next)
+    }
+
+    pub fn links(&self) -> Result<crate::links::State, String> {
+        let Some(data) = &self.state.linked else {
+            return Ok(crate::links::State::default());
+        };
+        let state: crate::links::State = serde_json::from_value(data.clone())
+            .map_err(|_| "Cannot load Linked Work. The original data was preserved.")?;
+        state.validate()?;
+        Ok(state)
+    }
+    pub fn set_links(&mut self, links: crate::links::State) -> Result<(), String> {
+        links.validate()?;
+        let mut next = self.state.clone();
+        next.linked = Some(serde_json::to_value(links).map_err(|_| INVALID)?);
+        self.persist(next)
+    }
+    pub fn jump(&mut self, jump: crate::links::Jump) -> Result<(), String> {
+        // Save the destination and exact reading row together. A failed save
+        // must not silently move the user's pin, prior tabs or selection.
+        let pin = self.snapshot().target.ok_or(STALE)?;
+        self.change(self.state.revision, |next| {
+            next.apply(Action::Open { repo: jump.repo })?;
+            if next.snapshot().target != Some(pin) {
+                return Err(STALE.into());
+            }
+            next.remember(jump.repo, jump.reading)
+        })
+    }
+
     pub fn columns(
         &mut self,
         layout: Option<ColumnLayout>,

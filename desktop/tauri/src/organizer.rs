@@ -5,7 +5,7 @@ use crate::{
     reader::{Checkout, Repository},
     session::View,
     worker::{self, Source},
-    workspace::{Action, Reading, Snapshot, Workspace},
+    workspace::{Action, Snapshot, Workspace},
 };
 use proposal::{Proposal, Review};
 use serde::{Deserialize, Serialize};
@@ -294,8 +294,54 @@ impl Organizer {
         state.model.draft(observed, request)
     }
 
-    pub fn remember(&self, id: usize, reading: Reading) -> Result<(), String> {
+    // Critical sections here are restricted to profile reads/publication.
+    // In particular, never call a Git worker or picker from inside them.
+    // A jump must return the same availability overlay as ordinary
+    // navigation. The durable model deliberately contains no verified flags.
+    pub fn publish_link<T>(
+        &self,
+        revision: u64,
+        publish: impl FnOnce(&mut Workspace) -> Result<(T, bool), String>,
+    ) -> Result<(T, Option<Snapshot>), String> {
         let mut state = self.lock()?;
+        if state.model.snapshot().revision != revision {
+            return Err(STALE.into());
+        }
+        let (reply, jumped) = publish(&mut state.model)?;
+        if jumped {
+            // A repaired destination may be readable again. Do not keep the
+            // previous failed check or discard unrelated availability flags.
+            if let Some(id) = state.model.snapshot().viewing {
+                state.checks.remove(&id);
+            }
+        }
+        Ok((reply, jumped.then(|| state.snapshot())))
+    }
+
+    pub fn with_layout<T>(
+        &self,
+        revision: u64,
+        f: impl FnOnce(&mut Workspace) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut state = self.lock()?;
+        if state.model.snapshot().revision != revision {
+            return Err(STALE.into());
+        }
+        f(&mut state.model)
+    }
+    pub fn remember(
+        &self,
+        view: &View,
+        key: &str,
+        ticket: &str,
+        row: usize,
+        first: usize,
+        pixel: f64,
+    ) -> Result<(), String> {
+        // Serialize grant resolution with jump publication so that a late
+        // scroll event cannot overwrite a newer linked reading position.
+        let mut state = self.lock()?;
+        let (id, reading) = view.reading(key, ticket, row, first, pixel)?;
         state.model.remember(id, reading)
     }
 

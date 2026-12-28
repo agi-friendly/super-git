@@ -5,7 +5,35 @@
   const pages = new Map();
   let session, latest = 0, generation = 0;
   let changesGeneration = 0;
+  const counters = {combined:0, links:0};
+  const stop = (panel, generation) => invoke("stop_review", {session, generation, panel});
+  function query(panel, command, request, signal) {
+    if (signal.aborted) return Promise.reject("Cancelled.");
+    const generation = ++counters[panel];
+    const cancel = () => void stop(panel, generation).catch(() => {});
+    signal.addEventListener("abort", cancel, {once:true});
+    return invoke(command, {session, generation, request})
+      .finally(() => signal.removeEventListener("abort", cancel));
+  }
+  function ticketAt(offset) {
+    const ticket = pages.get(offset);
+    if (!ticket) throw Error("Reopen the current log.");
+    return ticket;
+  }
   const api = {
+    signals(generation, {offset, ...rest}) {
+      const request = {...rest, ticket:ticketAt(offset)};
+      return invoke("log_signals", {session, generation, request});
+    },
+    cancelSignals: generation => stop("signals", generation),
+    combined: (request, signal) => query("combined", "combined_history", request, signal),
+    links(request, signal) {
+      if (request.row) {
+        const {offset, row} = request.row;
+        request = {...request, row:{ticket:ticketAt(offset), row}};
+      }
+      return query("links", "linked_work", request, signal);
+    },
     revision(generation, request) {
       if (request.kind === "open") {
         const {offset, ...rest} = request;

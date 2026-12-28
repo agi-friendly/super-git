@@ -134,6 +134,35 @@ keeps the editor open. Save before quitting. An unsaved edit is not
 recoverable after process termination. No file selection or previous
 execution approval is restored.
 
+## Investigate related work
+
+- In Organizer, open a different checkout while keeping a work target
+  pinned. **Combined HEADs** shows the two local HEAD histories. Search
+  loaded rows by source, author, committer, subject, ID or ref. **Next
+  pages** checks both snapshots and boundaries before advancing either
+  side. A shared ID is collapsed only within the same verified local
+  family and instance. The two reads do not form an atomic Git transaction.
+  If the source orders cannot be reconciled, inspect them individually.
+  Each source is limited to 10,000 loaded commits. Return to the previous
+  Work log without moving the target.
+- **Linked Work** records an explicit local relationship. Mark one
+  selected row, select another commit, then link the pair with a name.
+  Browse from either side. **Open Commit** checks the stored scope and
+  actual full ID, and preserves the work target. A missing registration
+  or rewritten commit can prevent navigation. A matching subject, ticket
+  or timestamp never proves a relationship. No network or remote metadata
+  is involved. Older builds cannot open every newer profile field. Keep
+  separate copies when testing rollback.
+- **Cues** highlights independent authors, title fragments and missing
+  issue keys. It keeps the full list and order. Cues last for this window.
+  In the primary macOS Organizer, **Cues & Review** can also verify literal
+  paths and compare the full local scope with an explicitly saved
+  checkpoint. Review the roots before marking or replacing a checkpoint.
+  A comparison alone never marks anything read. Jump controls apply to
+  loaded rows. Windows keeps text cues while path and checkpoint proofs
+  remain unavailable. A stale or unverifiable comparison is not a clean
+  result.
+
 ## Inspect a committed revision
 
 Choose a single row and use **Details** for the verified message, parents,

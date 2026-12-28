@@ -48,6 +48,10 @@ class LogApp {
   action: Promise<void> = Promise.resolve();
   readonly manager: RepoManager | null;
   readonly columns: LogColumns;
+  readonly signals: LogSignals;
+  readonly combined: CombinedPane | null;
+  readonly links: LinkedWork | null;
+  private destination: WorkspaceSnapshot | null = null;
   readonly draft: DraftEditor | null;
   private columnError = "";
   readonly revision = new RevisionPanel(this.history);
@@ -75,6 +79,42 @@ class LogApp {
       details: () => ui("revision-details").click(),
       check: info.check,
     }, this.workspace?.columns);
+    this.signals = new LogSignals(this.history, {
+      checkpoints: info.native_signals ? "profile" : "off",
+      nativeSignals: info.native_signals,
+      family: id => this.workspace?.entries.find(entry => entry.id === id)?.family,
+      composing: () => this.composing(),
+      reveal: index => {
+        this.history.select(index);
+        this.reveal(index);
+        this.grid.focus({preventScroll: true});
+      },
+    });
+    this.combined = this.workspace ? new CombinedPane(() => this.workspace, window.sg.combined) : null;
+    ui("show-combined").onclick = () => {
+      if (this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled || this.history.busy) return;
+      void this.combined?.open();
+    };
+    this.links = this.workspace ? new LinkedWork(this.history, async (request, signal) => {
+      if (request.kind === "open") {
+        this.record();
+        await this.saving;
+        this.destination = null;
+      }
+      const result = await window.sg.links(request, signal);
+      if (request.kind === "open") this.destination = result.workspace;
+      return result.reply;
+    }, async () => {
+      // The host has committed the actual linked location and reading row
+      // together. Do not re-save the old position on a same-tab jump.
+      const destination = this.destination;
+      this.destination = null;
+      if (!destination) throw Error();
+      this.workspace = destination;
+      this.manager?.refresh(destination);
+      this.follow(destination);
+      await this.settled();
+    }) : null;
     this.draft = this.workspace && !info.secondary ?
       new DraftEditor(ui<HTMLDialogElement>("draft-editor"), () => this.workspace, window.sg.draft) : null;
     ui("show-draft").onclick = () => {
@@ -91,6 +131,7 @@ class LogApp {
       ui("repos").inert = true;
       ui<HTMLButtonElement>("manager-toggle").disabled = true;
       ui("show-draft").hidden = true;
+      ui("show-combined").hidden = true;
       ui("status-scope").textContent = "Sample only · pinned target";
       ui("show-changes").hidden = true;
       void this.changes.open();
@@ -177,6 +218,10 @@ class LogApp {
   }
 
   private updateChanges() {
+    const pair = this.workspace && this.workspace.viewing !== null && this.workspace.target !== null &&
+      this.workspace.viewing !== this.workspace.target;
+    ui("show-combined").hidden = !pair || !!this.manager?.visible || !ui("change-view").hidden;
+    ui<HTMLButtonElement>("show-combined").disabled = this.history.busy;
     ui("show-draft").hidden = !this.draft || this.workspace?.target == null || !!this.manager?.visible || !ui("change-view").hidden;
     ui<HTMLButtonElement>("show-draft").disabled = this.history.busy;
     const target = this.workspace?.entries.find(entry => entry.id === this.workspace?.target);
@@ -234,7 +279,7 @@ class LogApp {
       },
       scanAvailable: this.info.scan_available,
       work: visible => {
-        if (!visible) { ui("show-changes").hidden = true; ui("show-draft").hidden = true; }
+        if (!visible) { ui("show-combined").hidden = true; ui("show-changes").hidden = true; ui("show-draft").hidden = true; }
         else this.updateChanges();
         if (!visible) this.record();
         else {
@@ -379,6 +424,12 @@ class LogApp {
     if (event.isComposing || this.composing() || event.keyCode === 229 || event.altKey) return;
     const h = this.history;
     const shortcut = event.metaKey || event.ctrlKey;
+    if (this.links && shortcut && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      if (event.shiftKey) this.links.open();
+      else this.links.mark();
+      return;
+    }
     if (shortcut && !event.shiftKey && ["a", "d"].includes(event.key.toLowerCase())) {
       if (event.key.toLowerCase() === "a") {
         event.preventDefault();
@@ -563,6 +614,8 @@ class LogApp {
     this.paint();
     this.detail(h.rows[h.active]);
     this.revision.refresh();
+    this.links?.refresh();
+    this.signals.refresh();
     this.updateChanges();
     if (this.workspace && !h.busy) this.record();
   }
@@ -613,6 +666,7 @@ class LogApp {
     item.setAttribute("role", "row");
     item.setAttribute("aria-rowindex", String(index + 2));
     this.columns.cells(item, commit, graph);
+    this.signals.decorate(item, commit);
     return item;
   }
 
