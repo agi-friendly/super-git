@@ -22,6 +22,7 @@ pub(crate) mod filters;
 pub mod locate;
 pub mod overview;
 pub mod refs;
+pub mod working_diff;
 pub use changes::FileChange;
 
 const PAGE_SIZE: usize = 100;

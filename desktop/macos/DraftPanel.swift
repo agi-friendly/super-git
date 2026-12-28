@@ -31,6 +31,9 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
     let targetHeading = label("WORK TARGET", size: 12, weight: .bold, color: .systemTeal)
     let target = label("No work target", size: 16, weight: .semibold)
     let showLog = NSButton(title: "Show Log", target: nil, action: nil)
+    let changesButton = NSButton(title: "Changes", target: nil, action: nil)
+    let changeScope = NSSegmentedControl(labels: ["All", "Staged", "Unstaged"], trackingMode: .selectOne,
+                                         target: nil, action: nil)
     let summary = label("Open a working tree", size: 12, color: .secondaryLabelColor)
     let filter = NSSearchField()
     let layout = NSSegmentedControl(labels: ["Flat", "Tree"], trackingMode: .selectOne, target: nil, action: nil)
@@ -47,11 +50,14 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
     let notice = label("", size: 12, weight: .medium, color: .systemOrange)
     var onLayoutChange: (Bool) -> Void = { _ in }
     var onUpdate: (Draft) -> Void = { _ in }
+    var onInspection: (Change?, String?) -> Void = { _, _ in }
 
     private(set) var draft: Draft?
+    private(set) var inspected: Change?
     private(set) var needsHeadReview = false
     private(set) var changes: [Change]?
     private var rows = [DraftRow]()
+    private var reloadingRows = false
     private var eligible = [Change]()
     private var checkedPaths = Set<Data>()
     private var collapsed = Set<Data>()
@@ -82,6 +88,14 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         reviewHead.toolTip = "Compare the saved draft and current work target before clearing draft file choices."
         target.isSelectable = true
         showLog.isEnabled = false
+        changesButton.toolTip = "Inspect staged and working changes in the pinned work target."
+        changeScope.selectedSegment = 0
+        changeScope.target = self
+        changeScope.action = #selector(scopeChanged)
+        changeScope.setAccessibilityLabel("Changes to inspect, independent of draft versions")
+        changeScope.setToolTip("Show both sides of each change.", forSegment: 0)
+        changeScope.setToolTip("Compare HEAD with the index.", forSegment: 1)
+        changeScope.setToolTip("Compare the index with working files, including untracked files.", forSegment: 2)
         filter.placeholderString = "Filter changed files"
         filter.setAccessibilityLabel("Filter changed files for the work target")
         filter.target = self
@@ -96,7 +110,7 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         selectAll.target = self
         selectAll.action = #selector(toggleAll)
         selectAll.isEnabled = false
-        selectAll.toolTip = "Toggle all matching draft choices, including those in collapsed folders."
+        selectAll.toolTip = "Toggle all matches, including collapsed folders. New mixed choices use Staged."
 
         let list = NSScrollView()
         list.hasVerticalScroller = true
@@ -141,7 +155,16 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         preferredHeight.priority = .defaultHigh
         preferredHeight.isActive = true
 
-        let heading = NSStackView(views: [title, showLog])
+        let heading = NSStackView(views: [title, changesButton])
+        let status = NSStackView(views: [summary, showLog])
+        summary.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        status.distribution = .fill
+        let filters = NSStackView(views: [filter, changeScope])
+        filters.orientation = .vertical
+        filters.detachesHiddenViews = true
+        filter.widthAnchor.constraint(equalTo: filters.widthAnchor).isActive = true
+        changeScope.widthAnchor.constraint(equalTo: filters.widthAnchor).isActive = true
+        changeScope.isHidden = true
         let subheading = NSStackView(views: [draftTitle, saved])
         heading.distribution = .fill
         subheading.distribution = .fill
@@ -162,7 +185,7 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         receipt.distribution = .fill
         receipt.detachesHiddenViews = true
         notice.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        for item in [heading, target, summary, filter, options, list, picks, receipt, subheading, editor, reminder, actions] {
+        for item in [heading, target, status, filters, options, list, picks, receipt, subheading, editor, reminder, actions] {
             view.addArrangedSubview(item)
             item.widthAnchor.constraint(equalTo: view.widthAnchor, constant: -32).isActive = true
         }
@@ -180,6 +203,7 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         if switched {
             filter.stringValue = ""
             collapsed.removeAll()
+            changeScope.selectedSegment = 0
         }
         draft = next
         changes = page?.changes
@@ -216,7 +240,8 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
             }
             notice.toolTip = notice.stringValue
         }
-        refresh()
+        // An unchanged status code does not mean the file contents stayed the same.
+        refresh(selectFirst: switched, reloadDiff: true)
     }
 
     func headReviewAlert(for page: Page) -> NSAlert? {
@@ -259,6 +284,64 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         onUpdate(current)
     }
 
+    func setChangesVisible(_ visible: Bool) {
+        guard visible == changeScope.isHidden else { return }
+        changesButton.title = visible ? "Back to Log" : "Changes"
+        changesButton.toolTip = visible ? "Return to the log without changing the work target." :
+            "Inspect staged and working changes in the pinned work target."
+        changeScope.isHidden = !visible
+        changeScope.selectedSegment = 0
+        inspected = nil
+        table.setAccessibilityLabel(visible ? "Select a row to inspect. Check files for the draft." :
+            "Select paths for this draft only")
+        refresh(selectFirst: visible, reloadDiff: visible)
+    }
+
+    private var scope: String? {
+        guard !changeScope.isHidden else { return nil }
+        switch changeScope.selectedSegment {
+        case 1: return "staged"
+        case 2: return "unstaged"
+        default: return nil
+        }
+    }
+
+    @objc private func scopeChanged() {
+        guard !changeScope.isHidden else { return }
+        collapsed.removeAll()
+        refresh(selectFirst: true, reloadDiff: true)
+    }
+
+    private func isEligible(_ file: Change) -> Bool {
+        !file.conflict && !ambiguous.contains(file.pathKey) && !stale.contains(file.pathKey)
+    }
+
+    private func inspectableFile(at row: Int) -> Change? {
+        guard rows.indices.contains(row), case .file(let file, _) = rows[row], isEligible(file) else { return nil }
+        return file
+    }
+
+    func focusChange(path: String) -> Bool {
+        let key = Data(path.utf8)
+        guard !changeScope.isHidden,
+              let row = rows.indices.first(where: { inspectableFile(at: $0)?.pathKey == key }) else { return false }
+        table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+        table.scrollRowToVisible(row)
+        return true
+    }
+
+    func tableViewSelectionDidChange(_ notification: Notification) {
+        if !reloadingRows { inspectSelection() }
+    }
+
+    private func inspectSelection(force: Bool = false) {
+        guard !changeScope.isHidden else { return }
+        let file = inspectableFile(at: table.selectedRow)
+        guard force || file?.pathKey != inspected?.pathKey else { return }
+        inspected = file
+        onInspection(file, scope)
+    }
+
     @objc private func filterChanged() {
         // Reveal hits even when their parent folder was collapsed.
         collapsed.removeAll()
@@ -276,8 +359,13 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         onLayoutChange(layout.selectedSegment == 1)
     }
 
-    private func refresh() {
-        guard let draft else { return }
+    private func refresh(selectFirst: Bool = false, reloadDiff: Bool = false, selecting row: Int? = nil) {
+        guard let draft else {
+            inspectSelection(force: reloadDiff)
+            return
+        }
+        let previous = row ?? table.selectedRow
+        let selected = rows.indices.contains(previous) ? rows[previous] : nil
         // A staged deletion and a new untracked file can share a name.
         let byPath = Dictionary(grouping: changes ?? [], by: \.pathKey)
         ambiguous = Set(byPath.filter { $0.value.count > 1 }.keys)
@@ -287,14 +375,17 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         })
         let missing = draft.files.filter { byPath[$0.pathKey] == nil }
         let query = filter.stringValue
-        let matches = (missing + (changes ?? [])).filter {
-            query.isEmpty || $0.path.localizedCaseInsensitiveContains(query) ||
-                $0.original?.localizedCaseInsensitiveContains(query) == true
+        let side = scope
+        let matches = (missing + (changes ?? [])).filter { file in
+            if side == "staged" && !file.staged { return false }
+            if side == "unstaged" && !(file.unstaged || file.untracked) { return false }
+            return query.isEmpty || file.path.localizedCaseInsensitiveContains(query) ||
+                file.original?.localizedCaseInsensitiveContains(query) == true
         }
         // A stale or ambiguous pick may only be removed explicitly on its row.
-        eligible = matches.filter { !$0.conflict && !ambiguous.contains($0.pathKey) && !stale.contains($0.pathKey) }
+        eligible = matches.filter { isEligible($0) }
         checkedPaths = needsHeadReview ? [] : Set(draft.files.map(\.pathKey))
-        selectAll.title = query.isEmpty ? "Select All" : "Select Matches"
+        selectAll.title = query.isEmpty && side == nil ? "Select All" : "Select Matches"
         selectAll.state = state(for: eligible)
         selectAll.isEnabled = message.isEditable && !eligible.isEmpty
         if layout.selectedSegment == 1 {
@@ -307,12 +398,27 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         let counts = "\(draft.files.count - working) staged  ·  \(working) working"
         selection.stringValue = stale.isEmpty ? "Draft  ·  " + counts : "Review required (\(stale.count))"
         selection.textColor = stale.isEmpty ? .labelColor : .systemOrange
+        // Reloading can briefly select a different path at the old row number.
+        // Publish one inspection only after restoring the exact visible item.
+        reloadingRows = true
         table.reloadData()
+        var next = selectFirst ? nil : selected.flatMap { item in rows.firstIndex { $0.matches(item) } }
+        if next == nil && !changeScope.isHidden {
+            next = rows.indices.first { inspectableFile(at: $0) != nil }
+        }
+        if let next {
+            table.selectRowIndexes(IndexSet(integer: next), byExtendingSelection: false)
+            if !changeScope.isHidden { table.scrollRowToVisible(next) }
+        } else {
+            table.deselectAll(nil)
+        }
+        reloadingRows = false
+        inspectSelection(force: reloadDiff)
     }
 
-    private func update(_ current: Draft) {
+    private func update(_ current: Draft, selecting row: Int? = nil) {
         draft = current
-        refresh()
+        refresh(selecting: row)
         onUpdate(current)
     }
 
@@ -329,22 +435,21 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
         case .file(let file, _): current.toggle(file)
         case .folder(_, _, let group): current.toggleGroup(group)
         }
-        update(current)
+        update(current, selecting: button.tag)
     }
 
     @objc private func toggleFolder(_ sender: NSButton) {
         guard rows.indices.contains(sender.tag), case .folder(let path, _, _) = rows[sender.tag] else { return }
         let key = Data(path.utf8)
         if !collapsed.insert(key).inserted { collapsed.remove(key) }
-        refresh()
-        table.selectRowIndexes(IndexSet(integer: sender.tag), byExtendingSelection: false)
+        refresh(selecting: sender.tag)
     }
 
     @objc private func chooseVersion(_ menu: NSPopUpButton) {
         guard message.isEditable, changes != nil, rows.indices.contains(menu.tag), var current = draft else { return }
         guard case .file(let file, _) = rows[menu.tag], menu.isEnabled, !stale.contains(file.pathKey) else { return }
         current.chooseWorking(menu.indexOfSelectedItem == 1, for: file)
-        update(current)
+        update(current, selecting: menu.tag)
     }
 
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
@@ -436,8 +541,8 @@ final class DraftPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate, NS
                 menu.action = #selector(chooseVersion(_:))
                 menu.isEnabled = checked && box.isEnabled
                 menu.setAccessibilityLabel("Draft version of \(name)")
-                menu.toolTip = checked ? "Working includes all edits, including those made after staging." :
-                    "Check the file to choose a version for this draft."
+                menu.toolTip = checked ? "Draft version. Working includes all edits, including those made after staging." :
+                    "Checking this file starts with Staged, even when inspecting unstaged edits."
                 menu.widthAnchor.constraint(equalToConstant: 86).isActive = true
                 cell.addArrangedSubview(menu)
             } else {

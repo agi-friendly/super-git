@@ -283,6 +283,18 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ui.combined.action = #selector(toggleCombined)
         ui.search.target = self
         ui.search.action = #selector(searchChanged)
+        ui.panel.changesButton.target = self
+        ui.panel.changesButton.action = #selector(toggleChanges)
+        ui.changes.refresh.target = self
+        ui.changes.refresh.action = #selector(refreshChanges)
+        ui.changes.catalog = catalogState
+        ui.changes.settled = { [weak self] in
+            if self?.check == true { self?.finished() }
+        }
+        ui.panel.onInspection = { [weak self] change, side in
+            guard let self else { return }
+            self.ui.changes.inspect(change, requested: side, draft: self.ui.panel.draft)
+        }
         ui.panel.showLog.target = self
         ui.panel.showLog.action = #selector(returnToTarget)
         ui.panel.onLayoutChange = { [weak self] tree in
@@ -291,6 +303,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         ui.panel.onUpdate = { [weak self] draft in
             self?.session.update(draft)
+            if self?.ui.changes.visible == true { self?.ui.changes.showDraft(draft) }
             self?.controls()
             self?.save()
         }
@@ -446,6 +459,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
         edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Toggle Changes", action: #selector(toggleChanges), keyEquivalent: "D").target = self
         edit.addItem(withTitle: "Edit Draft", action: #selector(editDraft), keyEquivalent: "d").target = self
         edit.addItem(withTitle: "Find in Log", action: #selector(find), keyEquivalent: "f").target = self
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
@@ -615,6 +629,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     private func showEmptyTabs() {
+        closeChanges()
         requestedPath = nil
         generation += 1
         paging.reset()
@@ -649,12 +664,17 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             request.includeChanges = true
             let verified = try? { () throws -> Page in
                 try catalog?.verifyStored(target.path)
-                return try request.read()
+                let fresh = try request.read()
+                try catalog?.verifyStored(target.path)
+                return fresh
             }()
             DispatchQueue.main.async {
                 guard ticket == self.generation else { return }
                 self.loading = false
                 self.displayTarget(verified)
+                if self.ui.changes.visible && self.secondary != nil, let verified {
+                    self.showCombinedTitle(verified.location)
+                }
                 self.controls()
                 self.finished()
             }
@@ -763,6 +783,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard tabPaths.indices.contains(index), aliasEditor == nil else { return }
         if composing { rebuildTabs(); return }
         if page?.path.utf8.elementsEqual(tabPaths[index].utf8) == true && !loading {
+            closeChanges()
             finished()
             return
         }
@@ -837,6 +858,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func reload() {
+        if ui.changes.visible { refreshChanges(); return }
         if let path = requestedPath { openFolder(path) }
         else if tabPaths.isEmpty, let target = session.target, !loading { refreshEditor(target) }
     }
@@ -885,6 +907,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         }
         if references.active { references.display() }
         ui.target.toolTip = pin.path + "\n" + pin.family
+        if ui.changes.visible { ui.changes.bind(verified, pinned: pin) }
         ui.panel.present(verified, pinned: pin, existing: session.draft(for: pin), draftEnabled: savingEnabled)
         if let last = session.lastCommit, session.lastTarget?.sameWorktree(as: pin) == true,
            verified?.head == last.commit,
@@ -909,7 +932,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let available = aliasEditor == nil && savingEnabled && !checkpoints.active && cueSheet == nil && references.picker == nil && !loading &&
             !reviewing && !executing && work.dashboard == nil && !overview.active && !past.active
         checkpoints.interactive = available && commitSheet == nil && spacePicker == nil && links.sheet == nil
-        ui.refs.enable(available && commitSheet == nil && spacePicker == nil && links.sheet == nil && page != nil)
+        ui.refs.enable(!ui.changes.visible && available && commitSheet == nil && spacePicker == nil && links.sheet == nil && page != nil)
         ui.past.isEnabled = available && commitSheet == nil && spacePicker == nil
         ui.history.cues.configure.isEnabled = available && commitSheet == nil && spacePicker == nil
         ui.history.cues.interactive = ui.history.cues.configure.isEnabled && links.sheet == nil
@@ -921,6 +944,8 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         logCopy.update(enabled: ui.past.isEnabled && links.sheet == nil)
         ui.work.isEnabled = available && commitSheet == nil && spacePicker == nil
         let canChange = available && spacePicker == nil && commitSheet == nil && links.sheet == nil
+        ui.panel.changesButton.isEnabled = canChange && session.target != nil
+        ui.changes.refresh.isEnabled = canChange && ui.changes.visible
         ui.modes.isEnabled = canChange
         // A user can change their mind during a local lookup. The generation
         // check in open() rejects late pages without granting any write.
@@ -934,19 +959,20 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ui.tabs.canReorder = canChange && tabPaths.count > 1
         ui.tabs.canClose = canChange && !tabPaths.isEmpty
         ui.tabs.canReopen = canChange && !closedTabs.isEmpty && tabPaths.count < RepoManagerState.limit
-        ui.history.columnsButton.isEnabled = canChange
+        ui.history.columnsButton.isEnabled = canChange && !ui.changes.visible
         paging.update(enabled: canChange, single: canJump, more: hasMore, search: !query.isEmpty, capped: capped)
         ui.closeTab.isEnabled = canChange && tabPaths.indices.contains(ui.tabs.selectedSegment)
         let uncertain = verifiedTarget.map { work.unresolved($0.location) } ?? false
         ui.panel.reviewHead.isEnabled = canChange && !uncertain && !ui.panel.reviewHead.isHidden && ui.panel.needsHeadReview
         let ready = available && !uncertain && verifiedTarget?.changes != nil && !ui.panel.needsHeadReview
         let needsStage = ui.panel.draft?.workingPaths.isEmpty == false
-        links.enable(available && commitSheet == nil && spacePicker == nil)
+        links.enable(!ui.changes.visible && available && commitSheet == nil && spacePicker == nil)
         ui.panel.stage.isEnabled = ready && needsStage
         ui.panel.review.isEnabled = ready && !needsStage
     }
 
     private func beginViewing(_ source: Request) {
+        closeChanges()
         requestedPath = source.path
         paging.reset()
         primary = nil
@@ -1212,13 +1238,15 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             panel.window.makeFirstResponder(panel.search)
             return
         }
-        if ui.search.isEnabled { ui.window.makeFirstResponder(ui.search) }
+        if ui.changes.visible {
+            if ui.panel.filter.isEnabled { ui.window.makeFirstResponder(ui.panel.filter) }
+        } else if ui.search.isEnabled { ui.window.makeFirstResponder(ui.search) }
     }
 
     @objc private func searchChanged() {
         // A field editor can still deliver a delayed change as its view
         // leaves the window. Never run that search over the next worktree.
-        guard spacePicker == nil, aliasEditor == nil, !composing,
+        guard !ui.changes.visible, spacePicker == nil, aliasEditor == nil, !composing,
               !checkpoints.active, primary != nil, !(loading && !ui.search.isEnabled) else { return }
         generation += 1
         loading = false
@@ -1645,7 +1673,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         #endif
         // Offscreen fixtures wait for the same async evidence shown on
         // screen. Normal users can read and navigate while it loads.
-        if checkpoints.pending || references.catalogPending || ui.history.cues.pending > 0 || (overview.panel?.cues.pending ?? 0) > 0 {
+        if ui.changes.pending || checkpoints.pending || references.catalogPending || ui.history.cues.pending > 0 || (overview.panel?.cues.pending ?? 0) > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) {
                 #if UI_TESTS
                 guard step == Probe.sequence else { return }
@@ -1832,6 +1860,7 @@ extension Application {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard folderIssue == nil, aliasEditor == nil, spacePicker?.aliasEditor == nil, !composing else { return false }
         switch item.action {
+        case #selector(toggleChanges): return ui.panel.changesButton.isEnabled && navigationReady
         case #selector(continueReading): return canRead && hasMore && (!capped || canJump)
         case #selector(chooseTab): return ui.addTab.isEnabled && navigationReady
         case #selector(closeCurrentTab): return ui.closeTab.isEnabled && navigationReady
@@ -1949,6 +1978,7 @@ extension Application {
         if let target = session.target { known.append(target) }
         let protection = CatalogProtection(target: session.target?.path,
                                            drafts: (session.drafts ?? []).map { $0.location.path })
+        closeChanges()
         let picker = managerView
         picker.present(state: layoutState, tabs: tabPaths, known: known,
                        recent: session.visits.map(\.location.path), protection: protection)
@@ -1979,6 +2009,35 @@ extension Application {
             refreshNames()
             finished()
         }
+    }
+
+    @objc private func toggleChanges() {
+        guard ui.panel.changesButton.isEnabled, navigationReady else { return }
+        if ui.changes.visible {
+            closeChanges()
+            focusHistoryUnlessEditing()
+            finished()
+        } else {
+            ui.window.makeFirstResponder(ui.panel.table)
+            ui.showChanges(true)
+            refreshChanges()
+        }
+    }
+
+    @objc private func refreshChanges() {
+        guard ui.changes.visible, let target = session.target, !loading, !reviewing,
+              !executing, commitSheet == nil, navigationReady else { return }
+        // Reload the pin alone. The displayed log may belong to a different
+        // checkout, a named reference or a temporary search.
+        ui.changes.refreshing(target)
+        refreshEditor(target)
+    }
+
+    private func closeChanges() {
+        guard ui.changes.visible else { return }
+        ui.changes.close()
+        ui.showChanges(false)
+        controls()
     }
 
     @objc private func chooseStaged() {
@@ -2103,6 +2162,7 @@ extension Application {
                 self.executing = false
                 switch result {
                 case .failure(let error):
+                    if self.ui.changes.visible { self.ui.changes.invalidate() }
                     sheet.showFailure(error.localizedDescription)
                     self.finished()
                 case .success(let receipt):
@@ -2427,7 +2487,7 @@ extension Application {
 // the checkout page used by the editor or grants a write target.
 extension Application {
     private var canRead: Bool {
-        page != nil && navigationReady && !loading && !checkpoints.active && !reviewing &&
+        !ui.changes.visible && page != nil && navigationReady && !loading && !checkpoints.active && !reviewing &&
             !executing && references.picker == nil && cueSheet == nil && !overview.active &&
             !past.active && work.dashboard == nil && links.sheet == nil && commitSheet == nil
     }

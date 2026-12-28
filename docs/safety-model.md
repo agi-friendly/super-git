@@ -285,6 +285,12 @@ reappear at an old path after a linked worktree has been recreated.
   and, when available, creation time. It cannot follow a move, prove
   ownership on another machine or lock out arbitrary external changes.
 
+[Changes](adr/0026-changes.md) verifies one exact path against the
+pinned checkout, its status and the requested comparison. Inspection
+does not refresh a write plan. A later read can show a new version with
+the same status codes. Require the existing independent review even if
+the user just inspected the same file.
+
 ### Session storage and observed Git results
 
 A failed session write cannot change the result of a Git operation.

@@ -15,6 +15,10 @@ performs an automatic fetch. [Start the trial](docs/desktop.md#start-the-trial).
 folders in a separate, initially empty profile, use `desktop/workspace.command`.
 Neither launcher imports the standard workspace.
 
+[Inspect Changes](docs/desktop.md#inspect-changes) in the pinned work
+target while another log is open. Compare HEAD to the index or the index
+to the working file. Switching comparisons keeps the draft version.
+
 [Open or switch tabs](docs/desktop.md#open-and-reorder-tabs-in-work) with
 **+** or ⌘T. Search by folder, repository alias, branch or path. Close
 with × or ⌘W and use ⇧⌘T to reopen a closed tab. Control-Tab cycles
@@ -333,6 +337,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0023: Work navigation](docs/adr/0023-work-navigation.md)
 - [ADR 0024: Responsive Manager](docs/adr/0024-responsive-manager.md)
 - [ADR 0025: Family catalog](docs/adr/0025-family-catalog.md)
+- [ADR 0026: Changes](docs/adr/0026-changes.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

@@ -348,6 +348,14 @@ current scope. Neither path accepts a work receipt. A saved HEAD selection
 survives scope changes, and each reference keeps its own bookmark. See
 [ADR 0013](adr/0013-reference-history.md).
 
+### Changes
+
+The log and the [Changes pane](adr/0026-changes.md) share one editor.
+The private `desktop-changes` bridge reads one path and one side from
+the pinned checkout. The scope guard brackets each request. The UI can
+discard superseded responses without dismissing or moving the reading
+cursor. Existing approval helpers still perform their own fresh reads.
+
 ### HEAD continuation and draft recovery
 
 The HEAD reader checks the same history boundary as a named ref. A

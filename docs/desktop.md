@@ -1232,6 +1232,35 @@ Checkout** to update only its saved destination. A different clone, a move
 of the repository family or a rewritten commit requires an explicit new
 association. No cross-device sync or automatic matching is provided.
 
+## Inspect Changes
+
+Choose **Changes** beside **Work Target** or press ⇧⌘D. The tab strip
+still names the log you were reading. The comparison header names the
+pinned target, its checkout path and HEAD. Choose **Back to Log** to
+return to the same row and selection. Opening another tab returns to the log.
+
+1. Use **All**, **Staged** or **Unstaged** to narrow the left-hand list.
+   Search, switch between **Tree** and **Flat**, and select a file row.
+   Unstaged includes new files. A mixed file appears in either filter.
+2. Use the buttons over the patch to inspect **HEAD → Index** or
+   **Index → Working tree**. Only available comparisons are enabled.
+   The draft caption shows which version would enter review.
+3. To include a file, check it or press Space on its row. A mixed file
+   defaults to **Staged** even if you are looking at unstaged changes.
+   Choosing **Working** explicitly includes the entire working version.
+   **Select Matches** changes only the eligible rows in the current filter.
+   **Select Staged** replaces draft choices with staged paths across filters.
+4. Use **Refresh Changes** (⌘R) after an external edit. Inspect the fresh
+   versions in **Review Stage** or **Review Commit** before approving.
+   Existing overwrite confirmations and drift checks still apply.
+
+A single-file preview can succeed when an operation is blocked, for
+example when a rename prevents selective staging. New files show raw
+working text. Binary changes may show a notice. The reader caps inputs
+at 8 MiB and patches at 1 MiB. Conflicts, ambiguous names, unsupported
+working links, non-UTF-8 text and unsafe filter settings can prevent
+inspection. No hunk staging or unstaging is offered.
+
 ## Browse and resume a draft
 
 1. On **atlas**, scroll down and select row 101. The graph
@@ -1493,6 +1522,8 @@ python3 -B desktop/tests/verify_tab_chooser.py
 python3 -B desktop/tests/verify_usability_upgrade.py
 python3 -B desktop/tests/verify.py
 python3 -B desktop/tests/verify_drafts.py
+python3 -B desktop/tests/verify_changes.py
+python3 -B desktop/tests/verify_changes_ui.py
 python3 -B desktop/tests/verify_commit.py
 python3 -B desktop/tests/verify_commit_ui.py
 cargo build --offline --locked --workspace --all-targets

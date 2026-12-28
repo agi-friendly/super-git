@@ -7,6 +7,10 @@ extends it to individual file versions.
 
 ## Current Position
 
+[Changes](adr/0026-changes.md) compares one staged or working file while
+keeping the pinned draft separate from the viewed history. Hunk writes
+and unstaging remain future work.
+
 The large-history practice launcher verifies every initial tab for both
 Manager and Work. The separate workspace launcher accepts user-selected
 folders without importing the demo or a previous workspace.

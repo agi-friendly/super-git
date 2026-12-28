@@ -49,6 +49,8 @@ final class HistoryWindow {
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
     let history = HistoryTable()
+    let changes = ChangesPane()
+    private let logPane = Surface()
     let profile = label("MY WORKSPACE", size: 11, weight: .bold, color: .secondaryLabelColor)
     var title: String { "Super Git Organizer  ·  " + profile.stringValue }
     let refs = ReferenceBar()
@@ -189,11 +191,7 @@ final class HistoryWindow {
         saveWarning.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         saveBar = bar([saveWarning, NSView(), retrySave], height: 36)
         saveBar.isHidden = true
-        let rows: [NSView] = [
-            saveBar,
-            bar([logLabel, viewing, work, switcher, open, modes], height: 50),
-            bar([spaces, tabScroll, addTab, closeTab], height: 34),
-            bar([profile, NSView(), history.columnsButton, fetch, overview, pin], height: 32),
+        let historyRows: [NSView] = [
             refLine,
             checkLine,
             bar([search, combined, history.cues.configure], height: 42),
@@ -205,6 +203,34 @@ final class HistoryWindow {
             bar([sha], height: 24),
             bar([parents], height: 28),
             linkBar,
+        ]
+        // Keep the table mounted so returning to the log preserves its
+        // clipped first row, horizontal position and temporary selection.
+        logPane.orientation = .vertical
+        logPane.alignment = .leading
+        logPane.spacing = 0
+        logPane.detachesHiddenViews = true
+        for row in historyRows {
+            logPane.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: logPane.widthAnchor).isActive = true
+        }
+        let browser = NSView()
+        for pane in [logPane, changes.view] {
+            pane.translatesAutoresizingMaskIntoConstraints = false
+            browser.addSubview(pane)
+            NSLayoutConstraint.activate([
+                pane.leadingAnchor.constraint(equalTo: browser.leadingAnchor),
+                pane.trailingAnchor.constraint(equalTo: browser.trailingAnchor),
+                pane.topAnchor.constraint(equalTo: browser.topAnchor),
+                pane.bottomAnchor.constraint(equalTo: browser.bottomAnchor),
+            ])
+        }
+        let rows: [NSView] = [
+            saveBar,
+            bar([logLabel, viewing, work, switcher, open, modes], height: 50),
+            bar([spaces, tabScroll, addTab, closeTab], height: 34),
+            bar([profile, NSView(), history.columnsButton, fetch, overview, pin], height: 32),
+            browser,
         ]
         let stack = Surface(views: rows)
         stack.orientation = .vertical
@@ -233,7 +259,14 @@ final class HistoryWindow {
         window.setContentSize(NSSize(width: 1380, height: 780))
     }
 
+    func showChanges(_ visible: Bool) {
+        logPane.isHidden = visible
+        changes.view.isHidden = !visible
+        panel.setChangesVisible(visible)
+    }
+
     func showStatus(_ message: String, warning: Bool = false) {
+        if changes.visible { changes.showActivity(message, warning: warning) }
         status.stringValue = message
         status.toolTip = message
         status.textColor = warning ? .systemRed : .labelColor
