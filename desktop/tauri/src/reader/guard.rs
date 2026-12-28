@@ -1,7 +1,9 @@
 //! Standalone and Practice paths never enumerate siblings. The separate
 //! Workspace guard checks approved family metadata before a wider Git read.
 use std::fs::{self, Metadata};
-use std::io::{self, Read};
+use std::io;
+#[cfg(unix)]
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
@@ -163,6 +165,7 @@ pub(super) fn bounded_path(path: &Path, boundary: Option<&Path>) -> Check<PathBu
 
 // Bound and validate both the directory entry and the actual handle. Never
 // use an untrusted config value as a path or send file contents over IPC.
+#[cfg(unix)]
 fn small_file(path: &Path, parent: &Metadata, limit: usize) -> Check<Option<Vec<u8>>> {
     let info = match fs::symlink_metadata(path) {
         Ok(info) => info,
@@ -178,20 +181,12 @@ fn small_file(path: &Path, parent: &Metadata, limit: usize) -> Check<Option<Vec<
     }
     let mut options = fs::OpenOptions::new();
     options.read(true);
-    #[cfg(unix)]
     {
         use rustix::fs::OFlags;
         use std::os::unix::fs::OpenOptionsExt;
         options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
     let file = options.open(path).map_err(|_| UNAVAILABLE)?;
-    #[cfg(windows)]
-    single_link(&file)?;
     let opened = file.metadata().map_err(|_| UNAVAILABLE)?;
     if !opened.is_file()
         || !ordinary(&opened)
@@ -200,7 +195,6 @@ fn small_file(path: &Path, parent: &Metadata, limit: usize) -> Check<Option<Vec<
     {
         return Err(CHANGED);
     }
-    #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         if info.ino() != opened.ino() {
@@ -215,6 +209,13 @@ fn small_file(path: &Path, parent: &Metadata, limit: usize) -> Check<Option<Vec<
         return Err(CHANGED);
     }
     Ok(Some(bytes))
+}
+
+#[cfg(windows)]
+fn small_file(path: &Path, _parent: &Metadata, limit: usize) -> Check<Option<Vec<u8>>> {
+    // Let the native core verify the actual canonical opened path and hold
+    // every read/list ancestor before any bytes. The renderer supplies no path.
+    super_git_core::git::log::read_local_metadata_exact(path, limit).map_err(|_| UNAVAILABLE)
 }
 
 pub(super) fn practice_root(root: &Path) -> Check<PathBuf> {
