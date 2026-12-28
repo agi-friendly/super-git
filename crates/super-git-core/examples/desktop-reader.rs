@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use serde_json::json;
 use super_git_core::git::log::{
-    read_desktop_log, read_desktop_log_at, worktree_generation, LogRequest,
+    read_desktop_log, read_desktop_log_at, read_member_generation, LogRequest,
 };
 use super_git_core::{Result, SuperGitError};
 
@@ -49,8 +49,11 @@ fn main() {
                 .query
                 .git_dir
                 .as_deref()
-                .and_then(|dir| worktree_generation(&request.query.path, dir).ok());
+                .and_then(|dir| read_member_generation(&request.query.path, dir).ok());
             if current.as_ref() != Some(expected) {
+                #[cfg(windows)]
+                let missing = false;
+                #[cfg(not(windows))]
                 let missing = std::fs::symlink_metadata(&request.query.path)
                     .is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
                 let (outcome, message) = if missing {

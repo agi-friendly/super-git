@@ -752,3 +752,13 @@ safety lifecycle is stable enough to teach.
 
 First, the project should prove which Git workflows deserve first-class support
 and which can be delivered as documentation, guides, or optional extensions.
+
+## Windows reader adapter (experimental)
+
+The common Rust log, refs and revision Files DTOs are shared. The Windows
+adapter verifies local NTFS paths using opened handles and feeds their
+canonical spelling and file generation into the read-only checkout
+identity. The existing metadata policy checks standard linked pointers and
+configuration before Git runs. The read-member generation is separate
+from the write-bound generation, which still refuses Windows.
+This does not change the AppKit UI or enable Windows index mutations.

@@ -5,6 +5,14 @@ pub fn prepare() {
             std::env::remove_var(key);
         }
     }
+    #[cfg(windows)]
+    {
+        // Browser-only native adapter does not evaluate machine Git settings.
+        // Working-tree conversion remains unavailable on this platform.
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+        std::env::set_var("GIT_CONFIG_GLOBAL", "NUL");
+        std::env::set_var("GIT_ATTR_NOSYSTEM", "1");
+    }
     std::env::set_var("GIT_ALLOW_PROTOCOL", "");
     std::env::set_var("GIT_TERMINAL_PROMPT", "0");
     std::env::set_var("GIT_PAGER", "cat");

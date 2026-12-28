@@ -8,7 +8,7 @@ use super::{
     catalog, invalid, oid, parse_log, resolve, walk, walk_output, RefPage, RefRequest, LOG_FORMAT,
     PAGE_SIZE,
 };
-use crate::git::log::worktree_generation;
+use crate::git::log::read_member_generation;
 use crate::Result;
 
 // The ordinary reader remains available beyond these explicit jump limits.
@@ -62,7 +62,7 @@ pub fn read_window(input: RefRequest, request: WindowRequest) -> Result<RefPage>
     if !valid || input.scope.snapshot.as_ref().is_none_or(String::is_empty) {
         return Err(invalid("A jump requires the original snapshot and one destination.").into());
     }
-    if worktree_generation(&input.path, &input.git_dir)? != request.member_id {
+    if read_member_generation(&input.path, &input.git_dir)? != request.member_id {
         return Err(invalid("Checkout changed. Reopen the log.").into());
     }
     let (refs, boundary) = catalog(&input)?;
@@ -150,7 +150,7 @@ pub fn read_window(input: RefRequest, request: WindowRequest) -> Result<RefPage>
     let (after, current_boundary) = catalog(&input)?;
     if current_boundary != boundary
         || after != refs
-        || worktree_generation(&input.path, &input.git_dir)? != window.member_id
+        || read_member_generation(&input.path, &input.git_dir)? != window.member_id
     {
         return Err(invalid("History changed during the jump. Reload the log.").into());
     }

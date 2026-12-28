@@ -876,3 +876,30 @@ are part of the repository under inspection.
 
 Treat inspecting or registering a repository you do not control as carrying the
 same risk as running `git status` / `git worktree add` in it yourself.
+
+## Experimental Windows read-only adapter
+
+On local fixed NTFS volumes, the desktop history and revision Files readers
+can bind a checkout to the volume ID, opened directory file ID and creation
+time. Canonical names come from opened handles, not a lowercased path or
+a removed namespace prefix. Every ancestor is checked for reparse points;
+UNC/device paths and redirected or uncertain metadata are refused.
+Direct catalog verification requires standard reciprocal linked-worktree
+records and a supported configuration. All family HEADs and optional lock
+markers must pass bounded, regular, opened-handle checks before Git lists
+worktrees. Families with missing or uncertain
+linked records, or more than 100 linked administrative entries, are not
+supported in this initial slice.
+
+This is intentionally read-only. A Windows browsing identity is not a
+write-approval identity. Working status, selective staging, commit,
+history edit, fetch and verified worktree execution remain subject to
+their existing platform-specific refusals. The Windows desktop GUI,
+scoped discovery and persistent family tracking are not included.
+
+The handle walk verifies an observed identity, not a filesystem transaction.
+Git still reads the explicitly selected trusted repository; this adapter is
+not an adversarial filesystem sandbox and does not establish a general
+Windows mutation lock. External editors or metadata rewrites can race a
+read; checks before and after reject observed drift. No protection against
+every concurrent ABA replacement is claimed.

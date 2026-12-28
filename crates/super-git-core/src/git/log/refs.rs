@@ -163,6 +163,10 @@ fn read_page(input: RefRequest, catalog_only: bool) -> Result<RefPage> {
     // Keep even the displayed catalog consistent with this page. Continuations
     // bind only the refs governing the walk, so unrelated updates are harmless.
     let (after, current_boundary) = catalog(&input)?;
+    #[cfg(windows)]
+    if resolve(&input, &after, current_boundary)?.0 != snapshot {
+        return Err(invalid("Checkout generation changed while reading. Refresh the log.").into());
+    }
     if current_boundary != boundary || after != refs {
         return Err(invalid("References changed while reading. Refresh the log.").into());
     }
@@ -400,6 +404,11 @@ pub(super) fn resolve<'a>(
         &input.scope.kind,
         boundary,
         dependencies,
+    ))?;
+    #[cfg(windows)]
+    let encoded = serde_json::to_vec(&(
+        encoded,
+        super::read_member_generation(&input.path, &input.git_dir)?,
     ))?;
     Ok((format!("{:x}", Sha256::digest(encoded)), tips))
 }
