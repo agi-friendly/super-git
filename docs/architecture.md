@@ -35,6 +35,15 @@ The native window has independent cancellation generations for the log,
 revision inspection and working comparisons. Verify the current authority
 again before publishing results. These operations do not invoke a writer.
 
+### Local presentation and messages
+
+The primary Organizer serializes layout changes and reading hints without
+advancing catalog revisions. A fixed column vocabulary and bounded widths
+exclude free-form preference data. A separate native message request
+checks the pin before and after a fresh metadata read. The UI sends an
+edit token and text. A draft is keyed by member generation and local
+repository identity, independent of the visible tabs and their order.
+
 ## Trial entry point
 
 The native [profile chooser](adr/0015-unified-trial.md) runs before session

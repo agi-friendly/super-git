@@ -111,6 +111,29 @@ run bypasses the OS picker and uses the same proposal and registration
 controls. Test the real picker, IME, accessibility and native dragging
 separately. No AppKit data is required.
 
+## Columns, copying and draft messages
+
+Open **Columns** from Work to change column order, visibility and widths.
+Use the header dividers or the keyboard-accessible controls. The primary
+Organizer saves this presentation in its private profile. In a standalone
+or secondary log the layout lasts for the current window. With the log
+focused, Command/Ctrl+A selects loaded rows. Command/Ctrl+C copies visible
+text columns in display order, omitting the graph. Use **Copy** or the
+context menu for full IDs, subjects or the available checkout path with
+full ID. Keep these private. Copy depends on a trusted browser event.
+The app never reads clipboard contents. The automated checks use strings
+in memory and cannot certify a host clipboard gesture.
+
+Use **Draft** in Organizer to open the message for the pinned checkout.
+A target outside the active space keeps its own message. **Save Draft**
+stores local plain text. It does not select files or run a Git operation.
+A new checkout generation cannot inherit the message. A changed branch
+or HEAD requires an explicit decision before keeping the text on the new
+basis. Use the separate discard confirmation to remove it. A save failure
+keeps the editor open. Save before quitting. An unsaved edit is not
+recoverable after process termination. No file selection or previous
+execution approval is restored.
+
 ## Inspect a committed revision
 
 Choose a single row and use **Details** for the verified message, parents,

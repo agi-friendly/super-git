@@ -37,6 +37,14 @@ HEAD, status records, file side and index independently of Viewing. Never
 treat that comparison as an approval or an ordinary checkout as clean
 under an isolated Git configuration.
 
+Organizer messages remain private plain text. A native request takes the
+current pin and rechecks its approved member, branch, full tip and draft
+version. An unavailable member permits reading the original message.
+Keeping text after a tip change and discarding a saved draft are explicit
+local actions. Prevent Forget while a message still references the row.
+Neither the display order nor a saved message is a file selection or a
+write approval. A failed save must preserve the original profile.
+
 ## Principles
 
 ### JSON First

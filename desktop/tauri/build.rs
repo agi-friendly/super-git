@@ -13,6 +13,8 @@ fn main() {
         "inspect_revision",
         "cancel_panel",
         "sample_changes",
+        "save_columns",
+        "draft",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("build the read-only Tauri application");

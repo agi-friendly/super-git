@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import unicodedata
 
 TAURI = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TAURI))
@@ -55,6 +56,7 @@ def check_report(proc, restart, expected):
     assert proc.returncode == 0 and data["ok"] is True and report["ok"] is True, report.get("reason")
     assert data["secondary"] is None and report["restart"] is restart
     assert report["roots"] == (0 if practice.WINDOWS else 1)
+    assert report["columns"] and report["drafts"]
     assert report["revision"] is True and report["changes"] is (sys.platform == "darwin")
     ids = report["ids"]
     assert len(ids) == len(set(ids)) == 6
@@ -79,6 +81,11 @@ def check_saved(state, report):
     saved = json.loads(state.read_bytes())
     for field in ("tabs", "target", "viewing"):
         assert saved[field] == report[field], field
+    assert saved.get("columns") is None
+    draft, = saved["drafts"]["records"]
+    assert draft["target"] == saved["target"]
+    sample = "  길 안내\n<draft> · " + unicodedata.normalize("NFD", "한글") + "\n"
+    assert draft["message"] == sample and draft["basis"]["head"] == practice.HEADS["Map 1k"]
     pair, day = saved["spaces"]
     assert [pair["members"], day["members"]] == report["spaces"]
     assert saved["active"] == day["id"] and pair["id"] != day["id"]

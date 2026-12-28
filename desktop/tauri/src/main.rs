@@ -218,6 +218,34 @@ async fn remember(
     .map_err(|_| DENIED)?
 }
 
+#[tauri::command]
+async fn save_columns(
+    window: WebviewWindow,
+    host: State<'_, Host>,
+    session: String,
+    layout: Option<workspace::ColumnLayout>,
+) -> Result<Option<workspace::ColumnLayout>, String> {
+    let manager = host.manager(&window, &session)?;
+    let view = host.views[0].clone();
+    tauri::async_runtime::spawn_blocking(move || manager.save_columns(&view, &session, layout))
+        .await
+        .map_err(|_| DENIED)?
+}
+
+#[tauri::command]
+async fn draft(
+    window: WebviewWindow,
+    host: State<'_, Host>,
+    session: String,
+    request: workspace::DraftRequest,
+) -> Result<workspace::DraftView, String> {
+    let manager = host.manager(&window, &session)?;
+    let view = host.views[0].clone();
+    tauri::async_runtime::spawn_blocking(move || manager.draft(&view, &session, request))
+        .await
+        .map_err(|_| DENIED)?
+}
+
 fn internal_url(url: &tauri::Url) -> bool {
     #[cfg(target_os = "windows")]
     let origin = "http://tauri.localhost/";
@@ -428,6 +456,8 @@ fn run() -> Result<(), String> {
             remember,
             inspection::inspect_revision,
             inspection::cancel_panel,
+            save_columns,
+            draft,
             inspection::sample_changes
         ])
         .setup(|app| {

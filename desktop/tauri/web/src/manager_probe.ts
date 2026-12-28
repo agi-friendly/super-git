@@ -241,16 +241,18 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       Math.abs(restored.pixel - reading.pixel) * devicePixelRatio <= 1);
     stage = "revision window";
     try {
+      await checkColumns(app);
       await checkRevision(app);
       stage = "pinned changes";
       if (app.info.sample_changes) await checkChanges(app);
+      await checkDraft(app, restart);
     } catch (error) {
-      if (error instanceof Error && /^(revision |Changes check failed)/.test(error.message)) stage = error.message;
+      if (error instanceof Error && /^(column |revision |Changes check failed|Draft check failed)/.test(error.message)) stage = error.message;
       throw error;
     }
     const saved = state();
     return {
-      ok: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
+      ok: true, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
       tabs: saved.tabs, spaces: saved.spaces.map(space => space.members),
       viewing: saved.viewing, target: saved.target,
     };

@@ -6,4 +6,4 @@ commands.allow = ["catalog", "history", "cancel", "report", "inspect_revision", 
 [[permission]]
 identifier = "open-history"
 description = "Open another viewer and organize locally approved checkouts in the primary window."
-commands.allow = ["second","organize","dismiss","remember","sample_changes"]
+commands.allow = ["second","organize","dismiss","remember","sample_changes","save_columns","draft"]

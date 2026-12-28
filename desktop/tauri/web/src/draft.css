@@ -1,0 +1,28 @@
+#draft-editor {
+  width: min(620px, 92vw); max-height: 90vh; overflow: auto;
+  padding: 18px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--text);
+}
+#draft-editor[open] { display: grid; gap: 8px; }
+#draft-editor::backdrop { background: var(--text); opacity: .25; }
+#draft-editor h2 { margin: 0 0 4px; font-size: 16px; }
+.draft-target, .draft-path, .draft-head {
+  min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap;
+  unicode-bidi: plaintext; -webkit-user-select: text; user-select: text;
+}
+.draft-target { color: var(--ref-text); }
+.draft-head { font: 12px/1.5 var(--mono); }
+.draft-head:empty { display: none; }
+.draft-note, .draft-path { font-size: 12px; color: var(--muted); }
+#draft-message {
+  width: 100%; min-width: 0; height: clamp(110px, 27vh, 280px); resize: vertical;
+  border: 1px solid var(--line); border-radius: 6px; padding: 10px;
+  font: 14px/1.5 var(--mono); color: var(--text); background: var(--surface);
+  -webkit-user-select: text; user-select: text;
+}
+#draft-message:read-only { background: var(--toolbar); }
+.draft-status { color: var(--muted); }
+.draft-status.warning { color: var(--alert); }
+.draft-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+#draft-discard { margin-right: auto; color: var(--alert); }
+#draft-save, #draft-restore, #draft-confirm { color: var(--blue); border-color: currentColor; }

@@ -79,6 +79,8 @@ interface Window {
     revision(generation: number, request: RevisionRequest): Promise<RevisionReply>;
     cancelRevision(generation: number): Promise<void>;
     changes(request: ChangesRequest, signal: AbortSignal): Promise<ChangesReply>;
+    saveColumns(layout: LogColumnLayout | null): Promise<LogColumnLayout | null>;
+    draft(request: DraftRequest): Promise<DraftReply>;
     second(): Promise<void>;
     report(data: string): Promise<void>;
   };

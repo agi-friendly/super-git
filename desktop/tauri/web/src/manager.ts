@@ -27,6 +27,7 @@ interface WorkspaceSpace {
   lastViewed: number | null;
 }
 interface WorkspaceSnapshot {
+  columns: LogColumnLayout | null;
   revision: number;
   entries: WorkspaceEntry[];
   tabs: number[];

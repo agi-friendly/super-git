@@ -53,6 +53,8 @@
       if (latest === generation) latest = 0;
       return invoke("cancel", {session, generation});
     },
+    saveColumns: layout => invoke("save_columns", {session, layout}),
+    draft: request => invoke("draft", {session, request}),
     organize: (revision, request) => invoke("organize", {session, revision, request, generation: ++generation}),
     dismiss: () => invoke("dismiss", {session, generation: ++generation}),
     remember: (offset, first, pixel) => {

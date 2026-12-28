@@ -1,0 +1,44 @@
+/* The header shares the row tracks but stays outside the vertical scroller. */
+#history .columns { padding: 0; overflow: hidden; display: block; }
+#space, .log-headings { min-width: var(--log-min); }
+.log-headings, #history .commit {
+  display: grid;
+  grid-template-columns: var(--log-tracks);
+  align-items: center;
+  column-gap: 10px;
+  padding: 0 12px;
+}
+.log-headings { height: 100%; }
+.log-headings > span {
+  position: relative; line-height: 26px; cursor: grab; touch-action: none; white-space: nowrap;
+}
+.log-headings > span > :first-child { display: block; overflow: hidden; text-overflow: ellipsis; }
+.log-headings .log-drop { background: var(--selected); color: var(--blue); }
+.log-divider {
+  position: absolute; right: -8px; top: 0; width: 10px; height: 100%; cursor: col-resize;
+}
+.log-divider::before { position: absolute; content: ""; inset: 5px 4px; background: var(--line); }
+.log-divider:hover::before { background: var(--blue); }
+#history .commit > [data-column] {
+  display: block; height: auto; font: inherit; color: var(--muted); font-variant-numeric: tabular-nums;
+}
+#history .commit > [data-column="Graph"] { display: flex; height: 30px; align-items: center; }
+#history .commit > [data-column="Subject"] { color: var(--text); }
+#history .commit > [data-column="Commit"], #history .commit > [data-column="FullSha"] {
+  font-family: var(--mono); font-size: 12px;
+}
+#log-copy-status { flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.log-options {
+  position: fixed; margin: 0; inset: auto; padding: 8px; color: var(--text); background: var(--surface);
+  border: 1px solid var(--line); border-radius: 7px; max-height: calc(100vh - 8px); overflow: auto;
+  box-shadow: 0 5px 20px #0002;
+}
+.log-options::backdrop { background: transparent; }
+#log-copy-actions button { display: block; width: 100%; border-color: transparent; text-align: left; }
+#log-column-options > div {
+  display: grid; grid-template-columns: 176px 28px 28px 76px; align-items: center; gap: 5px; margin-bottom: 5px;
+}
+#log-column-options > div button { padding: 0; }
+#log-column-options label { display: flex; gap: 6px; align-items: center; }
+#log-column-options input { padding: 0 4px; min-width: 0; }
+#log-column-reset { margin-right: 8px; }

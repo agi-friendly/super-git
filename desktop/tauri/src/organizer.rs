@@ -35,6 +35,7 @@ struct State {
     model: Workspace,
     pending: Option<Proposal>,
     active: Option<Arc<AtomicBool>>,
+    draft: Option<Arc<AtomicBool>>,
     generation: u64,
     checks: HashMap<usize, Result<String, String>>,
 }
@@ -119,6 +120,7 @@ impl Organizer {
                 model,
                 pending: None,
                 active: None,
+                draft: None,
                 generation: 0,
                 checks: HashMap::new(),
             }),
@@ -227,6 +229,71 @@ impl Organizer {
         Ok(grant)
     }
 
+    pub fn save_columns(
+        &self,
+        view: &View,
+        key: &str,
+        layout: Option<crate::workspace::ColumnLayout>,
+    ) -> Result<Option<crate::workspace::ColumnLayout>, String> {
+        let mut state = self.lock()?;
+        view.authorize(key)?;
+        state.model.columns(layout)
+    }
+
+    pub fn draft(
+        &self,
+        view: &View,
+        key: &str,
+        request: crate::workspace::DraftRequest,
+    ) -> Result<crate::workspace::DraftView, String> {
+        // A draft is owned by its verified pin even when the tab is closed.
+        // Never persist a placeholder HEAD from the display catalog.
+        let layout = self.snapshot()?;
+        let id = layout.target.ok_or("Pin a work target to edit a draft.")?;
+        let grant = self.grant(id)?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        {
+            let mut state = self.lock()?;
+            view.authorize(key)?;
+            if state.draft.is_some() || state.model.snapshot().revision != layout.revision {
+                return Err(BUSY.into());
+            }
+            state.draft = Some(cancel.clone());
+        }
+        let observation = worker::catalog(&grant.source, &cancel);
+        let mut state = self.lock()?;
+        if state
+            .draft
+            .as_ref()
+            .is_none_or(|job| !Arc::ptr_eq(job, &cancel))
+        {
+            return Err(STALE.into());
+        }
+        state.draft = None;
+        view.authorize(key)?;
+        let current = state.model.snapshot();
+        if current.revision != layout.revision
+            || current.target != Some(id)
+            || cancel.load(Ordering::Acquire)
+            || state
+                .model
+                .entry(id)
+                .is_none_or(|checkout| checkout.identity != grant.repo.identity)
+        {
+            return Err(STALE.into());
+        }
+        let observed = match &observation {
+            Ok(rows) => {
+                let [repo] = rows.as_slice() else {
+                    return Err(STALE.into());
+                };
+                Some(repo)
+            }
+            Err(_) => None,
+        };
+        state.model.draft(observed, request)
+    }
+
     pub fn remember(&self, id: usize, reading: Reading) -> Result<(), String> {
         let mut state = self.lock()?;
         state.model.remember(id, reading)
@@ -238,6 +305,9 @@ impl Organizer {
             job.store(true, Ordering::Release);
         }
         state.pending = None;
+        if let Some(job) = state.draft.take() {
+            job.store(true, Ordering::Release);
+        }
         state.generation = 0;
         Ok(())
     }

@@ -1,3 +1,4 @@
+use super::drafts::Drafts;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -44,6 +45,10 @@ struct Root {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct State {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) columns: Option<super::ColumnLayout>,
+    #[serde(default, skip_serializing_if = "Drafts::is_initial")]
+    drafts: Drafts,
     version: u8,
     pub revision: u64,
     // IDs are insertion slots, never positions in a sorted list. A forgotten
@@ -135,6 +140,7 @@ impl State {
             groups.sort_by(|a, b| a[0].path.cmp(&b[0].path));
         }
         Snapshot {
+            columns: self.columns.clone(),
             revision: self.revision,
             entries: groups.into_iter().flatten().collect(),
             tabs: self.tabs.clone(),
@@ -273,7 +279,20 @@ impl State {
             .ok_or(INVALID.into())
     }
 
+    pub fn draft(
+        &mut self,
+        observed: Option<&crate::reader::Repository>,
+        request: super::DraftRequest,
+    ) -> Result<super::DraftView, String> {
+        let id = self.target.ok_or(MISSING)?;
+        let checkout = self.entry(id).ok_or(MISSING)?.clone();
+        self.drafts.apply(id, &checkout, observed, request)
+    }
+
     fn forget(&mut self, ids: &[usize]) -> Result<(), String> {
+        if ids.iter().any(|&id| self.drafts.contains(id)) {
+            return Err("Discard the saved draft before forgetting its checkout.".into());
+        }
         if ids.is_empty() || ids.len() > self.members.len() {
             return Err(MISSING.into());
         }
@@ -517,6 +536,10 @@ impl State {
             || self.spaces.len() > MAX_SPACES
         {
             return Err(INVALID.into());
+        }
+        self.drafts.validate(|id| self.entry(id))?;
+        if let Some(layout) = &self.columns {
+            layout.validate()?;
         }
         let mut roots = HashSet::new();
         for root in &self.roots {

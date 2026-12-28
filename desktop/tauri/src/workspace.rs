@@ -6,6 +6,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::reader::Checkout;
 
+mod columns;
+mod drafts;
+pub use columns::ColumnLayout;
+pub use drafts::{DraftRequest, DraftView};
+
 mod model;
 mod store;
 #[cfg(test)]
@@ -66,6 +71,7 @@ pub struct SavedRoot {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
+    pub columns: Option<ColumnLayout>,
     pub revision: u64,
     pub entries: Vec<Entry>,
     pub tabs: Vec<usize>,
@@ -166,6 +172,30 @@ impl Workspace {
 
     pub fn snapshot(&self) -> Snapshot {
         self.state.snapshot()
+    }
+
+    pub fn columns(
+        &mut self,
+        layout: Option<ColumnLayout>,
+    ) -> Result<Option<ColumnLayout>, String> {
+        let mut next = self.state.clone();
+        next.columns = layout;
+        self.persist(next)?;
+        Ok(self.state.columns.clone())
+    }
+
+    pub fn draft(
+        &mut self,
+        observed: Option<&crate::reader::Repository>,
+        request: DraftRequest,
+    ) -> Result<DraftView, String> {
+        let edit = !matches!(request, DraftRequest::Open {});
+        let mut next = self.state.clone();
+        let view = next.draft(observed, request)?;
+        if edit {
+            self.persist(next)?;
+        }
+        Ok(view)
     }
 
     pub fn entry(&self, id: usize) -> Option<&Checkout> {

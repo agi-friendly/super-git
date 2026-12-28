@@ -47,6 +47,9 @@ class LogApp {
   private auxiliaryError = "";
   action: Promise<void> = Promise.resolve();
   readonly manager: RepoManager | null;
+  readonly columns: LogColumns;
+  readonly draft: DraftEditor | null;
+  private columnError = "";
   readonly revision = new RevisionPanel(this.history);
   readonly changes: ChangesPane | null;
   workspace: WorkspaceSnapshot | null;
@@ -63,6 +66,22 @@ class LogApp {
     ui("second").hidden = info.secondary;
     ui("second").onclick = () => this.run(window.sg.second());
     this.workspace = info.workspace;
+    this.columns = new LogColumns(this.history, {
+      workspace: () => this.workspace,
+      refs: sha => this.labels.get(sha) ?? [],
+      composing: () => this.composing(),
+      repaint: () => { this.visible.clear(); this.space.replaceChildren(); this.paint(); },
+      save: layout => this.saveColumns(layout),
+      details: () => ui("revision-details").click(),
+      check: info.check,
+    }, this.workspace?.columns);
+    this.draft = this.workspace && !info.secondary ?
+      new DraftEditor(ui<HTMLDialogElement>("draft-editor"), () => this.workspace, window.sg.draft) : null;
+    ui("show-draft").onclick = () => {
+      if (this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled ||
+          !ui("change-view").hidden || this.history.busy) return;
+      void this.draft?.open();
+    };
     this.changes = info.sample_changes ?
       new ChangesPane(ui("change-view"), window.sg.changes, () => this.leaveChanges()) : null;
     ui("show-changes").onclick = () => {
@@ -71,6 +90,7 @@ class LogApp {
       document.querySelector("main")!.inert = true;
       ui("repos").inert = true;
       ui<HTMLButtonElement>("manager-toggle").disabled = true;
+      ui("show-draft").hidden = true;
       ui("status-scope").textContent = "Sample only · pinned target";
       ui("show-changes").hidden = true;
       void this.changes.open();
@@ -111,6 +131,12 @@ class LogApp {
       this.grid.focus({ preventScroll: true });
       this.history.select(index, event.shiftKey, event.ctrlKey || event.metaKey);
     });
+    this.grid.addEventListener("dblclick", event => {
+      const item = (event.target as Element).closest<HTMLElement>(".commit");
+      if (!item || this.composing() || this.history.selected.size !== 1 ||
+          this.history.rows[this.history.active]?.sha !== item.dataset.sha) return;
+      ui("revision-details").click();
+    });
     this.grid.addEventListener("keydown", event => this.key(event));
     this.scroll.addEventListener("scroll", () => this.onScroll(), { passive: true });
     this.scroll.addEventListener("wheel", event => {
@@ -134,7 +160,25 @@ class LogApp {
     this.paint();
   }
 
+  private saveColumns(layout: LogColumnLayout | null) {
+    if (!this.workspace) return;
+    // Keep rapid resize acknowledgements in user order. A presentation
+    // update cannot replace a newer tab, target or draft.
+    this.saving = this.saving.then(async () => {
+      try {
+        const saved = await window.sg.saveColumns(layout);
+        if (this.workspace) this.workspace.columns = saved;
+        this.columnError = "";
+      } catch {
+        this.columnError = "Layout not saved. Your previous settings are still on disk.";
+      }
+      showFailure(this.history.error || this.auxiliaryError || this.saveError || this.columnError);
+    });
+  }
+
   private updateChanges() {
+    ui("show-draft").hidden = !this.draft || this.workspace?.target == null || !!this.manager?.visible || !ui("change-view").hidden;
+    ui<HTMLButtonElement>("show-draft").disabled = this.history.busy;
     const target = this.workspace?.entries.find(entry => entry.id === this.workspace?.target);
     ui("show-changes").hidden = !this.changes || target?.name !== "Map 1k" || !target.main ||
       !!this.manager?.visible || !ui("change-view").hidden;
@@ -161,6 +205,7 @@ class LogApp {
         request.ids.includes(item.id) && item.reason && item.path === this.workspace?.entries.find(e => e.id === before)?.path);
       this.proposal = reply.proposal;
       this.workspace = reply.workspace;
+      this.columns.refresh();
       this.updateChanges();
       // A layout edit must not reset the current selection, scroll, or search.
       if (renew || before !== this.workspace.viewing || (request.kind === "layout" &&
@@ -189,7 +234,7 @@ class LogApp {
       },
       scanAvailable: this.info.scan_available,
       work: visible => {
-        if (!visible) ui("show-changes").hidden = true;
+        if (!visible) { ui("show-changes").hidden = true; ui("show-draft").hidden = true; }
         else this.updateChanges();
         if (!visible) this.record();
         else {
@@ -239,7 +284,7 @@ class LogApp {
         this.lastPlace = "";
         this.saveError = "Could not save your reading position. Check the profile before restarting.";
       }
-      showFailure(this.history.error || this.auxiliaryError || this.saveError);
+      showFailure(this.history.error || this.auxiliaryError || this.saveError || this.columnError);
     });
   }
 
@@ -334,6 +379,21 @@ class LogApp {
     if (event.isComposing || this.composing() || event.keyCode === 229 || event.altKey) return;
     const h = this.history;
     const shortcut = event.metaKey || event.ctrlKey;
+    if (shortcut && !event.shiftKey && ["a", "d"].includes(event.key.toLowerCase())) {
+      if (event.key.toLowerCase() === "a") {
+        event.preventDefault();
+        h.selectAll();
+      } else if (!ui("show-draft").hidden) {
+        event.preventDefault();
+        ui("show-draft").click();
+      }
+      return;
+    }
+    if (event.key === "Enter" && !shortcut && !event.shiftKey && h.selected.size === 1) {
+      event.preventDefault();
+      ui("revision-details").click();
+      return;
+    }
     if (event.key === "Escape" && h.busy) {
       event.preventDefault();
       h.cancel();
@@ -460,6 +520,7 @@ class LogApp {
   private render(scrollTop?: number) {
     const h = this.history;
     this.refreshRefs();
+    this.columns.refresh();
     for (const tab of ui("repos").querySelectorAll<HTMLButtonElement>("button[data-repo]")) {
       tab.setAttribute("aria-current", String(tab.dataset.repo === String(h.repo?.id)));
     }
@@ -490,7 +551,7 @@ class LogApp {
     ui("range").textContent = "Rows " + range + (h.total !== null ? " of " + h.total.toLocaleString() : "");
     describe(ui("progress"), h.message || (h.busy ? "Reading…" : this.query ? "Find Next searches forward" : ""));
     ui("selection").textContent = h.selected.size + " selected";
-    showFailure(h.error || this.auxiliaryError || this.saveError);
+    showFailure(h.error || this.auxiliaryError || this.saveError || this.columnError);
     this.space.style.height = h.rows.length * this.height + "px";
     if (scrollTop !== undefined) {
       // Clamp against the new rows, before stale virtual nodes are removed.
@@ -551,33 +612,7 @@ class LogApp {
     item.dataset.sha = commit.sha;
     item.setAttribute("role", "row");
     item.setAttribute("aria-rowindex", String(index + 2));
-    function cell(text: string) {
-      const part = document.createElement("span");
-      part.setAttribute("role", "gridcell");
-      part.textContent = text;
-      item.append(part);
-      return part;
-    }
-    cell("").append(renderGraph(graph));
-    const message = cell("");
-    const refs = this.labels.get(commit.sha) ?? [];
-    const tags = refs.map(ref => ({ kind: ref.kind, label: refLabel(ref) }));
-    if (this.history.head === commit.sha) tags.unshift({ kind: "head", label: "HEAD" });
-    for (const tag of tags.slice(0, 2)) {
-      const badge = document.createElement("span");
-      badge.className = "ref " + tag.kind;
-      badge.textContent = tag.label;
-      message.append(badge);
-    }
-    if (tags.length > 2) message.append("+" + (tags.length - 2) + " ");
-    const summary = document.createElement("span");
-    summary.className = "summary";
-    summary.textContent = commit.subject || "(no subject)";
-    message.append(summary);
-    message.title = [commit.subject, ...refs.map(refDescription)].join("\n");
-    describe(cell(""), commit.author);
-    cell(commit.sha.slice(0, 9)).title = commit.sha;
-    cell(commit.date).title = commit.committed_at;
+    this.columns.cells(item, commit, graph);
     return item;
   }
 

@@ -590,3 +590,39 @@ fn scoped_reapproval_requires_the_original_root_path_and_directory_generation() 
     assert_eq!(ws.entry(0), Some(&updated));
     assert_eq!(ws.root(0), Some((path.as_path(), digest.as_str())));
 }
+
+#[test]
+fn column_changes_only_publish_after_a_valid_save() {
+    let (_temp, profile, mut ws) = fixture();
+    let order = [
+        "Graph",
+        "Author",
+        "Subject",
+        "Commit",
+        "Date",
+        "Committer",
+        "AuthorTime",
+        "CommitTime",
+        "Source",
+        "Refs",
+        "FullSha",
+    ];
+    let mut data =
+        json!({"version":1,"order":order,"visible":["Author","Subject"],"widths":{"Commit":120}});
+    ws.columns(Some(serde_json::from_value(data.clone()).unwrap()))
+        .unwrap();
+    let saved = fs::read(profile.join("workspace.json")).unwrap();
+    drop(ws);
+    let mut ws = Workspace::open(&profile).unwrap();
+    assert_eq!(serde_json::to_value(ws.snapshot().columns).unwrap(), data);
+    data["visible"] = json!(["Graph"]);
+    assert!(ws
+        .columns(Some(serde_json::from_value(data).unwrap()))
+        .is_err());
+    assert_eq!(fs::read(profile.join("workspace.json")).unwrap(), saved);
+    ws.columns(None).unwrap();
+    drop(ws);
+    let reopened = Workspace::open(&profile).unwrap();
+    assert!(reopened.snapshot().columns.is_none());
+    assert_eq!(reopened.snapshot().revision, 0);
+}

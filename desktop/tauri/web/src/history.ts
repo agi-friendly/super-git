@@ -256,6 +256,14 @@ class LogHistory {
     this.change();
   }
 
+  selectAll() {
+    if (this.busy || !this.rows.length) return;
+    this.clearSearch();
+    if (this.active < 0) this.choose(0);
+    this.selected = new Set(this.rows.map(row => row.sha));
+    this.change();
+  }
+
   clearSearch() {
     this.resume = null;
     this.message = "";

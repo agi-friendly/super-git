@@ -1,7 +1,7 @@
 import { copyFileSync, readdirSync, readFileSync, appendFileSync } from "node:fs";
 
 for (const file of ["index.html", "app.css"]) copyFileSync("src/" + file, "dist/" + file);
-for (const sheet of ["manager", "revision", "changes"]) {
+for (const sheet of ["manager", "revision", "changes", "columns", "draft"]) {
   appendFileSync("dist/app.css", readFileSync("src/" + sheet + ".css"));
 }
 if (readdirSync("dist").sort().join() !== "app.css,app.js,index.html") {
