@@ -168,7 +168,14 @@ pub fn inspect(input: BlameRequest) -> Result<Blame> {
 // This private minimal bare control directory references the already scoped
 // object store read-only, not arbitrary command-line paths or Git config.
 struct Bare {
-    root: tempfile::TempDir,
+    // Keep the verified private control paths pinned while Git runs, then
+    // release these BEFORE the TempDir attempts automatic cleanup.
+    #[cfg(windows)]
+    _dos_control: super::super::windows_identity::GitDosDirectory,
+    #[cfg(windows)]
+    _private_files: Vec<super::super::windows_identity::Held>,
+    _root: tempfile::TempDir,
+    control: PathBuf,
     objects: PathBuf,
     empty: PathBuf,
     #[cfg(windows)]
@@ -191,17 +198,50 @@ impl Bare {
         let path = root.path();
         fs::create_dir(path.join("refs"))?;
         fs::create_dir(path.join("objects"))?;
-        fs::write(path.join("HEAD"), b"ref: refs/heads/unused\n")?;
+        let head = b"ref: refs/heads/unused\n";
+        fs::write(path.join("HEAD"), head)?;
         let config = match width {
             40 => "[core]\n repositoryformatversion=0\n bare=true\n",
             64 => "[core]\n repositoryformatversion=1\n bare=true\n[extensions]\n objectFormat=sha256\n",
             _ => return Err(invalid(INVALID).into()),
         };
         fs::write(path.join("config"), config)?;
-        let empty = path.join("empty");
-        fs::write(&empty, b"")?;
+        fs::write(path.join("empty"), b"")?;
+        // Native desktop worker TEMP is itself a verified verbatim path.
+        // Git for Windows also needs the private GIT_DIR, HOME and empty
+        // config/mailmap paths in proven ordinary DOS spelling.
+        #[cfg(windows)]
+        let dos_control = super::super::windows_identity::git_dos_created_directory(path)?;
+        #[cfg(windows)]
+        let private_files = {
+            let mut files = Vec::new();
+            for (name, expected) in [
+                ("HEAD", head.as_slice()),
+                ("config", config.as_bytes()),
+                ("empty", b"".as_slice()),
+            ] {
+                let held = super::super::windows_identity::read_exact(
+                    &dos_control.canonical().join(name),
+                )?;
+                if held.read_bounded(64 * 1024)?.as_slice() != expected {
+                    return Err(invalid(INVALID).into());
+                }
+                files.push(held);
+            }
+            files
+        };
+        #[cfg(windows)]
+        let control = dos_control.path.clone();
+        #[cfg(not(windows))]
+        let control = path.to_owned();
+        let empty = control.join("empty");
         Ok(Self {
-            root,
+            #[cfg(windows)]
+            _dos_control: dos_control,
+            #[cfg(windows)]
+            _private_files: private_files,
+            _root: root,
+            control,
             objects,
             empty,
             #[cfg(windows)]
@@ -210,7 +250,7 @@ impl Bare {
     }
 
     fn command(&self) -> Command {
-        let root = self.root.path();
+        let root = self.control.as_path();
         let mut git = command(root);
         git.env_clear();
         // Keep only executable discovery / Windows system-loader essentials.
@@ -574,6 +614,14 @@ mod windows_tests {
         git(&root, &["commit", "-qm", "second"]);
         fs::write(root.join(name), b"uncommitted\n").unwrap();
         let index = fs::read(root.join(".git/index")).unwrap();
+        let bare = Bare::new(&root.join(".git/objects"), 40).unwrap();
+        let scratch = bare._root.path().to_owned();
+        assert!(bare.control.is_dir() && scratch.is_dir());
+        drop(bare);
+        assert!(
+            !scratch.exists(),
+            "private bare cleanup must release all native handles first"
+        );
         let page = read_desktop_log(LogRequest {
             path: root.clone(),
             family: None,

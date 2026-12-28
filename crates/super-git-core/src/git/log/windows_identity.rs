@@ -462,6 +462,30 @@ pub(super) fn git_dos_directory(path: &Path) -> io::Result<GitDosDirectory> {
     })
 }
 
+impl GitDosDirectory {
+    pub(super) fn canonical(&self) -> &Path {
+        &self._canonical.canonical
+    }
+}
+
+/// Only for an app-created private directory whose recorded path is already
+/// absolute, ordinary DOS or exact verbatim. Add the prefix when needed,
+/// never canonicalize an unchecked alias or broaden source authority.
+pub(super) fn git_dos_created_directory(path: &Path) -> io::Result<GitDosDirectory> {
+    let raw = path
+        .to_str()
+        .ok_or_else(|| invalid("Unsupported private path."))?;
+    let expected = match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(_) => PathBuf::from(format!(r"\\?\{raw}")),
+            Prefix::VerbatimDisk(_) => path.to_owned(),
+            _ => return Err(invalid("Unsupported private local directory.")),
+        },
+        _ => return Err(invalid("Expected an absolute private directory.")),
+    };
+    git_dos_directory(&expected)
+}
+
 pub(super) fn directory(path: &Path) -> io::Result<(PathBuf, Identity)> {
     let (path, _, id) = checked(path, false)?;
     if !id.directory {
@@ -642,7 +666,14 @@ mod tests {
         assert!(same_directory(&held.path, &exact));
         // Actual raw DOS handle and rooted chain stay alive and deny rename.
         assert!(std::fs::rename(&exact, root.join("Moved")).is_err());
-        assert!(git_dos_directory(&held.path).is_err()); // only exact canonical input
+        assert!(git_dos_directory(&held.path).is_err()); // source helper only exact canonical
+        let created = git_dos_created_directory(&held.path).unwrap();
+        assert_eq!(created.path, held.path);
+        assert_eq!(created.canonical(), exact);
+        drop(created);
+        let extended = git_dos_created_directory(&exact).unwrap();
+        assert_eq!(extended.path, held.path);
+        drop(extended);
         drop(held);
         assert!(git_dos_directory(&root.join("long Korean 객체 Garden")).is_err());
 
