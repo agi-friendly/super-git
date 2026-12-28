@@ -4,7 +4,7 @@ use super::super::{Assessment, Layout, REVIEW};
 use super::{windows_identity, Check, Identity, BARE, CHANGED, LINK, MARKER, NESTED, PATH};
 use super::{Metadata, FILE_LIMIT, LIMIT, VOLUME};
 use crate::git::log::catalog::Catalog;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{ErrorKind, Read};
@@ -18,6 +18,7 @@ const DEPTH: usize = 5;
 const ENTRIES: usize = 20_000;
 const DIRECTORIES: usize = 2_000;
 const ISSUES: usize = 100;
+const BRANCH_LONG: &str = "Branch label exceeds preview limit. Review this checkout directly.";
 const TIMEOUT: &str = "Time limit reached. Search a narrower folder.";
 const FAMILY: &str = "Windows parent search cannot follow linked worktrees or family records. Choose the checkout directly.";
 const INVALID: &str =
@@ -334,7 +335,7 @@ pub fn standalone_assess(root_path: &Path, path: &Path) -> Check<Assessment> {
     let parent = root(root_path)?;
     assess(&parent, path, true)
 }
-fn assess(parent: &Held, path: &Path, double_check: bool) -> Check<Assessment> {
+fn member(parent: &Held, path: &Path) -> Check<(Held, Held)> {
     let path = exact(path)?;
     let suffix = path.strip_prefix(&parent.path).map_err(|_| PATH)?;
     if !(1..=DEPTH).contains(&suffix.components().count())
@@ -354,6 +355,11 @@ fn assess(parent: &Held, path: &Path, double_check: bool) -> Check<Assessment> {
         }
     }
     let marker = folder.marker()?.ok_or(MARKER)?;
+    Ok((folder, marker))
+}
+fn assess(parent: &Held, path: &Path, double_check: bool) -> Check<Assessment> {
+    let (folder, marker) = member(parent, path)?;
+    let path = folder.path.clone();
     if !marker.id.directory || marker.child("worktrees")?.is_some() {
         return Err(FAMILY);
     }
@@ -379,7 +385,8 @@ fn assess(parent: &Held, path: &Path, double_check: bool) -> Check<Assessment> {
     })
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct StandaloneCursor {
     root_id: String,
     walk_id: String,
@@ -402,23 +409,66 @@ pub struct StandaloneBatch {
     pub remaining: usize,
     pub partial: Option<&'static str>,
     pub next: Option<StandaloneCursor>,
+    // A separate native Finder projection, never serialized as selectable
+    // standalone assessment rows.
+    #[serde(skip)]
+    direct_candidates: Vec<DirectCandidate>,
 }
-#[derive(PartialEq, Eq)]
+
+/// An observed ordinary marker, not a registered Checkout or direct grant.
+/// Internal witness fields never appear in the renderer DTO.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DirectCandidate {
+    pub path: PathBuf,
+    pub name: String,
+    pub branch: Option<String>,
+    pub linked_marker: bool,
+    pub reason: Option<String>,
+    witness: [u8; 32],
+    metadata_proof: Option<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FinderIssue {
+    pub path: PathBuf,
+    pub reason: String,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FinderBatch {
+    pub root: PathBuf,
+    pub root_id: String,
+    pub candidates: Vec<DirectCandidate>,
+    pub issues: Vec<FinderIssue>,
+    pub issue_count: usize,
+    pub directories: usize,
+    pub checked: usize,
+    pub remaining: usize,
+    pub partial: Option<String>,
+    pub next: Option<StandaloneCursor>,
+}
+#[derive(Clone, PartialEq, Eq)]
 struct Record {
     path: PathBuf,
     marker: bool,
+    linked_marker: bool,
     revision: [u8; 32],
 }
 fn record(folder: &Held) -> Check<Record> {
+    let marker = folder.marker()?;
+    record_parts(folder, marker.as_ref())
+}
+fn record_parts(folder: &Held, marker: Option<&Held>) -> Check<Record> {
     let mut hash = Sha256::new();
     folder.stamp(&mut hash, true)?;
-    let marker = folder.marker()?;
-    if let Some(marker) = &marker {
+    if let Some(marker) = marker {
         marker.stamp(&mut hash, true)?;
     }
     Ok(Record {
         path: folder.path.clone(),
         marker: marker.is_some(),
+        linked_marker: marker.is_some_and(|m| !m.id.directory),
         revision: hash.finalize().into(),
     })
 }
@@ -647,22 +697,51 @@ pub fn standalone_scan(
         walk.issue_count = 0;
     }
     let mut entries = Vec::new();
+    let mut direct_candidates = Vec::new();
     let mut checked = start;
     let selected = walk
         .markers
         .iter()
         .skip(start)
         .take(STEP)
-        .map(|m| m.path.clone())
+        .cloned()
         .collect::<Vec<_>>();
-    for path in selected {
+    for item in selected {
+        let path = &item.path;
         if Instant::now() >= deadline {
             return Err(TIMEOUT);
         }
-        match assess(&parent, &path, false) {
-            Ok(entry) => entries.push(entry),
-            Err(reason) => walk.issue(&path, reason),
+        let mut candidate = DirectCandidate {
+            path: path.clone(),
+            name: path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or(PATH)?
+                .to_owned(),
+            branch: None,
+            linked_marker: item.linked_marker,
+            reason: None,
+            witness: item.revision,
+            metadata_proof: None,
+        };
+        match assess(&parent, path, false) {
+            Ok(entry) => {
+                let branch = &entry.catalog.entries[0].branch;
+                if branch.len() > 1024 {
+                    candidate.reason = Some(BRANCH_LONG.to_owned());
+                    walk.issue(path, BRANCH_LONG);
+                } else {
+                    candidate.branch = Some(branch.clone());
+                }
+                candidate.metadata_proof = Some(entry.proof.clone());
+                entries.push(entry);
+            }
+            Err(reason) => {
+                candidate.reason = Some(reason.to_owned());
+                walk.issue(path, reason);
+            }
         }
+        direct_candidates.push(candidate);
         checked += 1;
     }
     for item in walk.folders.iter().chain(&walk.markers) {
@@ -702,7 +781,110 @@ pub fn standalone_scan(
             .partial
             .or((remaining != 0).then_some("Continue to check more worktrees.")),
         next,
+        direct_candidates,
     })
+}
+
+/// Native marker search. It does not resolve a gitfile, inspect sibling
+/// endpoints or invoke Git, even for rows which need a direct review.
+pub fn scan_direct_candidates(
+    root_path: &Path,
+    prior: Option<&StandaloneCursor>,
+    expected: Option<&str>,
+) -> Check<FinderBatch> {
+    let report = standalone_scan(root_path, prior, expected)?;
+    let reviewed_issues = report
+        .direct_candidates
+        .iter()
+        .filter(|item| item.reason.is_some())
+        .count();
+    let issues = report
+        .issues
+        .into_iter()
+        .filter(|issue| {
+            !report
+                .direct_candidates
+                .iter()
+                .any(|item| item.path == issue.path)
+        })
+        .map(|issue| FinderIssue {
+            path: issue.path,
+            reason: issue.reason.to_owned(),
+        })
+        .collect();
+    Ok(FinderBatch {
+        root: report.root,
+        root_id: report.root_id,
+        candidates: report.direct_candidates,
+        issues,
+        issue_count: report
+            .issue_count
+            .checked_sub(reviewed_issues)
+            .ok_or(CHANGED)?,
+        directories: report.directories,
+        checked: report.checked,
+        remaining: report.remaining,
+        partial: report.partial.map(str::to_owned),
+        next: report.next,
+    })
+}
+
+fn verify_candidate(parent: &Held, item: &DirectCandidate) -> Check<(Held, Held)> {
+    let (folder, marker) = member(parent, &item.path)?;
+    let observed = record_parts(&folder, Some(&marker))?;
+    if observed.path.as_os_str() != item.path.as_os_str()
+        || observed.revision != item.witness
+        || observed.linked_marker != item.linked_marker
+        || folder.path.file_name().and_then(|s| s.to_str()) != Some(item.name.as_str())
+    {
+        return Err(CHANGED);
+    }
+    match assess(parent, &item.path, false) {
+        Ok(assessment) => {
+            let branch = assessment.catalog.entries[0].branch.as_str();
+            let (expected_branch, expected_reason) = if branch.len() > 1024 {
+                (None, Some(BRANCH_LONG))
+            } else {
+                (Some(branch), None)
+            };
+            if item.metadata_proof.as_deref() != Some(assessment.proof.as_str())
+                || item.branch.as_deref() != expected_branch
+                || item.reason.as_deref() != expected_reason
+            {
+                return Err(CHANGED);
+            }
+        }
+        Err(reason)
+            if item.metadata_proof.is_none()
+                && item.branch.is_none()
+                && item.reason.as_deref() == Some(reason) => {}
+        _ => return Err(CHANGED),
+    }
+    Ok((folder, marker))
+}
+
+/// Execute an EXPLICITLY consented direct-family review while the original
+/// exact marker and native directories stay held. Caller owns the separate
+/// native consent; this witness itself is NOT permission to inspect a family.
+/// The family callback may now inspect its distinct direct scope. No result
+/// from a replaced/stale observation is published.
+pub fn with_direct_candidate<T>(
+    root_path: &Path,
+    root_id: &str,
+    item: &DirectCandidate,
+    review: impl FnOnce(&Path) -> Result<T, String>,
+) -> Result<T, String> {
+    let parent = root(root_path).map_err(String::from)?;
+    if parent.root_id().map_err(String::from)? != root_id {
+        return Err(CHANGED.into());
+    }
+    let (_folder, _marker) = verify_candidate(&parent, item).map_err(String::from)?;
+    let result = review(&item.path)?;
+    if parent.root_id().map_err(String::from)? != root_id {
+        return Err(CHANGED.into());
+    }
+    verify_candidate(&parent, item).map_err(String::from)?;
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -1001,6 +1183,157 @@ mod tests {
             Walk::default().descend(&folder, 0, Instant::now()),
             Err(TIMEOUT)
         );
+    }
+
+    #[test]
+    fn finder_108_pages_have_only_explicit_direct_review_candidates() {
+        let (_temp, root) = fixture();
+        for n in 0..106 {
+            repo(&root.join(format!("Repo-{n:03}")));
+        }
+        repo(&root.join("Family"));
+        fs::create_dir_all(root.join("Family/.git/worktrees/side")).unwrap();
+        let linked = root.join("LinkedMarker");
+        fs::create_dir(&linked).unwrap();
+        // No pointer bytes may be interpreted by the scanner: even a
+        // nonsensical/remote pointer remains a marker-only direct-review row.
+        fs::write(
+            linked.join(".git"),
+            r"gitdir: \\not-a-real-host.invalid\share\somewhere",
+        )
+        .unwrap();
+        let before = digest_tree(&root);
+        let first = scan_direct_candidates(&root, None, None).unwrap();
+        let second = scan_direct_candidates(&root, first.next.as_ref(), None).unwrap();
+        assert_eq!(
+            (first.candidates.len(), first.checked, first.remaining),
+            (100, 100, 8)
+        );
+        assert_eq!(
+            (second.candidates.len(), second.checked, second.remaining),
+            (8, 108, 0)
+        );
+        let items = first
+            .candidates
+            .iter()
+            .chain(&second.candidates)
+            .collect::<Vec<_>>();
+        assert_eq!(items.iter().filter(|i| i.branch.is_some()).count(), 106);
+        assert_eq!(
+            items
+                .iter()
+                .filter(|i| i.reason.as_deref() == Some(FAMILY))
+                .count(),
+            2
+        );
+        assert_eq!(items.iter().filter(|i| i.linked_marker).count(), 1);
+        assert_eq!(first.issue_count + second.issue_count, 0);
+        assert_eq!(
+            items
+                .iter()
+                .map(|i| &i.path)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            108
+        );
+        assert_eq!(before, digest_tree(&root));
+    }
+
+    #[test]
+    fn explicit_direct_callback_rejects_stale_marker_and_scope_before_callback() {
+        let (_temp, root) = fixture();
+        let good = root.join("Good");
+        repo(&good);
+        let linked = root.join("Linked");
+        fs::create_dir(&linked).unwrap();
+        fs::write(linked.join(".git"), "malformed marker").unwrap();
+        let report = scan_direct_candidates(&root, None, None).unwrap();
+        let good_item = report.candidates.iter().find(|i| i.name == "Good").unwrap();
+        let linked_item = report.candidates.iter().find(|i| i.linked_marker).unwrap();
+        assert!(good_item.branch.is_some() && linked_item.branch.is_none());
+        // Native caller may now explicitly review this exact observation.
+        let mut callbacks = 0;
+        let direct = with_direct_candidate(&root, &report.root_id, good_item, |path| {
+            callbacks += 1;
+            register(CatalogRequest {
+                path: path.to_owned(),
+            })
+            .map_err(|e| e.to_owned())
+        })
+        .unwrap();
+        assert_eq!(callbacks, 1);
+        assert_eq!(direct.entries.len(), 1);
+        let forged = DirectCandidate {
+            path: root.join("Different"),
+            ..good_item.clone()
+        };
+        let never = |_: &Path| -> Result<(), String> {
+            panic!("stale/outside marker invoked direct callback")
+        };
+        assert!(with_direct_candidate(&root, &report.root_id, &forged, never).is_err());
+        fs::write(good.join(".git/HEAD"), "ref: refs/heads/changed\n").unwrap();
+        assert!(with_direct_candidate(&root, &report.root_id, good_item, never).is_err());
+        fs::write(linked.join(".git"), "different marker").unwrap();
+        assert!(with_direct_candidate(&root, &report.root_id, linked_item, never).is_err());
+        let refreshed = scan_direct_candidates(&root, None, Some(&report.root_id)).unwrap();
+        let selected = refreshed
+            .candidates
+            .iter()
+            .find(|i| i.name == "Good")
+            .unwrap();
+        // Inserting a family slot while a read/list directory handle is held
+        // is possible; the callback result must still be discarded on drift.
+        let changed = with_direct_candidate(&root, &refreshed.root_id, selected, |_| {
+            fs::create_dir(good.join(".git/worktrees")).unwrap();
+            Ok(())
+        });
+        assert!(changed.is_err());
+        fs::rename(&root, root.with_file_name("retired-root")).unwrap();
+        fs::create_dir(&root).unwrap();
+        assert!(with_direct_candidate(&root, &report.root_id, good_item, never).is_err());
+    }
+
+    #[test]
+    fn real_linked_marker_requires_new_direct_review_before_outside_family_read() {
+        let (_temp, root) = fixture();
+        let outside = root.parent().unwrap().join("MainOutside");
+        fs::create_dir(&outside).unwrap();
+        synthetic_git(&outside, &["init", "-b", "main", "--template="]);
+        synthetic_git(
+            &outside,
+            &["commit", "--allow-empty", "--no-gpg-sign", "-m", "fixture"],
+        );
+        let side = root.join("Side");
+        synthetic_git(
+            &outside,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "side",
+                side.to_str().unwrap().strip_prefix(r"\\?\").unwrap(),
+            ],
+        );
+        let before = digest_tree(root.parent().unwrap());
+        let report = scan_direct_candidates(&root, None, None).unwrap();
+        assert_eq!(report.candidates.len(), 1);
+        let item = &report.candidates[0];
+        assert!(item.linked_marker && item.branch.is_none());
+        assert_eq!(item.reason.as_deref(), Some(FAMILY));
+        assert_eq!(before, digest_tree(root.parent().unwrap()));
+        // Explicit native review after consent is a separate scope. Only
+        // here may the direct reader consult the outside main sibling.
+        let direct = with_direct_candidate(&root, &report.root_id, item, |path| {
+            register(CatalogRequest {
+                path: path.to_owned(),
+            })
+            .map_err(|e| e.to_owned())
+        })
+        .unwrap();
+        assert_eq!(direct.entries.len(), 2);
+        assert!(direct.entries.iter().any(|e| e.path == outside));
+        assert!(direct.entries.iter().any(|e| e.path == side));
+        assert_eq!(before, digest_tree(root.parent().unwrap()));
     }
 
     #[test]

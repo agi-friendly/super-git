@@ -22,7 +22,8 @@ pub use discovery::{
 
 #[cfg(windows)]
 pub use discovery::{
-    register, standalone_assess, standalone_scan, Assessment, StandaloneBatch, StandaloneCursor,
+    register, scan_direct_candidates, standalone_assess, standalone_scan, with_direct_candidate,
+    Assessment, DirectCandidate, FinderBatch, StandaloneBatch, StandaloneCursor,
 };
 #[cfg(windows)]
 pub(super) fn windows_preflight(path: &Path) -> Result<(PathBuf, PathBuf, String)> {

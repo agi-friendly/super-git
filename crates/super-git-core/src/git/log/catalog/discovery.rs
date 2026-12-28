@@ -29,7 +29,10 @@ use crate::git::space_fetch::git_program;
 pub use family::{inspect_family, FamilyQuery, FamilyResult};
 pub use registration::register;
 #[cfg(windows)]
-pub use windows::{standalone_assess, standalone_scan, StandaloneBatch, StandaloneCursor};
+pub use windows::{
+    scan_direct_candidates, standalone_assess, standalone_scan, with_direct_candidate,
+    DirectCandidate, FinderBatch, StandaloneBatch, StandaloneCursor,
+};
 
 type Check<T> = Result<T, &'static str>;
 #[cfg(unix)]
