@@ -19,6 +19,7 @@ use crate::Result;
 pub mod catalog;
 mod changes;
 pub mod checkpoint;
+pub mod committed_patch;
 pub mod cues;
 pub mod files;
 pub(crate) mod filters;
