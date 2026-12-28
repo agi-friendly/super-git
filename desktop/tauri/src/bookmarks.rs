@@ -249,6 +249,14 @@ impl Bookmarks {
         }
     }
 
+    fn next_deadline(&self) -> Option<u64> {
+        self.marks
+            .iter()
+            .filter(|m| m.status != Status::Expired)
+            .map(|m| m.expires)
+            .min()
+    }
+
     fn observe(&mut self, sample: &clock::Sample) {
         self.high_water_ms = sample.high_water_ms;
         for mark in &mut self.marks {
@@ -363,10 +371,18 @@ pub fn preflight(model: &mut Workspace, request: &Request, key: &Key) -> Result<
         .marks
         .iter()
         .any(|m| m.key == *key && m.status != Status::Saved);
-    if sample.rollback || (terminal && matches!(request, Request::Visit { .. })) {
-        if state.revision != 0 {
-            model.set_bookmarks(state)?;
+    // A different bookmark may have expired. Cancellation or a failed
+    // verification can skip publish entirely. Commit both the observed
+    // UTC floor and any elapsed-time-only transitions before dispatch.
+    if !state.marks.is_empty() {
+        let deadline = state.next_deadline();
+        model.set_bookmarks(state)?;
+        let after = model.bookmark_time(sample.high_water_ms)?;
+        if crossed_deadline(model, deadline, &after)?.is_some() {
+            return Err(if after.rollback { CLOCK } else { STALE }.into());
         }
+    }
+    if sample.rollback || (terminal && matches!(request, Request::Visit { .. })) {
         return Err(if sample.rollback { CLOCK } else { STALE }.into());
     }
     Ok(())
@@ -381,7 +397,8 @@ pub fn publish(
     state.check(request, key.as_ref())?;
     let sample = model.bookmark_time(state.high_water_ms)?;
     let result = state.apply(request, key, &sample);
-    let mut reply = state.reply(
+    let deadline = state.next_deadline();
+    let reply = state.reply(
         model,
         result.as_ref().copied().unwrap_or("listed"),
         sample.now_ms,
@@ -392,21 +409,29 @@ pub fn publish(
         model.set_bookmarks(state)?;
     }
     result?;
-    if let Request::Visit { id, .. } = request {
-        // A save may have stalled at fsync. Never publish a usable result
-        // if the original deadline passed while waiting for the disk.
+    if matches!(request, Request::Visit { .. }) {
         let after = model.bookmark_time(sample.high_water_ms)?;
-        if after.rollback
-            || reply
-                .marks
-                .iter()
-                .any(|m| &m.id == id && m.status == Status::Saved && after.now_ms >= m.expires)
-        {
-            let mut state = model.bookmarks()?;
-            state.observe(&after);
-            reply = state.reply(model, "listed", after.now_ms);
-            model.set_bookmarks(state)?;
+        if let Some(listed) = crossed_deadline(model, deadline, &after)? {
+            return Ok(listed);
         }
     }
     Ok(reply)
+}
+
+// Any record can cross its deadline during fsync, even one displayed
+// as unavailable. Recheck once and persist any new terminal state. A
+// second disk wait cannot carry the old dispatch or navigation approval.
+fn crossed_deadline(
+    model: &mut Workspace,
+    deadline: Option<u64>,
+    after: &Sample,
+) -> Result<Option<Reply>, String> {
+    if !after.rollback && deadline.is_none_or(|expiry| after.now_ms < expiry) {
+        return Ok(None);
+    }
+    let mut state = model.bookmarks()?;
+    state.observe(after);
+    let listed = state.reply(model, "listed", after.now_ms);
+    model.set_bookmarks(state)?;
+    Ok(Some(listed))
 }

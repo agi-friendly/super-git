@@ -441,3 +441,174 @@ fn no_profile_authority_in_other_roles_or_secondary_window() {
         ))
     );
 }
+
+// A read of B can observe A's deadline before its worker is canceled.
+// Reopen the real private store, with the clock seam simulating a restart
+// just before that already observed deadline. No OS clock change is needed.
+#[test]
+fn canceled_other_row_cannot_revive_a_seen_expiry_on_restart() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap().join("profile");
+    let mut ws = Workspace::open(&dir).unwrap();
+    let checkout = entry(&dir.join("Map"));
+    ws.register(0, vec![checkout.clone()]).unwrap();
+    ws.apply(1, Action::Open { repo: 0 }).unwrap();
+    let original = Key::new(&anchor(), &checkout).unwrap();
+    let other = Key {
+        sha: "d".repeat(40),
+        ..original.clone()
+    };
+    let mut state = Bookmarks::default();
+    let observed = Clock::default().observe(0).unwrap().high_water_ms;
+    let created = observed - clock::TTL_MS - 60_000;
+    state
+        .apply(&save(0), Some(original.clone()), &sample(created))
+        .unwrap();
+    let id = state.marks[0].id.clone();
+    ws.set_bookmarks(state).unwrap();
+
+    preflight(&mut ws, &save(1), &other).unwrap();
+    // No publish: cancellation, worker failure and exit all omit it.
+    drop(ws);
+    let reopened = Workspace::open(&dir).unwrap();
+    let mut saved = reopened.bookmarks().unwrap();
+    let rollback = Clock::default()
+        .sample_for_test(saved.high_water_ms, created + clock::TTL_MS - 1, 0)
+        .unwrap();
+    assert_eq!(
+        saved.apply(&visit(&id), Some(original), &rollback).unwrap(),
+        "listed"
+    );
+    assert_eq!(saved.marks[0].status, Status::Expired);
+    assert_eq!(saved.marks[0].expires, created + clock::TTL_MS);
+    assert_eq!(saved.revision, 1);
+    assert_eq!(saved.marks.len(), 1);
+    assert!(saved.high_water_ms >= observed);
+}
+
+// At the first write both entries are live. A expires during that write,
+// while B is still eligible. A's source can even be missing from the
+// active catalog: a display-only Unavailable must not hide a deadline.
+#[test]
+fn elapsed_time_during_a_save_seals_other_records_without_advancing_utc() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap().join("profile");
+    let mut ws = Workspace::open(&dir).unwrap();
+    let checkout = entry(&dir.join("Map"));
+    ws.register(0, vec![checkout.clone()]).unwrap();
+    ws.apply(1, Action::Open { repo: 0 }).unwrap();
+
+    let mut state = single();
+    let b = Key::new(
+        &Anchor {
+            selection: "d".repeat(40),
+            ..anchor()
+        },
+        &checkout,
+    )
+    .unwrap();
+    state
+        .apply(&save(1), Some(b.clone()), &sample(START + 1000))
+        .unwrap();
+    assert_eq!(
+        state.reply(&ws, "listed", START + 1000).marks[1].status,
+        Status::Unavailable
+    );
+    let b_id = state.marks[0].id.clone();
+    let deadline = state.next_deadline();
+    assert_eq!(deadline, Some(START + clock::TTL_MS));
+    ws.set_bookmarks(state).unwrap();
+
+    let mut clock = Clock::default();
+    let utc = START + 1000;
+    clock.sample_for_test(utc, utc, 0).unwrap();
+    let before = clock
+        .sample_for_test(utc, utc, clock::TTL_MS - 1001)
+        .unwrap();
+    assert!(crossed_deadline(&mut ws, deadline, &before)
+        .unwrap()
+        .is_none());
+    let at = clock.sample_for_test(utc, utc, 1).unwrap();
+    let listed = crossed_deadline(&mut ws, deadline, &at).unwrap().unwrap();
+    assert_eq!(listed.result, "listed");
+    assert_eq!(listed.marks[1].status, Status::Expired);
+    assert_eq!(listed.marks[0].status, Status::Saved);
+    drop(ws);
+
+    let reopened = Workspace::open(&dir).unwrap();
+    let mut durable = reopened.bookmarks().unwrap();
+    assert_eq!(durable.revision, 2);
+    assert_eq!(durable.high_water_ms, utc);
+    assert_eq!(durable.marks[1].status, Status::Expired);
+    let visit_b = Request::Visit {
+        revision: 2,
+        id: b_id,
+        row: row(),
+    };
+    assert_eq!(
+        durable.apply(&visit_b, Some(b), &sample(utc)).unwrap(),
+        "located"
+    );
+    assert_eq!(durable.next_deadline(), Some(START + 1000 + clock::TTL_MS));
+}
+
+#[test]
+fn rollback_during_storage_is_terminal_before_another_approval() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap().join("profile");
+    let mut ws = Workspace::open(&dir).unwrap();
+    ws.set_bookmarks(single()).unwrap();
+    let rollback = Clock::default()
+        .sample_for_test(START, START - 1, 0)
+        .unwrap();
+    let reply = crossed_deadline(&mut ws, Some(START + clock::TTL_MS), &rollback)
+        .unwrap()
+        .unwrap();
+    assert_eq!(reply.result, "listed");
+    assert_eq!(reply.marks[0].status, Status::Clock);
+    drop(ws);
+    let reopened = Workspace::open(&dir).unwrap();
+    let mut stored = reopened.bookmarks().unwrap();
+    stored.observe(&sample(START + 1));
+    assert_eq!(stored.marks[0].status, Status::Clock);
+    assert_eq!(stored.high_water_ms, START + 1);
+}
+
+#[test]
+fn new_floor_is_durable_before_a_canceled_read_and_stale_storage_refuses_dispatch() {
+    let tmp = tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap().join("profile");
+    let mut ws = Workspace::open(&dir).unwrap();
+    let checkout = entry(&dir.join("Map"));
+    ws.register(0, vec![checkout.clone()]).unwrap();
+    ws.apply(1, Action::Open { repo: 0 }).unwrap();
+    let original = Key::new(&anchor(), &checkout).unwrap();
+    let now = Clock::default().observe(0).unwrap().high_water_ms;
+    let mut state = Bookmarks::default();
+    state
+        .apply(&save(0), Some(original.clone()), &sample(now - 60_000))
+        .unwrap();
+    let id = state.marks[0].id.clone();
+    ws.set_bookmarks(state).unwrap();
+    preflight(&mut ws, &visit(&id), &original).unwrap();
+    drop(ws);
+
+    let mut ws = Workspace::open(&dir).unwrap();
+    let stored = ws.bookmarks().unwrap();
+    assert!(stored.high_water_ms >= now);
+    assert_eq!(stored.marks[0].created, now - 60_000);
+    assert_eq!(stored.marks[0].expires, now - 60_000 + clock::TTL_MS);
+    assert_eq!(stored.marks[0].status, Status::Saved);
+    let file = dir.join("workspace.json");
+    let mut foreign = fs::read(&file).unwrap();
+    foreign.push(b' ');
+    fs::write(&file, &foreign).unwrap();
+    assert!(preflight(&mut ws, &visit(&id), &original).is_err());
+    assert!(crossed_deadline(
+        &mut ws,
+        stored.next_deadline(),
+        &sample(now + clock::TTL_MS)
+    )
+    .is_err());
+    assert_eq!(fs::read(&file).unwrap(), foreign);
+}

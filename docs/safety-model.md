@@ -333,8 +333,13 @@ permission. A list entry is not a successful live verification.
 
 Apply a fixed 86,400,000 ms lifetime from the original native UTC save.
 Observe UTC and monotonic elapsed time, recheck before publication, and
-persist expiry or detected rollback without renewing any record. The
-list may advance the clock floor in that profile. Fail closed on malformed
+persist expiry or detected rollback without renewing any record. With
+bookmarks present, persist the observed UTC floor and all deadline
+transitions before a cancellable row check. A failed or canceled worker
+may never publish. After a storage wait, a new expiry on either the
+requested row or another record cancels dispatch or navigation and
+requires a fresh action. A list may also advance the clock floor.
+Fail closed on malformed
 data, unverified storage, unsafe time or a lost write. The checksum detects
 accidental damage, not a malicious local writer. An offline profile cannot
 prove elapsed time across arbitrary system clock changes or replacement
