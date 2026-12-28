@@ -36,8 +36,9 @@ This directory contains the current product documentation for `super-git`.
 30. [ADR 0025: Family catalog](adr/0025-family-catalog.md)
 31. [ADR 0026: Changes](adr/0026-changes.md)
 32. [ADR 0027: Revision files](adr/0027-revision-files.md)
-33. [Desktop setup, tabs, log selection, discovery, Repo Manager and verification](desktop.md)
-34. [Commit messages](contributing/commit-messages.md)
+33. [ADR 0028: Read-only Tauri log](adr/0028-tauri-log.md)
+34. [Desktop setup, tabs, log selection, discovery, Repo Manager and verification](desktop.md)
+35. [Commit messages](contributing/commit-messages.md)
 
 ## Current Source Of Truth
 
@@ -79,7 +80,7 @@ Original research and dual-brain notes moved to:
 
 - [archive/original-notes](archive/original-notes/README.md)
 
-ADRs 0002 through 0027 record the desktop trials and their boundaries. The
+ADRs 0002 through 0028 record the desktop trials and their boundaries. The
 archived notes remain historical. The CLI still guards supported writes through
 the following lifecycle.
 

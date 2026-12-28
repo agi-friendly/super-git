@@ -1,0 +1,435 @@
+function ui<T extends HTMLElement = HTMLElement>(id: string): T {
+  return document.getElementById(id) as T;
+}
+
+function describe(element: HTMLElement, text: string) {
+  element.textContent = text;
+  element.title = text;
+}
+
+function showFailure(message: string) {
+  ui("failure").hidden = !message;
+  ui("error").textContent = message;
+}
+
+function refLabel(ref: Reference): string {
+  const name = ref.name.replace(/^refs\/(heads|tags|remotes)\//, "");
+  return ref.kind === "tag" ? "tag: " + name : name;
+}
+
+function refDescription(ref: Reference): string {
+  const target = ref.symbolic ? " → " + ref.symbolic : "";
+  const peel = ref.tip && ref.tip !== ref.object ? " → " + ref.tip : "";
+  return ref.name + target + " · " + ref.object + peel;
+}
+
+class LogApp {
+  readonly scroll = ui("scroll");
+  readonly history = new LogHistory(
+    top => this.render(top),
+    () => this.scroll.scrollTop,
+    () => this.scroll.clientHeight,
+  );
+  readonly grid = ui("history");
+  readonly search = ui<HTMLInputElement>("search");
+  readonly scope = ui<HTMLSelectElement>("scope");
+  private readonly space = ui("space");
+  private readonly height = 30;
+  private readonly visible = new Map<number, HTMLElement>();
+  private readonly labels = new Map<string, Reference[]>();
+  private readonly composing: () => boolean;
+  private lastRefs?: Reference[];
+  private lastScroll = 0;
+  private query = "";
+  private matches = new Set<number>();
+  private matchedRows?: Commit[];
+  private matchedQuery = "";
+  private auxiliaryError = "";
+  action: Promise<void> = Promise.resolve();
+
+  constructor(readonly info: AppInfo) {
+    this.composing = bindSearch(this.search, this.grid, () => this.findLocal());
+    ui("mode").textContent = info.practice ? "Practice" : "Local";
+    ui("second").hidden = info.secondary;
+    ui("second").onclick = () => this.run(window.sg.second());
+    for (const repo of info.repos) {
+      const tab = document.createElement("button");
+      tab.dataset.repo = String(repo.id);
+      tab.textContent = repo.name;
+      tab.title = repo.available ? repo.name : repo.reason || "Unavailable";
+      tab.classList.toggle("unavailable", !repo.available);
+      tab.addEventListener("click", () => {
+        if (this.history.repo === repo) this.grid.focus({ preventScroll: true });
+        else this.open(repo);
+      });
+      ui("repos").append(tab);
+    }
+    this.scope.onchange = () => {
+      if (this.history.repo) this.open(this.history.repo, this.scope.value);
+    };
+    ui("reload").onclick = () => {
+      if (this.history.repo) this.open(this.history.repo, this.history.scope);
+    };
+    ui("more").onclick = () => this.findNext();
+    ui("oldest").onclick = () => this.navigate("oldest");
+    ui("newest").onclick = () => this.navigate("newest");
+    ui("back").onclick = () => this.navigate("back");
+    ui("cancel").onclick = () => {
+      this.history.cancel();
+      this.grid.focus({ preventScroll: true });
+    };
+    this.grid.addEventListener("click", event => {
+      const item = (event.target as Element).closest<HTMLElement>(".commit");
+      if (!item || this.composing()) return;
+      const index = Number(item.dataset.index) - this.history.offset;
+      if (item.dataset.sha !== this.history.rows[index]?.sha) return;
+      this.grid.focus({ preventScroll: true });
+      this.history.select(index, event.shiftKey, event.ctrlKey || event.metaKey);
+    });
+    this.grid.addEventListener("keydown", event => this.key(event));
+    this.scroll.addEventListener("scroll", () => this.onScroll(), { passive: true });
+    this.scroll.addEventListener("wheel", event => {
+      // An Oldest jump can land on a single row. At the top, a wheel gesture
+      // toward newer history cannot move the scrollbar or fire a scroll event.
+      if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+          this.composing() || event.deltaY >= 0 || -event.deltaY <= Math.abs(event.deltaX)) return;
+      const h = this.history;
+      if (this.scroll.scrollTop === 0 && h.hasPrevious && !h.busy && !h.error) this.run(h.previous());
+    }, { passive: true });
+    window.addEventListener("resize", () => this.paint());
+  }
+
+  async start() {
+    const repo = this.info.repos[0];
+    if (!repo) {
+      ui("empty").textContent = "No repository was authorized at launch.";
+      ui<HTMLButtonElement>("reload").disabled = true;
+      return;
+    }
+    this.open(repo);
+    await this.settled();
+  }
+
+  private open(repo: Repository, scope = "HEAD") {
+    this.search.value = "";
+    this.query = "";
+    this.auxiliaryError = "";
+    this.grid.focus({ preventScroll: true });
+    this.run(this.history.open(repo, scope));
+  }
+
+  private run(action: Promise<void>) {
+    this.action = action.catch(() => {
+      // Never echo raw bridge failures or executable arguments into the UI.
+      this.auxiliaryError = "This action could not finish. Reload the log to try again.";
+      showFailure(this.auxiliaryError);
+    });
+  }
+
+  async settled() {
+    let pending: Promise<void>;
+    do {
+      pending = this.action;
+      await pending;
+    } while (pending !== this.action);
+  }
+
+  row(absolute: number): Commit | undefined {
+    return this.history.rows[absolute - this.history.offset];
+  }
+
+  evidence() {
+    const h = this.history;
+    return {
+      repo: h.repo?.id ?? -1, scope: h.scope, snapshot: h.snapshot || null,
+      active: h.rows[h.active]?.sha ?? null, selected: [...h.selected],
+      first: h.offset + Math.floor(this.scroll.scrollTop / this.height),
+      pixel: this.scroll.scrollTop % this.height,
+      loaded: h.rows.length, offset: h.offset, total: h.total,
+      matches: this.query ? this.matches.size : null, error: h.error || this.auxiliaryError,
+    };
+  }
+
+  private navigate(where: "oldest" | "newest" | "back") {
+    if (this.composing() || this.history.busy) return;
+    this.grid.focus({ preventScroll: true });
+    this.run(this.history[where]());
+  }
+
+  private findLocal() {
+    const h = this.history;
+    const query = this.search.value.trim();
+    if (query === this.query) return;
+    this.query = query;
+    h.clearSearch();
+    this.render();
+    const first = this.matches.values().next().value;
+    if (first !== undefined) {
+      h.select(first);
+      this.reveal(first);
+      // A native search input update must not start a new Git read.
+      this.lastScroll = this.scroll.scrollTop;
+    }
+  }
+
+  private findNext() {
+    if (!this.query || this.composing() || this.history.busy) return;
+    this.grid.focus({ preventScroll: true });
+    this.run(this.history.search(this.query));
+  }
+
+  private key(event: KeyboardEvent) {
+    if (event.isComposing || this.composing() || event.keyCode === 229 || event.altKey) return;
+    const h = this.history;
+    const shortcut = event.metaKey || event.ctrlKey;
+    if (event.key === "Escape" && h.busy) {
+      event.preventDefault();
+      h.cancel();
+      return;
+    }
+    if (event.key === "Escape" && this.query) {
+      event.preventDefault();
+      this.search.value = "";
+      this.findLocal();
+      return;
+    }
+    if (event.key === "F3" && !event.shiftKey) {
+      event.preventDefault();
+      this.findNext();
+      return;
+    }
+    if (!h.rows.length) return;
+    if (event.key === "Home" || event.key === "End" ||
+        (shortcut && ["ArrowUp", "ArrowDown"].includes(event.key))) {
+      event.preventDefault();
+      this.navigate(event.key === "Home" || event.key === "ArrowUp" ? "newest" : "oldest");
+      return;
+    }
+    const page = Math.max(1, Math.floor(this.scroll.clientHeight / this.height) - 1);
+    const moves: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: page, PageUp: -page };
+    const delta = moves[event.key];
+    if (!delta || shortcut) return;
+    event.preventDefault();
+    if (h.active < 0) {
+      h.select(Math.floor(this.scroll.scrollTop / this.height));
+      return;
+    }
+    const target = Math.max(0, h.active + delta);
+    if ((h.active + delta < 0 && h.hasPrevious) || (target >= h.rows.length && h.hasNext)) {
+      if (!h.busy) this.run(this.crossBoundary(delta, event.shiftKey));
+      return;
+    }
+    const i = Math.min(h.rows.length - 1, target);
+    h.select(i, event.shiftKey);
+    this.reveal(i);
+  }
+
+  private async crossBoundary(delta: number, range: boolean) {
+    const h = this.history;
+    const { repo, scope, snapshot } = h;
+    const from = h.offset + h.active;
+    const sha = h.rows[h.active]?.sha;
+    const request = delta > 0 ? h.next() : h.previous();
+    const revision = h.revision;
+    await request;
+    // Never move the cursor for a late keyboard request after a tab or selection change.
+    if (h.error || h.repo !== repo || h.scope !== scope || h.snapshot !== snapshot ||
+        h.revision !== revision || h.offset + h.active !== from || h.rows[h.active]?.sha !== sha) return;
+    const index = Math.max(0, Math.min(h.rows.length - 1, from + delta - h.offset));
+    if (h.rows[index]) {
+      h.select(index, range);
+      this.reveal(index);
+    }
+  }
+
+  private reveal(i: number) {
+    const y = i * this.height;
+    const grid = this.scroll;
+    if (y < grid.scrollTop) grid.scrollTop = y;
+    else if (y + this.height > grid.scrollTop + grid.clientHeight) {
+      grid.scrollTop = Math.max(0, y + this.height - grid.clientHeight);
+    }
+    this.paint();
+  }
+
+  private onScroll() {
+    const grid = this.scroll;
+    const delta = grid.scrollTop - this.lastScroll;
+    this.lastScroll = grid.scrollTop;
+    this.paint();
+    const h = this.history;
+    if (h.busy || h.error) return;
+    if (delta > 0 && h.hasNext && grid.scrollHeight - grid.scrollTop - grid.clientHeight < 10 * this.height) {
+      this.run(h.next());
+    } else if (delta < 0 && h.hasPrevious && grid.scrollTop < 10 * this.height) {
+      this.run(h.previous());
+    }
+  }
+
+  private refreshRefs() {
+    const h = this.history;
+    if (this.lastRefs !== h.refs) {
+      this.lastRefs = h.refs;
+      this.labels.clear();
+      this.scope.replaceChildren(new Option("HEAD", "HEAD"), new Option("All Commits", "ALL"));
+      for (const [kind, title] of [["local", "Branches"], ["remote", "Remote-tracking"], ["tag", "Tags"]]) {
+        const group = document.createElement("optgroup");
+        group.label = title;
+        for (const ref of h.refs) {
+          if (ref.kind !== kind) continue;
+          const prefix = kind === "remote" ? "remote: " : "";
+          const option = new Option(prefix + refLabel(ref) + (ref.tip ? "" : " (no commit)"), ref.name);
+          option.title = refDescription(ref);
+          option.disabled = !ref.tip;
+          group.append(option);
+          if (ref.tip) {
+            const list = this.labels.get(ref.tip) || [];
+            list.push(ref);
+            this.labels.set(ref.tip, list);
+          }
+        }
+        if (group.children.length) this.scope.append(group);
+      }
+      if (![...this.scope.options].some(option => option.value === h.scope)) {
+        this.scope.add(new Option(h.scope, h.scope));
+      }
+      this.visible.clear();
+      this.space.replaceChildren();
+    }
+    this.scope.value = h.scope;
+    this.scope.title = h.scope;
+    this.scope.disabled = !h.repo?.available;
+  }
+
+  private render(scrollTop?: number) {
+    const h = this.history;
+    this.refreshRefs();
+    for (const tab of ui("repos").querySelectorAll<HTMLButtonElement>("button")) {
+      tab.setAttribute("aria-current", String(tab.dataset.repo === String(h.repo?.id)));
+    }
+    const branch = h.branch ?? (h.head ? "Detached" : "No commit");
+    describe(ui("checkout"), h.snapshot ? "Checkout · " + branch + (h.head ? " @ " + h.head.slice(0, 8) : "") : "Checkout · Unverified");
+    ui("boundary").hidden = !h.shallow;
+    if (h.rows !== this.matchedRows || this.query !== this.matchedQuery) {
+      this.matchedRows = h.rows;
+      this.matchedQuery = this.query;
+      this.matches.clear();
+      if (this.query) {
+        h.rows.forEach((_, i) => { if (h.matches(i, this.query)) this.matches.add(i); });
+      }
+    }
+    ui("counts").textContent = this.query ? this.matches.size + " in " + h.rows.length + " loaded" : "";
+    this.search.disabled = !h.rows.length;
+    ui<HTMLButtonElement>("more").disabled = !this.query || h.busy;
+    ui<HTMLButtonElement>("oldest").disabled = !h.rows.length || h.busy;
+    ui<HTMLButtonElement>("newest").disabled = !h.rows.length || h.busy;
+    ui<HTMLButtonElement>("back").disabled = !h.canReturn || h.busy;
+    ui("cancel").hidden = !h.busy;
+    ui("empty").hidden = !!h.rows.length;
+    ui("empty").textContent = h.busy ? "Reading local history…" :
+      h.error ? "History unavailable" : h.snapshot ? "No commits in this history" : "No history loaded";
+    this.grid.setAttribute("aria-busy", String(h.busy));
+    this.grid.setAttribute("aria-rowcount", h.total === null ? "-1" : String(h.total + 1));
+    const range = h.rows.length ? (h.offset + 1).toLocaleString() + "–" + (h.offset + h.rows.length).toLocaleString() : "0";
+    ui("range").textContent = "Rows " + range + (h.total !== null ? " of " + h.total.toLocaleString() : "");
+    describe(ui("progress"), h.message || (h.busy ? "Reading…" : this.query ? "Find Next searches forward" : ""));
+    ui("selection").textContent = h.selected.size + " selected";
+    showFailure(h.error || this.auxiliaryError);
+    this.space.style.height = h.rows.length * this.height + "px";
+    if (scrollTop !== undefined) {
+      // Clamp against the new rows, before stale virtual nodes are removed.
+      // A short final page stays in view at the bottom after a prepend.
+      const lastTop = Math.max(0, h.rows.length * this.height - this.scroll.clientHeight);
+      this.scroll.scrollTop = Math.min(scrollTop, lastTop);
+      this.lastScroll = this.scroll.scrollTop;
+    }
+    this.paint();
+    this.detail(h.rows[h.active]);
+  }
+
+  // Only the visible rows and a small margin need SVG nodes. Reuse a row only
+  // while its absolute slot and SHA are both unchanged in the same snapshot.
+  private paint() {
+    const h = this.history;
+    const first = Math.max(0, Math.floor(this.scroll.scrollTop / this.height) - 5);
+    const end = Math.min(h.rows.length, Math.ceil((this.scroll.scrollTop + this.scroll.clientHeight) / this.height) + 5);
+    for (const [absolute, item] of this.visible) {
+      const i = absolute - h.offset;
+      if (i < first || i >= end || item.dataset.sha !== h.rows[i]?.sha) {
+        item.remove();
+        this.visible.delete(absolute);
+      }
+    }
+    let activeId: string | undefined;
+    let previous: HTMLElement | undefined;
+    for (let i = first; i < end; i++) {
+      const slot = h.offset + i;
+      let item = this.visible.get(slot);
+      if (!item) {
+        item = this.createRow(h.rows[i], h.graph[i], slot);
+        this.visible.set(slot, item);
+        if (previous) previous.after(item);
+        else this.space.prepend(item);
+      }
+      previous = item;
+      item.style.top = i * this.height + "px";
+      item.setAttribute("aria-selected", String(h.selected.has(h.rows[i].sha)));
+      item.classList.toggle("active", i === h.active);
+      item.classList.toggle("match", this.matches.has(i));
+      if (i === h.active) activeId = item.id;
+    }
+    if (!activeId) this.grid.removeAttribute("aria-activedescendant");
+    else if (this.grid.getAttribute("aria-activedescendant") !== activeId) {
+      this.grid.setAttribute("aria-activedescendant", activeId);
+    }
+  }
+
+  private createRow(commit: Commit, graph: GraphRow, index: number): HTMLElement {
+    const item = document.createElement("div");
+    item.className = "commit";
+    item.id = "row-" + index;
+    item.dataset.index = String(index);
+    item.dataset.sha = commit.sha;
+    item.setAttribute("role", "row");
+    item.setAttribute("aria-rowindex", String(index + 2));
+    function cell(text: string) {
+      const part = document.createElement("span");
+      part.setAttribute("role", "gridcell");
+      part.textContent = text;
+      item.append(part);
+      return part;
+    }
+    cell("").append(renderGraph(graph));
+    const message = cell("");
+    const refs = this.labels.get(commit.sha) ?? [];
+    const tags = refs.map(ref => ({ kind: ref.kind, label: refLabel(ref) }));
+    if (this.history.head === commit.sha) tags.unshift({ kind: "head", label: "HEAD" });
+    for (const tag of tags.slice(0, 2)) {
+      const badge = document.createElement("span");
+      badge.className = "ref " + tag.kind;
+      badge.textContent = tag.label;
+      message.append(badge);
+    }
+    if (tags.length > 2) message.append("+" + (tags.length - 2) + " ");
+    const summary = document.createElement("span");
+    summary.className = "summary";
+    summary.textContent = commit.subject || "(no subject)";
+    message.append(summary);
+    message.title = [commit.subject, ...refs.map(refDescription)].join("\n");
+    describe(cell(""), commit.author);
+    cell(commit.sha.slice(0, 9)).title = commit.sha;
+    cell(commit.date).title = commit.committed_at;
+    return item;
+  }
+
+  private detail(row?: Commit) {
+    const refs = row ? this.labels.get(row.sha) || [] : [];
+    describe(ui("subject"), row ? row.subject || "(no subject)" : "Commit details");
+    ui("sha").textContent = row?.sha ?? "";
+    ui("parents").textContent = row ? row.parents.join("\n") || "None" : "";
+    ui("author").textContent = row ? row.author + " · " + row.authored_at : "";
+    ui("committer").textContent = row ? row.committer + " · " + row.committed_at : "";
+    ui("refs-label").hidden = ui("refs").hidden = !refs.length;
+    ui("refs").textContent = refs.map(refDescription).join("\n");
+  }
+}

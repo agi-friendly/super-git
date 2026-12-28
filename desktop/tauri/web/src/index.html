@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Super Git · Log</title>
+  <link rel="stylesheet" href="app.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div id="brand">
+      <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M6 6v12m0-6h5a7 7 0 0 0 7-7"/><circle cx="6" cy="4" r="2.5"/><circle cx="6" cy="20" r="2.5"/><circle cx="18" cy="4" r="2.5"/>
+      </svg>
+      Super Git
+    </div>
+    <nav id="repos" aria-label="Repositories"></nav>
+    <span id="mode"></span>
+    <button id="second" type="button" hidden title="Open another independent log window">New Window</button>
+  </header>
+
+  <main>
+    <div class="toolbar">
+      <label for="scope">View</label>
+      <select id="scope" disabled aria-label="History reference"></select>
+      <button id="reload" type="button" title="Read a fresh snapshot from the local repository">Reload</button>
+      <div class="search-box">
+        <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <circle cx="8" cy="8" r="5.8"/><path d="m12 12 5.5 5.5"/>
+        </svg>
+        <input id="search" type="search" placeholder="Find subject, person, SHA or ref" aria-label="Find in history" aria-describedby="hint" maxlength="256" spellcheck="false" autocorrect="off" autocapitalize="off" autocomplete="off" disabled>
+      </div>
+      <button id="more" type="button" title="Find the next match in loaded rows and up to 1,000 more commits (F3)" disabled>Find Next</button>
+    </div>
+    <div class="context">
+      <span id="checkout"></span>
+      <span id="boundary" hidden>Shallow</span>
+      <span id="counts"></span>
+      <div class="jumps">
+        <button type="button" id="newest" disabled title="Go to the first commit (Home)">Newest</button>
+        <button type="button" id="oldest" disabled title="Go to the last local commit (End)">Oldest</button>
+        <button type="button" id="back" disabled title="Restore your position before the jump">Return</button>
+      </div>
+    </div>
+    <div id="failure" role="alert" hidden>
+      <span id="error"></span>
+    </div>
+    <section id="history" role="grid" tabindex="0" aria-label="Commit history" aria-multiselectable="true" aria-describedby="hint" aria-colcount="5">
+      <div class="columns" role="row" aria-rowindex="1">
+        <span role="columnheader">Graph</span>
+        <span role="columnheader">Subject</span>
+        <span role="columnheader">Author</span>
+        <span role="columnheader">Commit</span>
+        <span role="columnheader">Committed</span>
+      </div>
+      <div id="scroll" role="rowgroup" tabindex="-1"><div id="space" role="presentation"></div></div>
+      <p id="empty">Opening local history…</p>
+    </section>
+    <div class="status">
+      <span id="range"></span>
+      <span id="progress" role="status" aria-live="polite"></span>
+      <button id="cancel" type="button" hidden>Cancel</button>
+      <span id="selection"></span>
+    </div>
+
+    <section id="details" aria-label="Active commit">
+      <h1 id="subject">Commit details</h1>
+      <dl>
+        <dt>Commit</dt><dd id="sha" class="mono"></dd>
+        <dt>Parents</dt><dd id="parents" class="mono"></dd>
+        <dt>Author</dt><dd id="author"></dd>
+        <dt>Committer</dt><dd id="committer"></dd>
+        <dt id="refs-label">Refs</dt><dd id="refs"></dd>
+      </dl>
+    </section>
+  </main>
+
+  <footer>
+    <span>Read-only</span>
+    <span>Local refs at load</span>
+    <span>Working status unavailable</span>
+    <span id="pinned">No work target or draft</span>
+  </footer>
+  <span id="hint">Find highlights matching loaded commits. Find Next scans forward up to 1,000 more at a time. Use arrows to navigate, Shift for ranges, Control or Command to add individual rows.</span>
+</body>
+</html>

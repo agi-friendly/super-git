@@ -44,7 +44,8 @@ For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
 [ADR 0024](docs/adr/0024-responsive-manager.md),
 [ADR 0025](docs/adr/0025-family-catalog.md),
 [ADR 0026](docs/adr/0026-changes.md),
-[ADR 0027](docs/adr/0027-revision-files.md) and the
+[ADR 0027](docs/adr/0027-revision-files.md),
+[ADR 0028](docs/adr/0028-tauri-log.md) and the
 [demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions
@@ -163,6 +164,12 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 git diff --check
 ```
+
+For the separate Tauri workspace follow the [log checks](desktop/tauri/README.md#verify).
+Build the packaged entry point with locked dependencies. Compare the
+hidden Practice check to Git. Preserve local-only permissions, exact
+checkout grants and native page tickets. Keep the CLI CI independent
+of system webviews and the AppKit profiles separate.
 
 For docs-only changes, still run the Rust checks when practical. The project is
 small enough that keeping every commit green is valuable.

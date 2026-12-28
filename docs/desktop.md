@@ -1,5 +1,9 @@
 # Desktop log, Repo Manager and local commits
 
+This guide covers the AppKit application. The separate
+[Tauri log](../desktop/tauri/README.md) has its own launchers, checkouts
+and read-only boundary.
+
 The macOS app can update the Git index and create a real local commit. Try it first with the
 disposable repositories. Use a single message editor while reading other
 histories, then check the exact staged patch before confirming. No system-wide
