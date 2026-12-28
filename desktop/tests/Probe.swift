@@ -53,7 +53,7 @@ enum Probe {
     static func step(_ app: Application) {
         guard !ManagerTimingProbe.holding else { return }
         if app.spacePicker?.checking == true && !ManagerTimingProbe.allowChecking { return }
-        guard !app.readingMore, app.spacePicker?.loading != true else { return }
+        guard !app.ui.changes.pending, app.filesViewer?.pending != true, !app.readingMore, app.spacePicker?.loading != true else { return }
         if FamilyProbe.confirmSnapshot {
             FamilyProbe.confirmSnapshot = false
             if let review = app.spacePicker?.review {
@@ -78,7 +78,7 @@ enum Probe {
         let fetch = app.overview.fetch
         let fetchWindow = fetch.auth?.window ?? fetch.detail?.window ?? fetch.sheet?.window
         let activityWindow = fetchWindow ?? overviewWindow ?? historyWindow ?? workWindow ?? mainWindow
-        let window = app.checkpoints.sheet?.window ?? app.references.picker?.window ?? app.cueSheet?.window ?? activityWindow
+        let window = app.filesViewer?.window ?? app.checkpoints.sheet?.window ?? app.references.picker?.window ?? app.cueSheet?.window ?? activityWindow
         let view = window.contentView!
         view.layoutSubtreeIfNeeded()
         let settled = (Date().timeIntervalSince1970 - started) * 1000
@@ -95,7 +95,7 @@ enum Probe {
             try! bitmap.representation(using: .png, properties: [:])!.write(to: output.appendingPathComponent("failure.png"))
             exit(1)
         }
-        if app.spacePicker == nil && original >= 0 && table.numberOfSelectedRows == 1 {
+        if !ui.changes.visible && app.spacePicker == nil && original >= 0 && table.numberOfSelectedRows == 1 {
             let column = table.column(withIdentifier: NSUserInterfaceItemIdentifier("Commit"))
             if column >= 0, !table.tableColumns[column].isHidden {
                 let cell = table.view(atColumn: column, row: original, makeIfNecessary: true) as? NSTableCellView
@@ -103,7 +103,7 @@ enum Probe {
                     "selected row invisible or stale in \(table.visibleRect): \(cell?.textField?.stringValue ?? "none")")
             }
         }
-        if app.spacePicker == nil && window === ui.window && table.numberOfSelectedRows == 1 &&
+        if !ui.changes.visible && app.spacePicker == nil && window === ui.window && table.numberOfSelectedRows == 1 &&
             original >= 0 && original + 1 < table.numberOfRows && !SelectionProbe.testing {
             arrow(table, down: true)
             require(table.selectedRow == original + 1, "Down did not advance")
@@ -187,6 +187,7 @@ enum Probe {
         info["savePending"] = app.savePending
         info["canRetrySave"] = !ui.saveBar.isHidden && ui.retrySave.isEnabled
         info["saveExitPrompt"] = app.exitPrompt != nil
+        ChangesProbe.record(ui, into: &info)
         WorkNavigationProbe.record(app, into: &info)
         SelectionProbe.record(app, into: &info)
         ManagerProbe.record(app, into: &info)
@@ -195,6 +196,7 @@ enum Probe {
         FetchProbe.record(app, into: &info)
         CheckpointProbe.record(app, into: &info)
         ReferenceProbe.record(app, into: &info)
+        FilesProbe.record(app, into: &info)
         CueProbe.record(app, into: &info)
         OverviewProbe.record(app, into: &info)
         HistoryProbe.record(app, into: &info)
@@ -242,6 +244,7 @@ enum Probe {
         }
         if ManagerTimingProbe.handle(action, in: app, output: output, next: next) { return }
         if OpenFolderProbe.handle(action, app, root: root, next: next) { return }
+        if ChangesProbe.handle(action, ui: ui, next: next) { return }
         if WorkNavigationProbe.handle(action, app, root: root, next: next) { return }
         if SelectionProbe.handle(action, in: app, next: next) { return }
         if DiscoveryBatchProbe.handle(action, in: app, root: root, next: next) { return }
@@ -249,6 +252,14 @@ enum Probe {
         if ManagerProbe.handle(action, in: app, root: root, next: next) { return }
         if FetchProbe.handle(action, in: app, next: next) { return }
         if CheckpointProbe.handle(action, in: app, output: output, next: next) { return }
+        if action == "files-open" || action == "files-head" {
+            let menu = ui.files.menu!
+            let index = action == "files-open" ? 1 : 2
+            require(ui.files.isEnabled && app.validateMenuItem(menu.item(at: index)!), "File view unavailable")
+            menu.performActionForItem(at: index)
+            return
+        }
+        if FilesProbe.handle(action, in: app, next: next) { return }
         if ReferenceProbe.handle(action, in: app, next: next) { return }
         if CueProbe.handle(action, in: app, next: next) { return }
         if OverviewProbe.handle(action, in: app, output: output, next: next) { return }

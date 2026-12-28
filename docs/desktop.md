@@ -63,6 +63,14 @@ and ⌘↑ with table focus. The work target stays pinned unless you change it.
 Opening a blank new space and returning to Browse keeps no pending edit.
 Entering a name or selecting a worktree keeps the edit available to resume.
 
+In a new practice profile, open **Changes** and select
+\`routes/산책 길.md\`. Staged shows A0 changing to A1. Unstaged shows A1
+changing to A2 and B0 to B1. Return to the log. With the first commit
+selected, choose **Files → At Selected Commit** and open the same path.
+The committed file still contains A0 and B0. Its history shows the rename
+from \`routes/walk.md\`. Older profiles are kept intact and may lack this
+sample. Use a fresh profile to try it.
+
 The practice data lives under `demos/practice-history-v1`. If a previous
 demo is incomplete, keep it and run `desktop/practice.command --fresh` to
 create a separate session. A fresh run does not redirect the default
@@ -774,6 +782,36 @@ are bounded to 50,000 new commits. Missing objects, partial clones and
 unsupported histories can prevent a complete comparison. For the other
 limits see [ADR 0014](adr/0014-review-checkpoints.md).
 
+## Browse files at a commit
+
+Select one log row and choose **Files → At Selected Commit** beside
+**Details**. Alternatively, choose **At Viewed Checkout HEAD** for the
+actual HEAD of the viewed checkout. This can differ from both a remote
+branch you are reading and the pinned work target.
+
+The separate window shows its source and full ID. Switch Work tabs
+without changing the open tree. Open Files again to use a new source.
+Press Return on a folder to enter it or on a file to preview committed
+content. Filter the current folder, use **Up** or choose a breadcrumb
+to navigate. Symlinks show their stored target. Submodules stop at the
+recorded Git object. Binary or large content gets a notice.
+
+Use **File History** or **Folder History** on a selected path. With
+nothing selected, request the current folder's history. Choose a
+comparison and press Return or **Show Diff**. A merge can appear several
+times. Check the parent ID for each comparison. Only unambiguous,
+unchanged-content file renames are followed. Folders use their exact path.
+If the source moved or changed, reload the log and reopen Files.
+
+This first viewer accepts rows with page offsets below 200,000. A
+directory shows up to 2,000 entries within a 2 MiB tree listing. Text
+previews are UTF-8 up to 256 KiB. History examines up to 64 reachable
+commits and 96 parent comparisons, subject to time and size limits.
+A shallow or limited walk cannot prove that no earlier change exists.
+The path comparison budget is 8 MiB of raw data and patches are limited
+to 1 MiB. History can be partial or a request can be refused. No content
+is written into the checkout.
+
 ## Browse branches and tags
 
 Try this disposable example from the checkout root.
@@ -1232,6 +1270,35 @@ Checkout** to update only its saved destination. A different clone, a move
 of the repository family or a rewritten commit requires an explicit new
 association. No cross-device sync or automatic matching is provided.
 
+## Inspect Changes
+
+Choose **Changes** beside **Work Target** or press ⇧⌘D. The tab strip
+still names the log you were reading. The comparison header names the
+pinned target, its checkout path and HEAD. Choose **Back to Log** to
+return to the same row and selection. Opening another tab returns to the log.
+
+1. Use **All**, **Staged** or **Unstaged** to narrow the left-hand list.
+   Search, switch between **Tree** and **Flat**, and select a file row.
+   Unstaged includes new files. A mixed file appears in either filter.
+2. Use the buttons over the patch to inspect **HEAD → Index** or
+   **Index → Working tree**. Only available comparisons are enabled.
+   The draft caption shows which version would enter review.
+3. To include a file, check it or press Space on its row. A mixed file
+   defaults to **Staged** even if you are looking at unstaged changes.
+   Choosing **Working** explicitly includes the entire working version.
+   **Select Matches** changes only the eligible rows in the current filter.
+   **Select Staged** replaces draft choices with staged paths across filters.
+4. Use **Refresh Changes** (⌘R) after an external edit. Inspect the fresh
+   versions in **Review Stage** or **Review Commit** before approving.
+   Existing overwrite confirmations and drift checks still apply.
+
+A single-file preview can succeed when an operation is blocked, for
+example when a rename prevents selective staging. New files show raw
+working text. Binary changes may show a notice. The reader caps inputs
+at 8 MiB and patches at 1 MiB. Conflicts, ambiguous names, unsupported
+working links, non-UTF-8 text and unsafe filter settings can prevent
+inspection. No hunk staging or unstaging is offered.
+
 ## Browse and resume a draft
 
 1. On **atlas**, scroll down and select row 101. The graph
@@ -1493,6 +1560,8 @@ python3 -B desktop/tests/verify_tab_chooser.py
 python3 -B desktop/tests/verify_usability_upgrade.py
 python3 -B desktop/tests/verify.py
 python3 -B desktop/tests/verify_drafts.py
+python3 -B desktop/tests/verify_changes.py
+python3 -B desktop/tests/verify_changes_ui.py
 python3 -B desktop/tests/verify_commit.py
 python3 -B desktop/tests/verify_commit_ui.py
 cargo build --offline --locked --workspace --all-targets
@@ -1536,6 +1605,8 @@ python3 -B desktop/tests/measure_cues.py
 desktop/cues.command --check
 python3 -B desktop/tests/verify_refs.py
 python3 -B desktop/tests/verify_refs_ui.py
+python3 -B desktop/tests/verify_files.py
+python3 -B desktop/tests/verify_files_ui.py
 desktop/refs.command --check
 desktop/refs.command --fresh --all --check
 python3 -B desktop/tests/verify_checkpoints.py

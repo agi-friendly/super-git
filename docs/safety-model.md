@@ -98,6 +98,13 @@ An end marker refers to local history only. Keep a shallow boundary
 visible and invalidate its cursor if the repository deepens. A cancelled
 request cannot publish a page into another tab or scope.
 
+[Revision files](adr/0027-revision-files.md) are read from verified
+commit objects. Do not resolve path tokens against a working directory.
+Require the selected commit to remain in its source page. A matching SHA
+in another checkout is insufficient. Recheck parent comparisons and their
+paths before showing a diff. A viewer can be closed without affecting
+the Work tab or its draft.
+
 ### Desktop trial profiles
 
 Keep [example and workspace state](adr/0015-unified-trial.md) separate.
@@ -284,6 +291,12 @@ reappear at an old path after a linked worktree has been recreated.
 - The local identity uses exact path bytes, filesystem device and inode
   and, when available, creation time. It cannot follow a move, prove
   ownership on another machine or lock out arbitrary external changes.
+
+[Changes](adr/0026-changes.md) verifies one exact path against the
+pinned checkout, its status and the requested comparison. Inspection
+does not refresh a write plan. A later read can show a new version with
+the same status codes. Require the existing independent review even if
+the user just inspected the same file.
 
 ### Session storage and observed Git results
 

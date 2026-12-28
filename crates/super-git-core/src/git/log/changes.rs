@@ -1,14 +1,15 @@
 use std::fs;
 use std::io;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{bounded_output, filters::WorktreeGit, invalid, offline, LogPage};
 use crate::git::command::Git;
 use crate::git::status::is_conflict;
 use crate::Result;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct FileChange {
     pub path: String,
     pub original: Option<String>,
@@ -22,6 +23,13 @@ pub(super) fn read(git: &Git, page: &LogPage, read_only: bool) -> Result<Vec<Fil
 }
 
 pub(super) fn status(git: &Git, page: &LogPage, read_only: bool) -> Result<Vec<u8>> {
+    let view = verified_view(page, read_only)?;
+    let bytes = status_in(git, page, &view)?;
+    view.recheck()?;
+    Ok(bytes)
+}
+
+pub(super) fn verified_view(page: &LogPage, read_only: bool) -> Result<WorktreeGit<'_>> {
     if read_only {
         let dir = &page.git_dir;
         // Even rev-parse --shared-index-path updates the shared file's
@@ -36,7 +44,10 @@ pub(super) fn status(git: &Git, page: &LogPage, read_only: bool) -> Result<Vec<u
             }
         }
     }
-    let view = WorktreeGit::new(&page.path, &page.git_dir, page.head.as_deref())?;
+    WorktreeGit::new(&page.path, &page.git_dir, page.head.as_deref())
+}
+
+pub(super) fn status_in(git: &Git, page: &LogPage, view: &WorktreeGit<'_>) -> Result<Vec<u8>> {
     let mut command = offline(git, &page.path);
     view.isolate(&mut command);
     command.args([
@@ -49,9 +60,7 @@ pub(super) fn status(git: &Git, page: &LogPage, read_only: bool) -> Result<Vec<u
         "--renames",
         "--ignore-submodules=dirty",
     ]);
-    let bytes = bounded_output(command, None, 8 * 1024 * 1024)?;
-    view.recheck()?;
-    Ok(bytes)
+    bounded_output(command, None, 8 * 1024 * 1024)
 }
 
 pub(super) fn parse(bytes: &[u8]) -> io::Result<Vec<FileChange>> {

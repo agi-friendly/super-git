@@ -13,6 +13,16 @@ from trial_fixture import location, store
 SIZES = {"Map 1k": 1_000, "Harbor 10k": 10_000, "Routes 100k": 100_000}
 
 
+# The same path is useful in both readers. Its committed version stays
+# distinct from the two draft choices, with independent hunks at each end.
+WALK = "routes/산책 길.md"
+
+
+def walk_text(start, end):
+    stops = "".join(f"Stop {i} · Follow the riverside path\n" for i in range(1, 13))
+    return f"{start}\n{stops}{end}\n".encode()
+
+
 def history(tree, count, env):
     tree.mkdir(mode=0o700)
     git(tree, "init", "-q", "-b", "main", "--template=")
@@ -42,6 +52,11 @@ def history(tree, count, env):
                 process.stdin.write(f"merge :{i - 1}\n".encode())
             if i == 1 or i % 379 == 0:
                 process.stdin.write(b"M 100644 inline map.txt\ndata 8\njourney\n")
+            if i == count - 54:
+                data = walk_text("A0", "B0")
+                process.stdin.write(f"M 100644 inline routes/walk.md\ndata {len(data)}\n".encode() + data + b"\n")
+            if i == count - 28:
+                process.stdin.write(f"R routes/walk.md {WALK}\n".encode())
             process.stdin.write(b"\n")
         process.stdin.write(b"done\n")
         process.stdin.close()
@@ -52,6 +67,12 @@ def history(tree, count, env):
     (tree / "note.txt").write_text("Synthetic draft for the navigation test.\n")
     git(tree, "add", "note.txt")
     (tree / "note.txt").write_text("Later working version\n")
+    if git(tree, "show", "HEAD:" + WALK) != walk_text("A0", "B0"):
+        raise ValueError("Practice snapshot is incomplete.")
+    (tree / WALK).write_bytes(walk_text("A1", "B0"))
+    os.utime(tree / WALK, (1700000000, 1700000000))
+    git(tree, "add", "--", WALK)
+    (tree / WALK).write_bytes(walk_text("A2", "B1"))
     if int(git(tree, "rev-list", "--count", "HEAD")) != count:
         raise ValueError("Incomplete practice history.")
 

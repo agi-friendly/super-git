@@ -167,6 +167,30 @@ def run(output):
     check_log("first-tab", 0)
     check_log("second-tab", 1)
     assert not workspace.exists()
+
+    # Verify the real launcher path as well as the standalone bridge tests.
+    # The open snapshot follows Harbor while Changes stays pinned to Map.
+    launch("versions", "practice",
+           "harbor|changes|compare|change-path routes/산책 길.md|staged-patch|"
+           "change-side unstaged|working-patch|changes-back|log-again|"
+           "files-open|revision|files-show-routes|directory|files-show-산책 길.md|committed-file|"
+           "files-history|lineage|files-diff-0|rename-patch|files-close|back-again")
+    for name in ("compare", "staged-patch", "working-patch"):
+        assert screen(name)["changeTarget"] == paths[0] and screen(name)["changeOpen"]
+        assert screen(name)["message"] == DRAFT and not screen(name)["files"]
+    def edits(name):
+        return [line for line in screen(name)["changePatch"].splitlines()
+                if line.startswith(("+", "-")) and not line.startswith(("+++", "---"))]
+    assert edits("staged-patch") == ["-A0", "+A1"]
+    assert edits("working-patch") == ["-A1", "+A2", "-B0", "+B1"]
+    for name in ("harbor", "log-again", "back-again"):
+        check_log(name, 1)
+    committed = screen("committed-file")["fileView"]
+    assert committed["checkout"] == paths[1] and committed["sha"] == histories[1][0][0]
+    assert committed["readOnly"] and committed["preview"].splitlines()[::13] == ["A0", "B0"]
+    edge = screen("lineage")["fileView"]["history"][0]
+    assert edge["status"] == "R100" and edge["previousLabel"] == "routes/walk.md"
+    assert "rename from routes/walk.md" in screen("rename-patch")["fileView"]["preview"]
     assert {path: snapshot(Path(path)) for path in paths} == before
 
     # The separate Workspace launcher may open real folders. Supply only

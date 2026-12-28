@@ -4,6 +4,9 @@ use std::process::Command;
 use super::*;
 use crate::config::store::SavedRepository;
 
+#[cfg(unix)]
+mod working_diffs;
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .current_dir(dir)

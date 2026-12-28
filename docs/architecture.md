@@ -348,6 +348,14 @@ current scope. Neither path accepts a work receipt. A saved HEAD selection
 survives scope changes, and each reference keeps its own bookmark. See
 [ADR 0013](adr/0013-reference-history.md).
 
+### Changes
+
+The log and the [Changes pane](adr/0026-changes.md) share one editor.
+The private `desktop-changes` bridge reads one path and one side from
+the pinned checkout. The scope guard brackets each request. The UI can
+discard superseded responses without dismissing or moving the reading
+cursor. Existing approval helpers still perform their own fresh reads.
+
 ### HEAD continuation and draft recovery
 
 The HEAD reader checks the same history boundary as a named ref. A
@@ -387,6 +395,14 @@ uses the next SHA and parents, without requiring a new compact walk.
 The original prefix and one temporary return position remain separate
 from the jump window. Absolute offsets keep path cues and patch inspection
 on the correct source page. This cache never supplies a write target.
+
+### Files at a revision
+
+The [Files viewer](adr/0027-revision-files.md) holds its own immutable
+query. The `desktop-files` helper verifies the source page, resolves
+one directory or file by Git path bytes and derives parent comparisons.
+AppKit owns the independent window, navigation and cancellation. The
+viewer has no draft, staging request or commit approval.
 
 ### Review checkpoints
 

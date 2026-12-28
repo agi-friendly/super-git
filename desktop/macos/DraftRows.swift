@@ -4,6 +4,19 @@ enum DraftRow {
     case file(Change, depth: Int)
     case folder(path: String, depth: Int, eligible: [Change])
 
+    // Tree and Flat can place the same item at completely different rows.
+    // Compare raw Git names even when Swift considers their Unicode equal.
+    func matches(_ other: DraftRow) -> Bool {
+        switch (self, other) {
+        case (.file(let lhs, _), .file(let rhs, _)):
+            return lhs.pathKey == rhs.pathKey
+        case (.folder(let lhs, _, _), .folder(let rhs, _, _)):
+            return lhs.utf8.elementsEqual(rhs.utf8)
+        default:
+            return false
+        }
+    }
+
     static func tree(_ matches: [Change], eligible: Set<Data>, collapsed: Set<Data>) -> [DraftRow] {
         var result = [DraftRow]()
 

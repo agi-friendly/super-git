@@ -5,7 +5,7 @@ set -eu
 # supply the desktop reader, even when launched from Finder.
 cd "$(dirname "$0")/.."
 app="target/Super Git Organizer.app/Contents"
-helpers="desktop-reader desktop-catalog desktop-commit desktop-stage desktop-locate desktop-history desktop-overview desktop-incoming desktop-fetch desktop-cues desktop-refs desktop-ref-detail desktop-ref-locate desktop-checkpoint"
+helpers="desktop-reader desktop-catalog desktop-changes desktop-commit desktop-stage desktop-locate desktop-history desktop-overview desktop-incoming desktop-fetch desktop-cues desktop-refs desktop-ref-detail desktop-files desktop-ref-locate desktop-checkpoint"
 build_helpers() {
     for name in $helpers; do
         set -- "$@" --example "$name"
