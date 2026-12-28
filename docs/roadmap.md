@@ -35,6 +35,11 @@ The macOS [explicit profile copy](../desktop/tauri/README.md#copy-a-closed-appki
 supports small closed direct families. Each copy stays bound to its
 original ID. General profile migration, Git
 execution in Tauri and automatic family tracking remain separate gates.
+The [macOS writer experiment](../desktop/tauri/WRITER-LAB.md) exercises
+selected Stage and Commit on generated local examples only. Its internal
+preflight can compare versions in a synthetic ordinary Workspace profile.
+Enabling general writes still requires native policy and owner confirmation,
+durable attempt recovery and independent platform verification.
 Committed Files and Details now use verified rows. Blame covers the
 last change of lines in a committed text snapshot. Practice can also
 [trace a range](../desktop/tauri/RANGE-TRACE-PREWORK.md) through a short

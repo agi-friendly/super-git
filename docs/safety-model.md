@@ -155,6 +155,35 @@ verified parent boundary before any endpoint inspection. Stop on a
 changed approval or missing registration and keep outside locations
 private. Tracking cannot authorize registration or mutation.
 
+### Workspace writer experiment
+
+The [Writer Lab](../desktop/tauri/WRITER-LAB.md) has separate packaging,
+a separate private catalog and a primary-window-only command. A fresh
+checkout grant, the native worktree generation, a verified profile lock,
+a bounded preview and an independent system confirmation are all
+required. Only its generated local examples are eligible. The standard
+product has no execution handler for this operation.
+
+The internal preflight checks an ordinary Organizer model in isolated
+tests. It rejects a different profile even with identical tabs, target,
+draft and layout revision. Hold the checkout directories, compare the
+loose branch tip and index, and verify the object store before and after
+the comparison. Check the exact source index used by the temporary
+stage calculation. Re-read the full list and tracked changes, including
+exclusions. Bind the saved draft again before returning a result.
+These checks cannot detect every transient replacement. An observation
+does not authorize a write or stand in for the locked plan rebuild.
+
+A stage plan identifies content. Use the attempt-specific macOS API
+for installation and recovery. Require a one-use ID, a receipt bound to
+the target, the previous index backup and the actual installed index.
+The commit attempt requires a matching UUID, current branch and tip,
+and the current worktree-generation binding. Only a conclusive outcome
+may finish a recorded intent. An interrupted profile write grants no
+new attempt. Verification is independent of Git execution. Close and
+retry controls may cancel reads but must never terminate a live Git
+write or issue it a second time.
+
 ## Principles
 
 ### JSON First

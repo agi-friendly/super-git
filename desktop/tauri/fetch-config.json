@@ -1,4 +1,12 @@
 {
   "productName": "Super Git Fetch Practice",
-  "identifier": "com.agi-friendly.super-git.fetch-practice"
+  "identifier": "com.agi-friendly.super-git.fetch-practice",
+  "app": {
+    "security": {
+      "capabilities": [
+        { "identifier": "fetch", "windows": ["primary"], "local": true, "permissions": ["read-history", "open-history", "review-fetch"] },
+        { "identifier": "independent", "windows": ["secondary"], "local": true, "permissions": ["read-history"] }
+      ]
+    }
+  }
 }

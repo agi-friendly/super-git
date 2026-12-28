@@ -53,7 +53,7 @@ enum Operation {
     },
     ReviewFamily,
     Overview,
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
     FetchReview {
         others: Vec<crate::fetch::Member>,
     },
@@ -108,7 +108,10 @@ pub fn track(
     invoke(source, Operation::Track(Box::new(query)), cancel)
 }
 
-#[cfg(all(target_os = "macos", not(feature = "fetch-practice")))]
+#[cfg(all(
+    target_os = "macos",
+    not(any(feature = "fetch-practice", feature = "workspace-write-lab"))
+))]
 pub fn fetch_review(
     group: &[crate::fetch::Member],
     cancel: &AtomicBool,
@@ -511,7 +514,7 @@ fn bytes(input: impl Read, limit: usize) -> Result<Vec<u8>, String> {
 
 // A caller may set TMPDIR to a subdirectory of the very checkout we are
 // about to read. Refuse before creating even a transient worker home there.
-fn check_scratch(path: &Path) -> Result<(), String> {
+pub(crate) fn check_scratch(path: &Path) -> Result<(), String> {
     for parent in path.ancestors() {
         if parent
             .file_name()
@@ -546,13 +549,12 @@ fn invoke_checked<T: DeserializeOwned>(
     }
     let tracking = matches!(operation, Operation::Track(_));
     let workspace = matches!(operation, Operation::Changes { .. })
-        && matches!(source, Source::Member { boundary: None, .. });
+        && (matches!(source, Source::Member { boundary: None, .. })
+            || cfg!(all(target_os = "macos", feature = "workspace-write-lab")));
     #[cfg(target_os = "macos")]
-    let local_scratch = workspace
-        || matches!(
-            operation,
-            Operation::Patch(_) | Operation::FetchReview { .. }
-        );
+    let local_scratch = workspace || matches!(operation, Operation::Patch(_));
+    #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
+    let local_scratch = local_scratch || matches!(operation, Operation::FetchReview { .. });
     let data = serde_json::to_vec(&(source, operation)).map_err(|_| FAILED)?;
     if data.len() > if tracking { FAMILY_INPUT } else { INPUT } {
         return Err(LIMIT.into());
@@ -597,6 +599,41 @@ fn reap_stopped(mut child: Child) -> Result<(), String> {
         .spawn(move || child.wait())
         .map(|_| ())
         .map_err(|_| FAILED.into())
+}
+
+#[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+pub(crate) fn check_objects(mut command: Command, cancel: &AtomicBool) -> Result<bool, String> {
+    // Only the read-only integrity scan is interruptible. Never send a
+    // timeout signal to a process holding an index or ref transaction.
+    if cancel.load(Ordering::Acquire) {
+        return Err(CANCELLED.into());
+    }
+    platform::configure(&mut command, Path::new("/usr/bin"))?;
+    let mut child = command.spawn().map_err(|_| FAILED)?;
+    let tree = platform::Tree::attach(&child)?;
+    let start = Instant::now();
+    loop {
+        let exited = match tree.exited(&mut child) {
+            Ok(done) => done,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => false,
+            Err(_) => return Err(FAILED.into()),
+        };
+        let stop = cancel.load(Ordering::Acquire) || start.elapsed() >= TIMEOUT;
+        if stop || exited {
+            let stopped = tree.stop(exited);
+            if !exited {
+                if stopped.is_err() {
+                    let _ = child.kill();
+                }
+                reap_stopped(child)?;
+                return Err(FAILED.into());
+            }
+            let done = child.wait().map_err(|_| FAILED)?;
+            stopped?;
+            return Ok(!stop && done.success());
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn exchange<T: DeserializeOwned>(
@@ -700,9 +737,7 @@ fn reply(value: Result<impl Serialize, String>) -> Result<(), String> {
         .map_err(|_| FAILED.into())
 }
 
-/// Private child path, before GUI initialization. Only reader-owned display
-/// errors cross the pipe. Never serialize process diagnostics or OS errors.
-pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
+pub(crate) fn verify_environment(workspace: bool) -> Result<(), String> {
     let system = workspace && env::var_os("SG_CHANGES_MODE").as_deref() == Some("native".as_ref());
     if OFFLINE.iter().any(|(k, v)| {
         let expected = if system && matches!(*k, "GIT_CONFIG_NOSYSTEM" | "GIT_ATTR_NOSYSTEM") {
@@ -720,12 +755,64 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
     {
         return Err(FAILED.into());
     }
+    Ok(())
+}
+
+// The labs share a reader executable with their GUI, but never accept
+// standalone folders, Manager Practice probes or the other lab's grants.
+#[cfg(any(feature = "fetch-practice", feature = "workspace-write-lab"))]
+fn lab_source(source: &Source, operation: &Operation) -> bool {
+    let (path, root) = match (source, operation) {
+        (
+            Source::Member {
+                checkout,
+                boundary: Some(root),
+                ..
+            },
+            _,
+        ) => (&checkout.path, root),
+        (
+            Source::Folder(path),
+            Operation::Family {
+                boundary: Some(root),
+            },
+        ) if cfg!(feature = "workspace-write-lab") => (path, root),
+        _ => return false,
+    };
+    let Some(base) = root.parent().and_then(Path::parent) else {
+        return false;
+    };
+    if !root.is_absolute() || root.file_name() != Some("repos".as_ref()) {
+        return false;
+    }
+    let (prefix, names): (&str, &[&str]) = if cfg!(feature = "fetch-practice") {
+        (
+            "fetch-lab/organizer/v1",
+            &["atlas", "comet", "beacon", "Atlas Review"],
+        )
+    } else {
+        ("writer-lab/organizer/v1", &["Atlas", "Garden"])
+    };
+    base.ends_with(prefix)
+        && names
+            .iter()
+            .any(|name| root.join(name).as_os_str() == path.as_os_str())
+}
+
+/// Private child path, before GUI initialization. Only reader-owned display
+/// errors cross the pipe. Never serialize process diagnostics or OS errors.
+pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
+    verify_environment(workspace)?;
     let input = bytes(
         io::stdin().lock(),
         if tracking { FAMILY_INPUT } else { INPUT },
     )?;
     let (source, operation): (Source, Operation) =
         serde_json::from_slice(&input).map_err(|_| FAILED)?;
+    #[cfg(any(feature = "fetch-practice", feature = "workspace-write-lab"))]
+    if !lab_source(&source, &operation) {
+        return Err(FAILED.into());
+    }
     if workspace {
         // Keep global Git settings out of every other request, especially
         // the isolated index preview. A path from a folder probe is no grant.
@@ -734,16 +821,46 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
             Source::Member {
                 id,
                 checkout,
-                boundary: None,
+                boundary,
             },
             Operation::Changes { request },
         ) = (&source, operation)
         {
-            return reply(crate::changes::workspace(checkout, *id, request));
+            if cfg!(feature = "workspace-write-lab") != boundary.is_some() {
+                return Err(FAILED.into());
+            }
+            #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+            {
+                let root = boundary.as_ref().ok_or(FAILED)?;
+                let profile = root.parent().ok_or(FAILED)?.join("profile");
+                crate::writer::validate_location(&profile, checkout)?;
+                if root.file_name() != Some("repos".as_ref()) {
+                    return Err(FAILED.into());
+                }
+            }
+            return reply(crate::changes::workspace(
+                checkout,
+                *id,
+                request,
+                boundary.as_deref(),
+            ));
         }
         return Err(FAILED.into());
     }
     if tracking != matches!(operation, Operation::Track(_)) {
+        return Err(FAILED.into());
+    }
+    // Ordinary Organizer probes cannot borrow an experimental worker.
+    #[cfg(target_os = "macos")]
+    if crate::ISOLATED_LAB
+        && matches!(
+            operation,
+            Operation::Patch(_)
+                | Operation::Preview { .. }
+                | Operation::Changes { .. }
+                | Operation::Scan { .. }
+        )
+    {
         return Err(FAILED.into());
     }
     match operation {
@@ -819,8 +936,11 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
                 boundary.as_deref(),
             ))
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
         Operation::FetchReview { others } => {
+            if crate::ISOLATED_LAB {
+                return Err(FAILED.into());
+            }
             let Source::Member {
                 id,
                 checkout,

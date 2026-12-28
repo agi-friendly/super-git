@@ -38,7 +38,7 @@ LOGIN = re.compile(rb"^(?:test fetch::tests::approved_example \.\.\. )?SG_FETCH_
 
 def native_tests():
     command = ["cargo", "test", "--no-run", "--release", "--locked", "--offline",
-               "--features", "fetch-practice", "--target-dir", "target",
+               "--features", "fetch-practice", "--target-dir", "../../target/fetch-practice-build",
                "--message-format=json"]
     env = dict(os.environ, TAURI_CONFIG=(TAURI / "fetch-config.json").read_text())
     output = subprocess.check_output(command, env=env, cwd=TAURI)

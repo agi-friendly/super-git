@@ -102,7 +102,12 @@ pub(in crate::workspace) struct Closed<'a> {
 
 impl<'a> Closed<'a> {
     pub fn open(source: &'a Path, base: &'a Path) -> Result<Self, String> {
-        if !base.ends_with("organizer/v1") || source.starts_with(base) || base.starts_with(source) {
+        if !base.ends_with("organizer/v1")
+            || base.ends_with("writer-lab/organizer/v1")
+            || base.ends_with("fetch-lab/organizer/v1")
+            || source.starts_with(base)
+            || base.starts_with(source)
+        {
             return Err(SOURCE.into());
         }
         let base_id = private(base)?;
@@ -220,6 +225,26 @@ mod tests {
             fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
         }
         (temp, source, base)
+    }
+
+    #[test]
+    fn lab_roots_cannot_receive_appkit_copies() {
+        let (temp, source, _) = folders();
+        for lab in ["writer-lab", "fetch-lab"] {
+            let base = temp
+                .path()
+                .canonicalize()
+                .unwrap()
+                .join(lab)
+                .join("organizer/v1");
+            fs::DirBuilder::new()
+                .mode(0o700)
+                .recursive(true)
+                .create(&base)
+                .unwrap();
+            assert!(Closed::open(&source, &base).is_err());
+            assert_eq!(fs::read_dir(base).unwrap().count(), 0);
+        }
     }
 
     #[test]

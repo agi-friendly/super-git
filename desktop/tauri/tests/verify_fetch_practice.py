@@ -90,7 +90,7 @@ def broker_cases():
     exchange(request * 2, service, False, True)
     exchange(request, service, True, False)
     exchange(request, None, False, False)
-    for bad in (b"SG_FETCH_LOGIN", b"SG_FETCH_LOGIN comet.git\n", b"SG_PICK folder\n",
+    for bad in (b"SG_FETCH_LOGIN", b"SG_FETCH_LOGIN comet.git\n", b"SG_PICK folder\n", b"SG_VERIFY sample\n",
                 b'{"approved":true}\n'):
         exchange(bad, service, False, False)
 

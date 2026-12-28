@@ -10,6 +10,7 @@ publish = false
 
 [features]
 fetch-practice = []
+workspace-write-lab = []
 
 [build-dependencies]
 tauri-build = "=2.8.1"

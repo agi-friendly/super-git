@@ -178,9 +178,14 @@ impl Workspace {
         Ok(Self { store, state })
     }
 
-    #[cfg(all(target_os = "macos", feature = "fetch-practice"))]
+    #[cfg(any(feature = "fetch-practice", feature = "workspace-write-lab"))]
     pub(crate) fn verify_current(&self) -> Result<(), String> {
-        self.store.verify_current()
+        self.store.verified_generation().map(|_| ())
+    }
+
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    pub(crate) fn verified_generation(&self) -> Result<&str, String> {
+        self.store.verified_generation()
     }
 
     pub fn snapshot(&self) -> Snapshot {

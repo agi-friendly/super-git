@@ -1,15 +1,28 @@
+#[cfg(all(feature = "workspace-write-lab", feature = "fetch-practice"))]
+compile_error!("Build Writer Lab and Fetch Practice separately.");
+
 fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
-        build_save_panel();
-        if std::env::var_os("CARGO_FEATURE_FETCH_PRACTICE").is_some() {
-            build_fetch_consent();
+        build_panel("src/patch_export/picker.m", "patch-save.o");
+        if cfg!(feature = "fetch-practice") {
+            build_panel("native/FetchConsent.m", "fetch-consent.o");
         }
+        if cfg!(feature = "workspace-write-lab") {
+            build_panel("native/WriterConsent.m", "writer-consent.o");
+        }
+    } else if cfg!(any(
+        feature = "workspace-write-lab",
+        feature = "fetch-practice"
+    )) {
+        panic!("The two isolated labs require macOS.");
     }
     println!("cargo:rerun-if-changed=web/dist");
     println!("cargo:rerun-if-changed=permissions/log.toml");
     let manifest = tauri_build::AppManifest::new().commands(&[
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
         "fetch_review",
+        #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+        "write_review",
         "catalog",
         "history",
         "cancel",
@@ -38,44 +51,15 @@ fn main() {
 
 // Compile only the system AppKit boundary. No shell, script evaluator or
 // file-dialog plugin is exposed to the webview.
-fn build_save_panel() {
+fn build_panel(source: &str, name: &str) {
     use std::{env, path::PathBuf, process::Command};
-    let object = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("patch-save.o");
+    let object = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join(name);
     let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("aarch64") => "arm64",
         Ok("x86_64") => "x86_64",
         _ => panic!("Unsupported macOS build architecture"),
     };
-    println!("cargo:rerun-if-changed=src/patch_export/picker.m");
-    let status = Command::new("/usr/bin/xcrun")
-        .args([
-            "--sdk",
-            "macosx",
-            "clang",
-            "-arch",
-            arch,
-            "-fobjc-arc",
-            "-c",
-            "src/patch_export/picker.m",
-            "-o",
-        ])
-        .arg(&object)
-        .status()
-        .expect("Compile the native macOS Save panel");
-    assert!(status.success(), "Could not compile the macOS Save panel");
-    println!("cargo:rustc-link-arg={}", object.display());
-    println!("cargo:rustc-link-lib=framework=AppKit");
-}
-
-fn build_fetch_consent() {
-    use std::{env, path::PathBuf, process::Command};
-    let object = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("fetch-consent.o");
-    let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
-        Ok("aarch64") => "arm64",
-        Ok("x86_64") => "x86_64",
-        _ => panic!("Unsupported macOS build architecture"),
-    };
-    println!("cargo:rerun-if-changed=native/FetchConsent.m");
+    println!("cargo:rerun-if-changed={source}");
     let status = Command::new("/usr/bin/xcrun")
         .args([
             "--sdk",
@@ -85,17 +69,15 @@ fn build_fetch_consent() {
             arch,
             "-fobjc-arc",
             "-fblocks",
+            "-Werror",
             "-c",
-            "native/FetchConsent.m",
+            source,
             "-o",
         ])
         .arg(&object)
         .status()
-        .expect("Compile the native macOS Fetch consent sheet");
-    assert!(
-        status.success(),
-        "Could not compile the macOS Fetch consent sheet"
-    );
+        .expect("Compile the native macOS panel");
+    assert!(status.success(), "Could not compile {source}");
     println!("cargo:rustc-link-arg={}", object.display());
     println!("cargo:rustc-link-lib=framework=AppKit");
 }

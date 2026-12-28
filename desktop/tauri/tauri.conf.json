@@ -7,7 +7,7 @@
     "windows": [],
     "security": {
       "capabilities": [
-        { "identifier": "work", "windows": ["primary"], "local": true, "permissions": ["read-history", "open-history"] },
+        { "identifier": "work", "windows": ["primary"], "local": true, "permissions": ["read-history", "open-history", "organizer-tools", "review-fetch"] },
         { "identifier": "independent", "windows": ["secondary"], "local": true, "permissions": ["read-history"] }
       ],
       "csp": "default-src 'none'; style-src 'self'; script-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-src 'none'; connect-src ipc: http://ipc.localhost"

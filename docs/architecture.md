@@ -127,6 +127,14 @@ the worker verifies index and file evidence, and the host compares the
 pinned identity and saved draft again before publication. A preview
 operation cannot execute its plan.
 
+The optional macOS [Writer Lab](../desktop/tauri/WRITER-LAB.md)
+separates read-only input validation in `writer/preflight.rs` from
+authorization in `writer/plan.rs`. A native observation binds a profile
+generation, pinned checkout, draft revision, verified settings and status
+snapshot. Only the lab's independent grant can create an intent and ask
+for confirmation. The ordinary application has no route to that planner
+or executor.
+
 ### Family observation in Tauri
 
 A primary macOS Organizer can record a bounded set of direct parent

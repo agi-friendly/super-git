@@ -99,12 +99,12 @@ impl Store {
         Ok(store)
     }
 
-    #[cfg(all(target_os = "macos", feature = "fetch-practice"))]
-    pub(super) fn verify_current(&self) -> Result<(), String> {
+    #[cfg(any(feature = "fetch-practice", feature = "workspace-write-lab"))]
+    pub(super) fn verified_generation(&self) -> Result<&str, String> {
         if self.observe()? != self.saved {
             return Err(STALE.into());
         }
-        Ok(())
+        Ok(&self.generation)
     }
 
     pub fn bytes(&self) -> Option<&[u8]> {

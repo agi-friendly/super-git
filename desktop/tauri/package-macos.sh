@@ -22,7 +22,15 @@ case "${1-}" in
     release="$out/release"
     cargo build --release --locked --features fetch-practice --target-dir "$out"
     ;;
-  *) echo 'Expected no argument or --fetch-practice.' >&2; exit 2 ;;
+  --workspace-write-lab)
+    product="Super Git Writer Lab"
+    identifier="com.agi-friendly.super-git.writer-lab"
+    export TAURI_CONFIG="$(cat writer-config.json)"
+    out=../../target/workspace-writer-build
+    release="$out/release"
+    cargo build --release --locked --features workspace-write-lab --target-dir "$out"
+    ;;
+  *) echo 'Expected no argument, --fetch-practice or --workspace-write-lab.' >&2; exit 2 ;;
 esac
 bundle="$release/bundle/macos/$product.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"

@@ -136,8 +136,8 @@ pub async fn committed_patch(
     generation: u64,
     request: Request,
 ) -> Result<Reply, String> {
-    // The Fetch Practice broker speaks only its one-use login protocol.
-    if cfg!(feature = "fetch-practice") {
+    // Neither lab has the Manager Practice stamp needed for export.
+    if crate::ISOLATED_LAB {
         return Err(DENIED.into());
     }
     let manager = host.manager(&window, &session)?;

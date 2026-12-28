@@ -71,6 +71,7 @@ interface AppInfo {
   fetch_review: boolean;
   fetch_example: boolean;
   workspace_changes: boolean;
+  workspace_writer: boolean;
   native_signals: boolean;
   patch_export: boolean;
 }
@@ -91,6 +92,7 @@ interface Window {
     draft(request: DraftRequest): Promise<DraftReply>;
     signals(generation: number, request: SignalRequest): Promise<SignalReply>;
     cancelSignals(generation: number): Promise<void>;
+    writer: WriterBridge;
     preview(request: PreviewRequest, signal: AbortSignal): Promise<PreviewReply>;
     track: TrackingSend;
     fetchReview: FetchBridge;

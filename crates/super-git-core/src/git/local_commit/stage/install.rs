@@ -125,7 +125,29 @@ fn a_reused_directory_name_never_transfers_lock_or_receipt_ownership() {
 }
 
 pub(super) fn execute_locked(input: &StageInput, id: &str) -> Result<StageReceipt> {
+    execute(
+        input,
+        id,
+        #[cfg(target_os = "macos")]
+        None,
+    )
+}
+
+pub(super) fn execute(
+    input: &StageInput,
+    id: &str,
+    #[cfg(target_os = "macos")] attempt: Option<&str>,
+) -> Result<StageReceipt> {
     let mut lock = IndexLock::acquire(&input.git_dir)?;
+    #[cfg(target_os = "macos")]
+    let claim = if let Some(token) = attempt {
+        if !lock.owned() {
+            return Err(invalid("The index lock changed. Review again.").into());
+        }
+        Some(super::attempt::Claim::issue(input, id, token, &lock.admin)?)
+    } else {
+        None
+    };
     let candidate = prepare(input)?;
     if candidate.plan.plan_id != id || !candidate.plan.review.blockers.is_empty() {
         return Err(invalid("Staging review expired while acquiring the index lock.").into());
@@ -162,7 +184,13 @@ pub(super) fn execute_locked(input: &StageInput, id: &str) -> Result<StageReceip
                 return Err(invalid("The branch is busy or changed.").into());
             }
         }
-        install(input, candidate, &mut lock)
+        install(
+            input,
+            candidate,
+            &mut lock,
+            #[cfg(target_os = "macos")]
+            claim.as_ref(),
+        )
     })();
     // Closing stdin also aborts if Git cannot accept an explicit abort.
     let _ = writeln!(request, "abort");
@@ -171,13 +199,22 @@ pub(super) fn execute_locked(input: &StageInput, id: &str) -> Result<StageReceip
     result
 }
 
-fn install(input: &StageInput, candidate: Candidate, lock: &mut IndexLock) -> Result<StageReceipt> {
+fn install(
+    input: &StageInput,
+    candidate: Candidate,
+    lock: &mut IndexLock,
+    #[cfg(target_os = "macos")] claim: Option<&super::attempt::Claim>,
+) -> Result<StageReceipt> {
     // The ref transaction may have waited after the locked plan rebuild.
     verified_target(input, false)?;
     if !lock.owned() {
         return Err(invalid("The index lock changed. Review again.").into());
     }
     let dir = input.git_dir.join("super-git-stage");
+    #[cfg(target_os = "macos")]
+    if let Some(claim) = claim {
+        claim.verify(input)?;
+    }
     if !exists(&dir)? {
         fs::create_dir(&dir)?;
     }
@@ -236,18 +273,28 @@ fn install(input: &StageInput, candidate: Candidate, lock: &mut IndexLock) -> Re
         return Err(invalid("The chosen versions changed. Review again.").into());
     }
     let mut record = tempfile::NamedTempFile::new_in(&dir)?;
-    serde_json::to_writer(
-        &mut record,
-        &serde_json::json!({
-            "receipt": receipt, "backup": backup_name, "branch": input.branch, "head": input.head
-        }),
-    )?;
+    let pending_data = serde_json::json!({
+        "receipt": receipt, "backup": backup_name, "branch": input.branch, "head": input.head
+    });
+    #[cfg(target_os = "macos")]
+    let pending_data = match claim {
+        Some(claim) => claim.bind_pending(pending_data),
+        None => pending_data,
+    };
+    let pending_bytes = serde_json::to_vec(&pending_data)?;
+    record.write_all(&pending_bytes)?;
     record.as_file().sync_all()?;
     verified_target(input, false)?;
     let (_, backup_path) = backup.keep().map_err(|e| e.error)?;
     let intent = record.persist_noclobber(&pending).map_err(|e| e.error)?;
     let install_result = (|| -> Result<()> {
         File::open(&dir)?.sync_all()?;
+        #[cfg(target_os = "macos")]
+        if let Some(claim) = claim {
+            // Read the backup before the final working-file check, so a
+            // slow receipt volume cannot extend the approval window.
+            claim.verify_pending(input, &backup_name, &receipt, &pending_bytes)?;
+        }
         if fs::read(&index)? != old
             || fs::read(replacement.path())? != candidate.index
             || fingerprint(&input.path, &review.paths)? != review.working_hash
@@ -272,6 +319,20 @@ fn install(input: &StageInput, candidate: Candidate, lock: &mut IndexLock) -> Re
             return Err(invalid("Index verification failed.").into());
         }
         input.verify_member()?;
+        #[cfg(target_os = "macos")]
+        if let Some(claim) = claim {
+            claim.publish(input, &backup_name, &receipt, &pending_bytes)?;
+            // Publishing durable evidence may wait on the filesystem.
+            // Never remove a successor's intent by its name alone.
+            if !lock.owned()
+                || !input.git_dir.join("HEAD.lock").is_file()
+                || !still_ours(replacement.as_file(), &index)
+                || !still_ours(&intent, &pending)
+            {
+                return Err(invalid("Staging changed during receipt publication.").into());
+            }
+            return claim.clear_pending();
+        }
         fs::rename(&pending, backup_path.with_extension("json"))?;
         Ok(())
     })();
