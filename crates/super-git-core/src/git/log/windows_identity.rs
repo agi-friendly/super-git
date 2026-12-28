@@ -332,6 +332,136 @@ fn checked_with(
     })
 }
 
+/// A short ordinary DOS directory spelling suitable for Git for Windows'
+/// GIT_OBJECT_DIRECTORY. Both actual spellings and the rooted native chain
+/// remain held for the caller; this is not a write grant or a Git sandbox.
+pub(super) struct GitDosDirectory {
+    pub path: PathBuf,
+    _canonical: Held,
+    _raw: File,
+}
+
+fn ordinary_dos_component(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    let reserved = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|suffix| {
+            matches!(
+                suffix,
+                "0" | "1"
+                    | "2"
+                    | "3"
+                    | "4"
+                    | "5"
+                    | "6"
+                    | "7"
+                    | "8"
+                    | "9"
+                    | "\u{b9}"
+                    | "\u{b2}"
+                    | "\u{b3}"
+            )
+        });
+    !reserved
+        && !name.is_empty()
+        && !name.ends_with(['.', ' '])
+        && !name.contains([':', '/', '\\', '<', '>', '"', '|', '?', '*'])
+        && !name.chars().any(char::is_control)
+}
+
+pub(super) fn git_dos_directory(path: &Path) -> io::Result<GitDosDirectory> {
+    use std::os::windows::{ffi::OsStrExt, io::FromRawHandle};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+
+    // This is only a conversion of an already exact, canonical local path.
+    // Reject device names/UNC/long paths before attempting the raw DOS open.
+    let mut original = path.components();
+    let drive = match original.next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::VerbatimDisk(letter) => letter,
+            _ => return Err(invalid("Expected an exact canonical local directory.")),
+        },
+        _ => return Err(invalid("Expected an exact canonical local directory.")),
+    };
+    if original.next() != Some(Component::RootDir) {
+        return Err(invalid("Expected an absolute local directory."));
+    }
+    for part in original {
+        if !matches!(part, Component::Normal(name) if name.to_str().is_some_and(ordinary_dos_component))
+        {
+            return Err(invalid("Unsupported ordinary DOS directory component."));
+        }
+    }
+    let spelling = path
+        .to_str()
+        .and_then(|p| p.strip_prefix(r"\\?\"))
+        .ok_or_else(|| invalid("Unsupported canonical local directory spelling."))?;
+    let dos = PathBuf::from(spelling);
+    if !matches!(dos.components().next(), Some(Component::Prefix(prefix)) if prefix.kind()==Prefix::Disk(drive))
+        || !dos.is_absolute()
+        || spelling.contains('/')
+    {
+        return Err(invalid("Expected an ordinary absolute DOS path."));
+    }
+    let wide = dos.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    // The ordinary path must be representable within MAX_PATH, including
+    // the terminator. Do not pretend an extended path has equivalent Git
+    // behavior merely because Win32 verbatim opening would succeed.
+    if wide.len() > 260 {
+        return Err(invalid(
+            "Blame requires a shorter local object directory on Windows.",
+        ));
+    }
+    let held = checked_with(path, false, true, |_, _| {})?;
+    if !held.identity.directory || held.canonical.as_os_str() != path.as_os_str() {
+        return Err(invalid(
+            "Expected an exact canonical local object directory.",
+        ));
+    }
+    // SAFETY: actual ordinary DOS NUL-terminated UTF-16 spelling, valid
+    // read/list-only flags, no inheritance and no create/truncate operation.
+    // The exact canonical folder and every read/list ancestor stay held
+    // while this second spelling is opened and while Git uses the result.
+    let raw = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_NO_RECALL,
+            std::ptr::null_mut(),
+        )
+    };
+    if raw == INVALID_HANDLE_VALUE || raw.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: successful CreateFileW transfers one owned handle.
+    let file = unsafe { File::from_raw_handle(raw) };
+    if info(&file)? != held.identity
+        || offline(&file)?
+        || final_path(&file)?.as_os_str() != held.canonical.as_os_str()
+    {
+        return Err(invalid(
+            "The DOS object directory does not match the verified local path.",
+        ));
+    }
+    Ok(GitDosDirectory {
+        path: dos,
+        _canonical: held,
+        _raw: file,
+    })
+}
+
 pub(super) fn directory(path: &Path) -> io::Result<(PathBuf, Identity)> {
     let (path, _, id) = checked(path, false)?;
     if !id.directory {
@@ -496,6 +626,82 @@ mod tests {
         assert!(read_local_metadata_exact(&path, 4).is_err());
         drop(writer);
         assert_eq!(std::fs::read(&path).unwrap(), [1, 0, 2, 3]);
+    }
+
+    #[test]
+    fn git_dos_object_directory_proves_actual_native_equivalence_or_refuses() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let exact = root.join("Long Korean 객체 Garden");
+        std::fs::create_dir(&exact).unwrap();
+        let held = git_dos_directory(&exact).unwrap();
+        assert_eq!(
+            held.path.to_str().unwrap(),
+            exact.to_str().unwrap().strip_prefix(r"\\?\").unwrap()
+        );
+        assert!(same_directory(&held.path, &exact));
+        // Actual raw DOS handle and rooted chain stay alive and deny rename.
+        assert!(std::fs::rename(&exact, root.join("Moved")).is_err());
+        assert!(git_dos_directory(&held.path).is_err()); // only exact canonical input
+        drop(held);
+        assert!(git_dos_directory(&root.join("long Korean 객체 Garden")).is_err());
+
+        let wide: Vec<u16> = exact.as_os_str().encode_wide().chain([0]).collect();
+        let mut short = vec![0u16; 32768];
+        // SAFETY: terminated input, writable sized output buffer.
+        let n = unsafe { GetShortPathNameW(wide.as_ptr(), short.as_mut_ptr(), short.len() as u32) };
+        if n > 0 && (n as usize) < short.len() {
+            short.truncate(n as usize);
+            let raw = PathBuf::from(OsString::from_wide(&short));
+            if raw.as_os_str() != exact.as_os_str() {
+                assert!(git_dos_directory(&raw).is_err());
+                eprintln!("actual NTFS short-name object directory alias refused");
+            }
+        }
+        for raw in [
+            r"\\invalid.invalid\share\objects",
+            r"\\?\UNC\invalid.invalid\share\objects",
+            r"\\.\PhysicalDrive0",
+        ] {
+            assert!(git_dos_directory(Path::new(raw)).is_err());
+        }
+        for name in [
+            "NUL.txt",
+            "CON .txt",
+            "COM\u{b9}.txt",
+            "LPT\u{b2}.txt",
+            "trailing.",
+        ] {
+            assert!(!ordinary_dos_component(name));
+        }
+
+        let junction = root.join("JunctionObjects");
+        let result = std::process::Command::new("cmd.exe")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&exact)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(git_dos_directory(&junction).is_err());
+        std::fs::remove_dir(&junction).unwrap(); // remove only this test junction
+        assert!(exact.is_dir());
+
+        let long = root
+            .join("A".repeat(120))
+            .join("B".repeat(120))
+            .join("objects");
+        std::fs::create_dir_all(&long).unwrap();
+        assert!(long.as_os_str().encode_wide().count() > 260);
+        assert!(git_dos_directory(&long).is_err());
+        assert!(long.is_dir());
+        eprintln!(
+            "native raw DOS object directory equivalent; junction, UNC, alias, long path refused"
+        );
     }
 
     #[test]
