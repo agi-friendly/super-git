@@ -165,6 +165,17 @@ async function runChecks(app: LogApp): Promise<void> {
     if (repo === 0) {
       stage = "file lines and history";
       await checkInvestigation(app, oldest.sha);
+      stage = "standalone root file context";
+      ui("revision-details").click();
+      await app.revision.settled();
+      const observed: CheckedFileContext[] = [];
+      checkFileContext(app, ["map.txt"], observed);
+      if (!app.info.selected_files) {
+        expect(observed.length === 1 && observed[0].commit === oldest.sha && observed[0].base === null &&
+          observed[0].files.length === 1 && observed[0].files[0].status === "A");
+      }
+      ui("revision-close").click();
+      expect(active(size - 1).sha === oldest.sha);
     }
     stage = "previous " + repo;
     const started = performance.now();

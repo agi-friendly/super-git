@@ -44,6 +44,10 @@
   display: flex; gap: 7px; align-items: center; padding-inline: 6px; outline-offset: -2px;
 }
 #revision-list button span { font-size: 11px; color: var(--muted); }
+#file-context-actions, .file-context-row { display: flex; align-items: center; gap: 6px; }
+#file-context-review { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.file-context-row input { flex: none; height: auto; margin: 0 0 0 3px; }
+#revision-list .file-context-row button { flex: 1; min-width: 0; }
 #revision-list bdi, #revision-edges span, #revision-edges bdi {
   min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }

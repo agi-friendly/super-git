@@ -188,7 +188,7 @@ class LogColumns {
   private layout: LogColumnLayout;
   private source = "";
   private readonly preview?: CopyContextPreview;
-  private pending?: { selection: LogSelection; text: string; current?: () => boolean; delivered?: boolean };
+  private pending?: { selection: LogSelection; text: string; review?: ContextCopy; delivered?: boolean };
 
   constructor(private history: LogHistory, private host: LogColumnsHost, saved?: LogColumnLayout | null) {
     this.layout = logLayout(saved);
@@ -522,6 +522,10 @@ class LogColumns {
       !document.querySelector("dialog[open]:not([data-space])") && !this.host.composing() && !window.getSelection()?.toString();
   }
 
+  reviewFiles(selection: LogSelection, files: FileContextSelection) {
+    this.preview?.reviewFiles(selection, files);
+  }
+
   copyMessage(event: MouseEvent, message: LogMessage) {
     this.grid.focus({ preventScroll: true });
     this.request(event, "message", message);
@@ -537,7 +541,8 @@ class LogColumns {
   // A user gesture and its synchronous native copy event must agree. Never
   // request generic clipboard access, read it, or finish a copy asynchronously.
   private request(event: Event, action: LogCopyAction | ContextCopy, message?: LogMessage) {
-    if (!event.isTrusted || this.host.check || this.pending || !this.focused()) return;
+    if (!event.isTrusted || this.host.check || this.pending) return;
+    if (!this.focused() && (typeof action === "string" || !this.preview?.owns(action))) return;
     const selection = logSelection(this.history);
     if (!selection) return;
     if (typeof action === "string") {
@@ -549,7 +554,7 @@ class LogColumns {
         this.status.textContent = "Context expired. Nothing copied.";
         return;
       }
-      this.pending = { ...action };
+      this.pending = { selection, text: action.text, review: action };
     }
     try {
       if (document.execCommand("copy") && this.pending.delivered) return;
@@ -562,13 +567,17 @@ class LogColumns {
   }
 
   private write(event: ClipboardEvent) {
-    if (this.host.check || !event.isTrusted || event.defaultPrevented || !event.clipboardData || !this.focused()) return;
+    if (this.host.check || !event.isTrusted || event.defaultPrevented) return;
+    // Suppress the webview's default selection copy even if the reviewed
+    // request has expired. It could otherwise contain unreviewed patch text.
+    if (this.pending?.review) event.preventDefault();
+    if (!event.clipboardData || (!this.focused() && !this.preview?.owns(this.pending?.review))) return;
     // Keep the request installed until execCommand returns. A second event
     // in that gesture must never fall back to the normal (richer) TSV.
     if (this.pending?.delivered) return;
     const current = logSelection(this.history);
     if (!current || (this.pending && !sameLogSelection(this.pending.selection, current))) return;
-    if (this.pending?.current && !this.pending.current()) return;
+    if (this.pending?.review && !this.pending.review.current()) return;
     const value = this.pending?.text ?? this.text("rows", current);
     if (!value) return;
     try {

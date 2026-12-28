@@ -36,6 +36,16 @@ def oracle(profile, home):
     def read(path, *args):
         return subprocess.check_output([git, *args], cwd=path, env=env, timeout=30).decode().strip()
 
+    def context(tree, commit, base, *paths):
+        # Ask Git about only the fixture's chosen paths. Never pass renderer
+        # output back to Git or infer a merge parent from the preview.
+        fields = read(tree, "diff-tree", "--name-status", "--no-commit-id", "--no-renames",
+                      "-r", "-z", base or "--root", commit, "--", *paths).split("\0")
+        assert len(fields) == 2 * len(paths) + 1 and fields[-1] == ""
+        assert fields[1::2] == list(paths)
+        files = [{"status": status, "path": path} for status, path in zip(fields[:-1:2], paths)]
+        return {"commit": commit, "base": base, "files": files}
+
     trees = organizer.members(profile)
     branches = [read(tree, "symbolic-ref", "--short", "HEAD") for tree in trees]
     assert branches == ["main", "main", "main", "review-1", "review-2", "review-3"]
@@ -63,7 +73,16 @@ def oracle(profile, home):
         stats = tip, expected
     boundary = read(trees[0], "rev-list", "--topo-order", "--skip=99", "--max-count=2", "HEAD").splitlines()
     assert len(boundary) == 2 and heads[3] == heads[4]
-    return branches, heads, anchor, stats, boundary
+    contexts = []
+    if "--selected-files" not in sys.argv and "--branches" not in sys.argv:
+        root, = read(trees[0], "rev-list", "--max-parents=0", "HEAD").splitlines()
+        contexts.append(context(trees[0], root, None, "map.txt"))
+        if stats:
+            merge, first, second = read(trees[1], "rev-list", "--parents", "-1", tip + "^1").split()
+            assert first != second
+            contexts.append(context(trees[1], tip, merge, "docs/guide.txt", "src/guide.txt", "안내.txt"))
+            contexts.append(context(trees[1], merge, first, "east.txt"))
+    return branches, heads, anchor, stats, boundary, contexts
 
 
 def check_report(proc, restart, expected):
@@ -89,7 +108,12 @@ def check_report(proc, restart, expected):
     assert report["tabs"] == [atlas, north, south, one, three, two]
     assert report["spaces"] == [[three, one], report["tabs"]]
     assert report["viewing"] == atlas == report["target"]
-    branches, heads, anchor, stats, boundary = expected
+    branches, heads, anchor, stats, boundary, contexts = expected
+    # Restart revisits root Details but does not repeat the statistics tour.
+    previews = contexts[:1] if restart else contexts
+    assert isinstance(report["contexts"], list) and len(report["contexts"]) == len(previews)
+    for preview in previews:
+        assert preview in report["contexts"]
     assert report["combinedHeads"] == {
         "viewer": one, "viewerHead": heads[3], "target": atlas, "boundary": boundary,
     }

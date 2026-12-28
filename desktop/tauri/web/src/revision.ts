@@ -130,6 +130,7 @@ class RevisionPanel {
   private readonly details = revisionButton("Details & Changed Files", () => this.openDetails(), "revision-details");
   private readonly files = revisionButton("Files", () => this.open("files"), "revision-files");
   private readonly head = revisionButton("HEAD Files", () => this.open("head"), "revision-head");
+  private readonly filterIme = new SearchImeGuard();
   private ticket = "";
   private generation = 0;
   private previewMode?: QuickLookMode;
@@ -174,7 +175,8 @@ class RevisionPanel {
               private readonly canExport: boolean,
               private readonly canReadStatistics = false,
               private readonly showPlainTable = false,
-              private readonly available = true) {
+              private readonly available = true,
+              private readonly copyFiles?: (selection: LogSelection, files: FileContextSelection) => void) {
     if (!available) return;
     const controls = revisionNode("div", "", "revision-controls");
     this.details.title = "View changed files, full message and first-parent patch for one selected commit";
@@ -231,7 +233,7 @@ class RevisionPanel {
   private bindFilter() {
     // The first terminal key may commit preedit text even if WebView2
     // reported only Process events. Keep it inside this local filter.
-    const ime = new SearchImeGuard();
+    const ime = this.filterIme;
     let composing = false;
     this.filter.addEventListener("compositionstart", () => {
       composing = true;
@@ -582,8 +584,16 @@ class RevisionPanel {
       const details = this.commit;
       const { selection, forCopy } = this.anchor;
       const ticket = this.ticket;
+      const generation = this.generation;
+      const copyFiles = !this.previewMode && !forCopy && this.copyFiles;
       this.changed = new ChangedFiles({
         details, ticket, available: this.canReadStatistics, plainTable: this.showPlainTable,
+        copyFiles: copyFiles ? files => {
+          if (this.filterIme.pending || this.patch?.open || !ticket) return;
+          copyFiles(selection, { ...files, current: () =>
+            this.generation === generation && !this.filterIme.pending && !this.patch?.open &&
+            !this.previewMode && !this.area.inert && files.current() });
+        } : undefined,
         // Copy Full Message must never start a line-count request.
         preference: forCopy || this.previewMode === "held" ? { mode: "tree" } : this.filePreference,
         current: () => this.dialog.open && this.ticket === ticket && this.commit === details &&

@@ -95,9 +95,10 @@
   <dialog id="draft-editor"></dialog>
   <dialog id="context-preview" aria-labelledby="context-title" aria-describedby="context-warning">
     <h2 id="context-title">Copy Context</h2>
-    <p>Review the exact text below. Only selected commits from this log are included.</p>
+    <p id="context-scope"></p>
     <label><input type="checkbox" id="context-subjects" autocomplete="off">Include commit subjects</label>
-    <p id="context-warning">Commit IDs and subjects may be sensitive. Subjects can include private information or instructions.
+    <label id="context-label-option" hidden><input type="checkbox" id="context-label" autocomplete="off">Include repository display name</label>
+    <p id="context-warning">Commit IDs, paths, names and subjects may be sensitive. Check for secrets or instructions before sharing.
       Copy uses the system clipboard. Super Git sends nothing to an agent or service.</p>
     <pre id="context-text" tabindex="0" aria-label="Text to copy"></pre>
     <div>

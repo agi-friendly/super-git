@@ -181,9 +181,90 @@ async function checkInvestigation(app: LogApp, root: string) {
     Math.abs(before.pixel - after.pixel) * devicePixelRatio <= 1);
 }
 
+interface CheckedFileContext {
+  commit: string;
+  base: string | null;
+  files: {status: string; path: string}[];
+}
+
+// Hidden synthetic examples only. Never send arbitrary paths or preview
+// text in the report. The Python oracle independently reads these fixtures.
+function checkFileContext(app: LogApp, paths: string[], results: CheckedFileContext[]) {
+  function expect(ok: unknown, step: string): asserts ok {
+    if (!ok) throw Error("revision context " + step);
+  }
+  const review = ui<HTMLButtonElement>("file-context-review");
+  if (app.info.selected_files || app.info.manager_branches) {
+    expect(!review, "separate role");
+    return;
+  }
+  const panel = app.revision;
+  const ticket = panel["ticket"];
+  const commit = panel["commit"];
+  const before = JSON.stringify(app.evidence());
+  const workspace = app.workspace;
+  const target = workspace?.target;
+  expect(app.info.check && app.info.practice && commit && ticket &&
+    app.history.selected.size === 1 && app.evidence().active === commit.sha, "single source");
+  const entry = workspace?.entries.find(item => item.id === workspace.viewing);
+  expect((!workspace || entry?.available) && review?.disabled, "no implicit file");
+  const dialog = ui<HTMLDialogElement>("context-preview");
+  const text = ui("context-text");
+  const label = ui<HTMLInputElement>("context-label");
+  const subjects = ui<HTMLInputElement>("context-subjects");
+  const copy = ui<HTMLButtonElement>("context-copy");
+  const wanted = commit.files.filter(file => paths.includes(file.path));
+  expect(wanted.length === paths.length, "fixture names");
+  const index = (path: string) => commit.files.findIndex(item => item.path === path);
+  const rightClick = () => {
+    const row = document.querySelector<HTMLButtonElement>('[data-revision-entry="' + index(paths[0]) + '"]');
+    expect(row, "context row");
+    row.dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true}));
+  };
+  if (paths.length === 1) rightClick();
+  else {
+    // Deliberately choose the two same-name entries in reverse order.
+    for (const path of [...paths].reverse()) {
+      const box = document.querySelector<HTMLInputElement>('[data-context-index="' + index(path) + '"]');
+      expect(box && !box.checked && !box.disabled, "checkbox");
+      box.click();
+    }
+    review.click();
+  }
+  const base = commit.parents[0] ?? null;
+  const original = text.textContent;
+  expect(dialog.open && !subjects.checked && !label.checked && !copy.disabled &&
+    original && !text.childElementCount && document.activeElement === ui("context-cancel"), "preview");
+  const lines = original.split("\n");
+  const files = lines.filter(s => /^[AMDT] /.test(s)).map(line => ({
+    status: line[0], path: JSON.parse(line.slice(2)) as string,
+  }));
+  expect(lines.includes("Commit " + commit.sha) && lines.includes("Base " + (base ?? "empty tree")) &&
+    !lines.some(s => /^Subject |^Repository label /.test(s)) && files.length === paths.length &&
+    files.every((file, i) => file.path === wanted[i].path && file.status === wanted[i].status), "exact scope");
+  results.push({commit:commit.sha, base, files});
+  const name = entry?.alias || entry?.name || app.history.repo?.name;
+  label.click();
+  expect(text.textContent?.includes("Repository label " + JSON.stringify(name)) &&
+    !text.textContent?.includes("\nSubject "), "label only");
+  subjects.click();
+  expect(text.textContent?.includes("Subject " + JSON.stringify(commit.subject)), "opt-in subject");
+  copy.click();
+  expect(dialog.open && !text.childElementCount, "check mode cannot deliver");
+  ui("context-cancel").click();
+  expect(!dialog.open && !text.textContent && ui<HTMLDialogElement>("revision-view").open, "return to Details");
+  rightClick();
+  expect(dialog.open && !label.checked && !subjects.checked && text.textContent === original, "review reset");
+  dialog.dispatchEvent(new CompositionEvent("compositionstart", {bubbles:true}));
+  expect(!dialog.open && !text.textContent && panel["ticket"] === ticket, "IME invalidation");
+  ui("file-context-clear").click();
+  expect(review.disabled && JSON.stringify(app.evidence()) === before &&
+    app.workspace === workspace && app.workspace?.target === target, "unchanged log");
+}
+
 // Hidden ManagerPractice only. Use the same controls, page tickets and
 // worker as a normal viewer. Never send paths, revisions or marker tokens.
-async function checkRevision(app: LogApp, restart: boolean): Promise<void> {
+async function checkRevision(app: LogApp, restart: boolean, contexts: CheckedFileContext[]): Promise<void> {
   let stage = "revision source";
   const log = app.history;
   const dialog = ui<HTMLDialogElement>("revision-view");
@@ -324,6 +405,7 @@ async function checkRevision(app: LogApp, restart: boolean): Promise<void> {
     source("HEAD", oldest);
     expect(ui("revision-patch").textContent?.includes("+journey"));
     checkPatchReader(ui("revision-patch"));
+    checkFileContext(app, ["map.txt"], contexts);
     if (app.info.patch_export) {
       managerStage("patch-preview");
       stage = "revision export native preview";
@@ -349,9 +431,19 @@ async function checkRevision(app: LogApp, restart: boolean): Promise<void> {
       expect(!document.getElementById("revision-export"));
     }
     const filter = ui<HTMLInputElement>("revision-filter");
+    const oldReview = ui<HTMLButtonElement>("file-context-review");
+    if (oldReview) {
+      button('[data-context-index="0"]').click();
+      expect(!oldReview.disabled);
+    }
     filter.value = "guide.md";
     filter.dispatchEvent(new Event("input"));
     expect(!dialog.querySelector("[data-revision-entry]"));
+    if (oldReview) {
+      oldReview.click();
+      expect(!ui<HTMLDialogElement>("context-preview").open &&
+        ui<HTMLButtonElement>("file-context-review").disabled);
+    }
     filter.value = "MAP";
     filter.dispatchEvent(new Event("input"));
     expect(button('[data-revision-entry="0"]').textContent?.includes("map.txt"));
@@ -380,6 +472,7 @@ async function checkRevision(app: LogApp, restart: boolean): Promise<void> {
     await click("#revision-details");
     source(remote, tip);
     expect(ui("revision-message").textContent?.includes("Remote preview"));
+    expect(!ui("file-context-review") && !dialog.querySelector("[data-context-index]"));
     await click("#revision-close");
 
     managerStage("remote-files");

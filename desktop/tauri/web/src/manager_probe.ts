@@ -175,6 +175,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     const day = [map, north, south, one, three, two];
     const pair = [three, one];
     const opened = [];
+    const contexts: CheckedFileContext[] = [];
     let fileStatistics = null;
     let linkedHeads = null;
 
@@ -253,7 +254,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
           managerStage("file-statistics");
           stage = "changed files";
           try {
-            fileStatistics = await checkFileStatistics(app);
+            fileStatistics = await checkFileStatistics(app, contexts);
           } catch (error) {
             if (error instanceof Error && error.message.startsWith("Statistics ")) stage = error.message;
             throw error;
@@ -414,7 +415,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       managerStage("columns");
       await checkColumns(app);
       managerStage("revision");
-      await checkRevision(app, restart);
+      await checkRevision(app, restart, contexts);
       stage = "pinned changes";
       if (app.info.sample_changes) managerStage("changes");
       if (app.info.sample_changes) await checkChanges(app);
@@ -445,7 +446,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     const saved = state();
     return {
       ok: true, tracking: app.info.native_signals, preview: app.info.sample_changes, overview: true, refs: true, linked: true, combined: true, signals: true, checkpoint: app.info.native_signals, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
-      branches, combinedHeads, linkedHeads, patchPreview: app.info.patch_export, fileStatistics, tabChooser: true,
+      branches, combinedHeads, linkedHeads, contexts, patchPreview: app.info.patch_export, fileStatistics, tabChooser: true,
       selectedFiles: app.info.selected_files && app.selectedFiles !== null && app.quickLook !== null,
       tabs: saved.tabs, spaces: saved.spaces.map(space => space.members),
       viewing: saved.viewing, target: saved.target,

@@ -438,6 +438,34 @@ Command/Ctrl+C still copies visible log rows.
   on disk. Super Git sends nothing to a service. OS clipboard history,
   sync and other applications can retain copied text.
 
+### Copy selected changed paths
+
+In a standard Work log, select one commit and open **Details & Changed
+Files**. In Tree or List, check 1–32 files and choose **Copy Context**.
+Right-clicking a checked row reviews that set. Right-clicking an unchecked
+row selects just that file. Clicking a filename still navigates the patch.
+Changing the view or filter clears the checks. Collapsing a folder removes
+its hidden choices. The review stays local until **Copy to Clipboard**.
+
+- Inspect the exact text. It uses the loaded commit, ordered parents,
+  comparison base and selected repository-relative paths in Git order.
+  The paths are quoted JSON strings with their A/M/D/T status. Search
+  normalization and shortened display names never change copied spelling.
+- Roots use the empty tree. Merges compare parent 1. A move appears as
+  independent deletion and addition paths. No rename is inferred. Table
+  can combine those rows or use another parent, so it offers no file copy.
+  Ambiguous paths such as drive-qualified or backslash paths are unsupported.
+- Display name and commit subject are separate opt-ins, reset at each
+  review. A name resembling a path or address is unavailable. Selected
+  paths and optional text may themselves contain sensitive information.
+  No file contents, diff, remote or author field is added. The same 64 KiB
+  limit applies. Closing or changing the source invalidates the review.
+- This uses the existing single-commit Details read. It does not open
+  files on disk, request a new Git read or send data to an agent. Combined,
+  Changes, the floating viewer and Copy Full Message have no file selector.
+
+### Draft messages
+
 Use **Draft** in Organizer to open the message for the pinned checkout.
 A target outside the active space keeps its own message. **Save Draft**
 stores local plain text. It does not select files or run a Git operation.

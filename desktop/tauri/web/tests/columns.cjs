@@ -370,7 +370,8 @@ function previewFixture() {
     };
   }
   for (const id of ["context-cancel", "context-subjects", "context-preview", "context-copy",
-      "context-text", "scope", "search", "manager-toggle"]) dom.set(id, node());
+      "context-text", "context-label", "context-label-option", "context-scope", "revision-status",
+      "scope", "search", "manager-toggle"]) dom.set(id, node());
   document.getElementById = id => dom.get(id);
   document.createElement = node;
   document.hasFocus = () => true;
@@ -506,5 +507,107 @@ test("review text, title consent, menu lifetime and selection cap are checked ex
   assert.ok(!f.offer().disabled);
   f.h.select(32, true);
   assert.ok(f.offer().disabled);
+  assert.deepEqual(f.sink, []);
+});
+
+// Reuse the real context presenter and request/write handshake. The
+// Details modal stays mounted throughout. No OS input or clipboard exists.
+function fileReviewFixture() {
+  const f = previewFixture();
+  f.controls.preview = f.preview;
+  const selection = f.logSelection(f.h);
+  const row = selection.rows[0];
+  const details = { sha: row.sha, subject: row.subject, parents: [...row.parents],
+    verified: false, message: "unrelated body", patch: "unrelated diff", files: [
+      {status: "A", path: "docs/한글.txt"}, {status: "D", path: "old.txt"},
+      {status: "M", path: "src/한글.txt"},
+    ] };
+  let live = true;
+  const files = {details, indices: [2, 0], current: () => live};
+  f.document.querySelector = () => ({id: "revision-view"});
+  f.controls.reviewFiles(selection, files);
+  assert.ok(f.dialog.open && !f.copy.disabled);
+  return {...f, details, files, expire() { live = false; }};
+}
+
+test("only reviewed relative paths reach the in-memory sink from the live Details modal", () => {
+  const f = fileReviewFixture();
+  const exact = f.text.textContent;
+  assert.ok(exact.endsWith('Changed paths 2\nA "docs/한글.txt"\nM "src/한글.txt"'));
+  assert.doesNotMatch(exact, /Subject|Repository label|old.txt|unrelated|Confidential|@|Map/);
+  f.controls.write(f.copyEvent());
+  f.controls.request({isTrusted: true}, "rows");
+  f.copy.onclick({isTrusted: false});
+  f.host.check = true;
+  f.confirm();
+  assert.deepEqual(f.sink, []);
+  f.host.check = false;
+  f.document.execCommand = name => {
+    assert.equal(name, "copy");
+    assert.ok(f.dialog.open && f.document.activeElement === f.copy);
+    f.controls.write(f.copyEvent());
+    const duplicate = f.copyEvent();
+    f.controls.write(duplicate);
+    assert.equal(duplicate.defaultPrevented, true);
+    return true;
+  };
+  f.confirm();
+  assert.deepEqual(f.sink, [exact]);
+  assert.equal(f.dialog.open, false);
+  assert.equal(f.controls.pending, undefined);
+  assert.match(f.dom.get("revision-status").textContent, /Copied/);
+});
+
+test("the approved subject and label belong to this file preview only", () => {
+  const f = fileReviewFixture();
+  const label = f.dom.get("context-label");
+  label.checked = true;
+  label.onchange();
+  f.subjects.checked = true;
+  f.subjects.onchange();
+  const approved = f.text.textContent;
+  assert.ok(approved.includes('Repository label "Map"') && approved.includes('Subject "Confidential'));
+  f.confirm();
+  assert.deepEqual(f.sink, [approved]);
+  f.controls.reviewFiles(f.logSelection(f.h), f.files);
+  assert.ok(!label.checked && !f.subjects.checked);
+  assert.doesNotMatch(f.text.textContent, /Map|Confidential/);
+});
+
+test("a lost ticket, changed path or different owner cannot deliver from the file review", () => {
+  for (const change of [
+    f => f.expire(), f => f.files.indices.pop(), f => f.details.files[0].path = "changed",
+    f => f.details.parents = [], f => f.h.repo = {...f.h.repo, id: 4},
+    f => f.h.select(1), f => f.document.oncompositionstart(), f => f.window.onblur(),
+    f => f.host.composing = () => true, f => f.document.hasFocus = () => false,
+    f => f.state.revision++, f => f.dom.get("scope").value = "ALL",
+  ]) {
+    for (const phase of ["confirm", "event"]) {
+      const f = fileReviewFixture();
+      const confirm = f.copy.onclick;
+      let attempted;
+      if (phase === "confirm") change(f);
+      else f.document.execCommand = () => {
+        change(f);
+        attempted = f.copyEvent();
+        f.controls.write(attempted);
+        return true;
+      };
+      confirm({isTrusted: true});
+      if (phase === "event") assert.equal(attempted?.defaultPrevented, true, String(change));
+      assert.deepEqual(f.sink, [], phase + " " + change);
+      assert.equal(f.controls.pending, undefined);
+    }
+  }
+});
+
+test("moving native copy focus away from the exact confirm button refuses the handoff", () => {
+  const f = fileReviewFixture();
+  f.document.execCommand = () => {
+    f.document.activeElement = f.grid;
+    f.controls.write(f.copyEvent());
+    return true;
+  };
+  f.confirm();
   assert.deepEqual(f.sink, []);
 });

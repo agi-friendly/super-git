@@ -49,6 +49,7 @@ interface ChangedFilesContext {
   plainTable?: boolean;
   preference: { mode: ChangedFilesMode };
   current(): boolean;
+  copyFiles?(files: FileContextSelection): void;
   jump(index: number): void;
   filter: HTMLInputElement;
   count: HTMLElement;
@@ -67,6 +68,7 @@ class ChangedFiles {
   private descending = false;
   private request?: AbortController;
   private stats?: FileStatistics;
+  private choices?: FileContextChoices;
   pending = Promise.resolve();
 
   constructor(private readonly context: ChangedFilesContext) {
@@ -95,6 +97,7 @@ class ChangedFiles {
 
   close() {
     this.request?.abort();
+    this.choices?.close();
     this.controls.remove();
     this.parent.remove();
     this.status.remove();
@@ -164,6 +167,8 @@ class ChangedFiles {
   render() {
     const { preference, filter, list, count } = this.context;
     const key = logSearchKey(filter.value);
+    this.choices?.close();
+    this.choices = undefined;
     list.replaceChildren();
     this.focusRow = undefined;
     this.buttons.length = 0;
@@ -177,7 +182,14 @@ class ChangedFiles {
           original_index:null, added:null, removed:null,
         })), key);
       }
-    } else this.paths(key, preference.mode);
+    } else {
+      // Statistics can fold two endpoints or show a different parent.
+      // Only the original Details indices are eligible for context.
+      if (this.context.copyFiles && this.context.details.files.length) {
+        this.choices = new FileContextChoices(this.context, this.context.copyFiles);
+      }
+      this.paths(key, preference.mode);
+    }
     this.focusRow ??= this.buttons[0];
     if (this.focusRow) {
       this.focusRow.tabIndex = 0;
@@ -221,6 +233,8 @@ class ChangedFiles {
           if (!folder) {
             folder = revisionNode("details");
             folder.open = true;
+            const choices = this.choices;
+            if (choices) folder.ontoggle = () => { if (!folder?.open) choices.folderClosed(); };
             folder.append(revisionNode("summary", changeLabel(name) + "/"));
             folders.set(prefix, folder);
             target.append(folder);
@@ -235,7 +249,7 @@ class ChangedFiles {
         const directory = path.slice(0, path.lastIndexOf("/") + 1) || "./";
         button.append(revisionNode("small", changeLabel(directory)));
       }
-      target.append(button);
+      target.append(this.choices ? this.choices.row(i, button) : button);
     });
     list.append(fragment);
     count.textContent = shown + " of " + details.files.length + " changed files";

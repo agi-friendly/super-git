@@ -1,3 +1,9 @@
+function contextQuote(value: string) {
+  return JSON.stringify(value).replace(
+    /[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g,
+    character => "\\u" + character.charCodeAt(0).toString(16).padStart(4, "0"));
+}
+
 // Use only display numbers already granted to this window. Names, aliases,
 // ref labels and paths can all contain private text or identify a customer.
 function commitContext(selection: LogSelection, state: WorkspaceSnapshot | null,
@@ -35,14 +41,65 @@ function commitContext(selection: LogSelection, state: WorkspaceSnapshot | null,
       if (typeof row.subject !== "string" || row.subject.length > limit) return null;
       // Delimit each title as a single data field, even with embedded
       // newlines, terminal control bytes or directional overrides.
-      const quoted = JSON.stringify(row.subject).replace(
-        /[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g,
-        character => "\\u" + character.charCodeAt(0).toString(16).padStart(4, "0"));
-      lines.push("Subject " + quoted);
+      lines.push("Subject " + contextQuote(row.subject));
     }
   }
   const text = lines.join("\n");
   return new TextEncoder().encode(text).length <= limit ? text : null;
+}
+
+// File choices are Details row indices, never a display label, a stats
+// row, a path supplied to the host, or a request to read anything else.
+interface FileContextSelection {
+  details: RevisionDetails;
+  indices: number[];
+  current(): boolean;
+}
+
+function contextLabel(selection: LogSelection, state: WorkspaceSnapshot | null) {
+  const entry = state?.entries.find(e => e.id === selection.repo.id);
+  const name = entry?.alias || entry?.name || selection.repo.name;
+  return name && name.trim() && name.length <= 256 && !/[\\/:@\x00-\x1f\x7f]/.test(name) ? name : null;
+}
+
+function relativeContextPath(path: string) {
+  // Reject Windows drives, alternate separators and traversal on both OSes.
+  // Keep accepted Git spelling byte for byte, including case and Unicode form.
+  return !!path && !/[\\:\0]/.test(path) &&
+    path.split("/").every(part => !!part && part !== "." && part !== "..");
+}
+
+function fileContext(selection: LogSelection, state: WorkspaceSnapshot | null, shallow: boolean,
+                     files: FileContextSelection, subject: boolean, label: boolean): string | null {
+  const { details, indices } = files;
+  if (selection.rows.length !== 1 || !indices.length || indices.length > 32 ||
+      new Set(indices).size !== indices.length || !files.current()) return null;
+  const commit = selection.rows[0];
+  // A Details grant proves a first-parent comparison, not a work receipt.
+  if (details.verified !== false || details.sha !== commit.sha ||
+      !equalIds(details.parents, commit.parents) || (subject && details.subject !== commit.subject)) return null;
+  const context = commitContext(selection, state, shallow, subject);
+  if (!context) return null;
+  const lines = [context];
+  if (label) {
+    const name = contextLabel(selection, state);
+    if (!name) return null;
+    lines.push("Repository label " + contextQuote(name));
+  }
+  lines.push("Base " + (details.parents[0] ?? "empty tree"), "Changed paths " + indices.length);
+  const names = new Set<string>();
+  for (const {path} of details.files) {
+    if (names.has(path)) return null;
+    names.add(path);
+  }
+  for (const index of [...indices].sort((a, b) => a - b)) {
+    if (!Number.isSafeInteger(index) || index < 0 || index >= details.files.length) return null;
+    const {status, path} = details.files[index];
+    if (!["A", "M", "D", "T"].includes(status) || !relativeContextPath(path)) return null;
+    lines.push(status + " " + contextQuote(path));
+  }
+  const text = lines.join("\n");
+  return new TextEncoder().encode(text).length <= 64 * 1024 ? text : null;
 }
 
 interface ContextCopy {
@@ -84,24 +141,38 @@ class CopyContextPreview {
     }, true);
   }
 
+  // A file review stays on top of Details so its native ticket remains
+  // live until the synchronous copy event has been validated.
+  private files?: FileContextSelection;
+  private sending?: ContextCopy;
+  private readonly label = ui<HTMLInputElement>("context-label");
+
+  owns(request?: ContextCopy) {
+    return !!request && this.sending === request && this.dialog.open &&
+      document.activeElement === this.copy && !window.getSelection()?.toString() && !!this.files?.current();
+  }
+
   invalidate() {
     this.generation++;
     if (this.dialog.open) {
+      const status = ui(this.files ? "revision-status" : "log-copy-status");
       this.close();
-      ui("log-copy-status").textContent = "Context expired. Review the selection again.";
+      status.textContent = "Context expired. Review the selection again.";
     }
   }
 
   private close() {
+    const files = this.files;
+    this.files = undefined;
     this.dialog.close();
-    this.subjects.checked = false;
-    this.subjects.onchange = this.copy.onclick = null;
+    this.subjects.checked = this.label.checked = false;
+    this.subjects.onchange = this.label.onchange = this.copy.onclick = null;
     this.preview.textContent = "";
     this.copy.disabled = true;
-    if (!this.grid.closest("[hidden],[inert]")) this.grid.focus({ preventScroll: true });
+    if (!files && !this.grid.closest("[hidden],[inert]")) this.grid.focus({ preventScroll: true });
   }
 
-  offer(menu: HTMLDialogElement, selection: LogSelection) {
+  private binding(selection: LogSelection) {
     const generation = this.generation;
     const log = this.log;
     const state = this.host.workspace();
@@ -111,61 +182,107 @@ class CopyContextPreview {
     const shallow = log.shallow;
     const scope = ui<HTMLSelectElement>("scope");
     const search = ui<HTMLInputElement>("search").value;
-    const text = (subjects: boolean) => commitContext(selection, state, shallow, subjects);
     const current = () => generation === this.generation && !this.host.composing() &&
       !this.grid.closest("[hidden],[inert]") && !ui<HTMLButtonElement>("manager-toggle").disabled &&
       !scope.disabled && scope.value === selection.scope && search === ui<HTMLInputElement>("search").value &&
       state === this.host.workspace() && revision === state?.revision && identity === log.repo?.identity &&
       active === log.active && shallow === log.shallow && sameLogSelection(selection, logSelection(log)) === true;
+    return {state, shallow, current};
+  }
 
+  offer(menu: HTMLDialogElement, selection: LogSelection) {
+    const binding = this.binding(selection);
     const button = columnButton("Copy Context…", () => {
       if (!menu.open || !menu.contains(button)) return;
       menu.close();
       this.grid.focus({ preventScroll: true });
-      if (!current()) {
+      if (!binding.current()) {
         ui("log-copy-status").textContent = "Context changed. Choose the commits again.";
         return;
       }
-      this.subjects.checked = false;
-      this.subjects.onchange = () => this.render(selection, text, current);
-      this.render(selection, text, current);
-      this.dialog.showModal();
-      ui("context-cancel").focus({ preventScroll: true });
+      this.open(selection, binding);
     });
     button.dataset.copy = "context";
     button.setAttribute("aria-haspopup", "dialog");
     if (selection.rows.length > 32) {
       button.disabled = true;
       button.textContent = "Copy Context · select up to 32";
-    } else if (!current() || !text(false)) {
+    } else if (!binding.current() || !commitContext(selection, binding.state, binding.shallow, false)) {
       button.disabled = true;
       button.textContent = "Copy Context · unavailable";
     }
     menu.append(button);
   }
 
-  private render(selection: LogSelection, text: (subjects: boolean) => string | null, current: () => boolean) {
+  reviewFiles(selection: LogSelection, files: FileContextSelection) {
+    const binding = this.binding(selection);
+    if (this.dialog.open || !binding.current() || !files.current()) return;
+    this.open(selection, binding, files);
+  }
+
+  private open(selection: LogSelection, binding: ReturnType<CopyContextPreview["binding"]>,
+               files?: FileContextSelection) {
+    const {state, shallow, current} = binding;
+    this.files = files;
+    ui("context-label-option").hidden = !files;
+    this.label.disabled = !files || !contextLabel(selection, state);
+    ui("context-label-option").title = this.label.disabled ? "Display name unavailable or resembles a location" : "";
+    ui("context-scope").textContent = files ?
+      "Selected paths · " + files.indices.length + " · " +
+      (files.details.parents.length ? "First parent → commit" : "Empty tree → root") +
+      " · Moves are shown as separate deletions and additions." :
+      "Review the exact text below. Only selected commits from this log are included.";
+    const text = (subjects: boolean, label: boolean) => files ?
+      fileContext(selection, state, shallow, files, subjects, label) :
+      commitContext(selection, state, shallow, subjects);
+    this.subjects.checked = this.label.checked = false;
+    this.subjects.onchange = this.label.onchange = () => this.render(selection, text, current);
+    this.render(selection, text, current);
+    this.dialog.showModal();
+    ui("context-cancel").focus({ preventScroll: true });
+  }
+
+  private render(selection: LogSelection, text: (subjects: boolean, label: boolean) => string | null,
+                 current: () => boolean) {
     if (!current()) {
       this.invalidate();
       return;
     }
     const subjects = this.subjects.checked;
-    const value = text(subjects);
+    const label = this.label.checked;
+    const value = text(subjects, label);
     this.copy.disabled = !value;
-    this.preview.textContent = value ?? "Context unavailable. Check the selection or omit subjects (64 KiB limit).";
+    this.preview.textContent = value ?? "Context unavailable. Check the selection or omit optional fields (64 KiB limit).";
     this.preview.scrollTop = 0;
     this.copy.onclick = event => {
       if (this.host.check || !event.isTrusted || !this.dialog.open || !value) return;
-      // Close restores grid focus before the existing synchronous copy path.
-      // Revalidate the exact reviewed string again inside the copy event.
-      const valid = () => current() && document.hasFocus() && !document.hidden && value === text(subjects);
-      if (!valid() || this.subjects.checked !== subjects || this.preview.textContent !== value) {
+      const valid = () => current() && document.hasFocus() && !document.hidden && value === text(subjects, label);
+      const reviewed = () => this.subjects.checked === subjects && this.label.checked === label &&
+        this.preview.textContent === value && valid();
+      if (!reviewed()) {
         this.invalidate();
         return;
       }
-      ui("log-copy-status").textContent = "Context not copied. Check focus and review again.";
-      this.close();
-      this.send(event, { selection, text: value, current: valid });
+      const status = ui("log-copy-status");
+      status.textContent = "Context not copied. Check focus and review again.";
+      if (!this.files) {
+        this.close();
+        this.send(event, { selection, text: value, current: valid });
+        return;
+      }
+
+      // Never hand the ordinary grid fallback an open modal. Only this
+      // exact button, request and live review may deliver from Details.
+      this.copy.focus({ preventScroll: true });
+      const request: ContextCopy = { selection, text: value, current: () => this.owns(request) && reviewed() };
+      this.sending = request;
+      try {
+        if (this.owns(request) && reviewed()) this.send(event, request);
+      } finally {
+        this.sending = undefined;
+        if (this.dialog.open) this.close();
+      }
+      ui("revision-status").textContent = status.textContent;
     };
   }
 }
