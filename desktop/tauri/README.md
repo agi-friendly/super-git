@@ -3,7 +3,9 @@
 A read-only Tauri application for macOS and Windows. Practice uses real
 local Git repositories. The [AppKit trial](../../docs/desktop.md) remains
 available with its own profiles, Manager, Files, pinned drafts and commits.
-This application has no Git write or network controls.
+The standard build has no Git write or network controls. On macOS
+[Review Fetch](FETCH.md) can check Open Tabs offline. A separate
+Fetch Practice app can transfer only its generated examples.
 
 ## Build
 

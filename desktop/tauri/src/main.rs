@@ -3,6 +3,8 @@
 mod changes;
 mod combined;
 mod discovery;
+#[cfg(target_os = "macos")]
+mod fetch;
 mod inspection;
 mod links;
 mod navigation;
@@ -41,6 +43,7 @@ use tauri::{
 use worker::Source;
 
 const DENIED: &str = "This request is unavailable.";
+#[cfg(not(all(target_os = "macos", feature = "fetch-practice")))]
 const START: &str = "Use Practice or launch with --folder and an exact standalone checkout.";
 
 struct Host {
@@ -52,6 +55,8 @@ struct Host {
     check: bool,
     reports: Mutex<[Option<Value>; 2]>,
     opening: AtomicBool,
+    #[cfg(target_os = "macos")]
+    fetch: Arc<fetch::Service>,
 }
 impl Host {
     fn practice(&self) -> bool {
@@ -93,11 +98,17 @@ struct AppInfo {
     workspace_changes: bool,
     native_signals: bool,
     patch_export: bool,
+    fetch_review: bool,
+    fetch_example: bool,
 }
 
 #[tauri::command]
 fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, String> {
     let i = index(window.label())?;
+    #[cfg(target_os = "macos")]
+    if i == 0 {
+        host.fetch.revoke();
+    }
     let key = host.views[i].begin()?;
     if i == 0 {
         if let Some(o) = &host.organizer {
@@ -111,12 +122,15 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
     };
     // The new native dialogs are being exercised only with Manager Practice.
     // A standalone Practice log or secondary window has no organizer grant.
-    let example = i == 0 && host.organizer.as_ref().is_some_and(|m| m.practice());
+    let lab = cfg!(all(target_os = "macos", feature = "fetch-practice"));
+    let example = !lab && i == 0 && host.organizer.as_ref().is_some_and(|m| m.practice());
     Ok(AppInfo {
         workspace: if i == 0 { workspace } else { None },
-        scan_available: cfg!(target_os = "macos"),
+        scan_available: !lab && cfg!(target_os = "macos"),
+        fetch_review: cfg!(target_os = "macos") && !example && i == 0 && host.organizer.is_some(),
+        fetch_example: lab && i == 0,
         direct_finder: example && cfg!(windows),
-        native_signals: i == 0 && host.organizer.is_some() && cfg!(target_os = "macos"),
+        native_signals: !lab && i == 0 && host.organizer.is_some() && cfg!(target_os = "macos"),
         patch_export: example && cfg!(target_os = "macos"),
         workspace_changes: i == 0
             && host.organizer.as_ref().is_some_and(|m| !m.practice())
@@ -214,6 +228,13 @@ async fn organize(
     generation: u64,
     request: organizer::Request,
 ) -> Result<organizer::Response, String> {
+    #[cfg(all(target_os = "macos", feature = "fetch-practice"))]
+    if !matches!(
+        &request,
+        organizer::Request::Layout { .. } | organizer::Request::Verify {}
+    ) {
+        return Err(DENIED.into());
+    }
     let manager = host.manager(&window, &session)?;
     let view = host.views[0].clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -300,7 +321,9 @@ fn internal_url(url: &tauri::Url) -> bool {
 fn create_view(app: &AppHandle, secondary: bool) -> tauri::Result<()> {
     let host = app.state::<Host>();
     let label = if secondary { "secondary" } else { "primary" };
-    let title = if host.practice() {
+    let title = if cfg!(all(target_os = "macos", feature = "fetch-practice")) {
+        "Super Git · Fetch Practice · Isolated examples"
+    } else if host.practice() {
         "Super Git · Practice · Read Only"
     } else {
         "Super Git · Log · Read Only"
@@ -328,7 +351,21 @@ fn create_view(app: &AppHandle, secondary: bool) -> tauri::Result<()> {
     let window = builder.build()?;
     let view = host.views[usize::from(secondary)].clone();
     let manager = host.organizer.clone();
+    #[cfg(target_os = "macos")]
+    let fetch = host.fetch.clone();
     window.on_window_event(move |event| {
+        #[cfg(target_os = "macos")]
+        if !secondary {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if fetch.busy() {
+                    fetch.revoke();
+                    api.prevent_close();
+                }
+            }
+            if let tauri::WindowEvent::Destroyed = event {
+                fetch.revoke();
+            }
+        }
         if let tauri::WindowEvent::Destroyed = event {
             view.close();
             if !secondary {
@@ -431,11 +468,23 @@ fn run() -> Result<(), String> {
     }
     let check = args.next_if(|s| s == "--check").is_some();
     let test = !check && args.next_if(|s| s == "--probe").is_some();
-    let (source, organizer) = match (
-        args.next().as_deref().and_then(|s| s.to_str()),
-        args.next(),
-        args.next(),
-    ) {
+    let mode = args.next();
+    let mode = mode.as_deref().and_then(|s| s.to_str());
+    #[cfg(all(target_os = "macos", feature = "fetch-practice"))]
+    let (service, trial_manager) = {
+        if mode != Some("--fetch-practice") || test {
+            return Err(DENIED.into());
+        }
+        let path = args.next().ok_or(DENIED)?;
+        if args.next().is_some() {
+            return Err(DENIED.into());
+        }
+        fetch::Service::open(std::path::Path::new(&path), check)?
+    };
+    #[cfg(all(target_os = "macos", feature = "fetch-practice"))]
+    let (source, organizer) = (None::<Source>, Some(Arc::new(trial_manager)));
+    #[cfg(not(all(target_os = "macos", feature = "fetch-practice")))]
+    let (source, organizer) = match (mode, args.next(), args.next()) {
         (Some("--practice"), Some(path), None) => (Some(Source::Practice(path.into())), None),
         (Some("--folder"), Some(path), None) if !check => (Some(Source::Folder(path.into())), None),
         (Some(mode @ ("--organizer" | "--manager-practice")), Some(path), None)
@@ -476,6 +525,8 @@ fn run() -> Result<(), String> {
             std::process::exit(1);
         });
     }
+    #[cfg(all(target_os = "macos", not(feature = "fetch-practice")))]
+    let service = fetch::Service::default();
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.activate_ignoring_other_apps(!check);
@@ -489,8 +540,12 @@ fn run() -> Result<(), String> {
             check,
             reports: Default::default(),
             opening: AtomicBool::new(false),
+            #[cfg(target_os = "macos")]
+            fetch: Arc::new(service),
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            fetch::fetch_review,
             catalog,
             history,
             cancel,
@@ -528,6 +583,17 @@ fn run() -> Result<(), String> {
         }
         app
     };
+    #[cfg(all(target_os = "macos", feature = "fetch-practice"))]
+    app.run(|app, event| {
+        if let tauri::RunEvent::ExitRequested { api, .. } = event {
+            let host = app.state::<Host>();
+            if host.fetch.busy() {
+                host.fetch.revoke();
+                api.prevent_exit();
+            }
+        }
+    });
+    #[cfg(not(all(target_os = "macos", feature = "fetch-practice")))]
     app.run(|_, _| {});
     Ok(())
 }

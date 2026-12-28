@@ -53,6 +53,10 @@ enum Operation {
     },
     ReviewFamily,
     Overview,
+    #[cfg(target_os = "macos")]
+    FetchReview {
+        others: Vec<crate::fetch::Member>,
+    },
     Track(Box<crate::tracking::Request>),
     Preview {
         request: crate::preview::Request,
@@ -102,6 +106,29 @@ pub fn track(
     cancel: &AtomicBool,
 ) -> Result<crate::tracking::Report, String> {
     invoke(source, Operation::Track(Box::new(query)), cancel)
+}
+
+#[cfg(all(target_os = "macos", not(feature = "fetch-practice")))]
+pub fn fetch_review(
+    group: &[crate::fetch::Member],
+    cancel: &AtomicBool,
+) -> Result<crate::fetch::Group, String> {
+    let (first, others) = group.split_first().ok_or(FAILED)?;
+    if others.len() >= 4 {
+        return Err(FAILED.into());
+    }
+    let source = Source::Member {
+        id: first.repo,
+        checkout: Box::new(first.checkout.clone()),
+        boundary: None,
+    };
+    invoke(
+        &source,
+        Operation::FetchReview {
+            others: others.to_vec(),
+        },
+        cancel,
+    )
 }
 
 pub fn overview(source: &Source, cancel: &AtomicBool) -> Result<crate::overview::Summary, String> {
@@ -413,7 +440,7 @@ fn verify_entries(root: &Path, root_id: Option<&str>, entries: &[Checkout]) -> R
     Ok(())
 }
 
-const OFFLINE: &[(&str, &str)] = &[
+pub(crate) const OFFLINE: &[(&str, &str)] = &[
     ("GIT_CONFIG_NOSYSTEM", "1"),
     ("GIT_ATTR_NOSYSTEM", "1"),
     ("GIT_TERMINAL_PROMPT", "0"),
@@ -521,7 +548,11 @@ fn invoke_checked<T: DeserializeOwned>(
     let workspace = matches!(operation, Operation::Changes { .. })
         && matches!(source, Source::Member { boundary: None, .. });
     #[cfg(target_os = "macos")]
-    let local_scratch = workspace || matches!(operation, Operation::Patch(_));
+    let local_scratch = workspace
+        || matches!(
+            operation,
+            Operation::Patch(_) | Operation::FetchReview { .. }
+        );
     let data = serde_json::to_vec(&(source, operation)).map_err(|_| FAILED)?;
     if data.len() > if tracking { FAMILY_INPUT } else { INPUT } {
         return Err(LIMIT.into());
@@ -787,6 +818,26 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
                 *query,
                 boundary.as_deref(),
             ))
+        }
+        #[cfg(target_os = "macos")]
+        Operation::FetchReview { others } => {
+            let Source::Member {
+                id,
+                checkout,
+                boundary: None,
+            } = source
+            else {
+                return Err(FAILED.into());
+            };
+            if others.len() >= 4 {
+                return Err(FAILED.into());
+            }
+            let mut members = vec![crate::fetch::Member {
+                repo: id,
+                checkout: *checkout,
+            }];
+            members.extend(others);
+            reply(Ok(crate::fetch::offline(&members)))
         }
         Operation::Overview => {
             let Source::Member { id, checkout, .. } = &source else {

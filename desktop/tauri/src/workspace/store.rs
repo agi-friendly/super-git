@@ -84,6 +84,14 @@ impl Store {
         Ok(store)
     }
 
+    #[cfg(all(target_os = "macos", feature = "fetch-practice"))]
+    pub(super) fn verify_current(&self) -> Result<(), String> {
+        if self.observe()? != self.saved {
+            return Err(STALE.into());
+        }
+        Ok(())
+    }
+
     pub fn bytes(&self) -> Option<&[u8]> {
         self.saved.as_ref().map(|s| s.bytes.as_slice())
     }

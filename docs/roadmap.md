@@ -13,8 +13,10 @@ reopen explicit local links, and annotate loaded rows. Path cues and saved
 checkpoints require the macOS verification path. Explicit Changes inspection
 is available on verified pins with Apple Git in the primary macOS Organizer.
 It requires a self-contained index with a valid format-specific checksum
-when an index exists. Work execution
-receipts, Windows working status and network actions remain separate gates.
+when an index exists. The standard macOS Organizer can
+[review HTTPS readiness](../desktop/tauri/FETCH.md) offline. Explicit
+transport is confined to an optional macOS practice build. User repository
+transfers, work execution receipts and Windows working status remain gated.
 
 
 [The first Tauri slice](adr/0028-tauri-log.md) targets macOS and Windows

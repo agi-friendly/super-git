@@ -131,6 +131,13 @@ impl Organizer {
     pub fn open(dir: &Path, practice: bool, check: bool) -> Result<Self, String> {
         let base = dir.parent().ok_or(INVALID)?;
         let name = base.file_name().and_then(|s| s.to_str()).ok_or(INVALID)?;
+        if base
+            .parent()
+            .is_some_and(|p| p.ends_with("fetch-lab/organizer/v1"))
+            && !cfg!(all(target_os = "macos", feature = "fetch-practice"))
+        {
+            return Err(INVALID.into());
+        }
         let allowed = match (practice, check) {
             (true, true) => "practice-check",
             (true, false) => "practice-v1",
@@ -187,6 +194,32 @@ impl Organizer {
             }
         }
         Ok(result)
+    }
+
+    #[cfg(all(target_os = "macos", feature = "fetch-practice"))]
+    pub(crate) fn fetch_fixture(
+        dir: &Path,
+        root: &Path,
+        entries: Vec<Checkout>,
+    ) -> Result<Self, String> {
+        let mut manager = Self::open(dir, false, false)?;
+        // Constrain every later viewer grant, including a second window.
+        manager.examples = Some(root.to_owned());
+        let mut state = manager.lock()?;
+        if !state.model.snapshot().entries.is_empty() || entries.len() != 4 {
+            return Err(INVALID.into());
+        }
+        for entry in &entries {
+            manager.allow_checkout(entry)?;
+        }
+        let ids = state.model.register(0, entries)?;
+        for id in ids {
+            let revision = state.model.snapshot().revision;
+            state.model.apply(revision, Action::Open { repo: id })?;
+        }
+        state.model.verify_current()?;
+        drop(state);
+        Ok(manager)
     }
 
     pub fn practice(&self) -> bool {
@@ -277,6 +310,9 @@ impl Organizer {
     // Recheck the sealed example before using Practice-only operations.
     // Read-only inspection of a real work target uses a different grant.
     pub fn verify_sample(&self) -> Result<(), String> {
+        if cfg!(all(target_os = "macos", feature = "fetch-practice")) {
+            return Err(UNAVAILABLE.into());
+        }
         if self.examples.is_none() {
             return Err(UNAVAILABLE.into());
         }

@@ -136,6 +136,10 @@ pub async fn committed_patch(
     generation: u64,
     request: Request,
 ) -> Result<Reply, String> {
+    // The Fetch Practice broker speaks only its one-use login protocol.
+    if cfg!(feature = "fetch-practice") {
+        return Err(DENIED.into());
+    }
     let manager = host.manager(&window, &session)?;
     let view = host.views[0].clone();
     let hidden = host.check;

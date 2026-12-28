@@ -604,6 +604,24 @@ publish links. Pressing Return still uses the ordinary verified detail
 reader. Opening the patch can focus a matched file without excluding
 other changes. See [the decision](adr/0012-interest-cues.md).
 
+### Tauri Fetch review
+
+A standard macOS Organizer checks HTTPS readiness through the isolated
+reader. Resolve all Open Tabs from native workspace IDs and approved
+checkout generations. Reject an outside local sender before a probe.
+The webview gets group members, validated host names and local ref
+observations. The standard binary cannot deserialize an execution request.
+
+[Fetch Practice](../desktop/tauri/FETCH.md) has its own launcher, identity
+and fresh private workspace. Bind the exact local bare path or the
+disposable loopback endpoint, certificate and approved family to a
+one-use review. Only a decision from the native primary owner can
+authorize one group. Check the same inputs again, synchronize private
+intent before dispatch and report only verified tracking updates. An
+unconfirmed operation blocks additional transfers. A generated login
+belongs only to the designated loopback test group. Never transfer a
+login or approval to another group, profile or process invocation.
+
 ### Reviewed local fetch
 
 **Review Fetch** refreshes local information for Open Tabs and starts
