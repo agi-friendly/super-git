@@ -6,6 +6,10 @@ available with its own profiles, Manager, Files, pinned drafts and commits.
 The standard build has no Git write or network controls. On macOS
 [Review Fetch](FETCH.md) can check Open Tabs offline. A separate
 Fetch Practice app can transfer only its generated examples.
+[Changes Practice](changes-practice/README.md) is an isolated trial for
+comparing one generated checkout's HEAD, index and working files.
+The ordinary Windows capability remains unavailable.
+
 [Writer Lab](WRITER-LAB.md) is an optional macOS build with its own
 disposable workspaces and a separate native confirmation step.
 Its [Work History](WRITER-LAB.md#work-history) browser checks recorded

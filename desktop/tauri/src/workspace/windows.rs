@@ -1,21 +1,19 @@
 //! Use the launcher's local profile, without modifying its inherited ACL.
 //! The core's directory verifier handles drive, NTFS and ancestor identity.
 use std::fs::{File, Metadata, OpenOptions};
-use std::mem::{offset_of, size_of, size_of_val};
 use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Component, Path, PathBuf, Prefix};
-use std::ptr::null_mut;
 
-use windows_sys::Win32::Foundation::CloseHandle;
-use windows_sys::Win32::Security::*;
 use windows_sys::Win32::Storage::FileSystem::{
     GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_OFFLINE,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 use super::store::UNSAFE;
+
+mod acl;
+use acl::private;
 
 pub type Id = (u32, u32, u32);
 
@@ -87,97 +85,15 @@ pub fn id(file: &File) -> Result<Id, String> {
     ))
 }
 
-fn private(file: &File) -> Result<(), String> {
-    // Keep the token/descriptor buffers word-aligned and alive while Win32
-    // uses their interior pointers. A larger descriptor fails closed.
-    let mut token = null_mut();
-    let mut user = [0_u64; 64];
-    let mut descriptor = vec![0_u64; 8192];
-    let mut needed = 0;
-    let mut owner = null_mut();
-    let mut acl = null_mut();
-    let mut present = 0;
-    let mut defaulted = 0;
-    // SAFETY: Win32 writes only to the supplied buffers. Check every call,
-    // SID and ACE layout before using the pointed-to data.
-    unsafe {
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return Err(UNSAFE.into());
-        }
-        let ok = GetTokenInformation(
-            token,
-            TokenUser,
-            user.as_mut_ptr().cast(),
-            size_of_val(&user) as u32,
-            &mut needed,
-        );
-        CloseHandle(token);
-        if ok == 0 || (needed as usize) < size_of::<TOKEN_USER>() {
-            return Err(UNSAFE.into());
-        }
-        let sid = (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid;
-        let sd = descriptor.as_mut_ptr().cast();
-        if sid.is_null()
-            || IsValidSid(sid) == 0
-            || GetKernelObjectSecurity(
-                file.as_raw_handle(),
-                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-                sd,
-                size_of_val(descriptor.as_slice()) as u32,
-                &mut needed,
-            ) == 0
-            || IsValidSecurityDescriptor(sd) == 0
-            || GetSecurityDescriptorOwner(sd, &mut owner, &mut defaulted) == 0
-            || owner.is_null()
-            || EqualSid(owner, sid) == 0
-            || GetSecurityDescriptorDacl(sd, &mut present, &mut acl, &mut defaulted) == 0
-            || present == 0
-            || acl.is_null()
-            || IsValidAcl(acl) == 0
-        {
-            return Err(UNSAFE.into());
-        }
-        for index in 0..(*acl).AceCount {
-            let mut ace = null_mut();
-            if GetAce(acl, u32::from(index), &mut ace) == 0 || ace.is_null() {
-                return Err(UNSAFE.into());
-            }
-            let header = *ace.cast::<ACE_HEADER>();
-            // Simple ACCESS_DENIED_ACE cannot widen access. Only accept
-            // ordinary ACCESS_ALLOWED_ACE for the owner, SYSTEM and admins.
-            if header.AceType == 1 {
-                continue;
-            }
-            if header.AceType != 0
-                || (header.AceSize as usize) < offset_of!(ACCESS_ALLOWED_ACE, SidStart) + 8
-            {
-                return Err(UNSAFE.into());
-            }
-            let trustee = ace.byte_add(offset_of!(ACCESS_ALLOWED_ACE, SidStart));
-            if IsValidSid(trustee) == 0
-                || (EqualSid(trustee, sid) == 0
-                    && IsWellKnownSid(trustee, WinLocalSystemSid) == 0
-                    && IsWellKnownSid(trustee, WinBuiltinAdministratorsSid) == 0
-                    // Python 3.13+ uses OWNER RIGHTS for mkdir(0o700). It
-                    // represents this object's already-verified owner only.
-                    && IsWellKnownSid(trustee, WinCreatorOwnerRightsSid) == 0
-                    && !(u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0
-                        && IsWellKnownSid(trustee, WinCreatorOwnerSid) != 0))
-            {
-                return Err(UNSAFE.into());
-            }
-        }
-    }
-    Ok(())
-}
-
 // Only synthetic objects in tempdir. These tests neither read nor change
 // an existing profile's ACL.
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+    use std::ptr::null_mut;
     use tempfile::tempdir;
+    use windows_sys::Win32::Security::*;
 
     fn set_test_acl(file: &File, broad: bool) {
         // GENERIC_ALL for the current owner; READ_CONTROL for Everyone only

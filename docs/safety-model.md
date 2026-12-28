@@ -19,6 +19,12 @@ Each window uses a separate session. Changing a viewing scope grants no
 authority to pin a target or mutate Git. Status is unavailable. A cached
 remote-tracking ref says nothing about current server state.
 
+[Changes Practice](../desktop/tauri/changes-practice/README.md) accepts
+only a fixed private example, with no arbitrary paths or Git arguments
+in IPC. A comparison requires the issued proof, exact row and side.
+Refuse uncertain status or changed membership. The trial adds no working
+status, checkout or write authority to a Windows workspace.
+
 The [Organizer](adr/0029-tauri-workspace.md) adds explicit local checkout
 and family review. The launcher handles native choices. The application
 revalidates scoped grants, their directory generations and selected

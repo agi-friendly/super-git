@@ -215,6 +215,17 @@ pub(super) fn read_exact(path: &Path) -> io::Result<Held> {
     Ok(held)
 }
 
+// Preserve every ancestor hold until the sample has finished comparing
+// its bounded set of entries. A directory handle alone cannot freeze names.
+#[cfg(feature = "changes-practice")]
+pub(super) fn hold_directory(path: &Path) -> io::Result<Held> {
+    let held = checked_with(path, true, true, |_, _| {})?;
+    if !held.identity.directory || held.canonical.as_os_str() != path.as_os_str() {
+        return Err(invalid("Expected an exact practice directory."));
+    }
+    Ok(held)
+}
+
 // Discovery needs the same exact data/list hold as the direct byte reader,
 // including for a marker file whose contents it must never read.
 pub(super) fn discovery_open(path: &Path) -> io::Result<(PathBuf, File, Identity, Vec<File>)> {

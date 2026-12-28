@@ -16,6 +16,17 @@ commit ID and keeps a temporary reading position. It has no write adapter,
 path input or connection to the AppKit session store. See the
 [build and verification guide](../desktop/tauri/README.md).
 
+### Synthetic Changes inspection
+
+[Changes Practice](../desktop/tauri/changes-practice/README.md) has an
+independent Tauri manifest, dependency lock and three-command interface.
+A fixed local launcher generates a standalone Git family of one. The
+reader pairs verified loose objects, a self-contained index and regular
+working bytes in memory. It shares the core change and side types, index
+validator, Windows path identity and private ACL checks. No worker launches
+Git to compute a displayed change. Only the independent test oracle uses
+a local Git executable.
+
 ### Tauri Organizer
 
 [ADR 0029](adr/0029-tauri-workspace.md) adds a primary-window catalog.

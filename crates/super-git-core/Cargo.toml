@@ -4,6 +4,10 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
+[features]
+# Only the standalone Changes rehearsal consumes sealed index bytes on Windows.
+changes-practice = ["dep:sha1_smol"]
+
 [dependencies]
 directories.workspace = true
 serde.workspace = true
@@ -16,4 +20,5 @@ thiserror.workspace = true
 rustix.workspace = true
 sha1_smol = "=1.0.1"
 [target.'cfg(windows)'.dependencies]
+sha1_smol = { version = "=1.0.1", optional = true }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security"] }

@@ -19,6 +19,11 @@ transport is confined to an optional macOS practice build. User repository
 transfers, work execution receipts and Windows working status remain gated.
 
 
+[Changes Practice](../desktop/tauri/changes-practice/README.md) isolates
+a read-only, three-version example from ordinary workspace permissions.
+Windows native verification and support for real working trees are
+separate gates.
+
 [The first Tauri slice](adr/0028-tauri-log.md) targets macOS and Windows
 with a shared read-only log. Verify both platform webviews and native
 input independently. The [Organizer](adr/0029-tauri-workspace.md) adds linked checkout grants,

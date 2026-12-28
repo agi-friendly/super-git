@@ -26,6 +26,8 @@ pub(crate) mod filters;
 pub mod locate;
 pub mod overview;
 pub mod refs;
+#[cfg(all(windows, feature = "changes-practice"))]
+pub mod sample_handle;
 #[cfg(windows)]
 mod windows_identity;
 pub mod working_diff;
