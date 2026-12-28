@@ -102,6 +102,7 @@ interface ManagerHost {
   verify(): Promise<WorkspaceSnapshot>;
   cancel(): Promise<void>;
   work(visible: boolean): void;
+  leaveCombined?(): void;
   scanAvailable: boolean;
 }
 
@@ -472,6 +473,9 @@ class RepoManager {
       if (!this.visible && this.openingTab !== undefined && this.state.tabs.includes(id)) this.queuedTab = id;
       return;
     }
+    // Both tab clicks and tab shortcuts must leave the paired view before
+    // deciding whether this is just a return to the mounted single log.
+    this.host.leaveCombined?.();
     if (!this.visible && id === this.state.viewing && this.entry(id).available) {
       this.switchMode(false);
       return;
@@ -483,8 +487,17 @@ class RepoManager {
   private key(event: KeyboardEvent) {
     if (document.getElementById?.("change-view")?.hidden === false) return;
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key === "Process" ||
-        (event.metaKey && event.ctrlKey) || document.querySelector("dialog[open]:not([data-space])")) return;
+        (event.metaKey && event.ctrlKey) ||
+        document.querySelector("dialog[open]:not([data-space]):not(#combined-dialog)")) return;
     const mod = event.metaKey || event.ctrlKey;
+    const code = event.code;
+    const bracket = mod && event.shiftKey && (code === "BracketLeft" || code === "BracketRight");
+    const cycle = (event.ctrlKey && !event.metaKey && event.key === "Tab") || bracket;
+    const number = mod && !event.shiftKey && /^Digit[1-9]$/.test(code);
+    // Combined is a nonmodal view. Only tab navigation can reach the
+    // underlying strip; in particular, never close a hidden Work tab.
+    if (document.getElementById?.("combined-dialog")?.hasAttribute("open") &&
+        (event.altKey || !(cycle || number))) return;
     if (this.visible && mod && !event.altKey && !event.shiftKey && (event.key.toLowerCase() === "f" || event.code === "KeyF")) {
       event.preventDefault();
       if (!(event.target instanceof HTMLInputElement)) document.getElementById("manager-search")?.focus();
@@ -508,20 +521,18 @@ class RepoManager {
       return;
     }
     const { tabs, viewing } = this.state;
-    const code = event.code;
-    const bracket = mod && event.shiftKey && (code === "BracketLeft" || code === "BracketRight");
     if (mod && !event.shiftKey && code === "KeyO") {
       event.preventDefault();
       if (!event.repeat) this.pickFromWork(event);
     } else if (mod && event.shiftKey && code === "KeyM") {
       event.preventDefault();
       if (!event.repeat && !this.inFlight) this.switchMode(true);
-    } else if ((event.ctrlKey && !event.metaKey && event.key === "Tab") || bracket) {
+    } else if (cycle) {
       event.preventDefault();
       const position = tabs.indexOf(this.queuedTab ?? this.openingTab ?? viewing!);
       const previous = bracket ? code === "BracketLeft" : event.shiftKey;
       if (tabs.length) this.open(tabs[(position + (previous ? -1 : 1) + tabs.length) % tabs.length]);
-    } else if (mod && !event.shiftKey && /^Digit[1-9]$/.test(code)) {
+    } else if (number) {
       event.preventDefault();
       const id = tabs[Number(code.slice(-1)) - 1];
       if (id !== undefined) this.open(id);

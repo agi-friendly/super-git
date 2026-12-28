@@ -176,6 +176,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     const pair = [three, one];
     const opened = [];
     let fileStatistics = null;
+    let linkedHeads = null;
 
     if (!restart) {
       managerStage("family-search");
@@ -235,6 +236,19 @@ async function runManagerChecks(app: LogApp): Promise<void> {
           await click(`button[data-open="${id}"]`);
         }
         opened.push(work(id, map));
+        if (id === two) {
+          stage = "combined linked worktrees";
+          await click("#manager-toggle");
+          await click('button[data-browse="tabs"]');
+          await click(`button[data-pin="${one}"]`);
+          await click("#manager-toggle");
+          work(two, one);
+          linkedHeads = await checkLinkedHeads(app, two, one);
+          await click("#manager-toggle");
+          await click(`button[data-pin="${map}"]`);
+          expect(state().target === map && state().viewing === two);
+          await click('button[data-browse="all"]');
+        }
         if (id === north && app.info.file_statistics) {
           managerStage("file-statistics");
           stage = "changed files";
@@ -361,7 +375,8 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       checkContextPreview(app);
     } else expect(ui("find-action").hidden);
     stage = "combined history";
-    try { await checkCombined(app); } catch (error) {
+    let combinedHeads;
+    try { combinedHeads = await checkCombined(app); } catch (error) {
       if (error instanceof Error && error.message.startsWith("Combined check failed")) stage = error.message;
       throw error;
     }
@@ -430,7 +445,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     const saved = state();
     return {
       ok: true, tracking: app.info.native_signals, preview: app.info.sample_changes, overview: true, refs: true, linked: true, combined: true, signals: true, checkpoint: app.info.native_signals, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
-      branches, patchPreview: app.info.patch_export, fileStatistics, tabChooser: true,
+      branches, combinedHeads, linkedHeads, patchPreview: app.info.patch_export, fileStatistics, tabChooser: true,
       selectedFiles: app.info.selected_files && app.selectedFiles !== null && app.quickLook !== null,
       tabs: saved.tabs, spaces: saved.spaces.map(space => space.members),
       viewing: saved.viewing, target: saved.target,

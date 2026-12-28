@@ -137,11 +137,17 @@ class LogApp {
       if (info.sealed_changes || !this.workspace || this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled) return;
       this.overview.open();
     };
-    this.combined = this.workspace && !info.sealed_changes ? new CombinedPane(() => this.workspace, window.sg.combined) : null;
-    ui("show-combined").onclick = () => {
-      if (this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled || this.history.busy) return;
-      void this.combined?.open();
-    };
+    this.combined = this.workspace && !info.sealed_changes ? new CombinedPane(
+      () => this.workspace, window.sg.combined, visible => this.combinedMode(visible),
+    ) : null;
+    if (this.combined) {
+      ui("show-combined").onclick = () => {
+        if (this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled ||
+            this.history.busy || this.composing() || !ui("change-view").hidden) return;
+        this.combined?.open();
+      };
+      ui("manager-toggle").addEventListener("click", () => this.combined?.close(), true);
+    }
     this.links = this.workspace && !info.sealed_changes ? new LinkedWork(this.history, async (request, signal) => {
       if (request.kind === "open") {
         this.record();
@@ -265,6 +271,23 @@ class LogApp {
     if (this.selectedFiles) new ResizeObserver(() => this.paint()).observe(this.scroll);
   }
 
+  private combinedMode(visible: boolean) {
+    document.querySelector("main")!.inert = visible;
+    ui("show-combined").setAttribute("aria-pressed", String(visible));
+    ui<HTMLButtonElement>("tab-add").disabled = visible;
+    if (this.workHistory) this.workHistory.button.hidden = visible;
+    if (visible) {
+      this.quickLook?.invalidate();
+      this.selectedFiles?.close();
+      this.following?.pause();
+    } else {
+      this.following?.resume();
+      this.grid.focus({ preventScroll: true });
+      this.paint();
+    }
+    this.updateChanges();
+  }
+
   private leaveChanges() {
     document.querySelector("main")!.inert = false;
     ui("repos").inert = false;
@@ -292,7 +315,8 @@ class LogApp {
   }
 
   private updateChanges() {
-    ui("show-overview").hidden = this.info.sealed_changes || !this.workspace?.tabs.length ||
+    const comparing = !!this.combined?.visible;
+    ui("show-overview").hidden = comparing || this.info.sealed_changes || !this.workspace?.tabs.length ||
       !!this.manager?.visible || !ui("change-view").hidden;
     if (this.fetchReview) {
       this.fetchReview.button.hidden = ui("show-overview").hidden;
@@ -301,8 +325,13 @@ class LogApp {
     const pair = this.workspace && this.workspace.viewing !== null && this.workspace.target !== null &&
       this.workspace.viewing !== this.workspace.target;
     ui("show-combined").hidden = !this.combined || !pair || !!this.manager?.visible || !ui("change-view").hidden;
-    ui<HTMLButtonElement>("show-combined").disabled = this.history.busy;
-    ui("show-draft").hidden = !this.draft || this.workspace?.target == null || !!this.manager?.visible || !ui("change-view").hidden;
+    const tab = ui<HTMLButtonElement>("show-combined");
+    const available = pair && combinedPair(this.workspace);
+    tab.disabled = this.history.busy || !available;
+    tab.title = available ? "Compare local HEADs · Viewing #" + this.workspace!.viewing +
+      " and Work Target #" + this.workspace!.target + " · independent of the viewed ref" :
+      "Choose two available checkouts in Manager.";
+    ui("show-draft").hidden = comparing || !this.draft || this.workspace?.target == null || !!this.manager?.visible || !ui("change-view").hidden;
     ui<HTMLButtonElement>("show-draft").disabled = this.history.busy;
     const target = this.changes?.pinned;
     if (ui("change-view").hidden) {
@@ -310,7 +339,7 @@ class LogApp {
       ui("status-scope").textContent = blocked ? "Changes requires Apple Git and default Git environment" :
         target ? "Working status not checked" : "Working status unavailable";
     }
-    ui("show-changes").hidden = !target || !!this.manager?.visible || !ui("change-view").hidden;
+    ui("show-changes").hidden = comparing || !target || !!this.manager?.visible || !ui("change-view").hidden;
     ui("show-changes").title = target ? "Inspect Work Target #" + target.id + " · " + changeLabel(target.name) : "";
     ui<HTMLButtonElement>("show-changes").disabled = this.history.busy;
   }
@@ -326,6 +355,7 @@ class LogApp {
         this.changes?.close();
         this.leaveChanges();
       }
+      this.combined?.close();
       const job = ++this.managerJob;
       this.record();
       await this.saving;
@@ -363,6 +393,7 @@ class LogApp {
         return reply;
       } : undefined,
       action: action => update({kind: "layout", action}),
+      leaveCombined: () => this.combined?.suspend(),
       pick: async scan => { await update({kind: "pick", scan}); return this.proposal; },
       more: () => review({kind: "more", token: this.proposal?.token ?? ""}),
       rescan: root => review({kind: "rescan", root}),
@@ -465,6 +496,8 @@ class LogApp {
   }
 
   private open(repo: Repository, scope = "HEAD", reading?: WorkspaceReading | null) {
+    // A new native Open invalidates the paired cursor, even at the same tip.
+    this.combined?.close();
     this.quickLook?.invalidate();
     this.search.value = "";
     this.query = "";

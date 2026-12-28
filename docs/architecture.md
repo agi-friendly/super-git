@@ -151,8 +151,13 @@ repository identity, independent of the visible tabs and their order.
 
 ### Local history investigations
 
-A combined view holds two independent HEAD walks and validates both
-responses before publishing the pair. The primary Organizer retains
+The Tauri Combined HEADs tab holds two independent HEAD walks and validates
+both responses before publishing the pair. The primary Organizer supplies
+the current viewing checkout and the pinned work target. The display
+keeps one occurrence per source and full object ID, even for shared
+ancestry. A source filter never grants a read. The same window can resume
+the loaded pair until a new log, layout change or canceled read retires it.
+The primary Organizer retains
 the full page coordinates and current grants for explicit Linked Work
 membership. Jumps persist the resolved checkout and exact reading hint
 in one profile update. A group cannot grant access to a checkout.
@@ -325,7 +330,7 @@ revalidation fails. Helper input and output use separate pipes so large
 NUL-delimited path lists cannot deadlock on a full output buffer.
 
 The saved cursor tracks a single full commit ID. Searches, combined
-views and multi-row selections are temporary. The combined log displays
+views and multi-row selections are temporary. The AppKit combined log displays
 source labels in place of graph edges and orders loaded commits by time,
 preserving input order on ties. Shared ancestry collapses only within one
 repository family and local instance at an exact full ID. Titles and dates

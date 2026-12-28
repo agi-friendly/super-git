@@ -61,7 +61,9 @@ def oracle(profile, home):
             assert path not in expected
             expected[path] = ["—" if x == "-" else x for x in (added, removed)]
         stats = tip, expected
-    return branches, heads, anchor, stats
+    boundary = read(trees[0], "rev-list", "--topo-order", "--skip=99", "--max-count=2", "HEAD").splitlines()
+    assert len(boundary) == 2 and heads[3] == heads[4]
+    return branches, heads, anchor, stats, boundary
 
 
 def check_report(proc, restart, expected):
@@ -87,7 +89,13 @@ def check_report(proc, restart, expected):
     assert report["tabs"] == [atlas, north, south, one, three, two]
     assert report["spaces"] == [[three, one], report["tabs"]]
     assert report["viewing"] == atlas == report["target"]
-    branches, heads, anchor, stats = expected
+    branches, heads, anchor, stats, boundary = expected
+    assert report["combinedHeads"] == {
+        "viewer": one, "viewerHead": heads[3], "target": atlas, "boundary": boundary,
+    }
+    assert report["linkedHeads"] == (None if restart else [
+        {"checkout": two, "sha": heads[4]}, {"checkout": one, "sha": heads[3]},
+    ])
     if stats and not restart:
         observed = report["fileStatistics"]
         assert observed["commit"] == stats[0] and observed["localReads"] == 0

@@ -494,20 +494,31 @@ block the comparison. Windows reports this capability as unavailable.
 
 ## Investigate related work
 
-- In Organizer, open a different checkout while keeping a work target
-  pinned. **Combined HEADs** shows the two local HEAD histories. Search
-  loaded rows by source, author, committer, subject, ID or ref. Scroll
-  down or move toward the last few rows with the keyboard. Each request
-  checks both snapshots and page boundaries before advancing either side.
-  One pair can be in flight at a time. Appending rows keeps the active
-  source and commit, the first visible row and its pixel offset where
-  possible. **Next pages** and Command/Ctrl+L in the list remain available,
-  including when a filter hides the end. Stop or a failed check requires
-  **Reload both**. A shared ID is collapsed only within the same verified local
-  family and instance. The two reads do not form an atomic Git transaction.
-  If the source orders cannot be reconciled, inspect them individually.
-  Each source is limited to 10,000 loaded commits. Return to the previous
-  Work log without moving the target.
+- In the primary Organizer, open a checkout different from the pinned
+  Work Target and choose **Combined HEADs** beside the repository tabs.
+  This tab reads each checkout's local HEAD even if Work is browsing a
+  branch or tag. The target can be outside Open Tabs. The pair is fixed
+  by the two existing grants. Opening Combined never moves the target.
+- **Both HEADs**, **Viewing only** and **Work Target only** filter the loaded
+  rows locally. The same full ID gets a row per checkout, including linked
+  worktrees. Each row has its own labels, full ID, parents and source path
+  in the details area. Search by source, author, committer, subject, ID
+  or ref. Each source keeps Git order. Times interleave the two frontiers
+  but do not prove a global chronology or cross-repository graph.
+- **Partial** means there are more local rows. Scroll down, use the arrow
+  keys near the end or choose **Next pages** (Command/Ctrl+L in the list).
+  Each request rechecks both histories and reads up to 100 more commits
+  per checkout, even when filtering. An exhausted single-source view
+  does not advance the other side automatically. Shallow history can end
+  locally. Each source is limited to 10,000 loaded commits. The two reads
+  are separate observations. If orders conflict, inspect each log separately.
+- Click the current repository tab, use its number shortcut or choose
+  **Back to Log**. Returning to Combined keeps the last loaded snapshot,
+  filters, selected source and scroll position in that window. **Reload
+  both** starts a fresh pair. Opening another log, changing the layout,
+  entering Manager or interrupting a pending read discards the saved view.
+  Stop or a failed check requires a fresh read. No Combined cursor is
+  saved to the profile.
 - **Linked Work** records an explicit local relationship. Mark one
   selected row, select another commit, then link the pair with a name.
   Browse from either side. **Open Commit** checks the stored scope and
