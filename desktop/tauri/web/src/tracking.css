@@ -1,0 +1,20 @@
+#tracking-dialog { width: min(680px, 92vw); }
+.tracking-scroll { min-height: 0; display: flex; }
+.tracking-report {
+  overflow: auto; overscroll-behavior: contain; border: 1px solid var(--line);
+  min-width: 0; flex: 1; padding: 8px;
+}
+.tracking-report > strong { display: block; margin-bottom: 4px; }
+.tracking-parent + strong { margin-top: 12px; }
+.tracking-row { border-top: 1px solid var(--faint); padding-block: 6px; }
+.tracking-row .mgr-line { flex-wrap: wrap; }
+.tracking-row .mgr-branch { white-space: pre-wrap; overflow-wrap: anywhere; }
+#tracking-save { color: var(--blue); border-color: var(--blue); }
+
+/* Confirmation must show the distinguishing end of each approved path. */
+#tracking-dialog .mgr-path {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: visible;
+  text-overflow: clip;
+}

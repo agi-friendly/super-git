@@ -40,6 +40,12 @@ This directory contains the current product documentation for `super-git`.
 34. [Desktop setup, tabs, log selection, discovery, Repo Manager and verification](desktop.md)
 35. [Commit messages](contributing/commit-messages.md)
 
+36. [ADR 0029: Local Tauri workspace](adr/0029-tauri-workspace.md)
+
+## Desktop migration
+
+Use the [feature and verification matrix](desktop-parity.md) to compare the AppKit baseline with the shared desktop. Each release needs separate evidence for both supported platforms.
+
 ## Current Source Of Truth
 
 - `README.md` introduces the project for humans discovering it on GitHub.
@@ -80,7 +86,7 @@ Original research and dual-brain notes moved to:
 
 - [archive/original-notes](archive/original-notes/README.md)
 
-ADRs 0002 through 0028 record the desktop trials and their boundaries. The
+ADRs 0002 through 0029 record the desktop trials and their boundaries. The
 archived notes remain historical. The CLI still guards supported writes through
 the following lifecycle.
 

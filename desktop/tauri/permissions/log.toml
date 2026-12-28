@@ -1,9 +1,9 @@
 [[permission]]
 identifier = "read-history"
 description = "Read local history within the native launch grant. Report only in check mode."
-commands.allow = ["catalog", "history", "cancel", "report"]
+commands.allow = ["catalog", "history", "cancel", "report", "inspect_revision", "cancel_panel"]
 
 [[permission]]
 identifier = "open-history"
-description = "Open a second window on the same read-only grant."
-commands.allow = ["second"]
+description = "Open another viewer and organize locally approved checkouts in the primary window."
+commands.allow = ["second","organize","dismiss","remember","log_signals","track_family","overview_tab","combined_history","linked_work","stop_review","sample_preview","sample_changes","save_columns","draft"]

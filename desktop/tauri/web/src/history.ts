@@ -27,6 +27,11 @@ interface ForwardScan {
 
 type LogAction = "open" | "next" | "previous" | "oldest" | "newest" | "find";
 
+interface RestoreStep {
+  request: ReadRequest;
+  join: "open" | "next" | "previous";
+}
+
 function equalIds(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((sha, i) => sha === b[i]);
 }
@@ -129,7 +134,24 @@ class LogHistory {
   get hasPrevious() { return this.offset > 0; }
   get canReturn() { return this.bookmark !== null; }
 
-  async open(repo: Repository, scope = "HEAD") {
+  closeLog() {
+    this.stop();
+    this.repo = null;
+    this.scope = "HEAD";
+    this.snapshot = "";
+    this.head = this.branch = null;
+    this.refs = [];
+    this.total = null;
+    this.labels.clear();
+    this.shallow = false;
+    this.bookmark = this.resume = null;
+    this.error = this.message = "";
+    this.display([]);
+    this.choose(-1);
+    this.change(0);
+  }
+
+  async open(repo: Repository, scope = "HEAD", reading?: WorkspaceReading | null) {
     this.stop();
     this.repo = repo;
     this.scope = scope;
@@ -148,7 +170,7 @@ class LogHistory {
       this.change(0);
       return;
     }
-    await this.load("open");
+    await this.load("open", "", reading);
   }
 
   async next() {
@@ -213,7 +235,7 @@ class LogHistory {
   select(index: number, range = false, toggle = false) {
     const row = this.rows[index];
     if (!row) return;
-    if (this.action === "oldest" || this.action === "newest") this.stop();
+    if (this.action === "open" || this.action === "oldest" || this.action === "newest") this.stop();
     this.clearSearch();
     if (range && this.anchor >= 0) {
       if (!toggle) this.selected.clear();
@@ -234,10 +256,18 @@ class LogHistory {
     this.change();
   }
 
+  selectAll() {
+    if (this.busy || !this.rows.length) return;
+    this.clearSearch();
+    if (this.active < 0) this.choose(0);
+    this.selected = new Set(this.rows.map(row => row.sha));
+    this.change();
+  }
+
   clearSearch() {
     this.resume = null;
     this.message = "";
-    if (this.action === "find") this.cancel();
+    if (this.action === "find" || (this.action === "open" && this.rows.length)) this.cancel();
   }
 
   private match(commit: Commit, key: string): boolean {
@@ -382,17 +412,70 @@ class LogHistory {
       this.labels.set(page.head, names);
     }
     this.display([chunk]);
-    this.choose(this.rows.length ? 0 : -1);
-    return 0;
   }
 
-  private async load(action: LogAction, query = "") {
+  // The offset is a hint, never proof of a selection. The host resolves its
+  // own saved page under the fresh snapshot. Avoid walking arbitrary history
+  // on startup: read that page and at most one neighbor for the viewport.
+  private restore(reading: WorkspaceReading, chunks: LogChunk[], request: ReadRequest): RestoreStep | number {
+    const { scope, sha, offset, first, pixel } = reading;
+    const height = LogHistory.rowHeight;
+    if (scope !== this.scope || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(sha) ||
+        !Number.isInteger(offset) || offset < 0 || offset >= 200_000 ||
+        !Number.isInteger(first) || first < 0 || first >= 200_000 ||
+        !Number.isFinite(pixel) || pixel < 0 || pixel >= height) {
+      this.message = "Invalid saved reading position. Choose a commit.";
+      return 0;
+    }
+    const start = chunks[0].offset;
+    const tail = chunks[chunks.length - 1];
+    const index = chunks.flatMap(c => c.rows).findIndex(row => row.sha === sha);
+    const base = { repo: request.repo, scope, snapshot: this.snapshot };
+    if (index < 0) {
+      const page = Math.floor(offset / 100) * 100;
+      if (!request.snapshot && page && tail.next !== null) {
+        return {
+          request: { ...base, mode: "restore", offset: page },
+          join: page === tail.next ? "next" : "open",
+        };
+      }
+      // A new tip can push the last saved row just past the page. The seam
+      // tells us where to look, but selection still requires the full row.
+      if (tail.next !== null && tail.next < 200_000 && tail.nextSha === sha) {
+        return { request: { ...base, mode: "page", offset: tail.next }, join: "next" };
+      }
+      this.message = "Saved commit not found near its previous position. Choose a commit.";
+      return 0;
+    }
+    // Preserve the selected row's relative position if new commits moved it.
+    const anchor = Math.max(0, start + index + first - offset);
+    const end = tail.offset + tail.rows.length;
+    if (!request.snapshot || request.mode === "restore") {
+      if (anchor < start && anchor >= start - 100) {
+        return { request: { ...base, mode: "window", offset: start - 100 }, join: "previous" };
+      }
+      if (tail.next !== null && tail.next < 200_000 && anchor < end + 100 &&
+          (anchor - end) * height + pixel + this.viewportHeight() > 0) {
+        return { request: { ...base, mode: "page", offset: tail.next }, join: "next" };
+      }
+    }
+    this.display(chunks);
+    this.choose(index);
+    if (anchor < start || anchor >= end) {
+      this.message = "Restored the commit. Its previous viewport was outside the loaded pages.";
+      return Math.max(0, index - 3) * height;
+    }
+    return (anchor - start) * height + pixel;
+  }
+
+  private async load(action: LogAction, query = "", reading?: WorkspaceReading | null) {
     if (!this.repo) return;
     const repo = this.repo.id;
     const resume = action === "find" ? this.resume : null;
     const start = resume?.start ?? this.offset + this.active + 1;
     let chunks = resume ? [resume.tail] : this.chunks;
     let top: number | undefined;
+    let step: RestoreStep | undefined;
     let ticket = this.generation;
     this.action = action;
     this.error = this.message = "";
@@ -401,18 +484,38 @@ class LogHistory {
       // Search privately until a match arrives. Cancelling or exhausting the
       // budget must leave the visible window and its selection untouched.
       for (let count = 1; count <= LogHistory.searchPages; count++) {
-        const request = this.request(action, repo, chunks[chunks.length - 1]);
+        const request = step?.request ?? this.request(action, repo, chunks[chunks.length - 1]);
         ticket = ++this.generation;
-        this.change(action === "open" ? 0 : undefined);
+        this.change(action === "open" && !step ? 0 : undefined);
         if (ticket !== this.generation) return;
         const page = await window.sg.read(ticket, request);
         if (ticket !== this.generation) return;
         this.check(page, request);
-        chunks = verifiedWindow(action, chunks, page);
+        // The first page stays browsable while the saved location is read.
+        // A manual scroll there takes priority over a late automatic jump.
+        if (step && this.getScrollTop() > 0) {
+          this.message = "Kept your current position. Choose a commit.";
+          return;
+        }
+        chunks = verifiedWindow(step?.join ?? action, chunks, page);
         const chunk = chunks[chunks.length - 1];
         this.total = page.total ?? (page.next === null ? page.offset + page.commits.length : this.total);
-        if (action === "open") top = this.publishFirst(page, chunk);
-        else if (action === "oldest" || action === "newest") {
+        if (action === "open") {
+          if (!step) this.publishFirst(page, chunk);
+          if (!reading) {
+            this.choose(this.rows.length ? 0 : -1);
+            top = 0;
+          } else {
+            this.message = "";
+            const result = this.restore(reading, chunks, request);
+            if (typeof result !== "number") {
+              step = result;
+              this.message = "Restoring reading position…";
+              continue;
+            }
+            top = result;
+          }
+        } else if (action === "oldest" || action === "newest") {
           top = this.jump(chunks, action === "oldest");
         } else if (action === "find") {
           const index = chunk.rows.findIndex(row => this.match(row, query));

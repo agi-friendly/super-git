@@ -12,12 +12,52 @@ inspect -> preview -> execute -> undo
 ## Tauri log
 
 The [read-only application](adr/0028-tauri-log.md) admits only exact
-standalone checkouts. Each request verifies the approved directory
+standalone checkouts in its original folder mode. Each request verifies the approved directory
 generation, config and Git layout in a new offline reader. Its IPC cannot
 supply a Git command, filesystem location, revision expression or cursor.
 Each window uses a separate session. Changing a viewing scope grants no
 authority to pin a target or mutate Git. Status is unavailable. A cached
 remote-tracking ref says nothing about current server state.
+
+The [Organizer](adr/0029-tauri-workspace.md) adds explicit local checkout
+and family review. The launcher handles native choices. The application
+revalidates scoped grants, their directory generations and selected
+records before publication. The separate local work target designates
+a checkout. It grants no Git operation. Workspace files never import
+the AppKit registry or approvals. Reject stale, locked and malformed
+state without replacing it.
+
+For Tauri revision inspection the host resolves a window-local page ticket
+and row, then verifies the exact source and scope. The native viewer retains
+path tokens and parent choices. Manager Practice limits direct selection,
+family approval and subsequent linked metadata to its example root before
+following a pointer. On macOS the only working comparison is the fixed
+synthetic Map checkout in that profile. Recheck the actual pinned member,
+HEAD, status records, file side and index independently of Viewing. Never
+treat that comparison as an approval or an ordinary checkout as clean
+under an isolated Git configuration.
+
+Organizer messages remain private plain text. A native request takes the
+current pin and rechecks its approved member, branch, full tip and draft
+version. An unavailable member permits reading the original message.
+Keeping text after a tip change and discarding a saved draft are explicit
+local actions. Prevent Forget while a message still references the row.
+Neither the display order nor a saved message is a file selection or a
+write approval. A failed save must preserve the original profile.
+
+Whole-file reviews in macOS Manager Practice require the fixed Map tip,
+the main branch, an ordinary private index, an unchanged launcher
+fingerprint and matching native metadata. Verify tracked file evidence
+before and after review. An index preview may create temporary shadow
+objects. Keep them separate from the checkout. The commit preview
+always specifies a selected subset. Never transfer its plan ID as
+execution authority or infer a clean tree from a missing comparison.
+
+Tauri family tracking is an additional read-only permission on macOS.
+Only direct registrations can contribute parent folders. Enforce the
+verified parent boundary before any endpoint inspection. Stop on a
+changed approval or missing registration and keep outside locations
+private. Tracking cannot authorize registration or mutation.
 
 ## Principles
 

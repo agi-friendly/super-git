@@ -1,5 +1,5 @@
-//! The process gets one exact standalone checkout, or the three fixed names
-//! in Practice. No catalog fallback to a parent and no sibling enumeration.
+//! Standalone and Practice paths never enumerate siblings. The separate
+//! Workspace guard checks approved family metadata before a wider Git read.
 use std::fs::{self, Metadata};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -15,9 +15,13 @@ use windows_sys::Win32::Storage::FileSystem::{
 
 use super::{digest, CHANGED, LIMIT, UNAVAILABLE};
 
+mod workspace;
+pub(super) use workspace::Layout;
+
 type Check<T> = Result<T, &'static str>;
 const PRACTICE_ERROR: &str = "Invalid Practice folder. Start with the Practice launcher.";
 const STANDALONE: &str = "Choose an exact, standalone checkout without linked worktrees.";
+const OUTSIDE_PRACTICE: &str = "Manager Practice can only use worktrees inside its example folder.";
 const MAX_CONFIG: usize = 64 * 1024;
 
 #[derive(Deserialize)]
@@ -93,6 +97,19 @@ fn directory(path: &Path) -> Check<Metadata> {
 // Do not canonicalize an unchecked alias. On Windows the core accepts
 // verbatim local disk paths for generation and opens each component itself.
 pub(super) fn exact_path(path: &Path) -> Check<PathBuf> {
+    bounded_path(path, None)
+}
+
+fn within(path: &Path, boundary: Option<&Path>) -> Check<()> {
+    if boundary.is_some_and(|root| !path.starts_with(root)) {
+        return Err(OUTSIDE_PRACTICE);
+    }
+    Ok(())
+}
+
+// Check the native example root lexically first. Even validating a Windows
+// handle or canonical spelling must not probe an out-of-bounds endpoint.
+pub(super) fn bounded_path(path: &Path, boundary: Option<&Path>) -> Check<PathBuf> {
     if !path.is_absolute()
         || path.file_name().is_none()
         || path
@@ -107,6 +124,7 @@ pub(super) fn exact_path(path: &Path) -> Check<PathBuf> {
     }
     #[cfg(unix)]
     {
+        within(path, boundary)?;
         if path.components().collect::<PathBuf>().as_os_str() != path.as_os_str() {
             return Err(STANDALONE);
         }
@@ -135,6 +153,7 @@ pub(super) fn exact_path(path: &Path) -> Check<PathBuf> {
             Prefix::VerbatimDisk(_) => path.to_owned(),
             _ => return Err(STANDALONE),
         };
+        within(&selected, boundary)?;
         // This rejects UNC, junctions, path traversal, alternate streams,
         // device paths, aliases, removable drives and non-NTFS volumes.
         read_member_generation(&selected, &selected).map_err(|_| STANDALONE)?;

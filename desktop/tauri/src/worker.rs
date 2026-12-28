@@ -11,9 +11,13 @@ use std::time::{Duration, Instant};
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
-use crate::reader::{Library, Page, ReadRequest, Repository};
+use crate::discovery::{self, Batch, Cursor};
+use crate::reader::{Checkout, Library, Page, ReadRequest, Repository};
 
 const INPUT: usize = 64 * 1024;
+// Only the family observer can carry a full batch of 100 registrations.
+// All other worker modes keep the original smaller envelope.
+const FAMILY_INPUT: usize = 512 * 1024;
 const OUTPUT: usize = 5 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(45);
 const FAILED: &str = "The isolated history reader could not complete this request.";
@@ -25,6 +29,11 @@ const CANCELLED: &str = "History request cancelled.";
 pub enum Source {
     Practice(PathBuf),
     Folder(PathBuf),
+    Member {
+        id: usize,
+        checkout: Box<Checkout>,
+        boundary: Option<PathBuf>,
+    },
 }
 
 impl Source {
@@ -37,10 +46,180 @@ impl Source {
 #[serde(deny_unknown_fields)]
 enum Operation {
     Catalog,
+    Family {
+        boundary: Option<PathBuf>,
+    },
+    ReviewFamily,
+    Overview,
+    Track(Box<crate::tracking::Request>),
+    Preview {
+        request: crate::preview::Request,
+        message: Option<String>,
+    },
+    Signals {
+        anchor: Box<crate::signals::Anchor>,
+        action: crate::signals::Action,
+    },
+    Link(Box<crate::links::Check>),
+    Revision {
+        anchor: Box<crate::revision::Anchor>,
+        action: crate::revision::Action,
+    },
+    Changes {
+        request: crate::changes::Request,
+    },
+    Scan {
+        prior: Option<Cursor>,
+        expected: Option<String>,
+    },
+    Verify {
+        root_id: Option<String>,
+        entries: Vec<Checkout>,
+    },
     Read {
         identity: String,
         request: ReadRequest,
     },
+}
+
+pub fn track(
+    source: &Source,
+    query: crate::tracking::Request,
+    cancel: &AtomicBool,
+) -> Result<crate::tracking::Report, String> {
+    invoke(source, Operation::Track(Box::new(query)), cancel)
+}
+
+pub fn overview(source: &Source, cancel: &AtomicBool) -> Result<crate::overview::Summary, String> {
+    invoke(source, Operation::Overview, cancel)
+}
+
+pub fn signals(
+    source: &Source,
+    plan: &crate::signals::Plan,
+    cancel: &AtomicBool,
+) -> Result<crate::signals::Output, String> {
+    invoke(
+        source,
+        Operation::Signals {
+            anchor: Box::new(plan.anchor.clone()),
+            action: plan.action.clone(),
+        },
+        cancel,
+    )
+}
+pub fn link(
+    source: &Source,
+    check: &crate::links::Check,
+    cancel: &AtomicBool,
+) -> Result<crate::links::Output, String> {
+    let Source::Member { id, checkout, .. } = source else {
+        return Err(FAILED.into());
+    };
+    if *id != check.repo {
+        return Err(FAILED.into());
+    }
+    check.accepts(checkout)?;
+    invoke(source, Operation::Link(Box::new(check.clone())), cancel)
+}
+
+pub fn revision(
+    source: &Source,
+    plan: &crate::revision::Plan,
+    cancel: &AtomicBool,
+) -> Result<crate::revision::Output, String> {
+    invoke(
+        source,
+        Operation::Revision {
+            anchor: Box::new(plan.anchor.clone()),
+            action: plan.action.clone(),
+        },
+        cancel,
+    )
+}
+
+// Only the primary host can construct this operation for the sealed
+// sample pin. There is no command-line probe that requests status.
+pub fn changes(
+    source: &Source,
+    request: crate::changes::Request,
+    cancel: &AtomicBool,
+) -> Result<crate::changes::Reply, String> {
+    invoke(source, Operation::Changes { request }, cancel)
+}
+
+fn sample_library(source: &Source) -> Result<(Library, Repository), String> {
+    let Source::Member {
+        id,
+        checkout,
+        boundary: Some(root),
+    } = source
+    else {
+        return Err(FAILED.into());
+    };
+    // Even a private pipe request may not turn an ordinary folder into
+    // this fixed comparison fixture. Require the synthetic layout and tip.
+    let base = root.parent().ok_or(FAILED)?;
+    if !cfg!(target_os = "macos")
+        || root.file_name() != Some("repos".as_ref())
+        || !base.parent().is_some_and(|p| p.ends_with("organizer/v1"))
+        || !base
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|name| {
+                ["practice-v1", "practice-check"]
+                    .iter()
+                    .any(|p| name == *p || name.starts_with(&format!("{p}-")))
+            })
+        || !checkout.main
+        || checkout.path.as_os_str() != root.join("Map 1k").as_os_str()
+        || checkout.git_dir.as_os_str() != checkout.path.join(".git").as_os_str()
+    {
+        return Err(FAILED.into());
+    }
+    let library = Library::checkout_bound(checkout, *id, Some(root))?;
+    let repos = library.catalog();
+    let [pin] = repos.as_slice() else {
+        return Err(FAILED.into());
+    };
+    if pin.id != *id
+        || pin.identity != checkout.identity
+        || pin.branch.as_deref() != Some("main")
+        || pin.head.as_deref() != Some(crate::preview::HEAD)
+    {
+        return Err(FAILED.into());
+    }
+    Ok((library, pin.clone()))
+}
+
+fn compare_sample(
+    source: &Source,
+    request: crate::changes::Request,
+) -> Result<crate::changes::Reply, String> {
+    let (library, pin) = sample_library(source)?;
+    let data = crate::changes::read(crate::changes::Scope::SyntheticLab, &library, &pin, request)?;
+    library.location(pin.id)?;
+    Ok(data)
+}
+
+pub fn preview(
+    source: &Source,
+    request: crate::preview::Request,
+    message: Option<&str>,
+    cancel: &AtomicBool,
+) -> Result<crate::preview::Reply, String> {
+    let op = Operation::Preview {
+        request,
+        message: message.map(str::to_owned),
+    };
+    if serde_json::to_vec(&(source, &op))
+        .map_err(|_| FAILED)?
+        .len()
+        > INPUT
+    {
+        return Err("REVIEW_TOO_LARGE".into());
+    }
+    invoke(source, op, cancel)
 }
 
 pub fn catalog(source: &Source, cancel: &AtomicBool) -> Result<Vec<Repository>, String> {
@@ -61,6 +240,112 @@ pub fn read(
         },
         cancel,
     )
+}
+
+pub fn family(
+    path: PathBuf,
+    boundary: Option<PathBuf>,
+    cancel: &AtomicBool,
+) -> Result<Vec<Checkout>, String> {
+    invoke(
+        &Source::Folder(path),
+        Operation::Family { boundary },
+        cancel,
+    )
+}
+pub fn scan(
+    root: PathBuf,
+    prior: Option<Cursor>,
+    expected: Option<String>,
+    cancel: &AtomicBool,
+) -> Result<Batch, String> {
+    invoke(
+        &Source::Folder(root),
+        Operation::Scan { prior, expected },
+        cancel,
+    )
+}
+
+pub fn verify(
+    root: Option<&(PathBuf, String)>,
+    entries: &[Checkout],
+    boundary: Option<&Path>,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    if entries.is_empty() || entries.len() > 100 {
+        return Err(LIMIT.into());
+    }
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let budget = || {
+        if cancel.load(Ordering::Acquire) {
+            return Err(CANCELLED.to_owned());
+        }
+        if Instant::now() >= deadline {
+            return Err("Review timed out. Select a smaller batch.".to_owned());
+        }
+        Ok(())
+    };
+    let Some((path, id)) = root else {
+        // All checked rows in a direct review belong to the same family.
+        // Compare every selected proposal against one new family snapshot.
+        let source = Source::Member {
+            id: 0,
+            checkout: Box::new(entries[0].clone()),
+            boundary: boundary.map(Path::to_owned),
+        };
+        let fresh: Vec<Checkout> = invoke(&source, Operation::ReviewFamily, cancel)?;
+        if !entries.iter().all(|entry| fresh.contains(entry)) {
+            return Err("The checkout family changed. Review it again.".into());
+        }
+        return budget();
+    };
+    let witness = || -> Result<Vec<String>, String> {
+        discovery::verify_root(path, id)?;
+        entries
+            .iter()
+            .map(|entry| discovery::approval_witness(path, entry))
+            .collect()
+    };
+    let before = witness()?;
+    // Bound pipe size and recheck the earliest candidates after the last
+    // batch. No subset reaches the profile if one grant fails.
+    for group in entries.chunks(10) {
+        budget()?;
+        invoke::<()>(
+            &Source::Folder(path.clone()),
+            Operation::Verify {
+                root_id: Some(id.clone()),
+                entries: group.to_vec(),
+            },
+            cancel,
+        )?;
+    }
+    if witness()? != before {
+        return Err("The reviewed folders changed. Start a new search.".into());
+    }
+    budget()?;
+    Ok(())
+}
+
+fn verify_entries(root: &Path, root_id: Option<&str>, entries: &[Checkout]) -> Result<(), String> {
+    if entries.is_empty() || entries.len() > 10 {
+        return Err(LIMIT.into());
+    }
+    if let Some(id) = root_id {
+        discovery::verify_root(root, id)?;
+    }
+    for entry in entries {
+        match (&entry.scope, root_id) {
+            (Some(scope), Some(_)) if scope.root.as_os_str() == root.as_os_str() => (),
+            (None, None) => (),
+            _ => return Err(FAILED.into()),
+        }
+        Library::verify_registration(entry)?;
+    }
+    if let Some(id) = root_id {
+        discovery::verify_root(root, id)?;
+    }
+    Ok(())
 }
 
 const OFFLINE: &[(&str, &str)] = &[
@@ -87,10 +372,14 @@ fn git_path() -> Result<OsString, String> {
         .ok_or_else(|| GIT.to_string())
 }
 
-fn command(home: &Path) -> Result<Command, String> {
+fn command(home: &Path, tracking: bool) -> Result<Command, String> {
     let mut command = Command::new(env::current_exe().map_err(|_| FAILED)?);
     command
-        .arg("--worker")
+        .arg(if tracking {
+            "--family-observer"
+        } else {
+            "--worker"
+        })
         .current_dir(home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -146,8 +435,9 @@ fn invoke<T: DeserializeOwned>(
     if cancel.load(Ordering::Acquire) {
         return Err(CANCELLED.into());
     }
+    let tracking = matches!(operation, Operation::Track(_));
     let data = serde_json::to_vec(&(source, operation)).map_err(|_| FAILED)?;
-    if data.len() > INPUT {
+    if data.len() > if tracking { FAMILY_INPUT } else { INPUT } {
         return Err(LIMIT.into());
     }
     let mut builder = tempfile::Builder::new();
@@ -162,7 +452,9 @@ fn invoke<T: DeserializeOwned>(
         .prefix("sg-history-")
         .tempdir_in(&temp)
         .map_err(|_| FAILED)?;
-    let child = command(home.path())?.spawn().map_err(|_| FAILED)?;
+    let child = command(home.path(), tracking)?
+        .spawn()
+        .map_err(|_| FAILED)?;
     exchange(child, data, cancel)
 }
 
@@ -277,7 +569,7 @@ fn reply(value: Result<impl Serialize, String>) -> Result<(), String> {
 
 /// Private child path, before GUI initialization. Only reader-owned display
 /// errors cross the pipe. Never serialize process diagnostics or OS errors.
-pub fn serve() -> Result<(), String> {
+pub fn serve(tracking: bool) -> Result<(), String> {
     if OFFLINE
         .iter()
         .any(|(k, v)| env::var_os(k).as_deref() != Some(std::ffi::OsStr::new(v)))
@@ -291,24 +583,146 @@ pub fn serve() -> Result<(), String> {
     {
         return Err(FAILED.into());
     }
-    let input = bytes(io::stdin().lock(), INPUT)?;
+    let input = bytes(
+        io::stdin().lock(),
+        if tracking { FAMILY_INPUT } else { INPUT },
+    )?;
     let (source, operation): (Source, Operation) =
         serde_json::from_slice(&input).map_err(|_| FAILED)?;
-    let library = match (&source, &operation) {
-        (Source::Practice(root), Operation::Catalog) => Library::practice(root),
-        (Source::Folder(path), Operation::Catalog) => Library::folder(path),
-        (Source::Practice(root), Operation::Read { identity, request }) => {
-            Library::practice_member(root, request.repo, identity)
-        }
-        (Source::Folder(path), Operation::Read { identity, .. }) => {
-            Library::folder_bound(path, identity)
-        }
-    };
+    if tracking != matches!(operation, Operation::Track(_)) {
+        return Err(FAILED.into());
+    }
     match operation {
-        Operation::Catalog => reply(library.map(|lib| lib.catalog())),
-        Operation::Read { identity, request } => {
-            reply(library.and_then(|lib| lib.read_bound(request, &identity)))
+        Operation::Revision { anchor, action } => reply(
+            bound(&source, anchor.repo, &anchor.identity).and_then(|lib| {
+                let identity = anchor.identity.clone();
+                let id = anchor.repo;
+                let output = crate::revision::inspect(&lib, &identity, *anchor, action)?;
+                lib.location(id)?;
+                Ok(output)
+            }),
+        ),
+        Operation::Signals { anchor, action } => {
+            let row = &anchor.row;
+            let identity = row.identity.clone();
+            reply(
+                bound(&source, row.repo, &identity)
+                    .and_then(|lib| crate::signals::inspect(&lib, &identity, *anchor, action)),
+            )
         }
+        Operation::Link(check) => {
+            let Source::Member { id, checkout, .. } = &source else {
+                return Err(FAILED.into());
+            };
+            if *id != check.repo {
+                return Err(FAILED.into());
+            }
+            check.accepts(checkout)?;
+            reply(
+                bound(&source, *id, &checkout.identity)
+                    .and_then(|lib| crate::links::inspect(&lib, *check)),
+            )
+        }
+        Operation::Track(query) => {
+            let Source::Member {
+                checkout, boundary, ..
+            } = &source
+            else {
+                return Err(FAILED.into());
+            };
+            reply(crate::tracking::inspect(
+                checkout,
+                *query,
+                boundary.as_deref(),
+            ))
+        }
+        Operation::Overview => {
+            let Source::Member { id, checkout, .. } = &source else {
+                return Err(FAILED.into());
+            };
+            if !cfg!(target_os = "macos") {
+                return Err(FAILED.into());
+            }
+            reply(
+                bound(&source, *id, &checkout.identity)
+                    .and_then(|lib| crate::overview::inspect(&lib, *id)),
+            )
+        }
+        Operation::Preview { request, message } => {
+            reply(sample_library(&source).and_then(|(library, pin)| {
+                let preview = crate::preview::inspect(&library, &pin, request, message.as_deref())?;
+                library.location(pin.id)?;
+                Ok(preview)
+            }))
+        }
+        Operation::Changes { request } => reply(compare_sample(&source, request)),
+        Operation::Catalog => reply(
+            match source {
+                Source::Practice(root) => Library::practice(&root),
+                Source::Folder(path) => Library::folder(&path),
+                Source::Member {
+                    id,
+                    checkout,
+                    boundary,
+                } => Library::checkout_bound(&checkout, id, boundary.as_deref()).and_then(|lib| {
+                    if lib.location(id)?.identity != checkout.identity {
+                        return Err(FAILED.into());
+                    }
+                    Ok(lib)
+                }),
+            }
+            .map(|lib| lib.catalog()),
+        ),
+        Operation::Read { identity, request } => reply(
+            bound(&source, request.repo, &identity)
+                .and_then(|lib| lib.read_bound(request, &identity)),
+        ),
+        Operation::ReviewFamily => match source {
+            Source::Member {
+                checkout, boundary, ..
+            } => reply(Library::review_family(&checkout, boundary.as_deref())),
+            _ => Err(FAILED.into()),
+        },
+        Operation::Family { boundary } => reply(Library::preview_family(
+            selected_path(&source)?,
+            boundary.as_deref(),
+        )),
+        Operation::Scan { prior, expected } => {
+            let root = selected_path(&source)?;
+            reply(match expected {
+                Some(id) if prior.is_none() => discovery::scan_saved(root, &id),
+                None => discovery::scan(root, prior.as_ref()),
+                _ => Err(FAILED.into()),
+            })
+        }
+        Operation::Verify { root_id, entries } => reply(verify_entries(
+            selected_path(&source)?,
+            root_id.as_deref(),
+            &entries,
+        )),
+    }
+}
+
+fn selected_path(source: &Source) -> Result<&Path, String> {
+    if let Source::Folder(path) = source {
+        Ok(path)
+    } else {
+        Err(FAILED.into())
+    }
+}
+
+fn bound(source: &Source, repo: usize, identity: &str) -> Result<Library, String> {
+    match source {
+        Source::Practice(root) => Library::practice_member(root, repo, identity),
+        Source::Folder(path) if repo == 0 => Library::folder_bound(path, identity),
+        Source::Member {
+            id,
+            checkout,
+            boundary,
+        } if *id == repo && identity == checkout.identity => {
+            Library::checkout_bound(checkout, repo, boundary.as_deref())
+        }
+        _ => Err(FAILED.into()),
     }
 }
 
@@ -487,6 +901,30 @@ mod tests {
             catalog(&source, &AtomicBool::new(false)).unwrap_err(),
             LIMIT
         );
+    }
+
+    #[test]
+    fn full_family_has_a_separate_bounded_pipe() {
+        let member = Checkout {
+            name: "Map".into(),
+            main: false,
+            scope: None,
+            branch: "main".into(),
+            path: PathBuf::from("w".repeat(220)),
+            git_dir: PathBuf::from("d".repeat(220)),
+            member_id: "m".repeat(71),
+            identity: "i".repeat(64),
+            instance: "n".repeat(71),
+            family: "f".repeat(71),
+        };
+        let operation = Operation::Track(Box::new(crate::tracking::Request::Preview {
+            registered: vec![member; 100],
+        }));
+        let batch = serde_json::to_vec(&operation).unwrap();
+        assert!(batch.len() > INPUT);
+        assert!(bytes(batch.as_slice(), INPUT).is_err());
+        assert_eq!(bytes(batch.as_slice(), FAMILY_INPUT).unwrap(), batch);
+        assert!(bytes(&vec![0; FAMILY_INPUT + 1][..], FAMILY_INPUT).is_err());
     }
 
     #[test]

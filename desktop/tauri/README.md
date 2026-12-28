@@ -73,6 +73,175 @@ require separate verification.
   to 100 rows, offsets below 200,000, 4,096 refs, 256 graph lanes and a
   4 MiB serialized page. Core limits can reject smaller histories.
 
+## Organizer
+
+After building, run `ManagerPractice.command` on macOS or
+`ManagerPractice.cmd` on Windows. Use `Organizer.command` or
+`Organizer.cmd` for a separate empty catalog. These launchers use a new
+profile under the external root in `organizer/v1`. Use `--fresh` to start
+a separate session or `--setup-only` to print the chosen profile directory.
+The original Practice and Workspace launchers keep their existing scope.
+
+1. Choose Add Folder and review the proposed main and linked checkouts.
+   Only checked rows are registered. Open a row to read its Git history.
+   On macOS a separate folder search can find checkouts below a root.
+   Review each batch and use Rescan for an approved root. A family extending
+   outside that root needs a separate direct choice.
+2. Open more tabs, move them and save them as a named space. Create a
+   second space with a shared member and a different order. Editing a space
+   does not apply it to open tabs. Updating from open tabs is explicit.
+3. Pin the Work Target in Open Tabs, then read another history. Closing
+   the target tab preserves the pin. Reopen the same profile to restore
+   the tabs, spaces, pin, scope and selected commit. The saved offset is
+   a bounded hint. A missing ID stays unselected. Saved labels can be
+   stale. Use Refresh to verify them. A changed setup may need an explicit
+   individual review in its original scope.
+4. Forget removes an unused registration from this profile. It does not
+   delete a checkout. Remove references from tabs, favorites, target and
+   spaces first. The profile has one writer. A locked, changed or corrupt
+   profile is never silently regenerated.
+
+Use Python 3.9 or newer, with Tk on Windows for the folder picker.
+On macOS the launcher uses a fixed native picker script. Run
+`python3 -I -B tests/manager_fixture.py` and
+`python3 -I -B tests/verify_organizer.py` from this directory.
+On Windows substitute `py -3 -I -B`. The checks use a separate synthetic
+profile with two linked families and one standalone checkout. The hidden
+run bypasses the OS picker and uses the same proposal and registration
+controls. Test the real picker, IME, accessibility and native dragging
+separately. No AppKit data is required.
+
+## Return to work and recheck a family
+
+In the primary Organizer, **Open Folder** or Command/Ctrl+O starts a
+native selection. A successful choice opens the review in Manager with
+no checked rows. Cancel to keep your previous log. Command/Ctrl+Shift+M
+opens Manager. **Show Target** returns to the pinned checkout even
+when its tab is closed. It does not change the pin. A full tab strip
+requires a free slot first.
+
+In All Repositories select one or more unused registrations for Forget.
+Review the list. If any member still has a reference or saved draft,
+the whole request fails. Forgetting a registered family member also
+removes the corresponding tracking rule. Git data remains on disk.
+
+On macOS a directly registered main checkout offers **Track Family**.
+Review the direct parent folders of its registered members and the
+in-scope worktrees before confirming. **Tracked** lets you recheck
+the saved scope or stop tracking, even after the main checkout goes
+missing. A separate native request limit of 512 KiB applies to up to 100 family
+records. Other worker inputs keep the 64 KiB limit. New, moved, locked and prunable worktrees require separate
+attention. Excluded locations are counted without listing their paths.
+An observation never registers a new checkout, reopens a forgotten
+folder or changes tabs or spaces. Use **Add Folder** to review additions
+or renew an existing grant explicitly. This is a manual recheck. There
+is no filesystem watcher or background registration.
+
+## Columns, copying and draft messages
+
+Open **Columns** from Work to change column order, visibility and widths.
+Use the header dividers or the keyboard-accessible controls. The primary
+Organizer saves this presentation in its private profile. In a standalone
+or secondary log the layout lasts for the current window. With the log
+focused, Command/Ctrl+A selects loaded rows. Command/Ctrl+C copies visible
+text columns in display order, omitting the graph. Use **Copy** or the
+context menu for full IDs, subjects or the available checkout path with
+full ID. Keep these private. Copy depends on a trusted browser event.
+The app never reads clipboard contents. The automated checks use strings
+in memory and cannot certify a host clipboard gesture.
+
+Use **Draft** in Organizer to open the message for the pinned checkout.
+A target outside the active space keeps its own message. **Save Draft**
+stores local plain text. It does not select files or run a Git operation.
+A new checkout generation cannot inherit the message. A changed branch
+or HEAD requires an explicit decision before keeping the text on the new
+basis. Use the separate discard confirmation to remove it. A save failure
+keeps the editor open. Save before quitting. An unsaved edit is not
+recoverable after process termination. No file selection or previous
+execution approval is restored.
+
+## Find a branch or compare local tabs
+
+With the log focused, use **Branches & Tags** or Command/Ctrl+Shift+B.
+Search the loaded local ref catalog by full name, object ID, peeled tip or
+subject. Limit it to refs at the selected row, inspect the symbolic target
+or view a cached origin branch. Opening the exact ref reads its current
+local history. The picker does not fetch or switch the checkout. The
+primary Organizer remembers one reading hint in each of the last 32
+scopes per checkout. An unavailable ref or missing SHA cannot authorize
+a fallback. Reload explicitly when the local evidence changes.
+
+**Overview** or Command/Ctrl+Shift+O compares the open tabs in the
+macOS Organizer. It reads one at a time. Choose a tab, inspect up to
+50 recent or incoming rows, filter that range, or use **Refresh Local**.
+A local tracking ref can exist without an upstream. The server and
+working file status remain unknown. The time of a local reflog update
+is not a server check. Existing mailmaps and unverifiable metadata can
+block the comparison. Windows reports this capability as unavailable.
+
+## Investigate related work
+
+- In Organizer, open a different checkout while keeping a work target
+  pinned. **Combined HEADs** shows the two local HEAD histories. Search
+  loaded rows by source, author, committer, subject, ID or ref. **Next
+  pages** checks both snapshots and boundaries before advancing either
+  side. A shared ID is collapsed only within the same verified local
+  family and instance. The two reads do not form an atomic Git transaction.
+  If the source orders cannot be reconciled, inspect them individually.
+  Each source is limited to 10,000 loaded commits. Return to the previous
+  Work log without moving the target.
+- **Linked Work** records an explicit local relationship. Mark one
+  selected row, select another commit, then link the pair with a name.
+  Browse from either side. **Open Commit** checks the stored scope and
+  actual full ID, and preserves the work target. A missing registration
+  or rewritten commit can prevent navigation. A matching subject, ticket
+  or timestamp never proves a relationship. No network or remote metadata
+  is involved. Older builds cannot open every newer profile field. Keep
+  separate copies when testing rollback.
+- **Cues** highlights independent authors, title fragments and missing
+  issue keys. It keeps the full list and order. Cues last for this window.
+  In the primary macOS Organizer, **Cues & Review** can also verify literal
+  paths and compare the full local scope with an explicitly saved
+  checkpoint. Review the roots before marking or replacing a checkpoint.
+  A comparison alone never marks anything read. Jump controls apply to
+  loaded rows. Windows keeps text cues while path and checkpoint proofs
+  remain unavailable. A stale or unverifiable comparison is not a clean
+  result.
+
+## Inspect a committed revision
+
+Choose a single row and use **Details** for the verified message, parents,
+changed paths and patch. **Files** opens that committed tree. **HEAD Files**
+uses the actual checkout tip even when viewing a cached remote ref. Browse
+a folder or preview a blob. Open file or folder history and choose a parent
+comparison. A partial history is labeled. A binary, unsupported or oversized
+blob has no invented preview. Close the dialog to return to the original
+log. Use the second log window for independent navigation.
+
+In the macOS Manager Practice profile, pin **Map 1k**, open another log
+and choose **Changes**. Compare the staged version of `map.txt` with
+its working version. The two patches use different starting points.
+View the staged addition or the untracked Korean path and use **Refresh
+Changes** for a new observation. The profile remains a read-only Git
+example. There are no stage or commit actions.
+
+With that same sample pinned, save a draft, open **Changes** and choose
+**Review Files…**. Pick staged paths for a commit preview or working
+paths for an index preview. The two choices are independent. Inspect
+the proposed patch, files kept staged, possible replacements, working
+edits left out, saved message and actual blockers. Existing examples
+without a Git name or email remain blocked. A new sample has a synthetic
+local author. Closing the review clears its temporary file choices.
+
+The working preview uses a disposable index and object store. The
+checkout remains unchanged. No execution token is returned. If the
+launcher reports a changed example, close it and start a separate
+`ManagerPractice.command --fresh`. Do not repair or reuse altered data.
+
+Outside this dedicated sample, working status remains unavailable. An
+isolated history reader cannot infer which global settings affect real
+files. The general Workspace and Windows capabilities stay closed.
+
 ## Choose data
 
 Practice uses a dedicated `demos/tauri-log-v1` directory. Select an external
@@ -89,12 +258,12 @@ You can also pass `--folder` and an exact absolute checkout root to the
 launcher. A canceled picker opens nothing. The renderer cannot change the
 grant. No existing workspace, saved session or command registry is imported.
 
-Only a standalone checkout with a real `.git` directory is eligible.
+For the original Workspace launcher only a standalone checkout with a real `.git` directory is eligible.
 Do not choose a parent, subdirectory, linked family, alias, partial clone,
 shared object store or unsupported configuration. The reader bounds
 metadata traversal to depth 32 and 16,384 entries per objects or refs
 tree, and rejects hard-linked files there. Many loose objects can exceed
-these limits. Working status is unavailable on both hosts. A launch reads
+these limits. In standalone mode working status is unavailable on both hosts. A launch reads
 neither draft state nor status to infer a clean working tree.
 
 ## Verify

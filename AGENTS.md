@@ -45,7 +45,8 @@ For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
 [ADR 0025](docs/adr/0025-family-catalog.md),
 [ADR 0026](docs/adr/0026-changes.md),
 [ADR 0027](docs/adr/0027-revision-files.md),
-[ADR 0028](docs/adr/0028-tauri-log.md) and the
+[ADR 0028](docs/adr/0028-tauri-log.md),
+[ADR 0029](docs/adr/0029-tauri-workspace.md) and the
 [demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions

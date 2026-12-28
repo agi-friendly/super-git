@@ -16,6 +16,82 @@ commit ID and keeps a temporary reading position. It has no write adapter,
 path input or connection to the AppKit session store. See the
 [build and verification guide](../desktop/tauri/README.md).
 
+### Tauri Organizer
+
+[ADR 0029](adr/0029-tauri-workspace.md) adds a primary-window catalog.
+A trusted launcher supplies folder choices to the native host over
+a fixed protocol. The native profile owns exact checkouts and root
+proofs. A proposal can grant only reviewed rows. The web UI can arrange
+saved IDs and switch the viewing scope. A saved position is restored
+only after matching the full SHA in a freshly verified history.
+
+### Tauri inspection
+
+The revision dialog obtains a grant from a verified log page, then uses
+short-lived native handles for tree entries and parent comparisons. The
+committed snapshot never falls back to the working filesystem. A separate
+worker operation checks the pinned synthetic sample for the Changes pane.
+The native window has independent cancellation generations for the log,
+revision inspection and working comparisons. Verify the current authority
+again before publishing results. These operations do not invoke a writer.
+
+### Local presentation and messages
+
+The primary Organizer serializes layout changes and reading hints without
+advancing catalog revisions. A fixed column vocabulary and bounded widths
+exclude free-form preference data. A separate native message request
+checks the pin before and after a fresh metadata read. The UI sends an
+edit token and text. A draft is keyed by member generation and local
+repository identity, independent of the visible tabs and their order.
+
+### Local history investigations
+
+A combined view holds two independent HEAD walks and validates both
+responses before publishing the pair. The primary Organizer retains
+the full page coordinates and current grants for explicit Linked Work
+membership. Jumps persist the resolved checkout and exact reading hint
+in one profile update. A group cannot grant access to a checkout.
+A malformed link index is unavailable independently of draft text.
+
+Text cues use the current rows. The macOS Organizer resolves each path
+request to a native page and ordered SHA list. Checkpoints require a
+separate one-use review, fresh comparison and acknowledged local save.
+These operations have separate cancellation generations. No selection
+is a mutation approval.
+
+### Reference positions and tab comparisons
+
+The primary Organizer retains at most 32 recent scope hints per granted
+checkout. A renderer can select a loaded full ref name. The host resolves
+the saved offset internally and the viewer accepts only the same commit
+ID. This does not change the work target or another ref position.
+
+The macOS tab comparison reads only current Open Tabs, one local history
+per request. Bind each request to the current profile revision, reject
+unknown extra metadata and recheck the registration before publishing.
+The working reader and network are outside this capability.
+
+### Sealed example reviews
+
+The primary macOS Organizer can request a reviewed staged subset or
+a proposed index for the fixed Manager Practice sample. Both use the
+existing Rust preview contract. File indices are resolved against fresh
+status rows. The launcher checks its original example fingerprint,
+the worker verifies index and file evidence, and the host compares the
+pinned identity and saved draft again before publication. A preview
+operation cannot execute its plan.
+
+### Family observation in Tauri
+
+A primary macOS Organizer can record a bounded set of direct parent
+identities for a registered main checkout. A five-minute, single-use
+native proposal is bound to the exact layout revision. A second
+inspection must reproduce the reviewed family before the profile
+transaction can save the rule. A later explicit recheck compares only
+within those parent folders. It does not publish new grants. Forget
+revokes tracking for every affected family. Discovery-only and Windows
+checkouts have no tracking permission.
+
 ## Trial entry point
 
 The native [profile chooser](adr/0015-unified-trial.md) runs before session

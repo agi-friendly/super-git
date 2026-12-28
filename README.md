@@ -4,6 +4,11 @@ Browse worktrees, compare staged and unstaged edits and create a reviewed
 local commit on macOS. The JSON-first CLI provides inspection and guarded
 operations for automation.
 
+[Try the Tauri Organizer](desktop/tauri/README.md#organizer) with
+**ManagerPractice** to review a family, arrange tabs, save two spaces and
+reopen a selected commit with a separate work target. The new profile
+does not import AppKit data.
+
 [Try the read-only Tauri log](desktop/tauri/README.md) to browse real local
 Git history in a separate application for macOS and Windows. Start with
 `desktop/tauri/Practice.command` or `Practice.cmd` after building. The

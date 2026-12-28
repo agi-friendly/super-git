@@ -4,9 +4,11 @@ use std::path::{Path, PathBuf};
 
 use super_git_core::git::log::{self, catalog, refs};
 
+mod family;
 mod guard;
 mod wire;
 
+pub use family::{Checkout, Scope};
 pub use wire::{Page, ReadRequest, Repository};
 
 const PRACTICE: [&str; 3] = ["Map 1k", "Harbor 10k", "Routes 100k"];
@@ -27,11 +29,13 @@ struct Slot {
 }
 
 struct Target {
-    path: PathBuf,
-    family: String,
-    instance: String,
-    member_id: String,
-    practice: Option<PathBuf>,
+    checkout: Checkout,
+    grant: Grant,
+}
+
+enum Grant {
+    Standalone { practice: Option<PathBuf> },
+    Workspace { boundary: Option<PathBuf> },
 }
 
 impl Library {
@@ -87,6 +91,15 @@ impl Library {
         self.0.iter().map(|slot| slot.summary.clone()).collect()
     }
 
+    /// Return private coordinates only to another native reader after checking
+    /// the same grant as the log. Never infer a location from a label or SHA.
+    pub fn location(&self, id: usize) -> Result<Checkout, String> {
+        let slot = self.slot(id)?;
+        let target = slot.target.as_ref().ok_or(UNAVAILABLE)?;
+        target.preflight(&slot.summary.identity)?;
+        Ok(target.checkout.clone())
+    }
+
     pub fn read_bound(&self, request: ReadRequest, identity: &str) -> Result<Page, String> {
         if identity.is_empty() || self.slot(request.repo)?.summary.identity != identity {
             return Err(CHANGED.into());
@@ -105,17 +118,13 @@ impl Library {
         let scope = request.checked_scope()?;
         let slot = self.slot(request.repo)?;
         let target = slot.target.as_ref().ok_or(UNAVAILABLE)?;
-        target.verify(&slot.summary.identity)?;
-        // A caller may hold a Library while local metadata changes. Reapply
-        // the core's pointer, alternates and settings policy before reading.
-        // On Windows every checkout read already runs that preflight.
-        #[cfg(unix)]
-        catalog::discover(&target.path, &target.path).map_err(|_| UNAVAILABLE)?;
+        target.preflight(&slot.summary.identity)?;
+        let checkout = &target.checkout;
         let input = refs::RefRequest {
-            path: target.path.clone(),
-            git_dir: target.path.join(".git"),
-            family: target.family.clone(),
-            instance: target.instance.clone(),
+            path: checkout.path.clone(),
+            git_dir: checkout.git_dir.clone(),
+            family: checkout.family.clone(),
+            instance: checkout.instance.clone(),
             head: slot.summary.head.clone(),
             branch: slot.summary.branch.clone(),
             scope,
@@ -133,7 +142,7 @@ impl Library {
                 "page"
             };
             let window = serde_json::from_value(serde_json::json!({
-                "kind": kind, "member_id": target.member_id
+                "kind": kind, "member_id": checkout.member_id
             }))
             .map_err(|_| INVALID)?;
             refs::read_window(input, window)
@@ -145,12 +154,41 @@ impl Library {
 }
 
 impl Target {
-    fn verify(&self, expected: &str) -> Result<(), String> {
-        let now = guard::identity(&self.path, self.practice.as_deref(), &self.member_id)?;
-        if expected != now {
-            return Err(CHANGED.into());
+    fn preflight(&self, expected: &str) -> Result<(), String> {
+        if let Grant::Workspace { boundary } = &self.grant {
+            if expected != self.checkout.identity {
+                return Err(CHANGED.into());
+            }
+            return self.checkout.preflight(boundary.as_deref());
+        }
+        self.verify(expected)?;
+        // A caller may hold a Library while local metadata changes. Reapply
+        // the core's pointer, alternates and settings policy before reading.
+        // On Windows every checkout read already runs that preflight.
+        #[cfg(unix)]
+        {
+            let path = &self.checkout.path;
+            catalog::discover(path, path).map_err(|_| UNAVAILABLE)?;
         }
         Ok(())
+    }
+
+    fn verify(&self, expected: &str) -> Result<(), String> {
+        let checkout = &self.checkout;
+        if expected != checkout.identity {
+            return Err(CHANGED.into());
+        }
+        match &self.grant {
+            Grant::Standalone { practice } => {
+                let now =
+                    guard::identity(&checkout.path, practice.as_deref(), &checkout.member_id)?;
+                if expected != now {
+                    return Err(CHANGED.into());
+                }
+                Ok(())
+            }
+            Grant::Workspace { boundary } => checkout.verify(boundary.as_deref()),
+        }
     }
 }
 
@@ -200,19 +238,24 @@ impl Slot {
             return Err(CHANGED.into());
         }
 
+        let checkout = Checkout::new(entry, identity, None);
+        Self::metadata(id, checkout, Grant::Standalone { practice })
+    }
+
+    fn metadata(id: usize, mut checkout: Checkout, grant: Grant) -> Result<Self, String> {
         // Resolve unborn and detached checkouts without loading any history
         // or inspecting the index. Labels are never parsed to obtain a tip.
         let metadata = log::read_desktop_log_at(
             log::LogRequest {
-                path: path.clone(),
-                family: Some(entry.family.clone()),
-                git_dir: Some(admin.clone()),
+                path: checkout.path.clone(),
+                family: Some(checkout.family.clone()),
+                git_dir: Some(checkout.git_dir.clone()),
                 cursor: None,
                 selection: None,
                 metadata_only: true,
                 include_changes: false,
             },
-            &path,
+            &checkout.path,
         )
         .map_err(|_| UNAVAILABLE)?;
         let label = match (&metadata.branch, &metadata.head) {
@@ -220,31 +263,32 @@ impl Slot {
             (None, Some(head)) => format!("Detached HEAD  {}", head.get(..10).ok_or(UNAVAILABLE)?),
             _ => return Err(UNAVAILABLE.into()),
         };
-        if metadata.member_id != member_id
-            || metadata.instance != entry.instance
-            || metadata.family != entry.family
-            || metadata.path.as_os_str() != path.as_os_str()
-            || metadata.git_dir.as_os_str() != admin.as_os_str()
-            || metadata.worktrees.len() != 1
-            || label != entry.branch
+        if metadata.member_id != checkout.member_id
+            || metadata.instance != checkout.instance
+            || metadata.family != checkout.family
+            || metadata.path.as_os_str() != checkout.path.as_os_str()
+            || metadata.git_dir.as_os_str() != checkout.git_dir.as_os_str()
+            || metadata.name != checkout.name
+            || (matches!(grant, Grant::Standalone { .. }) && metadata.worktrees.len() != 1)
         {
             return Err(CHANGED.into());
         }
-        let target = Target {
-            path,
-            member_id,
-            family: metadata.family,
-            instance: metadata.instance,
-            practice,
-        };
-        target.verify(&identity)?;
+        // A direct registration follows its checkout across branch changes.
+        // A discovery proof also binds HEAD text and needs a new review.
+        if matches!(grant, Grant::Workspace { .. }) && checkout.scope.is_none() {
+            checkout.branch = label;
+        } else if label != checkout.branch {
+            return Err(CHANGED.into());
+        }
+        let target = Target { checkout, grant };
+        target.verify(&target.checkout.identity)?;
         Ok(Self {
             summary: Repository {
                 id,
-                name: entry.name.clone(),
+                name: target.checkout.name.clone(),
                 branch: metadata.branch,
                 head: metadata.head,
-                identity,
+                identity: target.checkout.identity.clone(),
                 available: true,
                 reason: None,
             },
@@ -261,7 +305,7 @@ fn digest(value: &str) -> bool {
 }
 
 impl ReadRequest {
-    fn checked_scope(&self) -> Result<refs::Scope, String> {
+    pub(crate) fn checked_scope(&self) -> Result<refs::Scope, String> {
         let fresh = self.mode == "page" && self.offset == 0;
         if !matches!(self.mode.as_str(), "page" | "window" | "oldest")
             || (self.mode == "oldest" && self.offset != 0)

@@ -1,5 +1,10 @@
 //! The two webviews share only the approved catalog. Selection, anchors and
 //! cancellation stay window-local, including when a closed window is reopened.
+mod inspector;
+mod reviews;
+pub mod tracking;
+use inspector::Inspector;
+pub use reviews::{LinkReply, Panel};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Mutex,
@@ -15,8 +20,20 @@ struct Window {
     generation: u64,
     running: Option<Arc<AtomicBool>>,
     navigation: Navigation,
+    files: Inspector,
+    changes: Inspector,
+    viewer: crate::revision::Viewer,
+    reviews: reviews::Reviews,
 }
 impl Window {
+    fn revoke(&mut self) {
+        self.stop();
+        self.reviews.invalidate();
+        self.files.stop();
+        self.changes.stop();
+        self.viewer = Default::default();
+    }
+
     fn stop(&mut self) {
         if let Some(token) = self.running.take() {
             token.store(true, Ordering::Release);
@@ -35,7 +52,7 @@ pub struct View {
 impl View {
     pub fn begin(&self) -> Result<String, String> {
         let mut window = self.window.lock().map_err(|_| CANCELED)?;
-        window.stop();
+        window.revoke();
         *window = Window {
             key: uuid::Uuid::new_v4().to_string(),
             ..Window::default()
@@ -44,9 +61,36 @@ impl View {
     }
     pub fn close(&self) {
         if let Ok(mut window) = self.window.lock() {
-            window.stop();
+            window.revoke();
             *window = Window::default();
         }
+    }
+    pub fn authorize(&self, key: &str) -> Result<(), String> {
+        let window = self.window.lock().map_err(|_| CANCELED)?;
+        if key.is_empty() || key != window.key {
+            return Err(CANCELED.into());
+        }
+        Ok(())
+    }
+    pub fn invalidate(&self) {
+        if let Ok(mut window) = self.window.lock() {
+            window.revoke();
+            window.navigation = Navigation::default();
+        }
+    }
+    pub fn reading(
+        &self,
+        key: &str,
+        ticket: &str,
+        row: usize,
+        first: usize,
+        pixel: f64,
+    ) -> Result<(usize, crate::workspace::Reading), String> {
+        let window = self.window.lock().map_err(|_| CANCELED)?;
+        if key.is_empty() || key != window.key {
+            return Err(CANCELED.into());
+        }
+        window.navigation.reading(ticket, row, first, pixel)
     }
     pub fn cancel(&self, key: &str, generation: u64) -> Result<(), String> {
         let mut window = self.window.lock().map_err(|_| CANCELED)?;
@@ -57,12 +101,24 @@ impl View {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub fn schedule(
         &self,
         key: &str,
         generation: u64,
         action: &Action,
         repos: &[Repository],
+    ) -> Result<Task, String> {
+        self.schedule_read(key, generation, action, repos, None)
+    }
+
+    pub fn schedule_read(
+        &self,
+        key: &str,
+        generation: u64,
+        action: &Action,
+        repos: &[Repository],
+        saved: Option<(usize, crate::workspace::Reading)>,
     ) -> Result<Task, String> {
         let mut window = self.window.lock().map_err(|_| CANCELED)?;
         if key.is_empty()
@@ -71,6 +127,12 @@ impl View {
             || generation > 9_007_199_254_740_991
         {
             return Err(CANCELED.into());
+        }
+        if matches!(action, Action::Open { .. }) {
+            window.navigation.saved = saved;
+            window.reviews.invalidate();
+            window.files.stop();
+            window.viewer = Default::default();
         }
         let request = window.navigation.plan(action, repos)?;
         // Bound the number of blocked jobs too, even if a renderer floods IPC.

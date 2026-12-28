@@ -1,0 +1,281 @@
+// ManagerPractice --check drives the bundled controls inside the hidden
+// webview. Reuse its isolated profile on the second process launch.
+async function runManagerChecks(app: LogApp): Promise<void> {
+  let stage = "manager launch";
+
+  function expect(ok: unknown): asserts ok {
+    if (!ok) throw new Error();
+  }
+
+  function state(): WorkspaceSnapshot {
+    expect(app.workspace);
+    return app.workspace;
+  }
+
+  function control<T extends HTMLElement = HTMLElement>(selector: string) {
+    const element = document.querySelector<T>(selector);
+    expect(element && !element.matches(":disabled") && !element.closest("[hidden],[inert]"));
+    return element;
+  }
+
+  async function click(selector: string) {
+    control(selector).click();
+    await app.settled();
+  }
+
+  async function shortcut(code: string, shiftKey = false) {
+    app.grid.dispatchEvent(new KeyboardEvent("keydown", {
+      code, shiftKey, ctrlKey: true, bubbles: true, cancelable: true,
+    }));
+    await app.settled();
+  }
+
+  function input(selector: string, text: string) {
+    const field = control<HTMLInputElement>(selector);
+    field.value = text;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  function candidates() {
+    const rows = [...document.querySelectorAll<HTMLInputElement>("input[data-candidate]:enabled")];
+    expect(rows.every(row => !row.checked));
+    return rows.map(row => row.dataset.candidate!);
+  }
+
+  async function approve(count: number) {
+    const choices = candidates();
+    expect(choices.length === count && ui<HTMLButtonElement>("manager-register").disabled);
+    for (const id of choices) await click(`input[data-candidate="${id}"]`);
+    await click("#manager-register");
+    expect(!state().tabs.length && state().viewing === null && state().target === null);
+  }
+
+  async function register() {
+    stage = "direct folder preview";
+    expect(app.manager?.visible && !state().entries.length);
+    await click("#manager-add");
+    await approve(1);
+    expect(state().entries.length === 1);
+    stage = "cancel direct family";
+    await click("#manager-add");
+    const direct = candidates();
+    expect(direct.length === 3);
+    await click(`input[data-candidate="${direct[0]}"]`);
+    await click("#manager-cancel");
+    expect(state().entries.length === 1 && !state().tabs.length);
+    if (document.getElementById("manager-scan")) {
+      stage = "cancel parent preview";
+      await click("#manager-scan");
+      const choices = candidates();
+      expect(choices.length === 5);
+      await click(`input[data-candidate="${choices[0]}"]`);
+      await click("#manager-cancel");
+      expect(state().entries.length === 1 && !state().roots.length);
+
+      stage = "parent selection";
+      await click("#manager-scan");
+      await approve(5);
+      expect(state().roots.length === 1 && state().entries.length === 6);
+      stage = "duplicate rescan";
+      await click("#manager-rescan");
+      expect(candidates().length === 0);
+      await click("#manager-cancel");
+    } else {
+      // The next two exact folder picks are a primary and a linked checkout
+      // in separate families. Windows has no parent discovery yet.
+      stage = "direct primary selection";
+      await click("#manager-add");
+      await approve(2);
+      stage = "direct linked selection";
+      await click("#manager-add");
+      await approve(3);
+      expect(state().entries.length === 6 && !state().roots.length);
+    }
+  }
+
+  function families() {
+    const entries = state().entries;
+    expect(entries.length === 6 && entries.every(row => row.available && row.path));
+    const map = entries.find(row => row.name === "Map 1k");
+    const [one, two, three] = [1, 2, 3].map(n => entries.find(row => row.branch === "review-" + n));
+    expect(map?.main && one && two && three && !one.main && !two.main && !three.main);
+    const north = entries.find(row => row.main && row.family === one.family);
+    const south = entries.find(row => row.main && row.family === three.family);
+    expect(north && south && north.name === south.name && north.path !== south.path);
+    expect(new Set([map.family, north.family, south.family]).size === 3 && two.family === one.family);
+    return [map, north, south, one, two, three];
+  }
+
+  function work(repo: number, target: number, index = 0) {
+    const h = app.history;
+    expect(!app.manager?.visible && state().viewing === repo && state().target === target);
+    expect(!h.busy && !app.evidence().error && ui("failure").hidden && h.repo?.id === repo && h.head);
+    const row = control("#row-" + index);
+    const sha = app.row(index)?.sha;
+    expect(sha && row.dataset.sha === sha && row.getAttribute("aria-selected") === "true");
+    expect(h.active + h.offset === index && h.selected.has(sha) && ui("sha").textContent === sha);
+    expect(control(`button[data-repo="${repo}"]`).getAttribute("aria-current") === "true");
+    return { id: repo, head: h.head, branch: h.branch };
+  }
+
+  async function switchTo(space: WorkspaceSpace) {
+    const select = control<HTMLSelectElement>("#tab-space");
+    select.value = space.id;
+    expect(select.value === space.id);
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    await app.settled();
+    expect(state().active === space.id && sameMembers(state().tabs, space.members));
+  }
+
+  function position(map: number) {
+    work(map, map, 995);
+    const point = app.evidence();
+    expect(point.active && point.first >= 900 && point.first <= 995);
+    return { sha: point.active, first: point.first, pixel: point.pixel };
+  }
+
+  async function exercise() {
+    expect(app.info.check && !app.info.secondary && app.manager);
+    await app.settled();
+    const restart = state().entries.length > 0;
+    if (!restart) await register();
+    stage = "checkout families";
+    const rows = families();
+    const ids = rows.map(row => row.id);
+    const [map, north, south, one, two, three] = ids;
+    const day = [map, north, south, one, three, two];
+    const pair = [three, one];
+    const opened = [];
+
+    if (!restart) {
+      stage = "search folded family";
+      const fold = `button[data-collapse="${rows[1].family}"]`;
+      await click(fold);
+      expect(!document.querySelector(`button[data-open="${one}"]`));
+      input("#manager-search", "기록 하나".normalize("NFD"));
+      control(`button[data-open="${one}"]`);
+      input("#manager-search", "");
+      await click(fold);
+      stage = "family favorites";
+      await click(`button[data-star="${one}"]`);
+      await click('button[data-browse="favorites"]');
+      const favorites = [...document.querySelectorAll<HTMLElement>("[data-entry]")].map(row => Number(row.dataset.entry));
+      expect(favorites.length === 3 && [north, one, two].every(id => favorites.includes(id)));
+      await click('button[data-browse="all"]');
+
+      for (const id of ids) {
+        stage = "open checkout " + opened.length;
+        if (!app.manager.visible) await click("#manager-toggle");
+        await click(`button[data-open="${id}"]`);
+        opened.push(work(id, map));
+      }
+      expect(sameMembers(state().tabs, ids));
+      expect(control(`button[data-repo="${north}"]`).textContent !== control(`button[data-repo="${south}"]`).textContent);
+      stage = "pin and order tabs";
+      await click("#manager-toggle");
+      await click('button[data-browse="tabs"]');
+      await click(`button[data-pin="${one}"]`);
+      expect(state().target === one && state().viewing === three);
+      await click(`button[data-pin="${map}"]`);
+      await click(`button[data-move-tab-up="${three}"]`);
+      expect(state().target === map && state().viewing === three && sameMembers(state().tabs, day));
+
+      stage = "save tabs";
+      await click("#manager-save-tabs");
+      input("dialog[open] #manager-space-name", "Field day");
+      await click("dialog[open] #manager-confirm");
+      expect(state().spaces.length === 1 && state().active === state().spaces[0].id);
+      stage = "filtered member order";
+      await click("#manager-new-space");
+      input("#manager-space-name", "공유 검토");
+      input("#manager-search", "review-1");
+      await click(`input[data-member="${one}"]`);
+      input("#manager-search", "review-3");
+      await click(`input[data-member="${three}"]`);
+      await click(`button[data-move-member-up="${three}"]`);
+      await click("#manager-save");
+      expect(state().spaces.length === 2 && sameMembers(state().spaces[1].members, pair));
+      await click(`button[data-move-space-up="${state().spaces[1].id}"]`);
+      expect(sameMembers(state().tabs, day) && state().viewing === three && state().target === map);
+
+      stage = "keyboard tab order";
+      await click("#manager-toggle");
+      await shortcut("Digit6");
+      work(two, map);
+      await shortcut("Digit9");
+      work(two, map);
+      await shortcut("Digit1");
+      work(map, map);
+      stage = "distant reading point";
+      await click("#oldest");
+      await click("#row-995");
+    }
+
+    stage = restart ? "restore workspace" : "saved layout";
+    const [both, all] = state().spaces;
+    expect(state().spaces.length === 2 && both.name === "공유 검토" && all.name === "Field day");
+    expect(sameMembers(both.members, pair) && sameMembers(all.members, day));
+    expect(state().entries.every(row => row.starred === [north, one, two].includes(row.id)));
+    expect(state().active === all.id && sameMembers(state().tabs, day));
+    const reading = position(map);
+    stage = "view outside target";
+    await switchTo(both);
+    work(restart ? one : three, map);
+    expect(ui("pinned").textContent?.includes("Outside tabs"));
+    if (!restart) await click(`button[data-repo="${one}"]`);
+    work(one, map);
+    stage = "combined history";
+    try { await checkCombined(app); } catch (error) {
+      if (error instanceof Error && error.message.startsWith("Combined check failed")) stage = error.message;
+      throw error;
+    }
+    stage = "temporary background close";
+    await click(`button[data-close="${three}"]`);
+    work(one, map);
+    expect(sameMembers(state().tabs, [one]) && sameMembers(state().spaces[0].members, pair));
+    stage = "reopen closed tab";
+    await shortcut("KeyT", true);
+    work(three, map);
+    expect(sameMembers(state().tabs, pair));
+    await click(`button[data-repo="${one}"]`);
+    work(one, map);
+    stage = "return to saved reading";
+    await switchTo(all);
+    const restored = position(map);
+    expect(restored.sha === reading.sha && restored.first === reading.first &&
+      Math.abs(restored.pixel - reading.pixel) * devicePixelRatio <= 1);
+    stage = "revision window";
+    try {
+      stage = "family tracking";
+      await checkTracking(app, restart);
+      stage = "local refs";
+      await checkRefPicker(app, restart);
+      await checkColumns(app);
+      await checkRevision(app);
+      stage = "pinned changes";
+      if (app.info.sample_changes) await checkChanges(app);
+      await checkDraft(app, restart);
+      stage = "file review";
+      if (app.info.sample_changes) await checkPreview(app);
+      stage = "linked work";
+      expect(app.links);
+      await checkLinks(app, app.links, restart);
+      stage = "overview";
+      await checkOverview(app);
+      stage = "signals";
+      await checkSignals(app, restart);
+    } catch (error) {
+      if (error instanceof Error && /^(tracking |Preview check failed|overview |refs |column |revision |Changes check failed|Draft check failed|signals |links )/.test(error.message)) stage = error.message;
+      throw error;
+    }
+    const saved = state();
+    return {
+      ok: true, tracking: app.info.native_signals, preview: app.info.sample_changes, overview: true, refs: true, linked: true, combined: true, signals: true, checkpoint: app.info.native_signals, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
+      tabs: saved.tabs, spaces: saved.spaces.map(space => space.members),
+      viewing: saved.viewing, target: saved.target,
+    };
+  }
+
+  const result = await exercise().catch(() => ({ ok: false, reason: stage }));
+  await window.sg.report(JSON.stringify(result));
+}

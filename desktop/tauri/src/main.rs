@@ -1,9 +1,22 @@
-//! The trusted launcher supplies one exact checkout or the isolated practice
-//! root. Nothing in the local webview can change that grant.
+//! The trusted launcher owns profile and folder selection. A webview can
+//! request native review, but cannot supply a checkout path or authorize Git writes.
+mod changes;
+mod combined;
+mod discovery;
+mod inspection;
+mod links;
 mod navigation;
+mod organizer;
+mod overview;
+mod preview;
 mod reader;
+mod research;
+mod revision;
 mod session;
+mod signals;
+mod tracking;
 mod worker;
+mod workspace;
 
 use navigation::{Action, Reply};
 use reader::Repository;
@@ -29,7 +42,8 @@ const DENIED: &str = "This request is unavailable.";
 const START: &str = "Use Practice or launch with --folder and an exact standalone checkout.";
 
 struct Host {
-    source: Source,
+    source: Option<Source>,
+    organizer: Option<Arc<organizer::Organizer>>,
     repos: Vec<Repository>,
     display: Vec<Repository>,
     views: [Arc<session::View>; 2],
@@ -37,6 +51,24 @@ struct Host {
     reports: Mutex<[Option<Value>; 2]>,
     opening: AtomicBool,
 }
+impl Host {
+    fn practice(&self) -> bool {
+        self.source.as_ref().is_some_and(Source::practice)
+            || self.organizer.as_ref().is_some_and(|o| o.practice())
+    }
+    fn manager(
+        &self,
+        window: &WebviewWindow,
+        key: &str,
+    ) -> Result<Arc<organizer::Organizer>, String> {
+        if window.label() != "primary" {
+            return Err(DENIED.into());
+        }
+        self.views[0].authorize(key)?;
+        self.organizer.clone().ok_or_else(|| DENIED.into())
+    }
+}
+
 fn index(label: &str) -> Result<usize, String> {
     match label {
         "primary" => Ok(0),
@@ -52,18 +84,38 @@ struct AppInfo {
     check: bool,
     secondary: bool,
     practice: bool,
+    workspace: Option<workspace::Snapshot>,
+    scan_available: bool,
+    sample_changes: bool,
+    native_signals: bool,
 }
 
 #[tauri::command]
 fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, String> {
     let i = index(window.label())?;
     let key = host.views[i].begin()?;
+    if i == 0 {
+        if let Some(o) = &host.organizer {
+            o.reset()?;
+        }
+    }
+    let workspace = host.organizer.as_ref().map(|o| o.snapshot()).transpose()?;
+    let repos = match &workspace {
+        Some(state) => organizer::Organizer::tabs(state),
+        None => host.display.clone(),
+    };
     Ok(AppInfo {
+        workspace: if i == 0 { workspace } else { None },
+        scan_available: cfg!(target_os = "macos"),
+        native_signals: i == 0 && host.organizer.is_some() && cfg!(target_os = "macos"),
+        sample_changes: i == 0
+            && host.organizer.as_ref().is_some_and(|m| m.practice())
+            && cfg!(target_os = "macos"),
         key,
-        repos: host.display.clone(),
+        repos,
         check: host.check,
         secondary: i == 1,
-        practice: host.source.practice(),
+        practice: host.practice(),
     })
 }
 
@@ -75,14 +127,56 @@ async fn history(
     generation: u64,
     action: Action,
 ) -> Result<Reply, String> {
-    let view = host.views[index(window.label())?].clone();
-    let task = view.schedule(&session, generation, &action, &host.repos)?;
-    let source = host.source.clone();
-    let repo = host.repos[task.repo()].clone();
-    let display = host.display[task.repo()].identity.clone();
-    tauri::async_runtime::spawn_blocking(move || task.run(&view, &source, &repo, &display))
-        .await
-        .map_err(|_| DENIED)?
+    let i = index(window.label())?;
+    let view = host.views[i].clone();
+    let (task, source, repo, display) = if let Some(organizer) = &host.organizer {
+        let layout = organizer.snapshot()?;
+        let tabs = organizer::Organizer::tabs(&layout);
+        let saved = if let Action::Open { repo, scope } = &action {
+            layout
+                .entries
+                .iter()
+                .find(|entry| entry.id == *repo)
+                .and_then(|entry| {
+                    entry
+                        .reading
+                        .iter()
+                        .chain(entry.other_scopes.iter())
+                        .find(|r| &r.scope == scope)
+                })
+                .map(|saved| (*repo, saved.clone()))
+        } else {
+            None
+        };
+        let task = view.schedule_read(&session, generation, &action, &tabs, saved)?;
+        let id = task.repo();
+        if !layout.tabs.contains(&id) || (i == 0 && layout.viewing != Some(id)) {
+            return Err(DENIED.into());
+        }
+        let grant = organizer.grant(id)?;
+        (task, grant.source, grant.repo, grant.display)
+    } else {
+        let task = view.schedule_read(&session, generation, &action, &host.repos, None)?;
+        let repo = host.repos.get(task.repo()).ok_or(DENIED)?.clone();
+        let display = host
+            .display
+            .get(task.repo())
+            .ok_or(DENIED)?
+            .identity
+            .clone();
+        (task, host.source.clone().ok_or(DENIED)?, repo, display)
+    };
+    let manager = host.organizer.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let reply = task.run(&view, &source, &repo, &display)?;
+        if let Some(manager) = manager {
+            manager.current(repo.id, &repo.identity, i == 0)?;
+        }
+        view.authorize(&session)?;
+        Ok(reply)
+    })
+    .await
+    .map_err(|_| DENIED)?
 }
 
 #[tauri::command]
@@ -93,6 +187,82 @@ fn cancel(
     generation: u64,
 ) -> Result<(), String> {
     host.views[index(window.label())?].cancel(&session, generation)
+}
+
+#[tauri::command]
+async fn organize(
+    window: WebviewWindow,
+    host: State<'_, Host>,
+    session: String,
+    revision: u64,
+    generation: u64,
+    request: organizer::Request,
+) -> Result<organizer::Response, String> {
+    let manager = host.manager(&window, &session)?;
+    let view = host.views[0].clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        manager.handle(&view, &session, revision, generation, request)
+    })
+    .await
+    .map_err(|_| DENIED)?
+}
+
+#[tauri::command]
+fn dismiss(
+    generation: u64,
+    window: WebviewWindow,
+    host: State<'_, Host>,
+    session: String,
+) -> Result<(), String> {
+    host.manager(&window, &session)?
+        .cancel(&host.views[0], &session, generation)
+}
+
+#[tauri::command]
+async fn remember(
+    window: WebviewWindow,
+    host: State<'_, Host>,
+    session: String,
+    ticket: String,
+    row: usize,
+    first: usize,
+    pixel: f64,
+) -> Result<workspace::Reading, String> {
+    let manager = host.manager(&window, &session)?;
+    let view = host.views[0].clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        manager.remember(&view, &session, &ticket, row, first, pixel)
+    })
+    .await
+    .map_err(|_| DENIED)?
+}
+
+#[tauri::command]
+async fn save_columns(
+    window: WebviewWindow,
+    host: State<'_, Host>,
+    session: String,
+    layout: Option<workspace::ColumnLayout>,
+) -> Result<Option<workspace::ColumnLayout>, String> {
+    let manager = host.manager(&window, &session)?;
+    let view = host.views[0].clone();
+    tauri::async_runtime::spawn_blocking(move || manager.save_columns(&view, &session, layout))
+        .await
+        .map_err(|_| DENIED)?
+}
+
+#[tauri::command]
+async fn draft(
+    window: WebviewWindow,
+    host: State<'_, Host>,
+    session: String,
+    request: workspace::DraftRequest,
+) -> Result<workspace::DraftView, String> {
+    let manager = host.manager(&window, &session)?;
+    let view = host.views[0].clone();
+    tauri::async_runtime::spawn_blocking(move || manager.draft(&view, &session, request))
+        .await
+        .map_err(|_| DENIED)?
 }
 
 fn internal_url(url: &tauri::Url) -> bool {
@@ -106,7 +276,7 @@ fn internal_url(url: &tauri::Url) -> bool {
 fn create_view(app: &AppHandle, secondary: bool) -> tauri::Result<()> {
     let host = app.state::<Host>();
     let label = if secondary { "secondary" } else { "primary" };
-    let title = if host.source.practice() {
+    let title = if host.practice() {
         "Super Git · Practice · Read Only"
     } else {
         "Super Git · Log · Read Only"
@@ -133,9 +303,15 @@ fn create_view(app: &AppHandle, secondary: bool) -> tauri::Result<()> {
     }
     let window = builder.build()?;
     let view = host.views[usize::from(secondary)].clone();
+    let manager = host.organizer.clone();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Destroyed = event {
             view.close();
+            if !secondary {
+                if let Some(manager) = &manager {
+                    let _ = manager.reset();
+                }
+            }
         }
     });
     Ok(())
@@ -180,7 +356,7 @@ fn report(
         return Err(DENIED.into());
     }
     *slot = Some(value);
-    if !ok || reports.iter().all(Option::is_some) {
+    if !ok || host.organizer.is_some() || reports.iter().all(Option::is_some) {
         println!(
             "{}",
             json!({"ok":ok,"primary":reports[0],"secondary":reports[1]})
@@ -220,26 +396,36 @@ fn probe(source: &Source) -> Result<Value, String> {
 
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1).peekable();
-    if args.next_if(|s| s == "--worker").is_some() {
+    if let Some(mode) = args.next_if(|s| s == "--worker" || s == "--family-observer") {
         return if args.next().is_none() {
-            worker::serve()
+            worker::serve(mode == "--family-observer")
         } else {
             Err(DENIED.into())
         };
     }
     let check = args.next_if(|s| s == "--check").is_some();
     let test = !check && args.next_if(|s| s == "--probe").is_some();
-    let source = match (
+    let (source, organizer) = match (
         args.next().as_deref().and_then(|s| s.to_str()),
         args.next(),
         args.next(),
     ) {
-        (Some("--practice"), Some(path), None) => Source::Practice(path.into()),
-        (Some("--folder"), Some(path), None) if !check => Source::Folder(path.into()),
+        (Some("--practice"), Some(path), None) => (Some(Source::Practice(path.into())), None),
+        (Some("--folder"), Some(path), None) if !check => (Some(Source::Folder(path.into())), None),
+        (Some(mode @ ("--organizer" | "--manager-practice")), Some(path), None)
+            if !test && (!check || mode == "--manager-practice") =>
+        {
+            let manager = organizer::Organizer::open(
+                std::path::Path::new(&path),
+                mode == "--manager-practice",
+                check,
+            )?;
+            (None, Some(Arc::new(manager)))
+        }
         _ => return Err(START.into()),
     };
     if test {
-        match probe(&source) {
+        match probe(source.as_ref().ok_or(DENIED)?) {
             Ok(data) => println!("{}", json!({"ok":true,"data":data})),
             Err(error) => {
                 println!("{}", json!({"ok":false,"error":error}));
@@ -248,7 +434,11 @@ fn run() -> Result<(), String> {
         }
         return Ok(());
     }
-    let repos = worker::catalog(&source, &AtomicBool::new(false))?;
+    let repos = if let Some(source) = &source {
+        worker::catalog(source, &AtomicBool::new(false))?
+    } else {
+        Vec::new()
+    };
     let mut display = repos.clone();
     for repo in &mut display {
         repo.identity = uuid::Uuid::new_v4().to_string();
@@ -266,6 +456,7 @@ fn run() -> Result<(), String> {
     let app = builder
         .manage(Host {
             source,
+            organizer,
             repos,
             display,
             views: Default::default(),
@@ -274,7 +465,26 @@ fn run() -> Result<(), String> {
             opening: AtomicBool::new(false),
         })
         .invoke_handler(tauri::generate_handler![
-            catalog, history, cancel, report, second
+            catalog,
+            history,
+            cancel,
+            report,
+            second,
+            organize,
+            dismiss,
+            remember,
+            inspection::inspect_revision,
+            inspection::cancel_panel,
+            save_columns,
+            draft,
+            research::log_signals,
+            research::track_family,
+            research::overview_tab,
+            research::combined_history,
+            research::linked_work,
+            research::stop_review,
+            inspection::sample_preview,
+            inspection::sample_changes
         ])
         .setup(|app| {
             create_view(app.handle(), false)?;

@@ -46,13 +46,107 @@ class LogApp {
   private matchedQuery = "";
   private auxiliaryError = "";
   action: Promise<void> = Promise.resolve();
+  readonly manager: RepoManager | null;
+  readonly columns: LogColumns;
+  readonly signals: LogSignals;
+  readonly overview: OverviewPane;
+  readonly combined: CombinedPane | null;
+  readonly links: LinkedWork | null;
+  private destination: WorkspaceSnapshot | null = null;
+  readonly draft: DraftEditor | null;
+  private columnError = "";
+  readonly revision = new RevisionPanel(this.history);
+  readonly changes: ChangesPane | null;
+  workspace: WorkspaceSnapshot | null;
+  private proposal: CatalogProposal | null = null;
+  private managerJob = 0;
+  private lastPlace = "";
+  readonly refPicker = new RefPicker(this.history);
+  private saving = Promise.resolve();
+  private scrollSave?: number;
+  private saveError = "";
 
   constructor(readonly info: AppInfo) {
     this.composing = bindSearch(this.search, this.grid, () => this.findLocal());
     ui("mode").textContent = info.practice ? "Practice" : "Local";
     ui("second").hidden = info.secondary;
     ui("second").onclick = () => this.run(window.sg.second());
-    for (const repo of info.repos) {
+    this.workspace = info.workspace;
+    this.columns = new LogColumns(this.history, {
+      workspace: () => this.workspace,
+      refs: sha => this.labels.get(sha) ?? [],
+      composing: () => this.composing(),
+      repaint: () => { this.visible.clear(); this.space.replaceChildren(); this.paint(); },
+      save: layout => this.saveColumns(layout),
+      details: () => ui("revision-details").click(),
+      check: info.check,
+    }, this.workspace?.columns);
+    this.signals = new LogSignals(this.history, {
+      checkpoints: info.native_signals ? "profile" : "off",
+      nativeSignals: info.native_signals,
+      family: id => this.workspace?.entries.find(entry => entry.id === id)?.family,
+      composing: () => this.composing(),
+      reveal: index => {
+        this.history.select(index);
+        this.reveal(index);
+        this.grid.focus({preventScroll: true});
+      },
+    });
+    this.overview = new OverviewPane(() => this.workspace, window.sg.overview, info.native_signals);
+    ui("show-overview").onclick = () => {
+      if (!this.workspace || this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled) return;
+      this.overview.open();
+    };
+    this.combined = this.workspace ? new CombinedPane(() => this.workspace, window.sg.combined) : null;
+    ui("show-combined").onclick = () => {
+      if (this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled || this.history.busy) return;
+      void this.combined?.open();
+    };
+    this.links = this.workspace ? new LinkedWork(this.history, async (request, signal) => {
+      if (request.kind === "open") {
+        this.record();
+        await this.saving;
+        this.destination = null;
+      }
+      const result = await window.sg.links(request, signal);
+      if (request.kind === "open") this.destination = result.workspace;
+      return result.reply;
+    }, async () => {
+      // The host has committed the actual linked location and reading row
+      // together. Do not re-save the old position on a same-tab jump.
+      const destination = this.destination;
+      this.destination = null;
+      if (!destination) throw Error();
+      this.workspace = destination;
+      this.manager?.refresh(destination);
+      this.follow(destination);
+      await this.settled();
+    }) : null;
+    this.draft = this.workspace && !info.secondary ?
+      new DraftEditor(ui<HTMLDialogElement>("draft-editor"), () => this.workspace, window.sg.draft) : null;
+    ui("show-draft").onclick = () => {
+      if (this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled ||
+          !ui("change-view").hidden || this.history.busy) return;
+      void this.draft?.open();
+    };
+    this.changes = info.sample_changes ?
+      new ChangesPane(ui("change-view"), window.sg.changes, () => this.leaveChanges()) : null;
+    ui("show-changes").onclick = () => {
+      if (!this.changes || this.history.busy || this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled) return;
+      this.record();
+      document.querySelector("main")!.inert = true;
+      ui("repos").inert = true;
+      ui<HTMLButtonElement>("manager-toggle").disabled = true;
+      ui("show-draft").hidden = true;
+      ui("show-overview").hidden = true;
+      ui("show-combined").hidden = true;
+      ui("status-scope").textContent = "Sample only · pinned target";
+      ui("show-changes").hidden = true;
+      void this.changes.open();
+      ui("hide-changes").focus();
+    };
+    this.manager = this.workspace ? new RepoManager(this.workspace, this.managerHost()) : null;
+    if (!this.manager) for (const repo of info.repos) {
       const tab = document.createElement("button");
       tab.dataset.repo = String(repo.id);
       tab.textContent = repo.name;
@@ -65,7 +159,21 @@ class LogApp {
       ui("repos").append(tab);
     }
     this.scope.onchange = () => {
-      if (this.history.repo) this.open(this.history.repo, this.scope.value);
+      const repo = this.history.repo;
+      if (!repo) return;
+      const scope = this.scope.value;
+      if (!this.workspace) {
+        this.open(repo, scope);
+        return;
+      }
+      this.record();
+      this.run(this.saving.then(() => {
+        if (this.history.repo !== repo || this.scope.value !== scope) return;
+        const entry = this.workspace?.entries.find(row => row.id === repo.id);
+        const saved = entry?.reading?.scope === scope ? entry.reading :
+          entry?.other_scopes.find(hint => hint.scope === scope);
+        this.open(repo, scope, saved);
+      }));
     };
     ui("reload").onclick = () => {
       if (this.history.repo) this.open(this.history.repo, this.history.scope);
@@ -86,6 +194,12 @@ class LogApp {
       this.grid.focus({ preventScroll: true });
       this.history.select(index, event.shiftKey, event.ctrlKey || event.metaKey);
     });
+    this.grid.addEventListener("dblclick", event => {
+      const item = (event.target as Element).closest<HTMLElement>(".commit");
+      if (!item || this.composing() || this.history.selected.size !== 1 ||
+          this.history.rows[this.history.active]?.sha !== item.dataset.sha) return;
+      ui("revision-details").click();
+    });
     this.grid.addEventListener("keydown", event => this.key(event));
     this.scroll.addEventListener("scroll", () => this.onScroll(), { passive: true });
     this.scroll.addEventListener("wheel", event => {
@@ -99,7 +213,166 @@ class LogApp {
     window.addEventListener("resize", () => this.paint());
   }
 
+  private leaveChanges() {
+    ui("status-scope").textContent = "Working status unavailable";
+    document.querySelector("main")!.inert = false;
+    ui("repos").inert = false;
+    ui<HTMLButtonElement>("manager-toggle").disabled = false;
+    this.updateChanges();
+    this.grid.focus({ preventScroll: true });
+    this.paint();
+  }
+
+  private saveColumns(layout: LogColumnLayout | null) {
+    if (!this.workspace) return;
+    // Keep rapid resize acknowledgements in user order. A presentation
+    // update cannot replace a newer tab, target or draft.
+    this.saving = this.saving.then(async () => {
+      try {
+        const saved = await window.sg.saveColumns(layout);
+        if (this.workspace) this.workspace.columns = saved;
+        this.columnError = "";
+      } catch {
+        this.columnError = "Layout not saved. Your previous settings are still on disk.";
+      }
+      showFailure(this.history.error || this.auxiliaryError || this.saveError || this.columnError);
+    });
+  }
+
+  private updateChanges() {
+    ui("show-overview").hidden = !this.workspace?.tabs.length || !!this.manager?.visible || !ui("change-view").hidden;
+    const pair = this.workspace && this.workspace.viewing !== null && this.workspace.target !== null &&
+      this.workspace.viewing !== this.workspace.target;
+    ui("show-combined").hidden = !pair || !!this.manager?.visible || !ui("change-view").hidden;
+    ui<HTMLButtonElement>("show-combined").disabled = this.history.busy;
+    ui("show-draft").hidden = !this.draft || this.workspace?.target == null || !!this.manager?.visible || !ui("change-view").hidden;
+    ui<HTMLButtonElement>("show-draft").disabled = this.history.busy;
+    const target = this.workspace?.entries.find(entry => entry.id === this.workspace?.target);
+    ui("show-changes").hidden = !this.changes || target?.name !== "Map 1k" || !target.main ||
+      !!this.manager?.visible || !ui("change-view").hidden;
+    ui<HTMLButtonElement>("show-changes").disabled = this.history.busy;
+  }
+
+  private managerHost(): ManagerHost {
+    const update = async (request: OrganizerRequest) => {
+      if (!this.workspace) throw new ManagerNotice("This window cannot edit the workspace.");
+      if (!ui("change-view").hidden) {
+        this.changes?.close();
+        this.leaveChanges();
+      }
+      const job = ++this.managerJob;
+      this.record();
+      await this.saving;
+      if (job !== this.managerJob) throw new ManagerNotice("Review canceled.");
+      const before = this.workspace.viewing;
+      const reply = await window.sg.organize(this.workspace.revision, request).catch(error => {
+        throw new ManagerNotice(typeof error === "string" ? error : "Cannot update the workspace.");
+      });
+      if (job !== this.managerJob) throw new ManagerNotice("Review canceled.");
+      const renew = request.kind === "register" && this.proposal?.items.some(item =>
+        request.ids.includes(item.id) && item.reason && item.path === this.workspace?.entries.find(e => e.id === before)?.path);
+      this.proposal = reply.proposal;
+      this.workspace = reply.workspace;
+      this.columns.refresh();
+      this.updateChanges();
+      // A layout edit must not reset the current selection, scroll, or search.
+      if (renew || before !== this.workspace.viewing || (request.kind === "layout" &&
+          (request.action.kind === "open" || request.action.kind === "select") && this.history.error)) {
+        this.follow(this.workspace);
+      }
+      return this.workspace;
+    };
+    const review = async (request: OrganizerRequest) => {
+      await update(request);
+      if (!this.proposal) throw new ManagerNotice("Select a folder to start a review.");
+      return this.proposal;
+    };
+    return {
+      tracking: this.info.native_signals ? async (request, signal) => {
+        const reply = await window.sg.track(request, signal);
+        if (reply.workspace) this.workspace = reply.workspace;
+        return reply;
+      } : undefined,
+      action: action => update({kind: "layout", action}),
+      pick: async scan => { await update({kind: "pick", scan}); return this.proposal; },
+      more: () => review({kind: "more", token: this.proposal?.token ?? ""}),
+      rescan: root => review({kind: "rescan", root}),
+      register: ids => update({kind: "register", ids, token: this.proposal?.token ?? ""}),
+      remaining: () => this.proposal,
+      verify: () => update({kind: "verify"}),
+      cancel: () => {
+        this.managerJob++;
+        this.proposal = null;
+        return window.sg.dismiss();
+      },
+      scanAvailable: this.info.scan_available,
+      work: visible => {
+        if (!visible) { ui("show-overview").hidden = true; ui("show-combined").hidden = true; ui("show-changes").hidden = true; ui("show-draft").hidden = true; }
+        else this.updateChanges();
+        if (!visible) this.record();
+        else {
+          this.grid.focus({ preventScroll: true });
+          this.paint();
+        }
+      },
+    };
+  }
+
+  private follow(state: WorkspaceSnapshot) {
+    const entry = state.entries.find(item => item.id === state.viewing);
+    this.lastPlace = "";
+    if (!entry) {
+      this.history.closeLog();
+      this.search.value = this.query = "";
+      ui("empty").textContent = "Open a checkout from Manager or the tab picker.";
+      ui<HTMLButtonElement>("reload").disabled = true;
+      return;
+    }
+    ui<HTMLButtonElement>("reload").disabled = false;
+    const repo = {id: entry.id, name: entry.name, branch: entry.branch, head: null,
+      available: true, identity: "checkout-" + entry.id, reason: null};
+    this.open(repo, entry.reading?.scope || "HEAD", entry.reading);
+  }
+
+  // A webview position is a display hint. The host resolves the row via
+  // its own page ticket before writing the SHA to this profile.
+  private record() {
+    if (this.scrollSave !== undefined) window.clearTimeout(this.scrollSave);
+    this.scrollSave = undefined;
+    const h = this.history;
+    if (!this.workspace || !ui("change-view").hidden || h.busy || h.error || !h.repo || !h.snapshot || h.selected.size !== 1 ||
+        h.repo.id !== this.workspace.viewing || !h.rows[h.active]) return;
+    const offset = h.offset + h.active;
+    const {first, pixel} = this.evidence();
+    const place = JSON.stringify([h.repo.id, h.scope, h.snapshot, offset, first, pixel]);
+    if (place === this.lastPlace) return;
+    this.lastPlace = place;
+    const revision = h.revision;
+    this.saving = this.saving.then(async () => {
+      if (this.lastPlace !== place || h.revision !== revision) return;
+      try {
+        const saved = await window.sg.remember(offset, first, pixel);
+        const entry = this.workspace?.entries.find(row => row.id === h.repo?.id);
+        if (entry && h.revision === revision) {
+          const all = entry.reading ? [entry.reading, ...entry.other_scopes] : entry.other_scopes;
+          entry.other_scopes = all.filter(hint => hint.scope !== saved.scope).slice(0, 31);
+          entry.reading = saved;
+        }
+        this.saveError = "";
+      } catch {
+        this.lastPlace = "";
+        this.saveError = "Could not save your reading position. Check the profile before restarting.";
+      }
+      showFailure(this.history.error || this.auxiliaryError || this.saveError || this.columnError);
+    });
+  }
+
   async start() {
+    if (this.workspace) {
+      this.follow(this.workspace);
+      await this.settled();
+      return;
+    }
     const repo = this.info.repos[0];
     if (!repo) {
       ui("empty").textContent = "No repository was authorized at launch.";
@@ -110,12 +383,12 @@ class LogApp {
     await this.settled();
   }
 
-  private open(repo: Repository, scope = "HEAD") {
+  private open(repo: Repository, scope = "HEAD", reading?: WorkspaceReading | null) {
     this.search.value = "";
     this.query = "";
     this.auxiliaryError = "";
     this.grid.focus({ preventScroll: true });
-    this.run(this.history.open(repo, scope));
+    this.run(this.history.open(repo, scope, reading));
   }
 
   private run(action: Promise<void>) {
@@ -127,11 +400,14 @@ class LogApp {
   }
 
   async settled() {
+    await this.manager?.settled();
     let pending: Promise<void>;
     do {
       pending = this.action;
       await pending;
     } while (pending !== this.action);
+    this.record();
+    await this.saving;
   }
 
   row(absolute: number): Commit | undefined {
@@ -182,6 +458,32 @@ class LogApp {
     if (event.isComposing || this.composing() || event.keyCode === 229 || event.altKey) return;
     const h = this.history;
     const shortcut = event.metaKey || event.ctrlKey;
+    if (shortcut && event.shiftKey && event.code === "KeyO" && !ui("show-overview").hidden) {
+      event.preventDefault();
+      ui("show-overview").click();
+      return;
+    }
+    if (this.links && shortcut && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      if (event.shiftKey) this.links.open();
+      else this.links.mark();
+      return;
+    }
+    if (shortcut && !event.shiftKey && ["a", "d"].includes(event.key.toLowerCase())) {
+      if (event.key.toLowerCase() === "a") {
+        event.preventDefault();
+        h.selectAll();
+      } else if (!ui("show-draft").hidden) {
+        event.preventDefault();
+        ui("show-draft").click();
+      }
+      return;
+    }
+    if (event.key === "Enter" && !shortcut && !event.shiftKey && h.selected.size === 1) {
+      event.preventDefault();
+      ui("revision-details").click();
+      return;
+    }
     if (event.key === "Escape" && h.busy) {
       event.preventDefault();
       h.cancel();
@@ -254,6 +556,10 @@ class LogApp {
 
   private onScroll() {
     const grid = this.scroll;
+    if (this.workspace) {
+      if (this.scrollSave !== undefined) window.clearTimeout(this.scrollSave);
+      this.scrollSave = window.setTimeout(() => this.record(), 150);
+    }
     const delta = grid.scrollTop - this.lastScroll;
     this.lastScroll = grid.scrollTop;
     this.paint();
@@ -299,12 +605,14 @@ class LogApp {
     this.scope.value = h.scope;
     this.scope.title = h.scope;
     this.scope.disabled = !h.repo?.available;
+    this.refPicker.refresh();
   }
 
   private render(scrollTop?: number) {
     const h = this.history;
     this.refreshRefs();
-    for (const tab of ui("repos").querySelectorAll<HTMLButtonElement>("button")) {
+    this.columns.refresh();
+    for (const tab of ui("repos").querySelectorAll<HTMLButtonElement>("button[data-repo]")) {
       tab.setAttribute("aria-current", String(tab.dataset.repo === String(h.repo?.id)));
     }
     const branch = h.branch ?? (h.head ? "Detached" : "No commit");
@@ -334,7 +642,7 @@ class LogApp {
     ui("range").textContent = "Rows " + range + (h.total !== null ? " of " + h.total.toLocaleString() : "");
     describe(ui("progress"), h.message || (h.busy ? "Reading…" : this.query ? "Find Next searches forward" : ""));
     ui("selection").textContent = h.selected.size + " selected";
-    showFailure(h.error || this.auxiliaryError);
+    showFailure(h.error || this.auxiliaryError || this.saveError || this.columnError);
     this.space.style.height = h.rows.length * this.height + "px";
     if (scrollTop !== undefined) {
       // Clamp against the new rows, before stale virtual nodes are removed.
@@ -345,6 +653,11 @@ class LogApp {
     }
     this.paint();
     this.detail(h.rows[h.active]);
+    this.revision.refresh();
+    this.links?.refresh();
+    this.signals.refresh();
+    this.updateChanges();
+    if (this.workspace && !h.busy) this.record();
   }
 
   // Only the visible rows and a small margin need SVG nodes. Reuse a row only
@@ -392,33 +705,8 @@ class LogApp {
     item.dataset.sha = commit.sha;
     item.setAttribute("role", "row");
     item.setAttribute("aria-rowindex", String(index + 2));
-    function cell(text: string) {
-      const part = document.createElement("span");
-      part.setAttribute("role", "gridcell");
-      part.textContent = text;
-      item.append(part);
-      return part;
-    }
-    cell("").append(renderGraph(graph));
-    const message = cell("");
-    const refs = this.labels.get(commit.sha) ?? [];
-    const tags = refs.map(ref => ({ kind: ref.kind, label: refLabel(ref) }));
-    if (this.history.head === commit.sha) tags.unshift({ kind: "head", label: "HEAD" });
-    for (const tag of tags.slice(0, 2)) {
-      const badge = document.createElement("span");
-      badge.className = "ref " + tag.kind;
-      badge.textContent = tag.label;
-      message.append(badge);
-    }
-    if (tags.length > 2) message.append("+" + (tags.length - 2) + " ");
-    const summary = document.createElement("span");
-    summary.className = "summary";
-    summary.textContent = commit.subject || "(no subject)";
-    message.append(summary);
-    message.title = [commit.subject, ...refs.map(refDescription)].join("\n");
-    describe(cell(""), commit.author);
-    cell(commit.sha.slice(0, 9)).title = commit.sha;
-    cell(commit.date).title = commit.committed_at;
+    this.columns.cells(item, commit, graph);
+    this.signals.decorate(item, commit);
     return item;
   }
 

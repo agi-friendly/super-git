@@ -37,7 +37,7 @@ interface ReadRequest {
   scope: string;
   snapshot: string | null;
   offset: number;
-  mode: "page" | "oldest" | "window";
+  mode: "page" | "oldest" | "window" | "restore";
 }
 
 interface Page {
@@ -63,6 +63,10 @@ interface AppInfo {
   practice: boolean;
   secondary: boolean;
   check: boolean;
+  workspace: WorkspaceSnapshot | null;
+  scan_available: boolean;
+  sample_changes: boolean;
+  native_signals: boolean;
 }
 
 interface Window {
@@ -70,7 +74,30 @@ interface Window {
     info(): Promise<AppInfo>;
     read(generation: number, request: ReadRequest): Promise<Page>;
     cancel(generation: number): Promise<void>;
+    organize(revision: number, request: OrganizerRequest): Promise<{ workspace: WorkspaceSnapshot; proposal: CatalogProposal | null }>;
+    dismiss(): Promise<void>;
+    remember(offset: number, first: number, pixel: number): Promise<WorkspaceReading>;
+    revision(generation: number, request: RevisionRequest): Promise<RevisionReply>;
+    cancelRevision(generation: number): Promise<void>;
+    changes(request: ChangesRequest, signal: AbortSignal): Promise<ChangesReply>;
+    saveColumns(layout: LogColumnLayout | null): Promise<LogColumnLayout | null>;
+    draft(request: DraftRequest): Promise<DraftReply>;
+    signals(generation: number, request: SignalRequest): Promise<SignalReply>;
+    cancelSignals(generation: number): Promise<void>;
+    preview(request: PreviewRequest, signal: AbortSignal): Promise<PreviewReply>;
+    track: TrackingSend;
+    overview(request: OverviewRequest, signal: AbortSignal): Promise<OverviewSummary>;
+    combined(request: CombinedRequest, signal: AbortSignal): Promise<CombinedReply>;
+    links(request: LinkRequest, signal: AbortSignal): Promise<{ reply: LinkReply; workspace: WorkspaceSnapshot | null }>;
     second(): Promise<void>;
     report(data: string): Promise<void>;
   };
 }
+
+type OrganizerRequest =
+  | {kind: "layout"; action: WorkspaceAction}
+  | {kind: "pick"; scan: boolean}
+  | {kind: "more"; token: string}
+  | {kind: "register"; token: string; ids: number[]}
+  | {kind: "verify"}
+  | {kind: "rescan"; root: number};
