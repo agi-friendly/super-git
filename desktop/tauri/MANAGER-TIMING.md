@@ -111,3 +111,41 @@ Git and the desktop runtime, a fresh private example root per build and
 exactly one `--check --timing` invocation per build. Compare matched
 operations, not totals for two runs that stopped at different stages.
 A timing improvement cannot compensate for a failed assertion or timeout.
+
+## Compare an exact-root read
+
+This candidate also reduces repeated Git launches inside a single
+checkout observation. This change is independent of timing. It applies
+to eligible reads even when diagnostics are disabled. The caller must
+already have the exact normalized checkout root, an absolute admin
+directory of the supported main or linked layout, and the corresponding
+family ID. First discovery, a subdirectory, an unusual admin layout or
+a CR/LF in the known paths retains the original separate lookups.
+
+The combined form requests the top, common directory and worktree admin
+directory with one offline `rev-parse`. Require exactly three complete
+absolute records with no warnings, NUL or CR. Unix retains non-UTF-8 path
+bytes. Windows rejects invalid UTF-8 before native canonicalization. An
+ambiguous response fails closed without retry. Never open either admin
+location before validating the top. The normal native pre/post checks,
+worktree inventory, symbolic HEAD, refs, generation and cancellation
+checks remain in place. Each observation still starts a new Git process.
+
+To verify on each host, compare the new binary against its immediate
+parent. Run the focused core tests and the unchanged Manager check with
+the same locked dependencies and separate private example roots. On
+Windows use a native Developer PowerShell and a short local NTFS path.
+Stop at a failed check and summarize that trace. Do not automatically
+rerun a timed-out check or substitute a smaller test for acceptance.
+
+```sh
+# From the repository root in the candidate
+cargo test --offline --locked -p super-git-core --lib git::log::coordinates
+```
+
+Compare paired worker kinds and coverage. For a completed ordinary
+`read` worker with three eligible checkout observations, expect six
+fewer `rev-parse` calls. The total can include other preflight commands
+that query Git separately. Review output and Git fingerprints as well
+as command counts. These numbers do not prove a platform speedup without
+native measurements.

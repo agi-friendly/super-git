@@ -21,6 +21,7 @@ pub mod catalog;
 mod changes;
 pub mod checkpoint;
 pub mod committed_patch;
+mod coordinates;
 pub mod cues;
 pub mod files;
 pub(crate) mod filters;
@@ -234,10 +235,16 @@ fn checkout(
         let _pre = metrics::start(Kind::NativePre);
         catalog::windows_preflight(&folder)?
     };
-    // Refuse Git versions without offline reads, even on a partial clone.
-    let path = canonical_git_dir(
-        git.run_path_in(&folder, ["--no-lazy-fetch", "rev-parse", "--show-toplevel"])?,
-    )?;
+    // Only a bound, exact root can use the same working directory for all
+    // three questions. A subfolder must still discover the top first.
+    let (top, observed) = if coordinates::eligible(&folder, request, expected_root) {
+        let locations = coordinates::read(git, &folder)?;
+        (locations.top, Some((locations.common, locations.git_dir)))
+    } else {
+        let top = git.run_path_in(&folder, ["--no-lazy-fetch", "rev-parse", "--show-toplevel"])?;
+        (top, None)
+    };
+    let path = canonical_git_dir(top)?;
     #[cfg(windows)]
     if !windows_identity::same_directory(&folder, &path) {
         return Err(invalid("Git found a different checkout from the selected marker.").into());
@@ -250,19 +257,29 @@ fn checkout(
     if mismatched_root {
         return Err(invalid("Git found a different checkout from the selected marker.").into());
     }
-    let common = canonical_git_dir(git.run_path_in(
-        &path,
-        [
-            "--no-lazy-fetch",
-            "rev-parse",
-            "--path-format=absolute",
-            "--git-common-dir",
-        ],
-    )?)?;
-    let git_dir = canonical_git_dir(git.run_path_in(
-        &path,
-        ["--no-lazy-fetch", "rev-parse", "--absolute-git-dir"],
-    )?)?;
+    // Opening an admin path is allowed only after all top-level checks,
+    // including native Windows identity, have accepted the same root.
+    let (common, git_dir) = if let Some((common, admin)) = observed {
+        if folder.as_os_str() != path.as_os_str() {
+            return Err(invalid("The checkout root spelling changed.").into());
+        }
+        (canonical_git_dir(common)?, canonical_git_dir(admin)?)
+    } else {
+        let common = canonical_git_dir(git.run_path_in(
+            &path,
+            [
+                "--no-lazy-fetch",
+                "rev-parse",
+                "--path-format=absolute",
+                "--git-common-dir",
+            ],
+        )?)?;
+        let git_dir = canonical_git_dir(git.run_path_in(
+            &path,
+            ["--no-lazy-fetch", "rev-parse", "--absolute-git-dir"],
+        )?)?;
+        (common, git_dir)
+    };
     let family = repository_id(&common);
     // Git can discover a parent repository when a nested checkout disappears.
     // Never restore the old selection against that newly discovered root.
