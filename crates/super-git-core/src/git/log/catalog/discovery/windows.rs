@@ -1,5 +1,6 @@
 use super::{
-    Check, BARE, CHANGED, FILE_LIMIT, LIMIT, LINK, MARKER, NESTED, OUTSIDE, PATH, POINTER, VOLUME,
+    branch, Check, BARE, CHANGED, FILE_LIMIT, LIMIT, LINK, MARKER, NESTED, OUTSIDE, PATH, POINTER,
+    VOLUME,
 };
 use crate::git::log::windows_identity::{self, Identity};
 use std::io::{ErrorKind, Read};
@@ -138,6 +139,8 @@ pub(super) fn resolve(root: &Path, file: &Path, prefix: &str, device: u64) -> Ch
 // paths; this initial Windows proof is limited to 100 local siblings.
 pub(super) fn verify_family_records(common: &Path) -> Check<()> {
     let device = non_link_metadata(common)?.ok_or(MARKER)?.dev();
+    // Also verify the primary HEAD when a linked checkout was selected.
+    branch(common, common, device)?;
     let worktrees = common.join("worktrees");
     let Some(info) = non_link_metadata(&worktrees)? else {
         return Ok(());
@@ -156,6 +159,14 @@ pub(super) fn verify_family_records(common: &Path) -> Check<()> {
         let info = non_link_metadata(&admin)?.ok_or(MARKER)?;
         if !info.is_dir() || info.dev() != device {
             return Err(MARKER);
+        }
+        // Before Git can enumerate this sibling, verify its HEAD and any
+        // lock explanation with the same opened-handle, bounded, single-link
+        // rules as the selected checkout. A missing lock marker is ordinary.
+        branch(&admin, common, device)?;
+        let locked = admin.join("locked");
+        if non_link_metadata(&locked)?.is_some() {
+            text(&locked, device)?;
         }
         let pointer = text(&admin.join("gitdir"), device)?;
         let marker = resolve_local(

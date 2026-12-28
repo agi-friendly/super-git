@@ -100,3 +100,98 @@ fn replaced_linked_checkout_cannot_reuse_old_files_or_ref_snapshot() {
     });
     assert!(files::inspect(serde_json::from_value(file_request).unwrap()).is_err());
 }
+
+#[test]
+fn windows_family_preflight_rejects_unverified_sibling_head_and_lock_before_git() {
+    fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        fn walk(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+            for item in fs::read_dir(dir).unwrap() {
+                let item = item.unwrap();
+                let path = item.path();
+                if item.file_type().unwrap().is_dir() {
+                    walk(root, &path, out);
+                } else {
+                    out.push((
+                        path.strip_prefix(root).unwrap().to_owned(),
+                        fs::read(path).unwrap(),
+                    ));
+                }
+            }
+        }
+        let mut result = Vec::new();
+        walk(root, root, &mut result);
+        result.sort_by(|a, b| a.0.cmp(&b.0));
+        result
+    }
+
+    for case in [
+        "missing-head",
+        "hardlink-head",
+        "invalid-head",
+        "hardlink-lock",
+        "directory-lock",
+        "primary-hardlink-head",
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repo");
+        let linked = temp.path().join("linked");
+        fs::create_dir(&root).unwrap();
+        git(&root, &["init", "-q", "-b", "main"]);
+        fs::write(root.join("route.txt"), "same\n").unwrap();
+        git(&root, &["add", "route.txt"]);
+        git(&root, &["commit", "-qm", "base"]);
+        git(
+            &root,
+            &["worktree", "add", "-qb", "linked", linked.to_str().unwrap()],
+        );
+        let primary = read_desktop_log(request(&root)).unwrap();
+        let sibling = read_desktop_log(request(&linked)).unwrap();
+        let admin = sibling.git_dir;
+        let selected = if case == "primary-hardlink-head" {
+            sibling.path
+        } else {
+            primary.path
+        };
+        let lock = admin.join("locked");
+        // Ordinary locks are legal; a missing lock is also legal.
+        fs::write(&lock, "synthetic lock reason\n").unwrap();
+        assert!(
+            catalog::windows_preflight(&selected).is_ok(),
+            "valid lock: {case}"
+        );
+        let target = match case {
+            "hardlink-lock" | "directory-lock" => lock,
+            "primary-hardlink-head" => primary.git_dir.join("HEAD"),
+            _ => admin.join("HEAD"),
+        };
+        let retained = temp.path().join("original-retained");
+        fs::rename(&target, &retained).unwrap();
+        match case {
+            "missing-head" => {}
+            "hardlink-head" | "hardlink-lock" | "primary-hardlink-head" => {
+                fs::hard_link(&retained, &target).unwrap()
+            }
+            "invalid-head" => fs::write(&target, "ref: refs/heads/../unexpected\n").unwrap(),
+            "directory-lock" => fs::create_dir(&target).unwrap(),
+            _ => unreachable!(),
+        }
+        let before = snapshot(temp.path());
+        assert!(
+            catalog::windows_preflight(&selected).is_err(),
+            "preflight accepted {case}"
+        );
+        assert!(
+            read_desktop_log(request(&selected)).is_err(),
+            "reader accepted {case}"
+        );
+        assert!(
+            catalog::register(catalog::CatalogRequest { path: selected }).is_err(),
+            "catalog accepted {case}"
+        );
+        assert_eq!(
+            snapshot(temp.path()),
+            before,
+            "read changed metadata or working files: {case}"
+        );
+    }
+}

@@ -885,7 +885,9 @@ time. Canonical names come from opened handles, not a lowercased path or
 a removed namespace prefix. Every ancestor is checked for reparse points;
 UNC/device paths and redirected or uncertain metadata are refused.
 Direct catalog verification requires standard reciprocal linked-worktree
-records and a supported configuration. Families with missing or uncertain
+records and a supported configuration. All family HEADs and optional lock
+markers must pass bounded, regular, opened-handle checks before Git lists
+worktrees. Families with missing or uncertain
 linked records, or more than 100 linked administrative entries, are not
 supported in this initial slice.
 
