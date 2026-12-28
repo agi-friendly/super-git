@@ -19,7 +19,8 @@ receipts, Windows working status and network actions remain separate gates.
 with a shared read-only log. Verify both platform webviews and native
 input independently. The [Organizer](adr/0029-tauri-workspace.md) adds linked checkout grants,
 scoped macOS search, tabs, target and space persistence. The primary Organizer now saves column layouts and per-checkout messages.
-Temporary whole-file review choices are available in the sealed macOS sample.
+The macOS Organizer can compare a small set of staged versions with a
+saved draft. A proposed new index remains confined to the sealed sample.
 Git execution in Tauri, automatic family tracking and AppKit profile handoff remain separate. Committed Files and Details now use verified rows. Write approvals require
 separate platform gates for identity, locks and recovery. AppKit remains
 available throughout the transition.

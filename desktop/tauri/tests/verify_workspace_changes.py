@@ -148,6 +148,31 @@ class Checks:
         return result["patch"]
 
 
+def selection(page, indices, **extra):
+    return {"Changes": {"request": dict(kind="staged", snapshot=page["snapshot"], rows=indices, **extra)}}
+
+
+def staged_set(qa, pin, page):
+    # The worker knows Git but has no profile capability. Only the host may
+    # add the saved message after checking the caller and target again.
+    indices = [1, 0]
+    answer = qa.call("staged selection", pin, selection(page, indices))
+    assert answer["message"] is None and answer["kind"] == "staged"
+    assert answer["head"] == page["head"] and answer["branch"] == page["branch"]
+    assert answer["snapshot"] == page["snapshot"] and answer["rows"] == indices
+    mapping = dict(zip(indices, answer["patches"]))
+    assert len(answer["patches"]) == 2
+    assert "-journey\n+Staged trail\n" in mapping[1] and "Working trail" not in mapping[1]
+    assert "+Landmarks\n" in mapping[0] and "Staged trail" not in mapping[0]
+    for name, picks in [("empty", []), ("duplicate", [0, 0]), ("untracked", [2]),
+                        ("partial", [0, 2]), ("unknown", [0, 99]), ("limit", list(range(9)))]:
+        qa.call("selection " + name, pin, selection(page, picks), reject=True)
+    for name in ("message", "path", "approved", "plan_id", "execute"):
+        qa.call("selection forged " + name, pin, selection(page, [0], **{name: "forged"}),
+                reject=True, protocol=True)
+    return selection(page, indices)
+
+
 def versions(qa, history, checkout):
     pin = member(checkout)
     page = qa.call("mixed", pin)
@@ -162,11 +187,14 @@ def versions(qa, history, checkout):
     qa.call("not staged", pin, diff(page, NOTE, "staged"), reject=True)
     qa.call("no working edit", pin, diff(page, "guide.md", "unstaged"), reject=True)
 
+    selected = staged_set(qa, pin, page)
+
     # Same MM, same path, different index. A row-only hash cannot detect this.
     old = diff(page, "map.txt", "staged")
     qa.git(history, "add", "--", "map.txt")
     (history / "map.txt").write_bytes(b"An additional edit\n")
     qa.call("old index same status", pin, old, reject=True)
+    qa.call("stale staged selection", pin, selected, reject=True)
     current = qa.call("refresh index", pin)
     assert rows(current) == rows(page) and current["snapshot"] != page["snapshot"]
     assert "+Working trail\n" in qa.patch("new index", checkout, current, "map.txt", "staged")
@@ -191,6 +219,8 @@ def linked(qa, main, first):
     assert rows(page) == [("RM", "new garden.txt", "garden.txt")]
     staged = qa.patch("linked staged", checkout, page, "new garden.txt", "staged")
     working = qa.patch("linked working", checkout, page, "new garden.txt", "unstaged")
+    reviewed = qa.call("linked selection", member(checkout), selection(page, [0]))
+    assert reviewed["patches"] == [staged] and reviewed["message"] is None
     assert "rename from garden.txt\nrename to new garden.txt\n" in staged
     assert "-north\n+Watering\n" in working
     original = qa.call("main still clean", member(primary))

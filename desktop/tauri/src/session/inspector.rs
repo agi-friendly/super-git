@@ -1,7 +1,12 @@
 //! Read-only inspectors share a worker budget with their window. Cancellation
 //! of one inspector must never be treated as a change of Git authority.
 use super::*;
-use crate::{changes, revision};
+use crate::{
+    changes,
+    organizer::{Organizer, ReadGrant},
+    revision,
+    workspace::DraftRequest,
+};
 
 #[derive(Default)]
 pub(super) struct Inspector {
@@ -104,9 +109,10 @@ impl View {
 
     pub fn read_changes(
         &self,
+        manager: &Organizer,
         key: &str,
         generation: u64,
-        source: &Source,
+        (revision, pin): (u64, ReadGrant),
         request: changes::Request,
     ) -> Result<changes::Reply, String> {
         let job = {
@@ -117,14 +123,65 @@ impl View {
             state.changes.reserve(generation, &self.pending)?
         };
         let _guard = self.worker.lock().map_err(|_| CANCELED)?;
-        let data = worker::changes(source, request, &job.cancel)?;
-        self.window
-            .lock()
-            .map_err(|_| CANCELED)?
-            .changes
-            .complete(&job)?;
-        Ok(data)
+        // Observe the saved revision before I/O, without passing draft text
+        // into the child or fetching metadata outside its preflight.
+        let saved = if matches!(request, changes::Request::Staged { .. }) {
+            if manager.practice() {
+                return Err(CANCELED.into());
+            }
+            Some(manager.with_layout(revision, |model| model.draft(None, DraftRequest::Open {}))?)
+        } else {
+            None
+        };
+        let data = worker::changes(&pin.source, request, &job.cancel);
+        manager
+            .with_layout(revision, |model| {
+                let mut window = self.window.lock().map_err(|_| CANCELED)?;
+                window.changes.complete(&job)?;
+                if key != window.key
+                    || model.snapshot().target != Some(pin.repo.id)
+                    || model
+                        .entry(pin.repo.id)
+                        .is_none_or(|entry| entry.identity != pin.repo.identity)
+                {
+                    return Err(CANCELED.into());
+                }
+                let mut data = data?;
+                match (&mut data, saved) {
+                    (
+                        changes::Reply::Staged {
+                            head,
+                            branch,
+                            message,
+                            ..
+                        },
+                        Some(original),
+                    ) => {
+                        if message.is_some()
+                            || !model
+                                .draft(None, DraftRequest::Open {})?
+                                .same_revision(&original)
+                        {
+                            return Err(CANCELED.into());
+                        }
+                        let observed = Repository {
+                            head: head.clone(),
+                            branch: branch.clone(),
+                            ..pin.repo
+                        };
+                        let current = model.draft(Some(&observed), DraftRequest::Open {})?;
+                        *message = current.review_message()?.map(str::to_owned);
+                    }
+                    (changes::Reply::Staged { .. }, None) | (_, Some(_)) => {
+                        return Err(CANCELED.into())
+                    }
+                    _ => {}
+                }
+                Ok(data)
+            })?
+            .bounded()
     }
+
     pub fn cancel_panel(&self, key: &str, generation: u64, changes: bool) -> Result<(), String> {
         let mut state = self.window.lock().map_err(|_| CANCELED)?;
         if key.is_empty() || state.key != key {

@@ -50,7 +50,7 @@ const valid = {
 };
 
 function create(read, data = list) {
-  const pane = new PreviewDialog(read);
+  const pane = new PreviewDialog({ mode: "sample", read });
   pane.setList(data);
   pane.button.onclick();
   return pane;
@@ -73,6 +73,15 @@ function changes(read, mode = "workspace") {
 }
 
 const observed = { ...list, kind: "list", name: "Map 1k" };
+
+function staged(request, data = observed) {
+  return { ...request, head: data.head, branch: data.branch, message,
+    patches: request.rows.map(row => "diff <script> " + data.rows[row].path) };
+}
+
+function contents(root) {
+  return [root, ...root.children.flatMap(contents)];
+}
 
 test("working inspection needs an explicit primary Organizer capability and sample review stays separate", async () => {
   const info = { workspace: {}, practice: false, secondary: false, sample_changes: false, workspace_changes: true };
@@ -99,13 +108,15 @@ test("working inspection needs an explicit primary Organizer capability and samp
   assert.equal(pane.preview.button.disabled, false);
 });
 
-test("workspace inspection reads only on demand, never opens review, and compares exact mixed-file sides", async () => {
+test("workspace inspection reads on demand, with no sample controls, and compares exact mixed-file sides", async () => {
   const requests = [];
   const { pane, state } = changes(async request => {
     requests.push({ ...request });
     return request.kind === "list" ? observed : { ...request, patch: request.side };
   });
-  assert.equal(pane.preview, undefined);
+  assert.equal(pane.preview.button.id, "show-staged-review");
+  assert.equal(pane.preview.dialog.id, "staged-review-dialog");
+  assert.equal(pane.preview.dialog.open, undefined);
   assert.equal(pane.pinned.id, 0);
   await pane.refresh();
   assert.equal(requests.length, 0);
@@ -300,4 +311,172 @@ test("blocked draft is distinguished from a failed read and raw diagnostics stay
   await pane.settled();
   assert.match(pane.status.textContent, /Blocked/);
   assert.ok(pane.result.children.some(item => item.className === "preview-blocked"));
+});
+
+test("workspace review uses only staged indices from the pinned list and shows exact draft, patches and exclusions", async () => {
+  const requests = [];
+  const { pane, state } = changes(async query => {
+    requests.push(JSON.parse(JSON.stringify(query)));
+    return query.kind === "list" ? observed : staged(query);
+  });
+  const before = JSON.stringify(state);
+  await pane.open();
+  pane.search.value = "docs/new";
+  pane.search.oninput();
+  const review = pane.preview;
+  review.button.onclick();
+  assert.ok(review.dialog.open);
+  const controls = contents(review.dialog);
+  assert.ok(!controls.some(node => node.id?.startsWith("preview-") || node.tag === "input" && node.dataset.row === "2"));
+  assert.ok(!controls.includes(review.working) && !controls.includes(review.staged));
+  for (const value of ["#0", "0/Map 1k", observed.branch, observed.head]) assert.ok(review.target.textContent.includes(value));
+  assert.ok(review.review.disabled);
+  choose(review, "map");
+  review.review.onclick();
+  await pane.settled();
+  assert.deepEqual(requests, [{ kind: "list" }, { kind: "staged", snapshot: list.snapshot, rows: [1] }]);
+  function texts(group) {
+    const section = review.result.children.find(item => item.className === "preview-" + group);
+    return section.children.slice(1).map(child => child.textContent);
+  }
+  assert.deepEqual(texts("included"), ["map"]);
+  assert.deepEqual(texts("kept"), ["docs/guide"]);
+  assert.deepEqual(texts("excluded"), ["map"]);
+  assert.deepEqual(texts("untracked"), ["docs/new"]);
+  assert.equal(review.result.children.find(item => item.className === "preview-message").textContent, message);
+  choose(review, "docs/");
+  assert.equal(review.result.children.length, 0);
+  review.review.onclick();
+  await pane.settled();
+  assert.deepEqual(requests[2], { kind: "staged", snapshot: list.snapshot, rows: [0, 1] });
+  assert.deepEqual(review.result.children.filter(item => item.className === "preview-patch").map(item => item.textContent),
+    ["diff <script> docs/guide", "diff <script> map"]);
+  assert.ok(!contents(review.dialog).some(node => "innerHTML" in node));
+  review.close();
+  review.button.onclick();
+  assert.ok(review.review.disabled && !review.result.children.length);
+  assert.equal(JSON.stringify(state), before);
+});
+
+test("workspace review refuses a mismatched snapshot, branch, HEAD, order or incomplete patch list", async () => {
+  let override;
+  const { pane } = changes(async query => {
+    if (query.kind === "list") return observed;
+    if (!override) throw Error("private diagnostic");
+    return { ...staged(query), ...override };
+  });
+  await pane.open();
+  const review = pane.preview;
+  review.button.onclick();
+  choose(review, "All staged files");
+  for (override of [null, { kind: "diff" }, { snapshot: "c".repeat(64) }, { branch: "other" },
+    { head: "f".repeat(40) }, { rows: [1, 0] }, { rows: [0] }, { patches: ["missing"] },
+    { patches: ["one", ""] }, { message: undefined }]) {
+    review.review.onclick();
+    await pane.settled();
+    assert.equal(review.result.children.length, 0);
+    assert.match(review.status.textContent, /Cannot verify staged/);
+    assert.doesNotMatch(review.status.textContent, /private/);
+  }
+});
+
+test("cancellation, close, reselection, changed target and renewed grants drop late workspace patches", async () => {
+  for (const action of [
+    review => review.stop.onclick(),
+    review => review.close(),
+    review => choose(review, "docs/"),
+    (_, state) => { state.target = 1; },
+    (_, state) => { state.entries[0] = { ...state.entries[0] }; },
+    (_, state) => { state.revision++; },
+  ]) {
+    let finish, pending;
+    const { pane, state } = changes((query, signal) => {
+      if (query.kind === "list") return Promise.resolve(observed);
+      pending = signal;
+      return new Promise(resolve => { finish = () => resolve(staged(query)); });
+    });
+    await pane.open();
+    const review = pane.preview;
+    const pin = pane.pinned;
+    review.button.onclick();
+    choose(review, "map");
+    review.review.onclick();
+    action(review, state);
+    finish();
+    await pane.settled();
+    assert.ok(pending.aborted);
+    assert.equal(review.result.children.length, 0);
+    if (state.revision !== 8 || pane.pinned !== pin) assert.ok(!review.dialog.open && pane.root.hidden);
+  }
+});
+
+test("workspace cap never truncates a folder, and no staged rows or ambiguous status cannot start a review", async () => {
+  const rows = Array.from({ length: 9 }, (_, i) => file("items/" + i, "A", " "));
+  let data = { ...observed, rows };
+  const requests = [];
+  const { pane } = changes(async query => {
+    if (query.kind === "list") return data;
+    requests.push(query);
+    return staged(query, data);
+  });
+  await pane.open();
+  const review = pane.preview;
+  review.button.onclick();
+  choose(review, "items/");
+  assert.ok(review.review.disabled);
+  assert.match(review.status.textContent, /8 files/);
+  review.review.onclick();
+  assert.equal(requests.length, 0);
+  choose(review, "items/1", false);
+  review.review.onclick();
+  await pane.settled();
+  assert.deepEqual([...requests[0].rows], [0, 2, 3, 4, 5, 6, 7, 8]);
+  for (const invalid of [[rows[0], rows[0]], [rows[0], { ...rows[1], conflict: true }]]) {
+    data = { ...observed, rows: invalid };
+    await pane.refresh();
+    review.button.onclick();
+    assert.ok(review.review.disabled && !review.boxes.size);
+  }
+  for (const empty of [[], [file("working", " ", "M"), file("new", "?", "?")]]) {
+    data = { ...observed, rows: empty };
+    await pane.refresh();
+    assert.ok(review.button.disabled && !review.dialog.open);
+  }
+  assert.equal(requests.length, 1);
+});
+
+test("a detached or unborn pin and absent draft are observations, not an approval", async () => {
+  for (const status of [{ branch: null }, { head: null }]) {
+    const data = { ...observed, ...status, rows: [{ ...file("한글", "R", " "), original: "before" }] };
+    const { pane } = changes(async query => query.kind === "list" ? data : { ...staged(query, data), message: null });
+    await pane.open();
+    const review = pane.preview;
+    review.button.onclick();
+    choose(review, "before → 한글");
+    review.review.onclick();
+    await pane.settled();
+    assert.equal(review.result.children.find(item => item.className === "preview-message").textContent, "No saved draft.");
+    assert.ok(review.target.textContent.includes(data.head ? "Detached HEAD" : "Unborn"));
+    assert.ok(review.result.children.some(item => item.textContent.includes(data.head ? "HEAD → Index" : "Empty tree → Index")));
+    assert.ok(!contents(review.dialog).some(item => /Preview Commit|Preview Staging|Selected for commit/.test(item.textContent)));
+  }
+});
+
+test("a pending single diff cannot be superseded by clicking Review Staged", async () => {
+  for (const cancel of [true, false]) {
+    let finish;
+    const { pane } = changes(request => request.kind === "list" ? Promise.resolve(observed) :
+      new Promise(resolve => { finish = () => resolve({ ...request, patch: "checked" }); }));
+    await pane.open();
+    pane.files.querySelectorAll(".changes-file")[0].onclick();
+    assert.equal(pane.preview.button.disabled, true);
+    pane.preview.button.onclick();
+    assert.ok(!pane.preview.dialog.open);
+    if (cancel) pane.cancel.onclick();
+    finish();
+    await pane.settled();
+    assert.equal(pane.preview.button.disabled, false);
+    assert.equal(pane.patch.textContent, cancel ? "" : "checked");
+    assert.doesNotMatch(pane.status.textContent, /Cannot verify/);
+  }
 });

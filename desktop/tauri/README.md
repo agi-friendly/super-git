@@ -266,6 +266,25 @@ actual index structure and compares against a private timestamped copy.
 The observation does not lock out concurrent edits. The standalone
 **Workspace** log, secondary windows and Windows have no working status.
 
+#### Review a set of staged versions
+
+In the ordinary macOS Organizer choose **Review Staged…** inside Changes.
+Select up to eight staged paths using the folder or file checkboxes.
+The list covers the entire pin even when the Changes pane is filtered.
+Choose **Read Staged Diffs** to compare each selected index version
+against HEAD and read the saved draft for that checkout. Other staged
+paths, working edits and untracked files are listed separately. Later
+working edits are excluded even on a mixed file. Closing clears the picks.
+
+A changed checkout, stale index, conflicting or duplicate rows, unavailable
+draft, oversized patch or failed comparison stops the entire request.
+Refresh Changes and inspect Draft if the branch or HEAD has moved.
+Each patch is limited to 1 MiB, with 2 MiB of patch text per selection.
+This operation cannot determine commit eligibility, stage files or commit.
+It never grants a plan or calls the example preview.
+
+#### Review the example
+
 In the macOS Manager Practice profile, pin **Map 1k**, open another log
 and choose **Changes**. Compare the staged version of `map.txt` with
 its working version. The two patches use different starting points.

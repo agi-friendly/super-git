@@ -74,6 +74,13 @@ local actions. Prevent Forget while a message still references the row.
 Neither the display order nor a saved message is a file selection or a
 write approval. A failed save must preserve the original profile.
 
+Review Staged in the ordinary macOS Organizer takes one snapshot token
+and up to eight distinct row numbers. It verifies each staged side, then
+rechecks the entire status list, head and index. The host binds the result
+to an unchanged window generation, registered pin and saved draft revision.
+Only the host may append text. A failed check returns no partial review.
+This observation never makes a commit plan or prepares a new index.
+
 Whole-file reviews in macOS Manager Practice require the fixed Map tip,
 the main branch, an ordinary private index, an unchanged launcher
 fingerprint and matching native metadata. Verify tracked file evidence

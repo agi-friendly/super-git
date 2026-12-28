@@ -46,6 +46,22 @@ function previewMatches(list: ChangeList, request: PreviewRequest, reply: Previe
       reply.message === null && !reply.excluded_patch && reply.author === null && reply.committer === null);
 }
 
+// Share only the picker. The normal workspace has no sample preview
+// capability and cannot ask for a proposed index or commit eligibility.
+type PreviewSource =
+  | { mode: "sample"; read: (request: PreviewRequest, signal: AbortSignal) => Promise<PreviewReply> }
+  | { mode: "workspace"; read: ChangesReader; currentPin: () => WorkspaceEntry | undefined };
+
+function stagedMatches(list: ChangeList, request: StagedReview, reply: ChangesReply): reply is StagedReply {
+  return reply.kind === "staged" && request.snapshot === list.snapshot && reply.snapshot === request.snapshot &&
+    reply.head === list.head && reply.branch === list.branch &&
+    Array.isArray(reply.rows) && reply.rows.length === request.rows.length &&
+    reply.rows.every((row, i) => row === request.rows[i]) &&
+    Array.isArray(reply.patches) && reply.patches.length === request.rows.length &&
+    reply.patches.every(patch => typeof patch === "string" && patch.length > 0) &&
+    (reply.message === null || typeof reply.message === "string");
+}
+
 class PreviewDialog {
   readonly button = changeButton("Review Files…", () => this.open());
   private readonly dialog = changeNode("dialog");
@@ -64,34 +80,41 @@ class PreviewDialog {
   private current?: AbortController;
   private version: PreviewVersion = "staged";
 
-  constructor(private readonly read: (request: PreviewRequest, signal: AbortSignal) => Promise<PreviewReply>) {
-    this.button.id = "show-preview";
+  constructor(private readonly source: PreviewSource) {
+    const sample = source.mode === "sample";
+    const prefix = sample ? "preview" : "staged-review";
+    this.button.id = "show-" + prefix;
+    if (!sample) this.button.textContent = "Review Staged…";
     this.button.disabled = true;
     this.button.setAttribute("aria-haspopup", "dialog");
-    this.dialog.id = "preview-dialog";
-    this.dialog.setAttribute("aria-labelledby", "preview-title");
+    this.dialog.id = prefix + "-dialog";
+    this.dialog.setAttribute("aria-labelledby", prefix + "-title");
     const heading = changeNode("div", "preview-heading");
-    const title = changeNode("h2", "", "Whole-file review · Read only");
-    title.id = "preview-title";
+    const title = changeNode("h2", "", sample ? "Whole-file review · Read only" : "Staged changes · Read only");
+    title.id = prefix + "-title";
     const close = changeButton("Close", () => this.close());
-    close.id = "preview-close";
+    close.id = prefix + "-close";
     heading.append(title, close);
-    this.staged.id = "preview-staged";
-    this.working.id = "preview-working";
-    this.review.id = "preview-read";
-    this.stop.id = "preview-stop";
+    this.review.id = prefix + "-read";
+    this.stop.id = prefix + "-stop";
     this.status.setAttribute("role", "status");
-    const versions = changeNode("div", "preview-versions");
-    versions.append(this.staged, this.working);
     const sidebar = changeNode("div", "preview-sidebar");
-    sidebar.append(versions, this.listbox, this.review, this.stop);
+    if (sample) {
+      this.staged.id = "preview-staged";
+      this.working.id = "preview-working";
+      const versions = changeNode("div", "preview-versions");
+      versions.append(this.staged, this.working);
+      sidebar.append(versions);
+    }
+    sidebar.append(this.listbox, this.review, this.stop);
     this.result.tabIndex = 0;
     this.result.setAttribute("role", "region");
     this.result.setAttribute("aria-label", "Review details");
     const body = changeNode("div", "preview-body");
     body.append(sidebar, this.result);
-    this.dialog.append(heading, this.target, changeNode("div", "preview-note",
-      "All changes, independent of filters. Closing clears your picks. Nothing is staged or committed."),
+    this.dialog.append(heading, this.target, changeNode("div", "preview-note", sample ?
+      "All changes, independent of filters. Closing clears your picks. Nothing is staged or committed." :
+      "Select up to 8 staged files, independent of filters. Closing clears your picks. No Git changes."),
       body, this.status);
     this.dialog.oncancel = event => { event.preventDefault(); this.close(); };
     document.body.append(this.dialog);
@@ -100,7 +123,14 @@ class PreviewDialog {
   setList(list?: ChangeList) {
     this.close();
     this.list = list;
-    this.button.disabled = !list?.rows.length;
+    this.comparing(false);
+  }
+
+  comparing(busy: boolean) {
+    // A single diff and a staged set share a cancellation generation.
+    // Opening the set must not turn an in-flight diff into an error.
+    this.button.disabled = !this.list?.rows.length || (this.source.mode === "workspace" &&
+      (busy || !this.list.rows.some(file => changeVersion(file, "staged"))));
   }
 
   async settled() {
@@ -109,17 +139,29 @@ class PreviewDialog {
 
   private close() {
     if (this.dialog.open) this.dialog.close();
-    this.clear("");
     this.picks.staged.clear();
     this.picks.working.clear();
     this.boxes.clear();
+    this.clear("");
     this.listbox.replaceChildren();
     this.target.textContent = "";
+    this.status.textContent = "";
   }
 
   private open() {
     const list = this.list;
     if (!list || this.dialog.open || this.button.disabled) return;
+    if (this.source.mode === "workspace") {
+      const pin = this.source.currentPin();
+      if (!pin) return;
+      this.target.textContent = ["Work Target #" + pin.id, changeLabel(list.name),
+        changeLabel(list.branch ?? "Detached HEAD"), list.head ?? "Unborn"].join(" · ") +
+        "\n" + changeLabel(pin.path ?? "Path unavailable");
+      this.show("staged");
+      this.dialog.showModal();
+      this.boxes.keys().next().value?.focus();
+      return;
+    }
     this.target.textContent = ["Work Target", changeLabel(list.name),
       changeLabel(list.branch ?? "Detached HEAD"), list.head ?? "Unborn"].join(" · ");
     this.show(list.rows.some(file => changeVersion(file, "staged")) ? "staged" : "working");
@@ -134,16 +176,18 @@ class PreviewDialog {
     const staged = version === "staged";
     this.staged.setAttribute("aria-pressed", String(staged));
     this.working.setAttribute("aria-pressed", String(!staged));
-    this.review.textContent = staged ? "Preview Commit" : "Preview Staging";
+    const sample = this.source.mode === "sample";
+    this.review.textContent = sample ? (staged ? "Preview Commit" : "Preview Staging") : "Read Staged Diffs";
     this.boxes.clear();
     this.listbox.replaceChildren();
     const seen = new Set(list.rows.map(file => file.path));
-    if (!list.head || !list.branch) {
+    if (sample && (!list.head || !list.branch)) {
       this.clear("Review requires a local branch with a commit.", true);
       return;
     }
-    if (list.rows.length !== seen.size || list.rows.some(file => file.conflict || file.original !== null)) {
-      this.clear("Resolve conflicts, duplicate paths and renames before reviewing files.", true);
+    if (list.rows.length !== seen.size || list.rows.some(file => file.conflict || (sample && file.original !== null))) {
+      this.clear(sample ? "Resolve conflicts, duplicate paths and renames before reviewing files." :
+        "Resolve conflicts and duplicate paths before reviewing staged changes.", true);
       return;
     }
 
@@ -173,7 +217,7 @@ class PreviewDialog {
         parent = section.group;
       }
       const mixed = changeVersion(file, "staged") && changeVersion(file, "unstaged");
-      const note = mixed ? staged ? "Working edits excluded" : "Replaces staged" :
+      const note = mixed ? staged ? "Working edits excluded" : "Replaces staged" : file.original ? "Renamed" :
         file.index === "?" ? "Untracked" : (staged ? file.index : file.worktree) === "D" ? "Deletion" : "";
       const box = this.choice(parent, changeLabel(parts.join("/")), [row], changeTitle(file), note);
       box.dataset.row = String(row);
@@ -216,11 +260,13 @@ class PreviewDialog {
       box.indeterminate = count > 0 && count < rows.length;
       box.disabled = !rows.length;
     }
-    this.review.disabled = !picks.size || picks.size > 128;
-    this.notice(message || (picks.size > 128 ? "Choose up to 128 files per preview." :
-      picks.size + " selected · " + (this.version === "staged" ?
-        "Compare HEAD with selected staged versions and the saved draft." :
-        "Compare the index with whole working files. The saved draft is unused.")), warning || picks.size > 128);
+    const limit = this.source.mode === "workspace" ? 8 : 128;
+    this.review.disabled = !picks.size || picks.size > limit;
+    const hint = this.version === "staged" ?
+      "Compare " + (this.list?.head ? "HEAD" : "the empty tree") + " with staged versions and review the saved draft." :
+      "Compare the index with whole working files. The saved draft is unused.";
+    this.notice(message || (picks.size > limit ? "Choose up to " + limit + " files per preview." :
+      picks.size + " selected · " + hint), warning || picks.size > limit);
   }
 
   private notice(text: string, warning: boolean) {
@@ -231,6 +277,7 @@ class PreviewDialog {
   private start() {
     const list = this.list;
     if (!list || this.current || this.review.disabled || !this.dialog.open) return;
+    if (this.source.mode === "workspace" && !this.source.currentPin()) return;
     const request = { snapshot: list.snapshot, version: this.version,
       rows: [...this.picks[this.version]].sort((a, b) => a - b) };
     const current = this.current = new AbortController();
@@ -246,7 +293,17 @@ class PreviewDialog {
 
   private async load(list: ChangeList, request: PreviewRequest, current: AbortController) {
     try {
-      const reply = await this.read(request, current.signal);
+      if (this.source.mode === "workspace") {
+        const { snapshot, rows } = request;
+        const query: StagedReview = { kind: "staged", snapshot, rows };
+        const reply = await this.source.read(query, current.signal);
+        if (current !== this.current || !this.source.currentPin()) return;
+        if (!stagedMatches(list, query, reply)) throw Error();
+        this.displayStaged(list, reply);
+        this.notice("Read-only review · " + rows.length + " selected · Refresh after external edits.", false);
+        return;
+      }
+      const reply = await this.source.read(request, current.signal);
       if (current !== this.current) return;
       if (!previewMatches(list, request, reply)) throw Error();
       this.display(reply);
@@ -255,6 +312,12 @@ class PreviewDialog {
     } catch (error) {
       if (current !== this.current) return;
       this.result.replaceChildren();
+      if (this.source.mode === "workspace") {
+        if (this.source.currentPin()) {
+          this.notice("Cannot verify staged changes. Close and refresh Changes, check Draft, or select fewer files.", true);
+        }
+        return;
+      }
       // Map known categories only. A helper diagnostic can contain private data.
       this.notice(error === "EXAMPLE_CHANGED" ?
         "Example changed. Close this window and run ManagerPractice.command --fresh." :
@@ -271,20 +334,40 @@ class PreviewDialog {
     }
   }
 
+  private paths(title: string, name: string, values: string[]) {
+    const group = changeNode("div", "preview-" + name);
+    group.append(changeNode("h3", "", title + " · " + values.length));
+    for (const value of values) group.append(changeNode("div", "", value));
+    this.result.append(group);
+  }
+
+  private displayStaged(list: ChangeList, reply: StagedReply) {
+    const picked = new Set(reply.rows);
+    const kept = list.rows.filter((file, row) => !picked.has(row) && changeVersion(file, "staged"));
+    const working = list.rows.filter(file => file.index !== "?" && changeVersion(file, "unstaged"));
+    const untracked = list.rows.filter(file => file.index === "?");
+    this.paths("Selected staged files", "included", reply.rows.map(row => changeTitle(list.rows[row])));
+    this.paths("Other staged files", "kept", kept.map(changeTitle));
+    this.paths("Excluded working edits", "excluded", working.map(changeTitle));
+    this.paths("Untracked files", "untracked", untracked.map(changeTitle));
+    this.result.append(changeNode("h3", "", "Saved draft"),
+      changeNode("pre", "preview-message", reply.message ?? "No saved draft."));
+    const base = list.head ? "HEAD" : "Empty tree";
+    reply.rows.forEach((row, index) => {
+      this.result.append(changeNode("h3", "", base + " → Index · " + changeTitle(list.rows[row])),
+        changeNode("pre", "preview-patch", reply.patches[index]));
+    });
+    this.result.scrollTop = 0;
+  }
+
   private display(reply: PreviewReply) {
     const staged = reply.version === "staged";
-    const paths = (title: string, name: string, values: string[]) => {
-      const group = changeNode("div", "preview-" + name);
-      group.append(changeNode("h3", "", title + " · " + values.length));
-      for (const value of values) group.append(changeNode("div", "", changeLabel(value)));
-      this.result.append(group);
-    };
-    if (reply.blockers.length) paths("Review blocked", "blocked", reply.blockers);
-    if (reply.overwrites.length) paths("Would replace staged versions", "overwrite", reply.overwrites);
-    paths(staged ? "Selected for commit" : "Selected for staging", "included", reply.paths);
-    paths("Would remain staged", "kept", reply.remaining_staged);
+    if (reply.blockers.length) this.paths("Review blocked", "blocked", reply.blockers.map(changeLabel));
+    if (reply.overwrites.length) this.paths("Would replace staged versions", "overwrite", reply.overwrites.map(changeLabel));
+    this.paths(staged ? "Selected for commit" : "Selected for staging", "included", reply.paths.map(changeLabel));
+    this.paths("Would remain staged", "kept", reply.remaining_staged.map(changeLabel));
     if (staged) {
-      paths("Excluded working changes", "excluded", reply.excluded);
+      this.paths("Excluded working changes", "excluded", reply.excluded.map(changeLabel));
       this.result.append(changeNode("h3", "", "Saved draft"),
         changeNode("pre", "preview-message", reply.message ?? "Return to Log and save a current Draft first."),
         changeNode("div", "", "Author · " + changeLabel(reply.author || "Unavailable")),

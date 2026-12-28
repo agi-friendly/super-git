@@ -62,19 +62,10 @@ pub async fn inspect_changes(
     };
     changes::check_scope(scope)?;
     let manager = host.manager(&window, &session)?;
-    let (revision, pin) = manager.changes_target()?;
+    let target = manager.changes_target()?;
     let view = host.views[0].clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let data = view.read_changes(&session, generation, &pin.source, request)?;
-        let (now, current) = manager.changes_target()?;
-        if now != revision
-            || pin.repo.id != current.repo.id
-            || pin.repo.identity != current.repo.identity
-        {
-            return Err(DENIED.into());
-        }
-        view.authorize(&session)?;
-        Ok(data)
+        view.read_changes(&manager, &session, generation, target, request)
     })
     .await
     .map_err(|_| DENIED)?
