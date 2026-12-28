@@ -67,6 +67,8 @@
       <span id="progress" role="status" aria-live="polite"></span>
       <button id="cancel" type="button" hidden>Cancel</button>
       <span id="selection"></span>
+      <button id="find-action" type="button" hidden disabled aria-haspopup="dialog"
+        aria-keyshortcuts="Meta+Shift+A Control+Shift+A" title="Find a log action (⌘⇧A or Ctrl+Shift+A)">Find Action…</button>
     </div>
 
     <section id="details" aria-label="Active commit">
@@ -91,5 +93,19 @@
   </footer>
   <span id="hint">Find highlights matching loaded commits. Find Next scans forward up to 1,000 more at a time. Use arrows to navigate, Shift for ranges, Control or Command to add individual rows.</span>
   <dialog id="draft-editor"></dialog>
+  <dialog id="action-palette" aria-labelledby="action-title">
+    <div class="action-title">
+      <h2 id="action-title">Find Action</h2>
+      <span>⌘⇧A / Ctrl+Shift+A</span>
+      <button type="button" id="action-close">Close</button>
+    </div>
+    <input id="action-query" type="text" role="combobox" aria-label="Search available log actions"
+      aria-autocomplete="list" aria-controls="action-results" aria-expanded="false" aria-describedby="action-status"
+      placeholder="Try “changed files”, “브랜치” or “End”" maxlength="128" autocomplete="off" autocorrect="off"
+      autocapitalize="off" spellcheck="false">
+    <div id="action-results" role="listbox" aria-label="Available log actions"></div>
+    <div id="action-status" role="status"></div>
+    <div class="action-help">↑ ↓ Choose · Enter Open · Esc Cancel</div>
+  </dialog>
 </body>
 </html>

@@ -110,6 +110,29 @@ require separate verification.
   to 100 rows, offsets below 200,000, 4,096 refs, 256 graph lanes and a
   4 MiB serialized page. Core limits can reject smaller histories.
 
+### Find Action
+
+In a ready Work log, choose **Find Action…** beside the selection count
+or press Command+Shift+A on macOS or Ctrl+Shift+A on Windows. The shortcut
+leaves editors and other dialogs alone. Type part of a command name, a
+shortcut or an alias in English or Korean. Use ↑/↓ to choose and Enter
+or a click to run one result. Esc returns focus without running it.
+Finishing an IME composition must not also activate a result.
+
+- Select one commit and search for `파일 이력` or `blame`. Open **Files at
+  Selected Commit**, choose a file, then use History or inspect a line.
+  **HEAD Files** uses the viewed checkout's HEAD instead.
+- Search for `변경 파일` for details and changed files, or `브랜치` to
+  browse local branches, remote-tracking refs and tags.
+- **Find in History** focuses the original search. **Find Next** uses
+  that field's existing query. **Oldest**, **Newest** and **Return**
+  keep their normal navigation and bookmark behavior.
+
+Only available log controls appear. A multi-selection has no single-commit
+details or selected-commit tree. The palette does not search repository
+content, change the pinned target or offer write, network or trial actions.
+A changed log context invalidates a pending choice.
+
 ## Selected Files in macOS Practice
 
 This opt-in build supports the primary Practice and Manager Practice logs.

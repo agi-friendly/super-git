@@ -139,7 +139,8 @@ async function checkInvestigation(app: LogApp, root: string) {
     if (!ok) throw Error("Committed investigation");
   }
   try {
-    ui("revision-files").click();
+    if (app.info.selected_files) ui("revision-files").click();
+    else checkActionPalette(app, "files");
     await app.revision.settled();
     expect(dialog.open && ui("revision-source").textContent?.endsWith(root));
     await click('[data-revision-entry="0"]');

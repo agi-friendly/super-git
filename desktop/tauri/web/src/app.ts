@@ -38,6 +38,7 @@ class LogApp {
   private readonly visible = new Map<number, HTMLElement>();
   private readonly labels = new Map<string, Reference[]>();
   private readonly composing: () => boolean;
+  private readonly palette?: ActionPalette;
   private lastRefs?: Reference[];
   private lastScroll = 0;
   private query = "";
@@ -75,6 +76,7 @@ class LogApp {
 
   constructor(readonly info: AppInfo) {
     this.composing = bindSearch(this.search, this.grid, () => this.findLocal());
+    if (supportsActionPalette(info)) this.palette = new ActionPalette(this.history, this.composing);
     ui("mode").textContent = info.sealed_changes ? "Work Changes Practice"
       : info.workspace_writer ? "Writer Lab" : info.fetch_example ? "Fetch Practice"
       : info.selected_files ? "Selected Practice" : info.practice ? "Practice" : "Local";
@@ -723,6 +725,7 @@ class LogApp {
     this.detail(h.rows[h.active]);
     this.quickLook?.refresh();
     this.revision.refresh();
+    this.palette?.refresh();
     this.selectedFiles?.refresh();
     this.following?.refresh();
     this.links?.refresh();

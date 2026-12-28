@@ -22,6 +22,8 @@ def verify(report):
     assert primary["canceled"] is primary["literal"] is primary["simulatedIme"] is True
     assert len(primary["samples"]) == len(practice.SIZES) == 3
     assert secondary["repo"] == 1 and secondary["index"] == 5
+    # One selected row offers Details and Files. A range must exclude both.
+    assert secondary["actions"] == 7
     root = practice.dogfood_root()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root, prefix="ui-oracle-") as directory:
@@ -52,6 +54,7 @@ def verify(report):
             assert [boundary["sha"], *boundary["parents"]] == rows[-201].split()
             assert boundary["selected"] == [rows[-201].split()[0], rows[-200].split()[0]]
             assert sample["selected"] == [sample["head"], edge["sha"]]
+            assert sample["actions"] == 5
             assert sample["first"] == sample["returnFirst"] and 0 < sample["first"] < 100
             assert sample["pixel"] == sample["returnPixel"] and 0 < sample["pixel"] < 30
             assert sample["topSha"] == rows[sample["first"]].split()[0]

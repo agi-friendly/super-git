@@ -354,6 +354,9 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     expect(ui("pinned").textContent?.includes("Outside tabs"));
     if (!restart) await click(`button[data-repo="${one}"]`);
     work(one, map);
+    stage = "action palette outside target";
+    if (!app.info.selected_files && !app.info.manager_branches) checkActionPalette(app, "workspace");
+    else expect(ui("find-action").hidden);
     stage = "combined history";
     try { await checkCombined(app); } catch (error) {
       if (error instanceof Error && error.message.startsWith("Combined check failed")) stage = error.message;

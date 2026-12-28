@@ -146,6 +146,8 @@ async function runChecks(app: LogApp): Promise<void> {
 
     stage = "local reference comparison " + repo;
     checkLoadedRefs(app);
+    stage = "multi-selection action palette " + repo;
+    const actions = app.info.selected_files ? null : checkActionPalette(app, "multi");
     stage = "oldest " + repo;
     scroll(2107);
     const saved = app.evidence();
@@ -223,6 +225,8 @@ async function runChecks(app: LogApp): Promise<void> {
     input("refs/tags/review-v1");
     expect(active(0).sha === head);
 
+    stage = "search action palette " + repo;
+    if (!app.info.selected_files) checkActionPalette(app, "search");
     stage = "references " + repo;
     const remote = await scope("refs/remotes/origin/main");
     expect(remote !== head && h.head === head && active(0).parents[0] === head);
@@ -234,7 +238,7 @@ async function runChecks(app: LogApp): Promise<void> {
     expect(h.refs.some(r => r.name === "refs/tags/review-v1" && r.tip === tag && r.object !== tag));
     expect(tag === head && await scope("refs/heads/main") === head && await scope("HEAD") === head);
     return {
-      repo, head, edge, last: oldest.sha, lastParents: oldest.parents, total: size, previousOffset,
+      repo, head, edge, actions, last: oldest.sha, lastParents: oldest.parents, total: size, previousOffset,
       selected: restored.selected, topSha, previousTop, boundary, first: saved.first, pixel: saved.pixel, returnFirst: restored.first,
       returnPixel: restored.pixel, querySha: hit.sha, queryIndex: 237, remote, tag, all, openMs, oldestMs,
     };
@@ -254,7 +258,9 @@ async function runChecks(app: LogApp): Promise<void> {
       const chosen = active(5).sha;
       checkLoadedRefs(app);
       expect(h.repo?.id === 1 && h.selected.size === 1 && head === app.info.repos[1].head);
-      return { ok: true, firstReadyMs, repo: 1, head, selected: [chosen], index: 5 };
+      stage = "secondary action palette";
+      const actions = checkActionPalette(app, "refs");
+      return { ok: true, firstReadyMs, repo: 1, head, actions, selected: [chosen], index: 5 };
     }
     stage = "new window";
     ui("second").click();
