@@ -23,6 +23,9 @@ Direct jumps locate the oldest local row or a saved full ID without
 hydrating all prior commits. Filtered and combined logs use sequential
 reading only.
 
+[Files](adr/0027-revision-files.md) browses a committed snapshot and
+bounded per-parent file or folder history. Line history remains separate.
+
 Direct and registered desktop checkouts share generation checks.
 History edits require exclusive local branch occupancy. Worktree
 creation undo consumes a generation-bound execution record.

@@ -39,6 +39,10 @@ Move down the log to read older rows. With the table focused, use ⌘↓
 to reach the oldest local row and **Jump → Back to Reading Position**
 to return to the same commits and scroll position.
 
+Use [Files](docs/desktop.md#browse-files-at-a-commit) beside the selected
+commit to inspect a Git tree, follow a file or folder and compare a merge
+with each parent. The window stays on that revision while you browse.
+
 [Select and copy log rows](docs/desktop.md#select-and-copy-log-rows).
 In **Work**, use ⌘-click for individual commits or Shift-click for a range.
 Drag column headers into the order you want and press ⌘C in the log for
@@ -338,6 +342,7 @@ cargo run -p super-git-cli -- --human inspect
 - [ADR 0024: Responsive Manager](docs/adr/0024-responsive-manager.md)
 - [ADR 0025: Family catalog](docs/adr/0025-family-catalog.md)
 - [ADR 0026: Changes](docs/adr/0026-changes.md)
+- [ADR 0027: Revision files](docs/adr/0027-revision-files.md)
 - [Commit messages](docs/contributing/commit-messages.md)
 - [Archived original notes](docs/archive/original-notes/README.md)
 

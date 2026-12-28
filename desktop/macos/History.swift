@@ -291,7 +291,7 @@ enum Bridge {
         guard data.count <= limit else {
             throw ReaderError(message: "This request exceeds the desktop read limit.")
         }
-        if let root = Trial.demoRoot { try ExampleSpace.validate(data, under: root) }
+        if let root = Trial.demoRoot { try ExampleSpace.validate(data, under: root, tool: tool) }
         if scan?.stopped == true { throw ReaderError(message: "Search stopped.") }
         try process.run()
         let monitor = scan?.monitor(process)

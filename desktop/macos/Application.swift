@@ -10,6 +10,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private(set) var cueSheet: CueSheet?
     private(set) var tabChooser: TabChooser?
     private(set) var aliasEditor: RepositoryAliasEditor?
+    private(set) var filesViewer: FilesViewer?
     private var closedTabs = [ClosedTab]()
     private var tabPopover: NSPopover?
     private(set) var tabPreview: NSWindow?
@@ -234,6 +235,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             guard let self else { return }
             self.links.select(nil)
             self.ui.inspect.isEnabled = false
+            self.updateFilesMenu()
             self.logCopy.update(enabled: false)
             self.ui.showDetails(nil)
             if !self.loading && self.page != nil { self.count() }
@@ -306,6 +308,12 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             if self?.ui.changes.visible == true { self?.ui.changes.showDraft(draft) }
             self?.controls()
             self?.save()
+        }
+        let selectedFiles = NSMenuItem(title: "At Selected Commit…", action: #selector(browseSelectedFiles), keyEquivalent: "")
+        let checkoutFiles = NSMenuItem(title: "At Viewed Checkout HEAD…", action: #selector(browseHeadFiles), keyEquivalent: "")
+        for item in [selectedFiles, checkoutFiles] {
+            item.target = self
+            ui.files.menu?.addItem(item)
         }
         ui.history.onSelect = { [weak self] commit in self?.selected(commit) }
         if !check {
@@ -473,16 +481,35 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         rebuildSwitcher()
     }
 
+    // History commands previously went straight to separate controllers.
+    // Route them through the owner of the active window so a Files shortcut
+    // cannot mark a different commit in the background Work window.
+    @objc private func menuReferences() {
+        if filesViewer?.window.isKeyWindow != true { references.browse() }
+    }
+
+    @objc private func menuHistory() {
+        if filesViewer?.window.isKeyWindow != true { past.browse() }
+    }
+
+    @objc private func menuMark() {
+        if filesViewer?.window.isKeyWindow != true { links.mark() }
+    }
+
+    @objc private func menuLinks() {
+        if filesViewer?.window.isKeyWindow != true { links.browse() }
+    }
+
     private func rebuildSwitcher() {
         historyMenu.removeAllItems()
-        historyMenu.addItem(withTitle: "Branches & Tags…", action: #selector(ReferenceNavigation.browse),
-                            keyEquivalent: "B").target = references
+        historyMenu.addItem(withTitle: "Branches & Tags…", action: #selector(menuReferences),
+                            keyEquivalent: "B").target = self
         historyMenu.addItem(withTitle: "Review Fetch for Open Tabs…", action: #selector(reviewFetch),
                             keyEquivalent: "").target = self
         historyMenu.addItem(withTitle: "Space Overview…", action: #selector(showOverview), keyEquivalent: "O").target = self
-        historyMenu.addItem(withTitle: "Work History…", action: #selector(HistoryController.browse), keyEquivalent: "y").target = past
-        historyMenu.addItem(withTitle: "Mark or Link Commit", action: #selector(LinkController.mark), keyEquivalent: "k").target = links
-        historyMenu.addItem(withTitle: "Linked Work…", action: #selector(LinkController.browse), keyEquivalent: "K").target = links
+        historyMenu.addItem(withTitle: "Work History…", action: #selector(menuHistory), keyEquivalent: "y").target = self
+        historyMenu.addItem(withTitle: "Mark or Link Commit", action: #selector(menuMark), keyEquivalent: "k").target = self
+        historyMenu.addItem(withTitle: "Linked Work…", action: #selector(menuLinks), keyEquivalent: "K").target = self
         historyMenu.addItem(.separator())
         let targetLog = historyMenu.addItem(withTitle: "Show Target Log", action: #selector(returnToTarget), keyEquivalent: "t")
         targetLog.keyEquivalentModifierMask = [.command, .option]
@@ -775,6 +802,11 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     }
 
     @objc private func closeCurrentTab() {
+        // The modeless snapshot must not close the tab behind it.
+        if let viewer = filesViewer, viewer.window.isKeyWindow {
+            viewer.window.performClose(nil)
+            return
+        }
         closeTab(at: ui.tabs.selectedSegment)
     }
 
@@ -938,6 +970,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         ui.history.cues.interactive = ui.history.cues.configure.isEnabled && links.sheet == nil
         ui.overview.isEnabled = ui.past.isEnabled && !tabPaths.isEmpty
         ui.fetch.isEnabled = ui.overview.isEnabled && links.sheet == nil
+        updateFilesMenu()
         ui.fetch.toolTip = tabPaths.isEmpty ? "Open a worktree tab before reviewing a fetch." :
             "Review upstreams for \(tabPaths.count) Open Tabs. No remote contact until you approve."
         ui.inspect.isEnabled = ui.past.isEnabled && ui.history.table.numberOfSelectedRows == 1
@@ -1425,6 +1458,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         // The stored cursor is the last deliberate single commit. A group
         // cannot become the source of a patch, a work target or a link.
         ui.inspect.isEnabled = false
+        updateFilesMenu()
         logCopy.update(enabled: ui.past.isEnabled && links.sheet == nil)
         links.select(nil)
         ui.showDetails(nil)
@@ -1444,6 +1478,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func selected(_ entry: LogEntry) {
         guard page != nil else { return }
         ui.inspect.isEnabled = ui.past.isEnabled
+        updateFilesMenu()
         logCopy.update(enabled: ui.past.isEnabled && links.sheet == nil)
         links.select(entry)
         ui.showDetails(entry.commit)
@@ -1540,7 +1575,9 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard !executing, !work.busy, !overview.fetch.running, !checkpoints.saving else { return false }
-        return !savePending || confirmExit()
+        guard !savePending || confirmExit() else { return false }
+        filesViewer?.window.close()
+        return true
     }
 
     func confirmExit() -> Bool {
@@ -1673,7 +1710,7 @@ final class Application: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         #endif
         // Offscreen fixtures wait for the same async evidence shown on
         // screen. Normal users can read and navigate while it loads.
-        if ui.changes.pending || checkpoints.pending || references.catalogPending || ui.history.cues.pending > 0 || (overview.panel?.cues.pending ?? 0) > 0 {
+        if ui.changes.pending || filesViewer?.pending == true || checkpoints.pending || references.catalogPending || ui.history.cues.pending > 0 || (overview.panel?.cues.pending ?? 0) > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.01) {
                 #if UI_TESTS
                 guard step == Probe.sequence else { return }
@@ -1859,8 +1896,15 @@ extension Application {
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard folderIssue == nil, aliasEditor == nil, spacePicker?.aliasEditor == nil, !composing else { return false }
+        if filesViewer?.window.isKeyWindow == true { return item.action == #selector(closeCurrentTab) }
         switch item.action {
         case #selector(toggleChanges): return ui.panel.changesButton.isEnabled && navigationReady
+        case #selector(menuReferences): return ui.refs.browse.isEnabled
+        case #selector(menuHistory): return ui.past.isEnabled
+        case #selector(menuMark): return ui.mark.isEnabled
+        case #selector(menuLinks): return ui.linkedWork.isEnabled
+        case #selector(browseSelectedFiles): return ui.files.isEnabled && ui.history.selection.count == 1
+        case #selector(browseHeadFiles): return ui.files.isEnabled && page?.head != nil
         case #selector(continueReading): return canRead && hasMore && (!capped || canJump)
         case #selector(chooseTab): return ui.addTab.isEnabled && navigationReady
         case #selector(closeCurrentTab): return ui.closeTab.isEnabled && navigationReady
@@ -2663,5 +2707,57 @@ extension Application {
                 }
             }
         }
+    }
+}
+
+extension Application {
+    private func updateFilesMenu() {
+        ui.files.isEnabled = !ui.changes.visible && ui.past.isEnabled && links.sheet == nil &&
+            (page?.head != nil || ui.history.table.numberOfSelectedRows == 1)
+    }
+
+    @objc private func browseSelectedFiles() {
+        guard canRead, ui.files.isEnabled, ui.history.selection.count == 1,
+              let row = ui.history.selection.first else { return }
+        if let reference = row.reference {
+            presentFiles(reference, fromHead: false)
+            return
+        }
+        // In a combined log, an identical SHA can come from two different
+        // checkouts. Use the row's source, never the pin or current tab.
+        guard let origin = [primary, secondary].compactMap({ $0?.page }).first(where: {
+            $0.location.sameWorktree(as: row.source) && $0.memberId == row.source.memberId && $0.head == row.head
+        }), let snapshot = origin.snapshot else {
+            ui.showStatus("Cannot verify the source of this row. Reload the history.", warning: true)
+            finished()
+            return
+        }
+        presentFiles(RefQuery(page: origin, scope: RefScope(kind: "head", snapshot: snapshot),
+                              offset: row.offset, selection: row.commit.sha), fromHead: false)
+    }
+
+    @objc private func browseHeadFiles() {
+        guard canRead, ui.files.isEnabled, let page, let head = page.head else { return }
+        // Viewing a named ref may have loaded only the checkout identity.
+        // The viewer resolves a missing HEAD snapshot against that exact tip.
+        presentFiles(RefQuery(page: page, scope: RefScope(kind: "head", snapshot: page.snapshot),
+                              selection: head), fromHead: true)
+    }
+
+    private func presentFiles(_ query: RefQuery, fromHead: Bool) {
+        filesViewer?.window.close()
+        let viewer = FilesViewer(query: query, fromHead: fromHead,
+                                 catalog: { [weak self] in self?.session.historyCatalog() },
+                                 offscreen: check)
+        filesViewer = viewer
+        viewer.closed = { [weak self, weak viewer] in
+            guard let self, self.filesViewer === viewer else { return }
+            self.filesViewer = nil
+        }
+        viewer.settled = { [weak self, weak viewer] in
+            guard let self, self.check, let viewer, self.filesViewer === viewer else { return }
+            self.finished()
+        }
+        viewer.present()
     }
 }

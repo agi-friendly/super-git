@@ -42,7 +42,9 @@ For desktop work, read [ADR 0002](docs/adr/0002-desktop-history.md),
 [ADR 0022](docs/adr/0022-checkout-verification.md),
 [ADR 0023](docs/adr/0023-work-navigation.md),
 [ADR 0024](docs/adr/0024-responsive-manager.md),
-[ADR 0025](docs/adr/0025-family-catalog.md) and the
+[ADR 0025](docs/adr/0025-family-catalog.md),
+[ADR 0026](docs/adr/0026-changes.md),
+[ADR 0027](docs/adr/0027-revision-files.md) and the
 [demo and verification guide](docs/desktop.md). Exercise staging and commit flows only
 on isolated fixtures. Verify both the resulting Git objects and unrelated
 worktree invariants. Keep the read-only reader separate from write actions

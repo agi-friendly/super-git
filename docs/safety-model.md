@@ -98,6 +98,13 @@ An end marker refers to local history only. Keep a shallow boundary
 visible and invalidate its cursor if the repository deepens. A cancelled
 request cannot publish a page into another tab or scope.
 
+[Revision files](adr/0027-revision-files.md) are read from verified
+commit objects. Do not resolve path tokens against a working directory.
+Require the selected commit to remain in its source page. A matching SHA
+in another checkout is insufficient. Recheck parent comparisons and their
+paths before showing a diff. A viewer can be closed without affecting
+the Work tab or its draft.
+
 ### Desktop trial profiles
 
 Keep [example and workspace state](adr/0015-unified-trial.md) separate.
