@@ -163,7 +163,7 @@ class RevisionPanel {
   private traceSource?: { label: string; total: number };
   private items: RevisionEntry[] = [];
   private commit?: RevisionDetails;
-  private sections: HTMLElement[] = [];
+  private jumpToPatch?: (index: number) => void;
   private edges: RevisionEdge[] = [];
   private patch?: PatchDialog;
   private changed?: ChangedFiles;
@@ -321,7 +321,7 @@ class RevisionPanel {
     this.items = [];
     this.selected = -1;
     this.clearFile();
-    this.sections = [];
+    this.jumpToPatch = undefined;
     this.list.replaceChildren();
     this.body.replaceChildren();
     this.path.replaceChildren();
@@ -541,12 +541,16 @@ class RevisionPanel {
       "\nTree     " + details.tree + "\nParents  " + (details.parents.join("  ") || "None"));
     const message = revisionNode("pre", details.message, "revision-message");
     const patch = revisionNode("pre", "", "revision-patch");
-    const starts = revisionSections(details);
-    this.sections = starts.map((start, i) =>
-      revisionNode("span", details.patch.slice(start, starts[i + 1])));
-    if (!this.sections.length) patch.textContent = details.patch || "No changed files in this comparison.";
-    else patch.append(...this.sections);
-    this.body.replaceChildren(meta, message, patch);
+    if (details.patch) {
+      const view = readPatch(patch, details.patch, {
+        starts: revisionSections(details), held: this.previewMode === "held",
+      });
+      this.jumpToPatch = view.jump;
+      this.body.replaceChildren(meta, message, view.root);
+    } else {
+      patch.textContent = "No changed files in this comparison.";
+      this.body.replaceChildren(meta, message, patch);
+    }
     this.listSetup("Filter changed files");
   }
 
@@ -586,7 +590,7 @@ class RevisionPanel {
           (this.previewMode === "pinned" ?
             this.log.repo === selection.repo && this.log.snapshot === selection.snapshot &&
             this.log.scope === selection.scope && !this.log.error : !!sameLogSelection(selection, logSelection(this.log))),
-        jump: index => this.sections[index]?.scrollIntoView({ block: "start" }),
+        jump: index => this.jumpToPatch?.(index),
         filter: this.filter, list: this.list, count: this.count,
       });
     } else this.renderList();
@@ -814,9 +818,11 @@ class RevisionPanel {
     }
     const note = files.notice ?? (files.partial ? "Earlier history may be missing." : "");
     const heading = revisionNode("strong", "History · " + (files.label || "Root"));
-    this.body.replaceChildren(heading, revisionNode("p", note), edges, revisionNode("pre",
+    const comparison = revisionNode("section", "", "revision-comparison");
+    comparison.append(revisionNode("pre",
       this.edges.length ? "Choose a parent comparison to see its patch." : "No changes in the examined history.",
       "revision-diff"));
+    this.body.replaceChildren(heading, revisionNode("p", note), edges, comparison);
     if (selection) {
       showSelectionHistory(this.body, edges, files, selection, current, () => {
         if (this.selected === selection.index && this.items[selection.index] === selection.entry) {
@@ -848,9 +854,16 @@ class RevisionPanel {
 
   private showDiff(files: RevisionFiles, index: number) {
     const edge = this.edges[index];
-    const target = ui("revision-diff");
-    target.textContent = (edge.parent ?? "Empty tree") + " → " + edge.revision + "\n" +
-      (files.notice ? files.notice + "\n" : "") + (files.text ?? "");
+    const target = ui("revision-comparison");
+    const pre = revisionNode("pre", "", "revision-diff");
+    const prefix = (edge.parent ?? "Empty tree") + " → " + edge.revision + "\n" +
+      (files.notice ? files.notice + "\n" : "");
+    if (files.text) {
+      target.replaceChildren(readPatch(pre, files.text, { prefix, partial: files.partial }).root);
+    } else {
+      pre.textContent = prefix;
+      target.replaceChildren(pre);
+    }
     for (const row of this.body.querySelectorAll<HTMLButtonElement>("button[data-revision-edge]")) {
       row.setAttribute("aria-pressed", String(Number(row.dataset.revisionEdge) === index));
       if (Number(row.dataset.revisionEdge) === index) row.focus({ preventScroll: true });

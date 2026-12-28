@@ -134,12 +134,12 @@ function selectedDiffMatches(report: SelectedReport, row: SelectedPath, diff: Se
   });
 }
 
-function selectedPatch(text: string | null) {
+function selectedPatch(text: string | null, remaining?: { rows: number }) {
   if (!text) return selectedNode("p", "Patch text unavailable for this comparison.");
   const patch = selectedNode("pre", text);
   patch.className = "selected-patch";
   patch.tabIndex = 0;
-  return patch;
+  return text.startsWith("diff --") ? readPatch(patch, text, { remaining }).root : patch;
 }
 
 // Folder names are presentation only. Even identical-looking names in the
@@ -410,12 +410,13 @@ class SelectedPanel {
       } else {
         title.textContent = "By Commit";
         pane.append(selectedNode("p", diff.reason));
+        const remaining = { rows: 8000 };
         diff.edges.forEach((edge, i) => {
           const change = row.changes[i];
           const entry = selectedNode("div");
           entry.append(selectedNode("bdi", selectedChange(change, report.rows)),
             selectedNode("code", edge.commit), selectedNode("small", selectedComparison(report.selected[change.selected])),
-            selectedPatch(edge.text));
+            selectedPatch(edge.text, remaining));
           pane.append(entry);
         });
       }

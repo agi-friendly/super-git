@@ -33,6 +33,9 @@ function sameFollow(a: SelectedCapture, b: SelectedCapture) {
 function followComparison(report: SelectedReport, row: SelectedPath, diff: SelectedDiff) {
   if (!selectedDiffMatches(report, row, diff)) throw Error();
   const body = selectedNode("div");
+  if (report.selected.some(c => c.parent_count > 1)) {
+    body.append(selectedNode("small", "Merge comparisons use parent 1. "));
+  }
   if (diff.kind === "accumulated") {
     const title = diff.selected.length === 1 ? "Commit diff" : "Accumulated Diff";
     body.append(selectedNode("strong", diff.no_net_changes ? "No changes" : title),
@@ -41,9 +44,10 @@ function followComparison(report: SelectedReport, row: SelectedPath, diff: Selec
     else body.append(selectedPatch(diff.text));
   } else {
     body.append(selectedNode("strong", "By Commit"), selectedNode("span", " · " + diff.reason));
+    const remaining = { rows: 8000 };
     for (const edge of diff.edges) {
       body.append(selectedNode("code", (edge.parent ?? "Empty tree") + " → " + edge.commit),
-        selectedPatch(edge.text));
+        selectedPatch(edge.text, remaining));
     }
   }
   return body;

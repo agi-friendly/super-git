@@ -255,6 +255,8 @@ async function runChecks(app: LogApp): Promise<void> {
   }
 
   // Never include a commit message, an error from IPC or a path in the proof.
-  const result = await exercise().catch(() => ({ ok: false, reason: stage }));
+  const result = await exercise().catch(error => ({
+    ok: false, reason: error instanceof PatchReaderCheck ? error.message : stage,
+  }));
   await window.sg.report(JSON.stringify(result));
 }

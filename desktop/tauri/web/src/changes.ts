@@ -109,7 +109,8 @@ class ChangesPane {
   private readonly count = changeNode("span", "changes-count");
   private readonly path = changeNode("div", "changes-path");
   private readonly status = changeNode("span", "changes-notice");
-  private readonly patch = changeNode("pre", "changes-patch");
+  private readonly comparison = changeNode("section", "changes-comparison");
+  private patch!: HTMLPreElement;
   private readonly cancel = changeButton("Cancel", () => {
     this.stop();
     this.notice(this.list ? "Comparison cancelled." : "Read cancelled. Status unknown.");
@@ -195,12 +196,10 @@ class ChangesPane {
     const sidebar = changeNode("div", "changes-sidebar");
     sidebar.append(tools, this.files);
     this.status.setAttribute("role", "status");
-    this.patch.setAttribute("aria-label", "Read-only comparison");
-    this.patch.tabIndex = 0;
     const versions = changeNode("div", "changes-versions");
     versions.append(this.staged, this.working);
     const viewer = changeNode("div", "changes-viewer");
-    viewer.append(this.path, versions, this.status, this.patch);
+    viewer.append(this.path, versions, this.status, this.comparison);
     const body = changeNode("div", "changes-body");
     body.append(sidebar, viewer);
     root.replaceChildren(heading, body);
@@ -283,11 +282,18 @@ class ChangesPane {
     this.status.classList.toggle("warning", warning);
   }
 
+  private clearPatch() {
+    this.patch = changeNode("pre", "changes-patch");
+    this.patch.setAttribute("aria-label", "Read-only comparison");
+    this.patch.tabIndex = 0;
+    this.comparison.replaceChildren(this.patch);
+  }
+
   private clearSelection() {
     this.stop();
     this.selected = undefined;
     this.path.textContent = "";
-    this.patch.textContent = "";
+    this.clearPatch();
     for (const button of [this.staged, this.working]) {
       button.disabled = true;
       button.setAttribute("aria-pressed", "false");
@@ -470,7 +476,7 @@ class ChangesPane {
     const request = this.selected = { ...selected, side };
     this.staged.setAttribute("aria-pressed", String(side === "staged"));
     this.working.setAttribute("aria-pressed", String(side === "unstaged"));
-    this.patch.textContent = "";
+    this.clearPatch();
     this.notice("Reading the selected version…");
     try {
       const reply = await this.read(request, current.signal);
@@ -478,7 +484,10 @@ class ChangesPane {
       if (reply.kind !== "diff" || reply.snapshot !== request.snapshot ||
           reply.row !== request.row || reply.side !== request.side ||
           typeof reply.patch !== "string" || !reply.patch) throw Error();
-      this.patch.textContent = reply.patch;
+      // An untracked preview is a literal working copy, not patch input.
+      if (!this.writer && file.index !== "?" && reply.patch.startsWith("diff --")) {
+        this.comparison.replaceChildren(readPatch(this.patch, reply.patch).root);
+      } else this.patch.textContent = reply.patch;
       this.patch.scrollTop = this.patch.scrollLeft = 0;
       this.notice(this.mode === "sealed"
         ? "Read-only comparison at the time of inspection."

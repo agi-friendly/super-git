@@ -108,6 +108,7 @@ async function checkSelectedFiles(app: LogApp) {
     await show();
     expect(ui("selected-list").dataset.mode === "table");
     const net = await compare(path, "accumulated");
+    checkPatchReader(net.querySelector("pre")!);
     expect(net.textContent?.includes("+High tide") && net.textContent.includes("-North end"));
     click("selected-diff-back");
     const text = await compare("trails/길 안내.txt", "accumulated");
@@ -120,6 +121,7 @@ async function checkSelectedFiles(app: LogApp) {
     await show();
     expect(paths().length === 1 && !ui("selected-list").textContent?.includes("other.txt"));
     const edges = await compare(path, "separate");
+    for (const pre of edges.querySelectorAll("pre")) checkPatchReader(pre);
     const compared = [...edges.querySelectorAll("div code")].map(code => code.textContent);
     expect(edges.querySelectorAll("pre").length === 2 && compared.length === 2 &&
       compared[0] === app.row(2)?.sha && compared[1] === app.row(4)?.sha);
@@ -167,6 +169,8 @@ async function checkSelectedFiles(app: LogApp) {
       modes:3, literal:true, crossPage:true, retainedDiff:true, cancelled:true, denied:4, switched:true}};
   }
 
-  const result = await exercise().catch(() => ({ok:false,reason:stage}));
+  const result = await exercise().catch(error => ({
+    ok: false, reason: error instanceof PatchReaderCheck ? error.message : stage,
+  }));
   await window.sg.report(JSON.stringify(result));
 }

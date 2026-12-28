@@ -129,7 +129,9 @@ async function runSealedChangesCheck(app: LogApp): Promise<void> {
     const staged = await compare("mixed.txt", "staged");
     expect(staged.includes("-A0\n+A1\n") && staged.endsWith(" B0\n") && !staged.includes("A2") && !staged.includes("B1"));
     stage = "mixed working version";
+    checkPatchReader(control(".changes-patch"));
     const working = await compare("mixed.txt", "unstaged", "#changes-unstaged");
+    checkPatchReader(control(".changes-patch"));
     expect(working.includes("-A1\n+A2\n") && working.endsWith("-B0\n+B1\n") && !working.includes("A0"));
     await click("#changes-layout");
     expect(!file(note).closest("details") && file(note).textContent?.normalize("NFC").includes(note) && patch() === working);

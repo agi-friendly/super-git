@@ -38,6 +38,9 @@ async function checkFileStatistics(app: LogApp) {
   await click("revision-details");
   expect(document.querySelectorAll("#revision-list details").length === 2 && !busy(), "default Tree");
   const ticket = app.revision["ticket"];
+  checkPatchReader(ui("revision-patch"));
+  expect(ui("revision-patch").querySelectorAll('[data-kind="add"]').length >= 4096 &&
+    app.revision["ticket"] === ticket, "large patch and ticket");
   await click("revision-list-mode");
   const names = [...document.querySelectorAll<HTMLButtonElement>("#revision-list [data-revision-entry]")];
   const guides = names.filter(row => row.querySelector("bdi")?.textContent === "guide.txt");

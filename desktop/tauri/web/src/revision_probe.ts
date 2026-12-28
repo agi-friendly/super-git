@@ -1,3 +1,48 @@
+class PatchReaderCheck extends Error {}
+
+// Exercise the same displayed patch in the hidden webview. No command,
+// clipboard access or new worker request is needed for hunk navigation.
+function checkPatchReader(pre: HTMLElement, held = false) {
+  function expect(ok: unknown, part: string): asserts ok {
+    if (!ok) throw new PatchReaderCheck("Patch reader · " + part);
+  }
+  const reader = pre.parentElement;
+  expect(reader?.dataset.mode === "unified", "unified mode");
+  expect(pre.clientHeight > 0, "visible unified view");
+  const focus = document.activeElement;
+  const raw = pre.textContent;
+  const add = pre.querySelector<HTMLElement>('[data-kind="add"]');
+  const del = pre.querySelector<HTMLElement>('[data-kind="remove"]');
+  expect(raw && (add || del) && !pre.querySelector("script"), "literal changes");
+  if (add) expect(Number(add.dataset.new) > 0 && !add.dataset.old && add.textContent?.startsWith("+"), "new side");
+  if (del) expect(Number(del.dataset.old) > 0 && !del.dataset.new && del.textContent?.startsWith("-"), "old side");
+  const hunks = pre.querySelectorAll<HTMLElement>('[data-kind="hunk"]');
+  expect(hunks.length && getComputedStyle(hunks[0]).display === "block", "hunk rows");
+  if (held) {
+    expect(!reader.querySelector("button") && pre.tabIndex < 0 && document.activeElement === focus, "held");
+    return;
+  }
+  const toggle = reader.querySelector<HTMLButtonElement>(".patch-toggle");
+  const move = reader.querySelectorAll<HTMLButtonElement>(".patch-navigation button");
+  expect(toggle && move.length === 2 && move[0].disabled && !move[1].disabled, "local controls");
+  move[1].click();
+  expect(hunks[0].getAttribute("aria-current") === "true", "first hunk");
+  if (hunks.length > 1) {
+    const key = (isComposing: boolean) => pre.dispatchEvent(new KeyboardEvent("keydown",
+      {key: "ArrowDown", altKey: true, isComposing, bubbles: true, cancelable: true}));
+    expect(key(true) && !hunks[1].hasAttribute("aria-current"), "composition");
+    expect(!key(false) && hunks[1].getAttribute("aria-current") === "true", "next hunk");
+    move[0].click();
+    expect(hunks[0].getAttribute("aria-current") === "true", "previous hunk");
+  }
+  toggle.click();
+  expect(reader.getAttribute("data-mode") === "raw" && pre.textContent === raw &&
+    getComputedStyle(hunks[0]).display === "inline", "raw text");
+  toggle.click();
+  expect(reader.dataset.mode === "unified" && pre.textContent === raw && document.activeElement === focus,
+    "original text and focus");
+}
+
 // The standard Manager example has an earlier two-line version beneath
 // the current one-line edit. Reveal it without replacing the native index.
 async function checkHistoryFilter(app: LogApp) {
@@ -37,8 +82,10 @@ async function checkHistoryFilter(app: LogApp) {
     await click(rows[1]);
     const patch = ui("revision-diff").textContent;
     expect(patch?.includes("+red") && patch.includes("+blue"), "older patch");
+    checkPatchReader(ui("revision-diff"));
     all.click();
-    expect(rows[1].hidden && !ui("revision-diff").textContent?.includes("+red"), "no stale patch");
+    expect(rows[1].hidden && !ui("revision-diff").textContent?.includes("+red") &&
+      !ui("revision-comparison").querySelector(".patch-tools"), "no stale patch");
     await click(ui("selection-back"));
     expect(ui("file-lines").textContent === "green\n" &&
       dialog.querySelector('[data-file-line="1"]')?.getAttribute("aria-pressed") === "true", "return");
@@ -64,6 +111,7 @@ async function checkBlameRoundTrip(app: LogApp, root: string, click: (selector: 
   expect(edge.title === "Empty tree → " + root);
   await click("[data-origin-match]");
   expect(ui("revision-diff").textContent?.includes("+journey"));
+  checkPatchReader(ui("revision-diff"));
   await click("#revision-back-blame");
   const restored = dialog.querySelector<HTMLButtonElement>('button[data-origin-line="1"]');
   expect(restored && restored !== link && document.activeElement === restored && restored.title.includes(root));
@@ -274,6 +322,7 @@ async function checkRevision(app: LogApp, restart: boolean): Promise<void> {
     await click("#revision-details");
     source("HEAD", oldest);
     expect(ui("revision-patch").textContent?.includes("+journey"));
+    checkPatchReader(ui("revision-patch"));
     if (app.info.patch_export) {
       managerStage("patch-preview");
       stage = "revision export native preview";

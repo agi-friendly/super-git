@@ -431,6 +431,8 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     };
   }
 
-  const result = await exercise().catch(() => ({ ok: false, reason: stage }));
+  const result = await exercise().catch(error => ({
+    ok: false, reason: error instanceof PatchReaderCheck ? error.message : stage,
+  }));
   await window.sg.report(JSON.stringify(result));
 }

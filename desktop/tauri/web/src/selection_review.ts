@@ -67,9 +67,11 @@ function showSelectionHistory(body: HTMLElement, edges: HTMLElement, files: Revi
     notice.append(missing);
   }
   body.prepend(bar, notice);
-  const patch = ui("revision-diff");
   const update = () => {
     if (!current()) return;
+    // Drop the previous comparison's patch and its local controls together.
+    const patch = revisionNode("pre", "", "revision-diff");
+    ui("revision-comparison").replaceChildren(patch);
     rows.forEach((row, index) => {
       row.hidden = !all.checked && !result.matches.has(index);
       row.setAttribute("aria-pressed", "false");

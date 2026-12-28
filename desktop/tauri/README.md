@@ -487,6 +487,45 @@ comparison. A partial history is labeled. A binary, unsupported or oversized
 blob has no invented preview. Close the dialog to return to the original
 log. Use the second log window for independent navigation.
 
+### Read a unified diff
+
+Use **Details & Changed Files** or choose a comparison in **Files** history.
+For a supported Git patch, **Old** and **New** identify lines on either
+side of each `@@` header. Additions have only a new number, deletions
+only an old number, and context has both. The original plus, minus, and
+missing-newline markers stay visible. **Raw** toggles the original text.
+No side-by-side pairing or hunk editing is offered.
+
+Use the up and down buttons to step through hunks. With the patch focused,
+Option+Up/Down on macOS or Alt+Up/Down on Windows uses the same local
+actions. A held Space preview is noninteractive. The view does not read
+another object, invoke Git, select files or change the work target.
+
+- Counts are for text rows in the displayed patch. Binary notices,
+  metadata-only renames and mode changes have no invented line numbers.
+  CRLF counts describe patch lines only. They do not establish an
+  encoding change or tell you which tool produced a large edit.
+- A partial **history** can still contain a complete parent patch. Keep
+  the history notice. An incomplete **patch**, unsupported header,
+  combined hunk, inconsistent range, unsupported line separator or large
+  input stays raw when text exists. The presentation budget is 8,000
+  rows per comparison group, 16,384 UTF-16 units per line and 1,048,576
+  per patch. Existing native byte and time limits still apply.
+- Details uses the first parent for merges. A Files history row keeps its
+  actual parent. Working comparisons retain the existing HEAD → index and
+  index → working labels. Untracked working text stays raw.
+- The separately authorized macOS Selected Files example keeps its own
+  source, selected endpoints and parent rules. Consecutive selections
+  can have an accumulated patch. A reverted change can have no net diff.
+  Sparse selections and ambiguous renames retain separate comparisons.
+  The new view never interprets missing text as an empty change.
+
+For a synthetic manual example, run `tests/verify_unified_patch.py` with
+the packaged binary as described below. Open the generated **Coastal
+routes** folder in Workspace. The top commit has three hunks. In Files,
+select the Korean text file and choose File History to compare the
+earlier merge with each of its parents.
+
 ### Compare changed files in one commit
 
 Double-click one log row. **Tree** groups the changed paths by folder.
@@ -788,6 +827,7 @@ python3 -I -B tests/verify_ref_review.py
 python3 -I -B tests/verify_reader.py
 python3 -I -B tests/verify_blame.py
 python3 -I -B tests/verify_file_investigation.py
+python3 -I -B tests/verify_unified_patch.py --binary "target/release/bundle/macos/Super Git Log.app/Contents/MacOS/super-git-log"
 python3 -I -B tests/verify_selection_origins.py
 ./ManagerPractice.command --check
 ./Organizer.command --check-changes
@@ -806,6 +846,7 @@ py -3 -I -B tests/verify_ref_review.py
 py -3 -I -B tests/verify_reader.py
 py -3 -I -B tests/verify_blame.py
 py -3 -I -B tests/verify_file_investigation.py
+py -3 -I -B tests/verify_unified_patch.py --binary target/release/super-git-log.exe
 py -3 -I -B tests/verify_selection_origins.py
 .\ManagerPractice.cmd --check
 ```
