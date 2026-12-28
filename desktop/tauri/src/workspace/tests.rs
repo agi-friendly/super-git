@@ -6,6 +6,9 @@ use tempfile::{tempdir, TempDir};
 use super::{Action::*, *};
 use crate::reader::Scope;
 
+#[cfg(target_os = "macos")]
+mod handoff;
+
 fn fixture() -> (TempDir, PathBuf, Workspace) {
     let tmp = tempdir().unwrap();
     let profile = tmp.path().canonicalize().unwrap().join("profile");

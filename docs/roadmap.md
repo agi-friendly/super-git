@@ -28,10 +28,17 @@ The primary Organizer now saves column layouts and per-checkout messages.
 The macOS Organizer can compare a small set of staged versions with a
 saved draft. A proposed new index remains confined to the sealed sample.
 Git execution in Tauri, automatic family tracking and AppKit profile handoff remain separate. Committed Files and Details now use verified rows. Blame covers the
-last change of lines in a committed text snapshot. Following the full edit
-history of a range remains separate. Write approvals require
+last change of lines in a committed text snapshot. Practice can also
+[trace a range](../desktop/tauri/RANGE-TRACE-PREWORK.md) through a short
+linear history at the same path. Ordinary folders and following ranges
+across merges or renames remain separate work. Write approvals require
 separate platform gates for identity, locks and recovery. AppKit remains
 available throughout the transition.
+
+The primary macOS Organizer supports [single-commit patch export](../desktop/tauri/README.md#save-one-committed-patch-on-macos).
+Windows export still needs an independently verified native destination
+and publication contract. Applying patches and sending mail remain outside
+this workflow.
 
 [Changes](adr/0026-changes.md) compares one staged or working file while
 keeping the pinned draft separate from the viewed history. Hunk writes

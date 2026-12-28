@@ -8,6 +8,8 @@ mod links;
 mod navigation;
 mod organizer;
 mod overview;
+#[cfg(target_os = "macos")]
+mod patch_export;
 mod preview;
 mod reader;
 mod research;
@@ -90,6 +92,7 @@ struct AppInfo {
     sample_changes: bool,
     workspace_changes: bool,
     native_signals: bool,
+    patch_export: bool,
 }
 
 #[tauri::command]
@@ -111,6 +114,7 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
         scan_available: cfg!(target_os = "macos"),
         direct_finder: i == 0 && host.organizer.is_some() && cfg!(windows),
         native_signals: i == 0 && host.organizer.is_some() && cfg!(target_os = "macos"),
+        patch_export: i == 0 && host.organizer.is_some() && cfg!(target_os = "macos"),
         workspace_changes: i == 0
             && host.organizer.as_ref().is_some_and(|m| !m.practice())
             && cfg!(target_os = "macos")
@@ -495,6 +499,8 @@ fn run() -> Result<(), String> {
             dismiss,
             remember,
             inspection::inspect_revision,
+            #[cfg(target_os = "macos")]
+            session::patch::committed_patch,
             inspection::cancel_panel,
             save_columns,
             draft,

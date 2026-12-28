@@ -260,6 +260,33 @@ comparison. A partial history is labeled. A binary, unsupported or oversized
 blob has no invented preview. Close the dialog to return to the original
 log. Use the second log window for independent navigation.
 
+### Save one committed patch on macOS
+
+In the primary **Organizer** or **Manager Practice** window, select one
+commit, open **Details**, then **Create Patch…**. For a simple trial in
+Manager Practice, open Map 1k and select its oldest commit. Most later
+commits in this synthetic history deliberately share the same tree.
+
+- **Raw Patch** compares the selected commit to its parent, or an empty
+  tree for a root. For a merge, explicitly choose one numbered parent.
+  **Email Patch** includes the author and commit message for a root or
+  one-parent commit. Neither format sends mail or applies a patch.
+- Review the full IDs, byte count and SHA-256. A text preview shows up
+  to 128 KiB. The output contains the complete verified bytes up to 1 MiB.
+  Empty comparisons, shallow boundaries, unavailable objects and larger
+  or unsupported inputs can prevent export.
+- Choose **Save As…** and confirm a new file ending in `.patch` within
+  two minutes. Use a local folder you own with no extended ACL or shared
+  write access, outside Git repositories and the current profile.
+  Create a private subfolder first if the usual folder has an ACL.
+  There is no overwrite. After cancellation or failure prepare a fresh
+  preview. If a result is uncertain, check the destination before retrying.
+
+The selected committed tree supplies the contents. Working files, staged
+changes, drafts and the Work Target are independent. Keep patches private
+until you inspect them for sensitive data. Export is unavailable on
+Windows, in standalone logs and in secondary windows.
+
 ### See who last changed each committed line
 
 Choose **Files** on one selected commit, or **HEAD Files** for the actual
@@ -275,6 +302,27 @@ Large object stores or uncertain boundaries stop the read. Attribution
 uses local Git objects without checking out the revision or opening a
 working file.
 See the [native verification contract](BLAME-INTEGRATION.md).
+
+### Trace selected lines in Practice
+
+In **Manager Practice**, open **Map 1k** and jump to the oldest rows.
+Select a commit within the first 99 commits. Open **Files**, select
+`map.txt`, choose **Preview** and use **Trace changes** for lines 1 to 1.
+The original line came from the root. Hover over its short ID to read
+the full ID. The subject is shown when that commit is in the loaded log.
+**Blame** still shows the last change for each line. **Trace changes**
+also works from those line controls and lists Git's changes for the
+inclusive range. Use **Preview** to return to the text.
+
+The selected revision must have a complete linear history of at most
+200 commits. At the tip of Map 1k, expect an explicit limit notice.
+The trace stops at a missing path or a change of file type. It cannot
+tell a rename from a new path. Repeated lines can make matches
+ambiguous. A merge stops the trace without picking a parent.
+
+Only main checkouts in Practice and Manager Practice offer this
+[experimental read](RANGE-TRACE-PREWORK.md). Ordinary folders and linked
+checkouts do not receive the control.
 
 ### Inspect a pinned checkout on macOS
 
@@ -403,6 +451,18 @@ cargo clippy --release --locked --all-targets -- -D warnings
 cargo test --release --locked
 ```
 
+For patch checks on macOS, use `cargo test --release --locked patch`,
+`python3 -I -B tests/verify_patch.py` and
+`python3 -I -B tests/verify_organizer.py`. The packaged worker check
+applies both outputs to independent synthetic repositories and compares
+the resulting Git trees. The hidden webview checks both
+formats and an untrusted click. Its host always cancels a save request.
+Rust tests substitute the native choice in a disposable directory and
+exercise actual artifact generation, filesystem checks, replay denial,
+head drift, Git apply and mail application. The system Save panel needs
+a separate manual check. On Map 1k try Cancel, then a new private file,
+then a preexisting name. Check that its old contents survive.
+
 For macOS choose an existing, private external test root. Use the same
 root for all commands and write the report outside a checkout.
 
@@ -412,6 +472,7 @@ python3 -I -B tests/verify_ui.py --report "$SUPER_GIT_DOGFOOD_ROOT/check.json"
 ./Workspace.command --check
 python3 -I -B tests/verify_reader.py
 python3 -I -B tests/verify_blame.py
+./ManagerPractice.command --check
 ./Organizer.command --check-changes
 python3 -I -B tests/verify_workspace_changes.py
 python3 -I -B tests/verify_index_checksum.py
@@ -426,6 +487,7 @@ py -3 -I -B tests/verify_ui.py --report "$env:SUPER_GIT_DOGFOOD_ROOT\check.json"
 .\Workspace.cmd --check
 py -3 -I -B tests/verify_reader.py
 py -3 -I -B tests/verify_blame.py
+.\ManagerPractice.cmd --check
 ```
 
 Practice runs the real release webviews hidden, with the same catalog and

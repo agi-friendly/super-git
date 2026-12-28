@@ -2,7 +2,7 @@
 //! snapshot, raw Git path tokens and parent comparisons between reads.
 use crate::reader::{Library, ReadRequest};
 use serde::{Deserialize, Serialize};
-use super_git_core::git::log::files::blame::LineRange;
+use super_git_core::git::log::files::blame::{range_trace, LineRange};
 use super_git_core::git::{
     local_commit::history,
     log::{files, refs},
@@ -46,6 +46,10 @@ pub enum Request {
         #[serde(deserialize_with = "Option::deserialize")]
         range: Option<LineRange>,
     },
+    Trace {
+        ticket: String,
+        range: LineRange,
+    },
     Compare {
         ticket: String,
         index: usize,
@@ -84,6 +88,10 @@ pub enum Action {
         token: String,
         range: Option<LineRange>,
     },
+    Trace {
+        token: String,
+        range: LineRange,
+    },
     History(String),
     Diff {
         token: String,
@@ -99,6 +107,7 @@ impl Action {
             Self::Tree(token)
             | Self::Blob(token)
             | Self::Blame { token, .. }
+            | Self::Trace { token, .. }
             | Self::History(token)
             | Self::Diff { token, .. } => token,
         }
@@ -109,6 +118,8 @@ pub struct Plan {
     pub anchor: Anchor,
     pub action: Action,
     previous: String,
+    #[cfg(target_os = "macos")]
+    details_row: Option<(String, usize)>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -125,6 +136,7 @@ enum Body {
     Details(Details),
     Files(Files),
     Blame(Box<blame::WorkerOutput>),
+    Trace(Box<range_trace::Trace>),
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -173,6 +185,8 @@ struct Entry {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Preview {
+    #[serde(default)]
+    trace_available: bool,
     #[serde(default)]
     blame_available: bool,
     label: String,
@@ -232,6 +246,18 @@ pub fn inspect(
     let body = if let Action::Blame { token, range } = &action {
         let checked = blame::inspect(library, identity, anchor.clone(), token.clone(), *range)?;
         Body::Blame(Box::new(checked))
+    } else if let Action::Trace { token, range } = &action {
+        if !library.trace_example(anchor.repo) {
+            return Err(INVALID.into());
+        }
+        let trace = range_trace::inspect(range_trace::TraceRequest {
+            query,
+            member_id: checkout.member_id.clone(),
+            token: token.clone(),
+            range: *range,
+        })
+        .map_err(|_| UNAVAILABLE)?;
+        Body::Trace(Box::new(trace))
     } else if matches!(action, Action::Details) {
         Body::Details(details(query)?)
     } else {
@@ -259,6 +285,8 @@ pub fn inspect(
         // A linked worktree can display its own committed text. The blame
         // engine currently requires the primary object directory.
         files.preview.blame_available = checkout.main && matches!(action, Action::Blob(_));
+        files.preview.trace_available =
+            files.preview.blame_available && library.trace_example(anchor.repo);
         Body::Files(files)
     };
     let after = library.location(anchor.repo)?;
@@ -313,7 +341,7 @@ fn details(query: refs::RefRequest) -> Result<Details, String> {
 
 fn files_at(query: refs::RefRequest, member: &str, action: &Action) -> Result<Files, String> {
     let kind = match action {
-        Action::Details | Action::Blame { .. } => return Err(INVALID.into()),
+        Action::Details | Action::Blame { .. } | Action::Trace { .. } => return Err(INVALID.into()),
         Action::Head | Action::Tree(_) => "tree",
         Action::Blob(_) => "blob",
         Action::History(_) => "history",

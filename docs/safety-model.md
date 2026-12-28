@@ -41,6 +41,35 @@ token and validates the anchor, scope, range and committed text again
 before rotating the ticket. A displayed origin ID never grants permission
 to browse a different object or change a checkout.
 
+The primary macOS Organizer's **Create Patch** request requires a live
+Details ticket. The host retains the page, exact checkout, commit and
+source grant. Only the parent ordinal and raw or email format are choices.
+A merge requires an explicit parent and supports raw comparison only.
+The isolated worker formats committed objects with a private Git admin
+directory and empty working tree. It grants no index or ref access for
+mutation. Never derive output bytes from the rendered preview.
+
+One preview grants a two-minute opportunity to request a native Save
+panel. A request spends the ticket, including on cancellation. The
+renderer cannot supply a destination or a confirmation. The native host
+checks the approved parent directory, live workspace, selected page and
+fresh worker bytes before publishing a new private file. Reject redirects,
+shared-writable or ACL-bearing destinations, existing names, known
+checkout and admin paths, current profile and detected repository roots.
+Use descriptor-relative creation and atomic no-overwrite publication.
+Report uncertainty after a failed post-publication check. Never remove
+or replace a user's destination to simulate rollback. Directory identities
+are observed at checks, not frozen against other processes between checks.
+
+The separate [line trace](../desktop/tauri/RANGE-TRACE-PREWORK.md)
+requires a bounded example grant and a ticket for committed text in a
+main checkout. The revision worker rechecks that grant. It rejects a
+merge or history beyond 200 commits and stops at a path or type boundary.
+The host compares the full text digest and line count with the preview.
+Unknown history never becomes an empty successful comparison. Ordinary
+folders remain excluded pending stronger object isolation and resource
+limits.
+
 For ordinary macOS Organizer Changes the launcher supplies the account
 home and optional XDG directory only to a dedicated local worker.
 Check the local volume of the selected checkout and its admin directory

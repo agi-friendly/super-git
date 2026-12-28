@@ -55,7 +55,8 @@ class LogApp {
   private destination: WorkspaceSnapshot | null = null;
   readonly draft: DraftEditor | null;
   private columnError = "";
-  readonly revision = new RevisionPanel(this.history, (event, message) => this.columns.copyMessage(event, message));
+  readonly revision = new RevisionPanel(this.history, (event, message) => this.columns.copyMessage(event, message),
+    this.info.patch_export);
   readonly changes: ChangesPane | null;
   workspace: WorkspaceSnapshot | null;
   private proposal: CatalogProposal | null = null;

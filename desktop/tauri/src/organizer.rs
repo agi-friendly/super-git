@@ -192,6 +192,15 @@ impl Organizer {
     pub fn practice(&self) -> bool {
         self.examples.is_some()
     }
+
+    #[cfg(target_os = "macos")]
+    pub fn with_patch_picker<T>(
+        &self,
+        choose: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _picker = self.picker.try_lock().map_err(|_| BUSY)?;
+        choose()
+    }
     fn lock(&self) -> Result<MutexGuard<'_, State>, String> {
         self.state.lock().map_err(|_| STALE.into())
     }
