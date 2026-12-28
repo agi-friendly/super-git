@@ -171,7 +171,9 @@ class RevisionPanel {
               private readonly copyMessage: (event: MouseEvent, message: LogMessage) => void,
               private readonly canExport: boolean,
               private readonly canReadStatistics = false,
-              private readonly showPlainTable = false) {
+              private readonly showPlainTable = false,
+              private readonly available = true) {
+    if (!available) return;
     const controls = revisionNode("div", "", "revision-controls");
     this.details.title = "View changed files, full message and first-parent patch for one selected commit";
     this.files.title = "Browse files at one selected commit";
@@ -330,6 +332,7 @@ class RevisionPanel {
   }
 
   private open(mode: RevisionMode, forCopy = false, preview?: QuickLookMode) {
+    if (this.available === false) return;
     if (!preview) this.beforeModal?.();
     const h = this.log;
     if (h.busy || !h.repo || this.dialog.open) return;

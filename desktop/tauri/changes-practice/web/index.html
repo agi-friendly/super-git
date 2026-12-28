@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Super Git · Changes Practice</title>
+  <link rel="stylesheet" href="app.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div id="brand">Super Git</div>
+    <span id="mode">Changes Practice · Read-only</span>
+    <strong id="target" class="changes-target"></strong>
+    <button id="refresh" type="button">Refresh</button>
+  </header>
+  <main class="changes-pane">
+    <div class="changes-body">
+      <section class="changes-sidebar" aria-label="Changed files">
+        <div class="changes-tools">
+          <select id="filter" aria-label="Changes to show" disabled>
+            <option value="all">All</option>
+            <option value="staged">Staged</option>
+            <option value="unstaged">Unstaged</option>
+          </select>
+          <input type="search" id="query" aria-label="Filter changed paths" placeholder="Filter paths"
+            autocomplete="off" spellcheck="false" maxlength="256" disabled>
+          <button id="layout" type="button" disabled>Flat list</button>
+          <span id="count" class="changes-count"></span>
+        </div>
+        <div id="files" class="changes-files"></div>
+      </section>
+      <section class="changes-viewer" aria-label="File comparison">
+        <div id="path" class="changes-path"></div>
+        <div class="changes-versions">
+          <button id="staged" type="button" aria-pressed="false" disabled>Staged · HEAD → Index</button>
+          <button id="unstaged" type="button" aria-pressed="false" disabled>Unstaged · Index → Working</button>
+        </div>
+        <div id="notice" class="changes-notice" role="status">Verifying practice checkout…</div>
+        <pre id="patch" class="changes-patch" aria-label="Read-only comparison" tabindex="0"></pre>
+      </section>
+    </div>
+  </main>
+  <footer><span>Generated checkout only</span><span>↑ ↓ Move between files · Enter Open comparison</span></footer>
+</body>
+</html>

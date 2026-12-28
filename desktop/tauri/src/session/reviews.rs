@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 pub enum Panel {
     #[cfg(all(target_os = "macos", feature = "manager-branches"))]
     Branches,
+    #[cfg(feature = "organizer-changes")]
+    Sealed,
     Tracking,
     Preview,
     #[cfg(target_os = "macos")]
@@ -86,6 +88,13 @@ impl View {
         match panel {
             #[cfg(all(target_os = "macos", feature = "manager-branches"))]
             Panel::Branches => state.reviews.branches.cancel(generation),
+            #[cfg(feature = "organizer-changes")]
+            Panel::Sealed => {
+                if generation >= state.changes.generation {
+                    state.changes.cancel(generation);
+                    state.sealed_list = None;
+                }
+            }
             Panel::Tracking => {
                 state.reviews.tracking.cancel(generation);
                 if state

@@ -19,6 +19,8 @@ mod store;
 mod tests;
 #[cfg(windows)]
 mod windows;
+#[cfg(all(windows, feature = "organizer-changes"))]
+pub(crate) use windows::acl;
 
 use model::State;
 use store::Store;
@@ -181,7 +183,8 @@ impl Workspace {
     #[cfg(any(
         feature = "fetch-practice",
         feature = "workspace-write-lab",
-        feature = "manager-branches"
+        feature = "manager-branches",
+        feature = "organizer-changes"
     ))]
     pub(crate) fn verify_current(&self) -> Result<(), String> {
         self.store.verified_generation().map(|_| ())
@@ -190,6 +193,37 @@ impl Workspace {
     #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
     pub(crate) fn verified_generation(&self) -> Result<&str, String> {
         self.store.verified_generation()
+    }
+
+    // Seed both tabs and the saved space in one atomic local update. Do
+    // not re-register a replacement checkout or overwrite a saved draft.
+    #[cfg(feature = "organizer-changes")]
+    pub(crate) fn sealed(dir: &Path, entries: [Checkout; 2]) -> Result<(Self, bool), String> {
+        let mut model = Self::open(dir)?;
+        let restart = model.store.bytes().is_some();
+        if !restart {
+            model.change(0, |next| {
+                let ids = next.register(entries.to_vec(), None)?;
+                for repo in ids {
+                    next.apply(Action::Open { repo })?;
+                }
+                next.apply(Action::Pin { repo: 0 })?;
+                next.apply(Action::SaveTabs {
+                    name: "Review".into(),
+                })
+            })?;
+        }
+        model.verify_current()?;
+        let snapshot = model.snapshot();
+        if snapshot.entries.len() != 2
+            || !snapshot.roots.is_empty()
+            || entries.iter().enumerate().any(|(id, entry)| {
+                model.entry(id) != Some(entry) || model.tracked_parents(id).is_some()
+            })
+        {
+            return Err(STALE.into());
+        }
+        Ok((model, restart))
     }
 
     pub fn snapshot(&self) -> Snapshot {

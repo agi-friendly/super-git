@@ -1,0 +1,11 @@
+{
+  "productName": "Super Git Work Changes",
+  "identifier": "com.agi-friendly.super-git.work-changes",
+  "app": {
+    "security": {
+      "capabilities": [
+        { "identifier": "sealed", "windows": ["primary"], "local": true, "permissions": ["sealed-work-changes"] }
+      ]
+    }
+  }
+}

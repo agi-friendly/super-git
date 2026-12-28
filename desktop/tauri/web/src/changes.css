@@ -24,6 +24,7 @@
 .changes-tools { flex-wrap: wrap; gap: 6px; }
 .changes-tools input { flex: 1 0 94px; min-width: 0; }
 .changes-count, .changes-notice { font-size: 12px; color: var(--muted); }
+.changes-readonly { font-size: 12px; color: var(--muted); white-space: nowrap; }
 .changes-count { font-variant-numeric: tabular-nums; }
 .changes-files {
   flex: 1; min-height: 0; overflow: auto; padding: 6px 8px;

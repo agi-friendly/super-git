@@ -219,6 +219,10 @@ impl View {
         if let Ok(mut state) = self.window.lock() {
             state.reviews.invalidate();
             state.changes.stop();
+            #[cfg(feature = "organizer-changes")]
+            {
+                state.sealed_list = None;
+            }
         }
     }
 }

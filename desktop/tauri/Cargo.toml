@@ -15,11 +15,15 @@ manager-branches = ["super-git-core/branch-practice"]
 
 fetch-practice = []
 workspace-write-lab = []
+organizer-changes = ["super-git-core/changes-practice", "dep:flate2", "dep:sha1_smol", "dep:time"]
 
 [build-dependencies]
 tauri-build = "=2.8.1"
 
 [dependencies]
+flate2 = { version = "=1.2.0", optional = true }
+sha1_smol = { version = "=1.0.1", optional = true }
+time = { version = "=0.3.55", optional = true }
 super-git-core = { path = "../../crates/super-git-core" }
 tauri = { version = "=2.13.1", default-features = false, features = ["wry", "compression", "common-controls-v6", "custom-protocol"] }
 serde_json = "=1.0.157"

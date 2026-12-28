@@ -1,0 +1,32 @@
+[package]
+name = "super-git-changes-practice"
+edition = "2021"
+version = "0.1.0"
+license = "MIT"
+publish = false
+
+# Never enable this sample reader in the ordinary app or CLI.
+[workspace]
+
+# The parent Organizer build also compiles the sealed reader modules.
+# The standalone app has no Organizer role or log surface to enable.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("organizer-changes"))'] }
+
+[build-dependencies]
+tauri-build = "=2.8.1"
+
+[dependencies]
+super-git-core = { path = "../../../crates/super-git-core", features = ["changes-practice"] }
+tauri = { version = "=2.13.1", default-features = false, features = ["wry", "compression", "common-controls-v6", "custom-protocol"] }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+sha2 = "0.10"
+sha1_smol = "=1.0.1"
+flate2 = "=1.2.0"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_Threading"] }

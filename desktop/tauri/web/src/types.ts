@@ -85,6 +85,8 @@ interface AppInfo {
   scan_available: boolean;
   direct_finder: boolean;
   sample_changes: boolean;
+  sealed_changes?: boolean;
+  sealed_restart?: boolean;
   fetch_review: boolean;
   fetch_example: boolean;
   workspace_changes: boolean;
@@ -116,6 +118,7 @@ interface Window {
     patch(request: PatchRequest): Promise<PatchReply>;
     statisticsRequests(): number;
     statistics(request: { ticket: string; parent: number | null }, signal: AbortSignal): Promise<FileStatistics>;
+    closeSealedChanges(): Promise<void>;
     changes(request: ChangesRequest, signal: AbortSignal): Promise<ChangesReply>;
     saveColumns(layout: LogColumnLayout | null): Promise<LogColumnLayout | null>;
     draft(request: DraftRequest): Promise<DraftReply>;

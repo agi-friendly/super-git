@@ -30,6 +30,8 @@ pub(crate) mod filters;
 pub mod locate;
 pub mod overview;
 pub mod refs;
+#[cfg(all(windows, feature = "changes-practice"))]
+pub mod sample_handle;
 #[cfg(windows)]
 mod windows_identity;
 pub mod working_diff;
@@ -182,6 +184,18 @@ pub fn read_member_generation(path: &Path, git_dir: &Path) -> io::Result<String>
         }
     }
     Ok(format!("sha256:{:x}", digest.finalize()))
+}
+
+/// Reuse the local history identities after the sealed sample reader has
+/// proved a fixed primary checkout. No Git command or directory discovery.
+#[cfg(feature = "changes-practice")]
+pub fn sample_coordinates(path: &Path) -> io::Result<(String, String, String)> {
+    let admin = path.join(".git");
+    Ok((
+        repository_id(&admin),
+        repository_instance(&admin)?,
+        read_member_generation(path, &admin)?,
+    ))
 }
 
 /// Windows native metadata access for a trusted, already resolved canonical

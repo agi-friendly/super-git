@@ -25,6 +25,16 @@ local branch and worktree table on synthetic macOS data. The optional
 registered family view and a local base selector in the same UI.
 Ordinary workspace adoption and Windows validation remain open.
 
+[Changes Practice](../desktop/tauri/changes-practice/README.md) isolates
+a read-only, three-version example from ordinary workspace permissions.
+Windows native verification and support for real working trees are
+separate gates.
+
+The optional [Work Changes role](../desktop/tauri/WORK-CHANGES.md)
+connects the sealed comparison to Organizer navigation and the existing
+Changes pane. Native platform acceptance, the full Manager gate and
+general working-directory support remain separate decisions.
+
 [The first Tauri slice](adr/0028-tauri-log.md) targets macOS and Windows
 with a shared read-only log. Verify both platform webviews and native
 input independently. The [Organizer](adr/0029-tauri-workspace.md) adds linked checkout grants,

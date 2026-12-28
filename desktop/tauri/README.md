@@ -14,6 +14,22 @@ dates, worktree status and reachability without opening an existing folder.
 existing Manager for a separate set of generated macOS examples. Pick a
 local comparison base without moving a tab, checkout or Work Target.
 
+[Changes Practice](changes-practice/README.md) is an isolated trial for
+comparing one generated checkout's HEAD, index and working files.
+The ordinary Windows capability remains unavailable.
+
+[Work Changes Practice](WORK-CHANGES.md) places the same sealed reader
+inside the normal Work and Manager interface for two generated checkouts.
+This role has its own executable, profile and verification steps.
+
+Build the standard package and each applicable trial separately. The
+[hidden Manager timings](MANAGER-TIMING.md) require an explicit request on
+the standard example check. Neither trial accepts that option. After all
+three macOS builds (or the standard and Work Changes builds on Windows),
+run `python3 -IB tests/verify_integration_roles.py` with a fresh external
+test root to check cross-role denials and profile preservation. On Windows
+use `py -3 -I -B`. This check does not replace the native launch tests.
+
 [Writer Lab](WRITER-LAB.md) is an optional macOS build with its own
 disposable workspaces and a separate native confirmation step.
 Its [Work History](WRITER-LAB.md#work-history) browser checks recorded

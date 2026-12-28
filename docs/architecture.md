@@ -19,7 +19,7 @@ path input or connection to the AppKit session store. See the
 ### Branch and worktree experiment
 
 [Branch Practice](../desktop/tauri/branch-practice/README.md) has its own
-macOS Tauri build. Only this build opts into the core branch reader.
+macOS Tauri build. Both branch trials opt into the core branch reader.
 Before creating its window it binds a fixed example to its scoped family,
 checks branch tips in batches and pairs them with verified worktree
 records. The renderer receives an immutable snapshot. Its only other
@@ -30,6 +30,23 @@ the standalone table's search and sort model and the core's batch reader.
 An opt-in primary window keeps a separate inspector generation and one
 short-lived ticket. The host resolves a base from a previously verified
 row and checks layout and family membership again before publication.
+
+### Synthetic Changes inspection
+
+[Changes Practice](../desktop/tauri/changes-practice/README.md) has an
+independent Tauri manifest, dependency lock and three-command interface.
+A fixed local launcher generates a standalone Git family of one. The
+reader pairs verified loose objects, a self-contained index and regular
+working bytes in memory. It shares the core change and side types, index
+validator, Windows path identity and private ACL checks. No worker launches
+Git to compute a displayed change. Only the independent test oracle uses
+a local Git executable.
+
+[Work Changes Practice](../desktop/tauri/WORK-CHANGES.md) is an opt-in
+Organizer role. It uses the sealed sample reader for checkout metadata,
+a verified single-commit history and both sides of a change. It reuses the
+normal workspace store, navigation, pinned drafts and Changes pane.
+Its separate capability set excludes discovery and Git execution.
 
 ### Tauri Organizer
 
