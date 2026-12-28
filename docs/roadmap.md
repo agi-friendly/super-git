@@ -7,6 +7,14 @@ extends it to individual file versions.
 
 ## Current Position
 
+[The first Tauri slice](adr/0028-tauri-log.md) targets macOS and Windows
+with a shared read-only log. Verify both platform webviews and native
+input independently. Next, validate linked checkout grants and scoped
+catalog persistence before migrating spaces. Revision files can then
+use a verified selected row. Working changes and write approvals require
+separate platform gates for identity, locks and recovery. AppKit remains
+available throughout the transition.
+
 [Changes](adr/0026-changes.md) compares one staged or working file while
 keeping the pinned draft separate from the viewed history. Hunk writes
 and unstaging remain future work.

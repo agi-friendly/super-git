@@ -1,0 +1,13 @@
+{
+  "name": "super-git-log-web",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "tsc && node build.mjs",
+    "test": "npm run build && node tests/model.cjs"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

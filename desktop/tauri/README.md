@@ -1,0 +1,156 @@
+# Super Git Log
+
+A read-only Tauri application for macOS and Windows. Practice uses real
+local Git repositories. The [AppKit trial](../../docs/desktop.md) remains
+available with its own profiles, Manager, Files, pinned drafts and commits.
+This application has no Git write or network controls.
+
+## Build
+
+Start in `desktop/tauri` in a complete source checkout. Use current stable
+Rust, Node.js 22 or newer with npm, Python 3.9+ and recent Git with
+`--no-lazy-fetch` support. Only the TypeScript compiler is needed from npm.
+There is no dev server. Load the locked caches once where permitted.
+Later builds can use `npm ci --offline --ignore-scripts` and
+`CARGO_NET_OFFLINE=true` with a populated Cargo cache for this host.
+
+On macOS use the macOS SDK and system or Homebrew Git. The local package
+uses an ad hoc signature. From this directory run
+
+```sh
+(cd web && npm ci --ignore-scripts --no-audit --no-fund && npm test)
+./package-macos.sh
+./Practice.command
+```
+
+The launcher runs `target/release/bundle/macos/Super Git Log.app` with a
+specific grant. Opening the executable without a grant exits.
+
+On Windows use a native MSVC toolchain, WebView2 runtime and Python launcher.
+Keep the checkout and test root on short, fixed local NTFS paths. The
+reader accepts Git for Windows in the standard Program Files Git cmd or bin
+directory on the system drive C, with Windows under `C:\Windows`. Use a
+Developer PowerShell and stop if any command fails.
+
+```powershell
+Push-Location web
+npm.cmd ci --ignore-scripts --no-audit --no-fund
+npm.cmd test
+Pop-Location
+cargo build --release --locked --target-dir target
+.\Practice.cmd
+```
+
+The Windows launcher runs the release executable with embedded assets.
+The configuration includes an NSIS bundle target. No installer is needed
+for these checks. Installer behavior, signing and platform acceptance
+require separate verification.
+
+## Try the log
+
+- Choose a tab. **Checkout** describes the actual local HEAD. Change
+  **View** to a branch, tag, local remote-tracking ref or **All Commits**.
+  Reload to refresh local labels. A local remote-tracking ref can be stale.
+- Scroll through 100-row pages in both directions. Use arrow keys,
+  Shift for a range and Command-click or Ctrl-click to toggle rows.
+  The details pane follows the active commit and shows its full SHA and
+  ordered parents. Read the selection count beside the row range.
+- **Oldest** and **Newest** jump within the current history. **Return**
+  restores the saved snapshot, selection and scroll position. With the grid
+  focused, use End/Home or Command/Ctrl with Down/Up. The position is
+  temporary. Switching tabs opens HEAD again. **New Window** creates one
+  independent log on the same launch grant.
+- Command/Ctrl+F focuses Find. Text highlights matches in loaded rows.
+  **Find Next** scans forward by at most 1,000 additional commits per
+  request. It can resume. Try `한글 검색` from the top, then **Find Next**
+  to reach row 238. Subject, author, committer, SHA and ref labels are
+  searchable. Text matching normalizes to NFC and lower case. Original
+  text, object IDs and ref names are retained.
+- Cancel a pending read with **Cancel**. A changed boundary requires a
+  reload. A changed checkout or configuration requires a new launch.
+  The viewport retains up to 1,000 rows plus a jump bookmark. A selection
+  evicted by scrolling is cleared with a notice. Graphs wider than eight lanes show a lane count in place of overlapping edges. The reader limits requests
+  to 100 rows, offsets below 200,000, 4,096 refs, 256 graph lanes and a
+  4 MiB serialized page. Core limits can reject smaller histories.
+
+## Choose data
+
+Practice uses a dedicated `demos/tauri-log-v1` directory. Select an external
+root via `SUPER_GIT_DOGFOOD_ROOT` or one absolute path in the checkout's
+ignored `target/dogfood-root.txt`. The default uses local application data.
+Keep it outside projects, repositories, aliases and redirected folders.
+Use `--setup-only` to prepare and print the Practice path without opening
+a window. Use `--fresh` to create a separate run. Existing data is never
+repaired or replaced automatically.
+
+For one explicitly chosen checkout, use `Workspace.command` or
+`Workspace.cmd` with Python Tk available for the native directory dialog.
+You can also pass `--folder` and an exact absolute checkout root to the
+launcher. A canceled picker opens nothing. The renderer cannot change the
+grant. No existing workspace, saved session or command registry is imported.
+
+Only a standalone checkout with a real `.git` directory is eligible.
+Do not choose a parent, subdirectory, linked family, alias, partial clone,
+shared object store or unsupported configuration. The reader bounds
+metadata traversal to depth 32 and 16,384 entries per objects or refs
+tree, and rejects hard-linked files there. Many loose objects can exceed
+these limits. Working status is unavailable on both hosts. A launch reads
+neither draft state nor status to infer a clean working tree.
+
+## Verify
+
+Build the same release first. In the nested Cargo workspace run
+
+```sh
+cargo fmt --all --check
+cargo clippy --release --locked --all-targets -- -D warnings
+cargo test --release --locked
+```
+
+For macOS choose an existing, private external test root. Use the same
+root for all commands and write the report outside a checkout.
+
+```sh
+./Practice.command --check > "$SUPER_GIT_DOGFOOD_ROOT/check.json"
+python3 -I -B tests/verify_ui.py --report "$SUPER_GIT_DOGFOOD_ROOT/check.json"
+./Workspace.command --check
+python3 -I -B tests/verify_reader.py
+```
+
+For Windows set the root in the environment first. Use direct byte
+redirection to preserve UTF-8, including in older PowerShell versions.
+
+```powershell
+cmd /d /c '.\Practice.cmd --check > "%SUPER_GIT_DOGFOOD_ROOT%\check.json"'
+py -3 -I -B tests/verify_ui.py --report "$env:SUPER_GIT_DOGFOOD_ROOT\check.json"
+.\Workspace.cmd --check
+py -3 -I -B tests/verify_reader.py
+```
+
+Practice runs the real release webviews hidden, with the same catalog and
+worker. The UI oracle independently regenerates the histories and compares
+Git topology, parents, refs, boundary selection, short tails, jump and return,
+two windows and Korean text. First-ready timing starts at webview navigation,
+excluding fixture generation, process startup and the launch catalog.
+Workspace check substitutes one fixed Practice folder for the dialog and
+checks the native catalog and first page via a process probe. The probe reads
+one bounded JSON request from stdin and has no IPC entry point.
+The separate reader checks create fresh repositories and compare filesystem
+and Git fingerprints. Review any explicitly reported skipped platform cases.
+
+| Practice checkout | HEAD count | Expected HEAD |
+|---|---:|---|
+| Map 1k | 1,000 | `f47942f0d2e597549611eefa2accb3b69471cf6c` |
+| Harbor 10k | 10,000 | `ec0203ca615240d9f4dbce20fa481b35f68e027c` |
+| Routes 100k | 100,000 | `b69435efe9927b535cd0f20eb30a73faa81ead39` |
+
+All Commits has one extra tip per repository. Practice's on-disk integrity
+stamp includes local file identity and differs across machines.
+
+**Manual release checks** on each OS include the picker and its cancel
+path, keyboard focus, accessibility, mixed Latin and Korean typing, real
+IME composition/confirmation, Backspace, Escape and arrow keys in both
+windows. A composition confirmation must leave the search control usable.
+A separate deliberate Enter moves to history. Ordinary Enter should work
+once. The automated composition events do not establish physical input
+behavior. See [ADR 0028](../../docs/adr/0028-tauri-log.md).

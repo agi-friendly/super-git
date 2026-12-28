@@ -1,0 +1,9 @@
+[[permission]]
+identifier = "read-history"
+description = "Read local history within the native launch grant. Report only in check mode."
+commands.allow = ["catalog", "history", "cancel", "report"]
+
+[[permission]]
+identifier = "open-history"
+description = "Open a second window on the same read-only grant."
+commands.allow = ["second"]

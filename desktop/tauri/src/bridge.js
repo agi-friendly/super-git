@@ -1,0 +1,41 @@
+(() => {
+  // Neither a checkout path nor an arbitrary page offset can be passed to
+  // native history. A continuation always spends a ticket from this window.
+  const invoke = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);
+  const pages = new Map();
+  let session, latest = 0;
+  const api = {
+    async info() {
+      const { key, ...info } = await invoke("catalog");
+      session = key;
+      return info;
+    },
+    async read(generation, request) {
+      latest = generation;
+      const { repo, scope, snapshot, offset, mode } = request;
+      const open = mode === "page" && !offset && !snapshot;
+      let action;
+      if (open) {
+        pages.clear();
+        action = {kind: "open", repo, scope};
+      } else {
+        const kind = mode === "oldest" ? "oldest" : mode === "window"
+          ? (pages.has(offset + 100) ? "previous" : "newest") : "next";
+        const anchor = kind === "previous" ? offset + 100 : kind === "next" ? offset - 100 : pages.keys().next().value;
+        const ticket = pages.get(anchor);
+        if (!ticket) throw Error("This window needs a fresh log. Reload to continue.");
+        action = {kind, ticket};
+      }
+      const reply = await invoke("history", {session, generation, action});
+      if (latest === generation) pages.set(reply.page.offset, reply.ticket);
+      return reply.page;
+    },
+    cancel(generation) {
+      if (latest === generation) latest = 0;
+      return invoke("cancel", {session, generation});
+    },
+    second: () => invoke("second"),
+    report: data => invoke("report", {data})
+  };
+  Object.defineProperty(window, "sg", {value: Object.freeze(api)});
+})();

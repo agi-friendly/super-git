@@ -1,0 +1,27 @@
+[package]
+name = "super-git-log"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Keep the desktop SDK out of the CLI workspace and its Rust-only CI.
+[workspace]
+
+[build-dependencies]
+tauri-build = "=2.8.1"
+
+[dependencies]
+super-git-core = { path = "../../crates/super-git-core" }
+tauri = { version = "=2.13.1", default-features = false, features = ["wry", "compression", "common-controls-v6", "custom-protocol"] }
+serde_json = "=1.0.157"
+serde = { version = "=1.0.230", features = ["derive"] }
+sha2 = "0.10"
+tempfile = "3"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }

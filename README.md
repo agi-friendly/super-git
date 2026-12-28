@@ -4,6 +4,11 @@ Browse worktrees, compare staged and unstaged edits and create a reviewed
 local commit on macOS. The JSON-first CLI provides inspection and guarded
 operations for automation.
 
+[Try the read-only Tauri log](desktop/tauri/README.md) to browse real local
+Git history in a separate application for macOS and Windows. Start with
+`desktop/tauri/Practice.command` or `Practice.cmd` after building. The
+existing macOS app remains the place to work with drafts and commits.
+
 On macOS, run **`desktop/trial.command`** or open **Super Git Organizer.app** after
 building. Choose **Open Example Space** for real Git histories in a private
 external directory, or **Open My Workspace** for your own folders. Reopening

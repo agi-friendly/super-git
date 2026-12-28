@@ -1,0 +1,21 @@
+{
+  "productName": "Super Git Log",
+  "version": "0.1.0",
+  "identifier": "com.agi-friendly.super-git.readonly",
+  "build": { "frontendDist": "web/dist" },
+  "app": {
+    "windows": [],
+    "security": {
+      "capabilities": [
+        { "identifier": "work", "windows": ["primary"], "local": true, "permissions": ["read-history", "open-history"] },
+        { "identifier": "independent", "windows": ["secondary"], "local": true, "permissions": ["read-history"] }
+      ],
+      "csp": "default-src 'none'; style-src 'self'; script-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-src 'none'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "nsis"],
+    "icon": ["icons/icon.png", "icons/icon.ico"]
+  }
+}

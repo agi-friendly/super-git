@@ -1,8 +1,20 @@
 # super-git Architecture
 
-The Rust core serves a JSON-first CLI and a native macOS prototype. The
-desktop has separate entrypoints for read-only history, selective staging
+The Rust core serves a JSON-first CLI, the AppKit desktop and the
+[Tauri log](adr/0028-tauri-log.md). The AppKit desktop has separate entrypoints for read-only history, selective staging
 and a reviewed local commit. The public CLI commands keep their existing contracts.
+
+## Read-only Tauri application
+
+`desktop/tauri` owns its Cargo workspace, dependency locks and embedded
+TypeScript assets. Its launcher chooses a standalone root or three
+fixed Practice roots. The native process retains the grant. Only an
+isolated, short-lived child calls the core catalog and reference readers.
+The native window session handles cancellations, snapshot-bound tickets
+and page seams. The webview draws visible rows, tracks selection by
+commit ID and keeps a temporary reading position. It has no write adapter,
+path input or connection to the AppKit session store. See the
+[build and verification guide](../desktop/tauri/README.md).
 
 ## Trial entry point
 

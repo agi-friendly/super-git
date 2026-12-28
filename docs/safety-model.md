@@ -9,6 +9,16 @@ The full lifecycle for undoable actions is:
 inspect -> preview -> execute -> undo
 ```
 
+## Tauri log
+
+The [read-only application](adr/0028-tauri-log.md) admits only exact
+standalone checkouts. Each request verifies the approved directory
+generation, config and Git layout in a new offline reader. Its IPC cannot
+supply a Git command, filesystem location, revision expression or cursor.
+Each window uses a separate session. Changing a viewing scope grants no
+authority to pin a target or mutate Git. Status is unavailable. A cached
+remote-tracking ref says nothing about current server state.
+
 ## Principles
 
 ### JSON First
