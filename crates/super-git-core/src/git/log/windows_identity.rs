@@ -2,7 +2,11 @@
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::os::windows::{ffi::OsStringExt, fs::OpenOptionsExt, io::AsRawHandle};
+use std::os::windows::{
+    ffi::OsStringExt,
+    fs::{MetadataExt, OpenOptionsExt},
+    io::AsRawHandle,
+};
 use std::path::{Component, Path, PathBuf, Prefix};
 use windows_sys::Win32::Storage::FileSystem::*;
 
@@ -68,22 +72,68 @@ fn final_path(file: &File) -> io::Result<PathBuf> {
     Ok(PathBuf::from(OsString::from_wide(&buffer)))
 }
 
-fn open(path: &Path, read: bool) -> io::Result<File> {
+fn open(path: &Path, read: bool, share_write: bool) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     if !read {
         options.access_mode(FILE_READ_ATTRIBUTES);
     }
     options
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
-        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(
+            FILE_FLAG_OPEN_REPARSE_POINT
+                | FILE_FLAG_BACKUP_SEMANTICS
+                | if share_write {
+                    0
+                } else {
+                    FILE_FLAG_OPEN_NO_RECALL
+                },
+        )
+        .share_mode(FILE_SHARE_READ | if share_write { FILE_SHARE_WRITE } else { 0 })
         .open(path)
 }
 
+fn open_component(path: &Path, read: bool, share_write: bool) -> io::Result<(File, Identity)> {
+    if share_write {
+        let file = open(path, read, true)?;
+        let identity = info(&file)?;
+        return Ok((file, identity));
+    }
+    // Metadata-only first, so a known offline/reparse entry is never opened
+    // for data. A second actual read/list handle establishes sharing checks.
+    let probe = open(path, false, true)?;
+    let before = info(&probe)?;
+    if probe.metadata()?.file_attributes() & FILE_ATTRIBUTE_OFFLINE != 0
+        || final_path(&probe)?.as_os_str() != path.as_os_str()
+    {
+        return Err(invalid("Unsupported or nonexact discovery path."));
+    }
+    let data = open(path, true, false)?;
+    let after = info(&data)?;
+    if before != after
+        || data.metadata()?.file_attributes() & FILE_ATTRIBUTE_OFFLINE != 0
+        || final_path(&data)?.as_os_str() != path.as_os_str()
+    {
+        return Err(invalid("Discovery path changed during open."));
+    }
+    Ok((data, after))
+}
+
 // Require an absolute DOS disk spelling and walk every component while
-// holding parent handles that deny deletion. Reject UNC/device names,
+// holding parent metadata handles (not a rename/delete lock). Reject UNC/device names,
 // ADS, dot traversal, trailing dot/space, and any reparse point.
 pub(super) fn checked(path: &Path, read: bool) -> io::Result<(PathBuf, File, Identity)> {
+    let (name, file, identity, _) = checked_held(path, read, true)?;
+    Ok((name, file, identity))
+}
+
+// Discovery retains read/listing handles and refuses sharing writes. Metadata-only
+// FILE_READ_ATTRIBUTES handles are not sufficient to deny rename on Windows.
+// The existing direct reader retains its original access semantics.
+pub(super) fn checked_held(
+    path: &Path,
+    read: bool,
+    share_write: bool,
+) -> io::Result<(PathBuf, File, Identity, Vec<File>)> {
     let mut parts = path.components();
     let drive = match parts.next() {
         Some(Component::Prefix(p)) => match p.kind() {
@@ -102,8 +152,7 @@ pub(super) fn checked(path: &Path, read: bool) -> io::Result<(PathBuf, File, Ide
         return Err(invalid("Only local fixed-volume paths are supported."));
     }
     let mut current = PathBuf::from(format!("\\\\?\\{disk}"));
-    let root = open(&current, false)?;
-    let root_id = info(&root)?;
+    let (root, root_id) = open_component(&current, false, share_write)?;
     // File IDs and creation times are supported on the tested NTFS volume.
     let mut fs_name = [0u16; 32];
     if unsafe {
@@ -151,19 +200,18 @@ pub(super) fn checked(path: &Path, read: bool) -> io::Result<(PathBuf, File, Ide
         }
         current.push(name);
         let last = parts.peek().is_none();
-        let file = open(&current, last && read)?;
-        let identity = info(&file)?;
+        let (file, identity) = open_component(&current, last && read, share_write)?;
         if identity.volume != root_id.volume || (!last && !identity.directory) {
             return Err(invalid("Unexpected local volume or directory."));
         }
         if last {
             let canonical = final_path(&file)?;
-            return Ok((canonical, file, identity));
+            return Ok((canonical, file, identity, ancestors));
         }
         ancestors.push(file);
     }
     let file = ancestors.pop().unwrap();
-    Ok((final_path(&file)?, file, root_id))
+    Ok((final_path(&file)?, file, root_id, ancestors))
 }
 
 pub(super) fn directory(path: &Path) -> io::Result<(PathBuf, Identity)> {

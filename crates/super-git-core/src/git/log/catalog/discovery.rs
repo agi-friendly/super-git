@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 #[cfg(unix)]
 use std::process::{Command, Stdio};
 
-#[cfg(unix)]
 use super::Catalog;
 use super::{full_id, repository_instance, Entry};
 use sha2::{Digest, Sha256};
@@ -29,6 +28,8 @@ use crate::git::space_fetch::git_program;
 #[cfg(unix)]
 pub use family::{inspect_family, FamilyQuery, FamilyResult};
 pub use registration::register;
+#[cfg(windows)]
+pub use windows::{standalone_assess, standalone_scan, StandaloneBatch, StandaloneCursor};
 
 type Check<T> = Result<T, &'static str>;
 #[cfg(unix)]
@@ -88,7 +89,7 @@ pub(super) struct Layout {
     review: bool,
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 #[derive(Debug, serde::Serialize)]
 pub struct Assessment {
     #[serde(flatten)]
@@ -173,24 +174,31 @@ impl Layout {
     }
 
     fn inspect(root: &Path, path: &Path) -> Check<Self> {
+        Self::inspect_mode(root, path, true)
+    }
+
+    fn inspect_mode(root: &Path, path: &Path, allow_linked: bool) -> Check<Self> {
         let device = checkout_path(root, path)?;
+        let meta = |path: &Path, device| metadata_mode(path, device, allow_linked);
+        let contents = |path: &Path, device| text_mode(path, device, allow_linked);
+        let missing = |path: &Path, device| absent_mode(path, device, allow_linked);
         let marker = path.join(".git");
-        let (common, admin) = match metadata(&marker, device)? {
+        let (common, admin) = match meta(&marker, device)? {
             Some(info) if info.is_dir() => (marker.clone(), marker.clone()),
-            Some(info) if info.is_file() => linked(root, &marker, device)?,
+            Some(info) if info.is_file() && allow_linked => linked(root, &marker, device)?,
             _ => return Err(MARKER),
         };
         // These paths can redirect Git even when .git itself is an ordinary directory.
         for name in ["commondir", "gitdir", "reftable"] {
-            absent(&common.join(name), device)?;
+            missing(&common.join(name), device)?;
         }
         for name in ["objects", "refs"] {
-            metadata(&common.join(name), device)?
+            meta(&common.join(name), device)?
                 .filter(|info| info.is_dir())
                 .ok_or(MARKER)?;
         }
         for name in ["objects/info", "objects/pack", "refs/heads", "info"] {
-            if metadata(&common.join(name), device)?.is_some_and(|info| !info.is_dir()) {
+            if meta(&common.join(name), device)?.is_some_and(|info| !info.is_dir()) {
                 return Err(MARKER);
             }
         }
@@ -199,27 +207,27 @@ impl Layout {
             "objects/info/http-alternates",
             "info/grafts",
         ] {
-            absent(&common.join(name), device)?;
+            missing(&common.join(name), device)?;
         }
         for name in ["index", "packed-refs", "shallow"] {
-            if metadata(&common.join(name), device)?
+            if meta(&common.join(name), device)?
                 .is_some_and(|info| !info.is_file() || info.nlink() != 1)
             {
                 return Err(MARKER);
             }
         }
         if common != admin {
-            absent(&admin.join("config"), device)?;
-            if metadata(&admin.join("index"), device)?
+            missing(&admin.join("config"), device)?;
+            if meta(&admin.join("index"), device)?
                 .is_some_and(|info| !info.is_file() || info.nlink() != 1)
             {
                 return Err(MARKER);
             }
-            metadata(&common.join("HEAD"), device)?
+            meta(&common.join("HEAD"), device)?
                 .filter(|info| info.is_file())
                 .ok_or(MARKER)?;
         }
-        let config = text(&common.join("config"), device)?;
+        let config = contents(&common.join("config"), device)?;
         let policy = settings::classify(&config, false)?;
         let mut digest = Sha256::new();
         digest.update(b"super-git.catalog.v1");
@@ -232,7 +240,7 @@ impl Layout {
         }
         evidence(&mut digest, config.as_bytes());
         for dir in [&common, &admin] {
-            let private = check_local_config(dir, policy.separate, device)?;
+            let private = check_local_config_mode(dir, policy.separate, device, allow_linked)?;
             digest.update([u8::from(private.is_some())]);
             evidence(&mut digest, private.unwrap_or_default().as_bytes());
             if common == admin {
@@ -241,11 +249,14 @@ impl Layout {
         }
         if common != admin {
             for file in [marker, admin.join("commondir"), admin.join("gitdir")] {
-                evidence(&mut digest, text(&file, device)?.as_bytes());
+                evidence(&mut digest, contents(&file, device)?.as_bytes());
             }
         }
-        let branch = branch(&admin, &common, device)?;
-        evidence(&mut digest, text(&admin.join("HEAD"), device)?.as_bytes());
+        let branch = branch_mode(&admin, &common, device, allow_linked)?;
+        evidence(
+            &mut digest,
+            contents(&admin.join("HEAD"), device)?.as_bytes(),
+        );
         let instance = repository_instance(&common).map_err(|_| MARKER)?;
         Ok(Self {
             common,
@@ -330,8 +341,28 @@ fn metadata(path: &Path, device: u64) -> Check<Option<Metadata>> {
     }
 }
 
+fn metadata_mode(path: &Path, device: u64, allow_linked: bool) -> Check<Option<Metadata>> {
+    #[cfg(windows)]
+    if !allow_linked {
+        return windows::strict_metadata(path, device);
+    }
+    let _ = allow_linked;
+    metadata(path, device)
+}
+fn text_mode(path: &Path, device: u64, allow_linked: bool) -> Check<String> {
+    #[cfg(windows)]
+    if !allow_linked {
+        return windows::strict_text(path, device);
+    }
+    let _ = allow_linked;
+    text(path, device)
+}
+#[cfg(unix)]
 fn absent(path: &Path, device: u64) -> Check<()> {
-    if metadata(path, device)?.is_some() {
+    absent_mode(path, device, true)
+}
+fn absent_mode(path: &Path, device: u64, allow_linked: bool) -> Check<()> {
+    if metadata_mode(path, device, allow_linked)?.is_some() {
         Err(MARKER)
     } else {
         Ok(())
@@ -491,7 +522,10 @@ fn linked(root: &Path, marker: &Path, device: u64) -> Check<(PathBuf, PathBuf)> 
 }
 
 fn branch(admin: &Path, common: &Path, device: u64) -> Check<String> {
-    let head = text(&admin.join("HEAD"), device)?;
+    branch_mode(admin, common, device, true)
+}
+fn branch_mode(admin: &Path, common: &Path, device: u64, allow_linked: bool) -> Check<String> {
+    let head = text_mode(&admin.join("HEAD"), device, allow_linked)?;
     let head = head.trim_end_matches(['\r', '\n']);
     if full_id(head) && !head.bytes().all(|c| c == b'0') {
         return Ok(format!("Detached HEAD  {}", &head[..10]));
@@ -514,13 +548,13 @@ fn branch(admin: &Path, common: &Path, device: u64) -> Check<String> {
     let mut path = common.join("refs/heads");
     for part in name.split('/') {
         path.push(part);
-        let Some(info) = metadata(&path, device)? else {
+        let Some(info) = metadata_mode(&path, device, allow_linked)? else {
             return Ok(name.to_owned());
         };
         if !info.is_dir() {
             if !info.is_file()
                 || path != common.join("refs/heads").join(name)
-                || !full_id(text(&path, device)?.trim_end_matches(['\r', '\n']))
+                || !full_id(text_mode(&path, device, allow_linked)?.trim_end_matches(['\r', '\n']))
             {
                 return Err(HEAD);
             }
@@ -530,15 +564,24 @@ fn branch(admin: &Path, common: &Path, device: u64) -> Check<String> {
     Err(HEAD)
 }
 
+#[cfg(unix)]
 fn check_local_config(admin: &Path, enabled: bool, device: u64) -> Check<Option<String>> {
+    check_local_config_mode(admin, enabled, device, true)
+}
+fn check_local_config_mode(
+    admin: &Path,
+    enabled: bool,
+    device: u64,
+    allow_linked: bool,
+) -> Check<Option<String>> {
     let path = admin.join("config.worktree");
-    if metadata(&path, device)?.is_none() {
+    if metadata_mode(&path, device, allow_linked)?.is_none() {
         return Ok(None);
     }
     if !enabled {
         return Err(PRIVATE_CONFIG);
     }
-    let raw = text(&path, device)?;
+    let raw = text_mode(&path, device, allow_linked)?;
     settings::classify(&raw, true)?;
     Ok(Some(raw))
 }
