@@ -5,15 +5,18 @@
   const pages = new Map();
   let session, latest = 0, generation = 0;
   let changesGeneration = 0;
-  const counters = {combined:0, links:0, overview:0, preview:0};
+  const counters = {tracking:0, combined:0, links:0, overview:0, preview:0};
   const stop = (panel, generation) => invoke("stop_review", {session, generation, panel});
   function query(panel, command, request, signal) {
     if (signal.aborted) return Promise.reject("Cancelled.");
     const generation = ++counters[panel];
     const cancel = () => void stop(panel, generation).catch(() => {});
     signal.addEventListener("abort", cancel, {once:true});
-    return invoke(command, {session, generation, request})
-      .finally(() => signal.removeEventListener("abort", cancel));
+    const pending = invoke(command, {session, generation, request});
+    // Dismissing an already rendered family review must also revoke the
+    // native confirmation, even after the IPC answer has been delivered.
+    if (panel === "tracking" && request.kind === "preview") return pending;
+    return pending.finally(() => signal.removeEventListener("abort", cancel));
   }
   function ticketAt(offset) {
     const ticket = pages.get(offset);
@@ -27,6 +30,7 @@
     },
     cancelSignals: generation => stop("signals", generation),
     preview: (request, signal) => query("preview", "sample_preview", request, signal),
+    track: (request, signal) => query("tracking", "track_family", request, signal),
     overview: (request, signal) => query("overview", "overview_tab", request, signal),
     combined: (request, signal) => query("combined", "combined_history", request, signal),
     links(request, signal) {

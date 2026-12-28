@@ -326,6 +326,19 @@ impl Organizer {
         Ok((reply, jumped.then(|| state.snapshot())))
     }
 
+    pub fn change_tracking(
+        &self,
+        revision: u64,
+        apply: impl FnOnce(&mut Workspace) -> Result<(), String>,
+    ) -> Result<Snapshot, String> {
+        let mut state = self.lock()?;
+        if state.model.snapshot().revision != revision || state.active.is_some() {
+            return Err(STALE.into());
+        }
+        apply(&mut state.model)?;
+        Ok(state.snapshot())
+    }
+
     pub fn with_layout<T>(
         &self,
         revision: u64,

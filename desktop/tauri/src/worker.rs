@@ -15,6 +15,9 @@ use crate::discovery::{self, Batch, Cursor};
 use crate::reader::{Checkout, Library, Page, ReadRequest, Repository};
 
 const INPUT: usize = 64 * 1024;
+// Only the family observer can carry a full batch of 100 registrations.
+// All other worker modes keep the original smaller envelope.
+const FAMILY_INPUT: usize = 512 * 1024;
 const OUTPUT: usize = 5 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(45);
 const FAILED: &str = "The isolated history reader could not complete this request.";
@@ -48,6 +51,7 @@ enum Operation {
     },
     ReviewFamily,
     Overview,
+    Track(Box<crate::tracking::Request>),
     Preview {
         request: crate::preview::Request,
         message: Option<String>,
@@ -76,6 +80,14 @@ enum Operation {
         identity: String,
         request: ReadRequest,
     },
+}
+
+pub fn track(
+    source: &Source,
+    query: crate::tracking::Request,
+    cancel: &AtomicBool,
+) -> Result<crate::tracking::Report, String> {
+    invoke(source, Operation::Track(Box::new(query)), cancel)
 }
 
 pub fn overview(source: &Source, cancel: &AtomicBool) -> Result<crate::overview::Summary, String> {
@@ -360,10 +372,14 @@ fn git_path() -> Result<OsString, String> {
         .ok_or_else(|| GIT.to_string())
 }
 
-fn command(home: &Path) -> Result<Command, String> {
+fn command(home: &Path, tracking: bool) -> Result<Command, String> {
     let mut command = Command::new(env::current_exe().map_err(|_| FAILED)?);
     command
-        .arg("--worker")
+        .arg(if tracking {
+            "--family-observer"
+        } else {
+            "--worker"
+        })
         .current_dir(home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -419,8 +435,9 @@ fn invoke<T: DeserializeOwned>(
     if cancel.load(Ordering::Acquire) {
         return Err(CANCELLED.into());
     }
+    let tracking = matches!(operation, Operation::Track(_));
     let data = serde_json::to_vec(&(source, operation)).map_err(|_| FAILED)?;
-    if data.len() > INPUT {
+    if data.len() > if tracking { FAMILY_INPUT } else { INPUT } {
         return Err(LIMIT.into());
     }
     let mut builder = tempfile::Builder::new();
@@ -435,7 +452,9 @@ fn invoke<T: DeserializeOwned>(
         .prefix("sg-history-")
         .tempdir_in(&temp)
         .map_err(|_| FAILED)?;
-    let child = command(home.path())?.spawn().map_err(|_| FAILED)?;
+    let child = command(home.path(), tracking)?
+        .spawn()
+        .map_err(|_| FAILED)?;
     exchange(child, data, cancel)
 }
 
@@ -550,7 +569,7 @@ fn reply(value: Result<impl Serialize, String>) -> Result<(), String> {
 
 /// Private child path, before GUI initialization. Only reader-owned display
 /// errors cross the pipe. Never serialize process diagnostics or OS errors.
-pub fn serve() -> Result<(), String> {
+pub fn serve(tracking: bool) -> Result<(), String> {
     if OFFLINE
         .iter()
         .any(|(k, v)| env::var_os(k).as_deref() != Some(std::ffi::OsStr::new(v)))
@@ -564,9 +583,15 @@ pub fn serve() -> Result<(), String> {
     {
         return Err(FAILED.into());
     }
-    let input = bytes(io::stdin().lock(), INPUT)?;
+    let input = bytes(
+        io::stdin().lock(),
+        if tracking { FAMILY_INPUT } else { INPUT },
+    )?;
     let (source, operation): (Source, Operation) =
         serde_json::from_slice(&input).map_err(|_| FAILED)?;
+    if tracking != matches!(operation, Operation::Track(_)) {
+        return Err(FAILED.into());
+    }
     match operation {
         Operation::Revision { anchor, action } => reply(
             bound(&source, anchor.repo, &anchor.identity).and_then(|lib| {
@@ -597,6 +622,19 @@ pub fn serve() -> Result<(), String> {
                 bound(&source, *id, &checkout.identity)
                     .and_then(|lib| crate::links::inspect(&lib, *check)),
             )
+        }
+        Operation::Track(query) => {
+            let Source::Member {
+                checkout, boundary, ..
+            } = &source
+            else {
+                return Err(FAILED.into());
+            };
+            reply(crate::tracking::inspect(
+                checkout,
+                *query,
+                boundary.as_deref(),
+            ))
         }
         Operation::Overview => {
             let Source::Member { id, checkout, .. } = &source else {
@@ -863,6 +901,30 @@ mod tests {
             catalog(&source, &AtomicBool::new(false)).unwrap_err(),
             LIMIT
         );
+    }
+
+    #[test]
+    fn full_family_has_a_separate_bounded_pipe() {
+        let member = Checkout {
+            name: "Map".into(),
+            main: false,
+            scope: None,
+            branch: "main".into(),
+            path: PathBuf::from("w".repeat(220)),
+            git_dir: PathBuf::from("d".repeat(220)),
+            member_id: "m".repeat(71),
+            identity: "i".repeat(64),
+            instance: "n".repeat(71),
+            family: "f".repeat(71),
+        };
+        let operation = Operation::Track(Box::new(crate::tracking::Request::Preview {
+            registered: vec![member; 100],
+        }));
+        let batch = serde_json::to_vec(&operation).unwrap();
+        assert!(batch.len() > INPUT);
+        assert!(bytes(batch.as_slice(), INPUT).is_err());
+        assert_eq!(bytes(batch.as_slice(), FAMILY_INPUT).unwrap(), batch);
+        assert!(bytes(&vec![0; FAMILY_INPUT + 1][..], FAMILY_INPUT).is_err());
     }
 
     #[test]

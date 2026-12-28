@@ -111,6 +111,32 @@ run bypasses the OS picker and uses the same proposal and registration
 controls. Test the real picker, IME, accessibility and native dragging
 separately. No AppKit data is required.
 
+## Return to work and recheck a family
+
+In the primary Organizer, **Open Folder** or Command/Ctrl+O starts a
+native selection. A successful choice opens the review in Manager with
+no checked rows. Cancel to keep your previous log. Command/Ctrl+Shift+M
+opens Manager. **Show Target** returns to the pinned checkout even
+when its tab is closed. It does not change the pin. A full tab strip
+requires a free slot first.
+
+In All Repositories select one or more unused registrations for Forget.
+Review the list. If any member still has a reference or saved draft,
+the whole request fails. Forgetting a registered family member also
+removes the corresponding tracking rule. Git data remains on disk.
+
+On macOS a directly registered main checkout offers **Track Family**.
+Review the direct parent folders of its registered members and the
+in-scope worktrees before confirming. **Tracked** lets you recheck
+the saved scope or stop tracking, even after the main checkout goes
+missing. A separate native request limit of 512 KiB applies to up to 100 family
+records. Other worker inputs keep the 64 KiB limit. New, moved, locked and prunable worktrees require separate
+attention. Excluded locations are counted without listing their paths.
+An observation never registers a new checkout, reopens a forgotten
+folder or changes tabs or spaces. Use **Add Folder** to review additions
+or renew an existing grant explicitly. This is a manual recheck. There
+is no filesystem watcher or background registration.
+
 ## Columns, copying and draft messages
 
 Open **Columns** from Work to change column order, visibility and widths.

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Panel {
+    Tracking,
     Preview,
     Overview,
     Signals,
@@ -22,6 +23,8 @@ pub struct LinkReply {
 
 #[derive(Default)]
 pub(super) struct Reviews {
+    pub(super) tracking: Inspector,
+    pub(super) pending_scope: Option<super::tracking::Pending>,
     preview: Inspector,
     cues: Inspector,
     linked: Inspector,
@@ -32,6 +35,8 @@ pub(super) struct Reviews {
 }
 impl Reviews {
     pub(super) fn invalidate(&mut self) {
+        self.pending_scope = None;
+        self.tracking.stop();
         self.preview.stop();
         self.cues.stop();
         self.linked.stop();
@@ -45,7 +50,10 @@ impl Reviews {
 const INVALID: &str = "The current checkout or review changed. Open this view again.";
 
 impl View {
-    fn review_state(&self, key: &str) -> Result<std::sync::MutexGuard<'_, Window>, String> {
+    pub(super) fn review_state(
+        &self,
+        key: &str,
+    ) -> Result<std::sync::MutexGuard<'_, Window>, String> {
         let state = self.window.lock().map_err(|_| CANCELED)?;
         if key.is_empty() || key != state.key {
             return Err(CANCELED.into());
@@ -55,6 +63,17 @@ impl View {
     pub fn stop_review(&self, key: &str, generation: u64, panel: Panel) -> Result<(), String> {
         let mut state = self.review_state(key)?;
         match panel {
+            Panel::Tracking => {
+                state.reviews.tracking.cancel(generation);
+                if state
+                    .reviews
+                    .pending_scope
+                    .as_ref()
+                    .is_some_and(|p| p.generation <= generation)
+                {
+                    state.reviews.pending_scope = None;
+                }
+            }
             Panel::Preview => state.reviews.preview.cancel(generation),
             Panel::Overview => state.reviews.overview.cancel(generation),
             Panel::Signals => state.reviews.cues.cancel(generation),

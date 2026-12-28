@@ -228,3 +228,49 @@ on the same Mac before removing AppKit.
 
 This is a retirement gate. There is no legacy importer in the initial
 workspace delivery.
+
+## Tauri follow-up through 337c0ba
+
+Frozen at `337c0ba960203a7da2a606c04b65adbcea62a2cf`. The tables above
+remain the original comparison. This update distinguishes features
+in the source from the scope of the M5 release checks. **Windows runtime verification
+of this exact revision is pending.** A Windows guard or test in the source
+does not establish a native result.
+
+| Commit | Added in Tauri | Remaining difference or limit |
+|---|---|---|
+| `a059804` | Organizer profiles, reviewed main and linked checkout registration, favorites, aliases, refresh, individual Forget, ordered tabs and spaces, separate pin and reading position. macOS adds bounded discovery and Rescan. | One-time family selection. No continuing Track Family approval, bulk Forget or Windows parent scan. The tab add action opens Manager. |
+| `71fb792` | Verified Details, Files at selection or viewed HEAD, committed previews and parent-specific file or folder history. Separate staged and working comparisons for the pinned macOS sample. | Files uses a dialog. The independent modeless viewer and working comparisons on ordinary checkouts remain open. |
+| `90ace12` | Explicit Save Draft and discard with HEAD drift checks. Configurable columns, loaded-row selection, visible TSV, full IDs, subjects and eligible path copies. | Only the primary Organizer persists the layout. Unsaved text and file picks do not survive exit. The full-message copy action is unwired. |
+| `ec3cffd` | Retains the Windows private profile fix from `34b3a97`. Accept OWNER RIGHTS only after verifying ownership and checking the access list. | Windows-only regression in `src/workspace/windows.rs` covers owner versus broad access. This grants no Git write authority. |
+| `84f9e51` | Combined HEADs with checked boundaries, explicit Linked Work and verified destination navigation, independent text cues. Primary macOS Organizer adds path evidence and reviewed checkpoints. | Combined paging is explicit. Cue settings last one window and jumps cover loaded rows. Windows lacks path and checkpoint proofs. |
+| `9c01cd9` | Search local refs, rank labels and remember up to 32 scopes per checkout. macOS Overview compares open tabs locally and filters recent or incoming rows. | Sequential reads. Working status and server freshness remain unknown. No saved Watch or Windows Overview reader. |
+| `337c0ba` | Review Files for pinned Map 1k in macOS Manager Practice. Compare proposed index or staged commit patches, kept paths, replacements, exclusions and saved draft while viewing another tab. | Preview only. Picks expire on close. No execution token, general workspace status or Windows working-file access. |
+
+**M5 verification.** From `desktop/tauri` with a fresh external test root,
+use the renderer tests, nested Rust workspace and packaged webview checks.
+
+```sh
+(cd web && npm ci --ignore-scripts --no-audit --no-fund && npm test)
+cargo fmt --all --check
+cargo clippy --release --locked --all-targets -- -D warnings
+cargo test --release --locked
+./package-macos.sh
+python3 -I -B tests/manager_fixture.py
+python3 -I -B tests/verify_organizer.py
+```
+
+`manager_fixture.py` checks isolation and the picker protocol.
+`verify_organizer.py` runs the hidden Manager Practice release twice,
+checks six checkouts and two spaces against Git and persisted state,
+exercises the feature probes above and checks profile refusal, repository
+fingerprints and index identity. Retain the [original log and reader
+checks](../desktop/tauri/README.md#verify) independently. For manual use,
+launch `./ManagerPractice.command` or `./Organizer.command` on macOS,
+and `ManagerPractice.cmd` or `Organizer.cmd` on Windows. Verify native
+picking, clipboard, dragging, IME and accessibility separately.
+
+**Still gated.** The AppKit profile handoff, ordinary working status,
+actual Stage and Commit, multi-repository execution and receipt recovery,
+Work History and all Fetch transports remain outside this revision.
+Keep AppKit available.

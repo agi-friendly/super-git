@@ -14,7 +14,7 @@ const { outputText } = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.None },
 });
 const model = new vm.Script(outputText +
-  "\n({ registrationBatch, retainedCandidates, ordinaryChoices, managerTabLabel, managerText, sameMembers, RepoManager })");
+  "\n({ registrationBatch, retainedCandidates, ordinaryChoices, managerTabLabel, managerText, sameMembers, RepoManager, ManagerNotice })");
 const { registrationBatch, retainedCandidates, ordinaryChoices, managerTabLabel, managerText, sameMembers, RepoManager } =
   model.runInNewContext();
 
@@ -199,4 +199,234 @@ test("renewal of a saved proof needs an explicit choice even when its ID and bra
   assert.deepEqual([...retainedCandidates({ items }, next, new Set([0, 1, 2, 3]))], [1]);
   assert.deepEqual([...retainedCandidates(next, next, new Set([0]))], [0]);
   assert.deepEqual([...retainedCandidates(next, { items }, new Set([0]))], []);
+});
+
+// These simulated events check renderer intent only. The packaged checks
+// cover actual webview controls and native approval separately.
+function navigation() {
+  class Element {
+    dataset = {};
+    classList = { toggle() {} };
+    children = [];
+    get childElementCount() { return this.children.length; }
+    append(...items) { this.children.push(...items); }
+    replaceChildren(...items) { this.children = items; }
+    querySelector() { return null; }
+    closest() { return this.editable; }
+    setAttribute() {}
+    removeAttribute() {}
+    add() {}
+    addEventListener() {}
+    focus() {}
+    remove() {}
+    showModal() { doc.modal = this; }
+    close() { doc.modal = null; }
+  }
+  const nodes = {};
+  const ui = id => nodes[id] ??= new Element();
+  const doc = {
+    body: new Element(),
+    createElement: () => new Element(),
+    querySelector: () => doc.modal,
+    getElementById: id => nodes[id],
+  };
+  const { RepoManager, ManagerNotice } = model.runInNewContext({
+    document: doc, Element, HTMLInputElement: Element, Option: Element, ui,
+    describe(node, text) { node.textContent = node.title = text; },
+  });
+  const state = {
+    revision: 9, target: 0, viewing: 3, tabs: [3, 2, 1], reopen: null,
+    entries: [...grouped([6]).values()].flat().map(row => ({ ...row, alias: "Shared" })),
+    spaces: [{ id: "s", name: "Day", members: [2, 3] }], active: "s",
+  };
+  const sent = [];
+  const mgr = Object.assign(Object.create(RepoManager.prototype), {
+    job: 0, state, chosen: new Set(), root: Object.assign(new Element(), { hidden: true }),
+    tabs: ui("repos"), main: new Element(), toggle: new Element(), alert: new Element(),
+    drawManager() {}, render() { this.drawTabs(); },
+    host: {
+      async action(request) { sent.push({ ...request }); return state; },
+      async pick(scan) { sent.push({ scan }); return null; },
+      work(visible) { sent.push({ visible }); },
+    },
+  });
+  const key = (code, flags = {}) => {
+    let prevented = false;
+    mgr.key({ code, key: "", ctrlKey: true, metaKey: false, isTrusted: true,
+      preventDefault() { prevented = true; }, getModifierState: () => false, ...flags });
+    return prevented;
+  };
+  return { mgr, key, state, sent, doc, ui, Element, ManagerNotice };
+}
+
+test("Work folder proposals wait for a trusted pick and never navigate on cancel or error", async () => {
+  const { mgr, key, state, sent } = navigation();
+  key("KeyO", { isTrusted: false });
+  key("KeyO", { repeat: true });
+  assert.equal(key("KeyO", { shiftKey: true }), false);
+  assert.deepEqual(sent, []);
+  key("KeyO");
+  key("KeyO");
+  await mgr.settled();
+  assert.deepEqual(sent, [{ scan: false }]);
+  mgr.host.pick = async () => { throw new Error("private path"); };
+  key("KeyO", { ctrlKey: false, metaKey: true });
+  await mgr.settled();
+  assert.equal(mgr.visible, false);
+  assert.equal(mgr.state, state);
+  assert.doesNotMatch(mgr.alert.textContent, /private path/);
+  const proposal = { items: [...grouped([4]).values()].flat() };
+  mgr.host.pick = async scan => { assert.equal(scan, false); return proposal; };
+  mgr.chosen.add(2);
+  key("KeyO");
+  await mgr.settled();
+  assert.equal(mgr.visible, true);
+  assert.equal(mgr.proposal, proposal);
+  assert.equal(mgr.chosen.size, 0);
+  assert.deepEqual(sent, [{ scan: false }, { visible: false }]);
+  assert.deepEqual(state.tabs, [3, 2, 1]);
+});
+
+test("Manager, folder, target and tab shortcuts respect text, IME, modal and Changes ownership", () => {
+  const { key, sent, doc, ui, Element } = navigation();
+  const target = Object.assign(new Element(), { editable: true });
+  for (const [code, flags] of [["KeyM", {shiftKey: true}], ["KeyO"], ["KeyT", { altKey: true }], ["KeyW"], ["Digit1"]]) {
+    for (const guard of [{target}, {isComposing: true}, {key: "Process"}, {keyCode: 229}, {defaultPrevented: true}]) {
+      assert.equal(key(code, { ...flags, ...guard }), false);
+    }
+    doc.modal = true;
+    assert.equal(key(code, flags), false);
+    doc.modal = false;
+    ui("change-view").hidden = false;
+    assert.equal(key(code, flags), false);
+    ui("change-view").hidden = true;
+  }
+  assert.equal(key("KeyT", { altKey: true, getModifierState: () => true }), false);
+  assert.deepEqual(sent, []);
+  assert.equal(key("KeyM", { shiftKey: true }), true);
+  assert.deepEqual(sent, [{ visible: false }]);
+});
+
+test("an intervening modal keeps focus and dismisses the folder proposal", async () => {
+  const { mgr, key, sent, doc } = navigation();
+  mgr.host.pick = async () => ({ items: [] });
+  mgr.host.cancel = async () => { sent.push("dismiss"); };
+  key("KeyO");
+  doc.modal = true;
+  await mgr.settled();
+  assert.deepEqual(sent, ["dismiss"]);
+  assert.equal(mgr.visible, false);
+  assert.equal(mgr.proposal, undefined);
+});
+
+test("Show Target uses its exact checkout ID and never evicts a tab or repins", async () => {
+  const { key, mgr, sent, state, ui } = navigation();
+  mgr.drawTabs();
+  assert.match(ui("pinned").textContent, /Outside tabs/);
+  assert.equal(ui("show-target").hidden, false);
+  key("KeyT", { altKey: true, metaKey: true, ctrlKey: false });
+  await mgr.settled();
+  assert.deepEqual(sent, [{kind: "open", repo: 0}, {visible: true}]);
+  state.tabs.push(0);
+  key("KeyT", { altKey: true });
+  await mgr.settled();
+  assert.deepEqual(sent.slice(2), [{kind: "select", repo: 0}, {visible: true}]);
+  state.tabs = Array.from({length: 32}, (_, i) => i + 1);
+  key("KeyT", { altKey: true });
+  assert.match(mgr.alert.textContent, /32 tabs/);
+  assert.equal(sent.length, 4);
+  assert.deepEqual(state.spaces[0].members, [2, 3]);
+});
+
+test("inactive close addresses the clicked checkout, reopen and number keys use current tab order", async () => {
+  const { key, mgr, sent, state } = navigation();
+  mgr.drawTabs();
+  const [, strip] = mgr.tabs.children;
+  strip.children[1].children[1].onclick();
+  await mgr.settled();
+  assert.deepEqual(sent, [{kind: "close", repo: 2}]);
+  state.tabs = [3, 1];
+  state.reopen = 2;
+  key("KeyT", { shiftKey: true });
+  await mgr.settled();
+  assert.deepEqual(sent[1], {kind: "reopen"});
+  state.tabs = [1, 3, 2];
+  key("Digit9");
+  assert.equal(sent.length, 2);
+  key("Digit3");
+  key("Digit1");
+  await mgr.settled();
+  assert.deepEqual(sent.slice(2), [{kind: "select", repo: 2}, {visible: true}, {kind: "select", repo: 1}, {visible: true}]);
+});
+
+test("tab cycling wraps in visual order and holding Close cannot cascade", async () => {
+  const { mgr, key, state, sent } = navigation();
+  key("Tab", { key: "Tab", shiftKey: true });
+  await mgr.settled();
+  assert.deepEqual(sent[0], { kind: "select", repo: 1 });
+  state.viewing = 1;
+  key("BracketRight", { metaKey: true, ctrlKey: false, shiftKey: true });
+  await mgr.settled();
+  assert.deepEqual(sent[2], { kind: "select", repo: 3 });
+  key("KeyW");
+  await mgr.settled();
+  key("KeyW", { repeat: true });
+  assert.deepEqual(sent.slice(4), [{ kind: "close", repo: 1 }]);
+});
+
+test("multi-Forget checks every reference and sends one confirmed set, even on native draft denial", async () => {
+  const { mgr, sent, state, ManagerNotice } = navigation();
+  let approve;
+  mgr.confirm = (_action, _title, reason, ids, submit) => {
+    assert.deepEqual(ids, [4, 5]);
+    assert.match(reason, /tracking/);
+    approve = submit;
+  };
+  state.tabs = [3, 1];
+  for (const id of [0, 1, 2, 3]) mgr.forget([4, id]);
+  state.entries[5].starred = true;
+  mgr.forget([4, 5]);
+  assert.equal(approve, undefined);
+  state.entries[5].starred = false;
+  state.entries[0].tracking = "on";
+  mgr.forget([4, 5]);
+  assert.deepEqual(sent, []);
+  mgr.host.action = async request => {
+    sent.push({ ...request });
+    throw new ManagerNotice("Discard the saved draft before forgetting its checkout.");
+  };
+  approve();
+  await mgr.settled();
+  assert.deepEqual(sent, [{kind: "forget", members: [4, 5]}]);
+  assert.equal(mgr.state, state);
+  assert.match(mgr.alert.textContent, /saved draft/);
+});
+
+test("multi-Forget starts empty, keeps explicit choices across search and requires a final confirmation", async () => {
+  const { mgr, state, doc, sent } = navigation();
+  mgr.search = "";
+  state.entries[4].name = "별빛";
+  mgr.chooseForget();
+  const [, , field, list, actions] = doc.modal.children;
+  const [, review] = actions.children;
+  const checks = () => list.children.map(row => row.children[0]);
+  assert.equal(review.disabled, true);
+  assert.ok(checks().every(box => !box.checked));
+  assert.deepEqual(checks().map(box => box.disabled), [true, true, true, true, false, false]);
+  checks()[5].checked = true;
+  checks()[5].onchange();
+  field.value = "별빛".normalize("NFD");
+  field.oninput({});
+  assert.equal(checks().length, 1);
+  checks()[0].checked = true;
+  checks()[0].onchange();
+  assert.equal(review.textContent, "Review 2…");
+  review.onclick();
+  assert.deepEqual(sent, []);
+  const [, , summary, confirmation] = doc.modal.children;
+  assert.equal(summary.children.length, 2);
+  confirmation.children[1].onclick();
+  await mgr.settled();
+  assert.equal(sent[0].kind, "forget");
+  assert.deepEqual([...sent[0].members], [5, 4]);
 });

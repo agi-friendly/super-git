@@ -14,6 +14,7 @@ mod research;
 mod revision;
 mod session;
 mod signals;
+mod tracking;
 mod worker;
 mod workspace;
 
@@ -395,9 +396,9 @@ fn probe(source: &Source) -> Result<Value, String> {
 
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1).peekable();
-    if args.next_if(|s| s == "--worker").is_some() {
+    if let Some(mode) = args.next_if(|s| s == "--worker" || s == "--family-observer") {
         return if args.next().is_none() {
-            worker::serve()
+            worker::serve(mode == "--family-observer")
         } else {
             Err(DENIED.into())
         };
@@ -477,6 +478,7 @@ fn run() -> Result<(), String> {
             save_columns,
             draft,
             research::log_signals,
+            research::track_family,
             research::overview_tab,
             research::combined_history,
             research::linked_work,

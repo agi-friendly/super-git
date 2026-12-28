@@ -10,6 +10,7 @@ interface WorkspaceReading {
 interface WorkspaceEntry {
   id: number;
   family: number;
+  tracking?: "off" | "on" | null;
   name: string;
   branch: string;
   main: boolean;
@@ -73,6 +74,7 @@ interface CatalogProposal {
   summary: string;
 }
 interface ManagerHost {
+  tracking?: TrackingSend;
   action(action: WorkspaceAction): Promise<WorkspaceSnapshot>;
   pick(scan: boolean): Promise<CatalogProposal | null>;
   rescan(root: number): Promise<CatalogProposal>;
@@ -148,6 +150,11 @@ function managerTabLabel(entry: WorkspaceEntry, tabs: WorkspaceEntry[]) {
   const suffix = entry.branch || entry.name;
   const same = matches.filter(item => logSearchKey(item.branch || item.name) === logSearchKey(suffix));
   return base + " · " + suffix + (same.length > 1 ? " #" + entry.id : "");
+}
+
+function managerMatch(entry: WorkspaceEntry, query: string) {
+  return !query || [entry.name, entry.alias, entry.path, entry.branch]
+    .some(value => value && logSearchKey(value).includes(query));
 }
 
 function managerNode<K extends keyof HTMLElementTagNameMap>(tag: K, style = "", text = "") {
@@ -260,6 +267,7 @@ function managerDrag(row: HTMLElement, index: number, move: (to: number) => void
 }
 
 class RepoManager {
+  readonly tracking?: TrackingPane;
   private readonly root = ui("manager");
   private readonly main = document.querySelector("main")!;
   private readonly tabs = ui("repos");
@@ -280,10 +288,21 @@ class RepoManager {
   private job = 0;
 
   constructor(private state: WorkspaceSnapshot, private readonly host: ManagerHost) {
+    if (host.tracking) this.tracking = new TrackingPane(() => this.state, host.tracking, snapshot => this.refresh(snapshot));
     this.alert.id = "manager-alert";
     this.alert.setAttribute("role", "alert");
     this.toggle.hidden = false;
     this.toggle.onclick = () => this.switchMode(!this.visible);
+    const folder = managerNode("button", "", "Open Folder…");
+    folder.type = "button";
+    folder.id = "work-open-folder";
+    folder.title = "Choose a checkout to review in Manager (⌘O or Ctrl+O)";
+    folder.setAttribute("aria-keyshortcuts", "Meta+O Control+O");
+    folder.onclick = event => this.pickFromWork(event);
+    this.main.querySelector(".toolbar")!.prepend(folder);
+    const show = managerButton("Show Target", () => this.showTarget(), "Show Work Target log (⌥⌘T or Ctrl+Alt+T)", "show-target");
+    show.setAttribute("aria-keyshortcuts", "Meta+Alt+T Control+Alt+T");
+    ui("pinned").after(show);
     document.addEventListener("keydown", event => this.key(event), true);
     this.switchMode(!state.tabs.length);
   }
@@ -292,6 +311,7 @@ class RepoManager {
 
   async settled() {
     while (this.inFlight) await this.inFlight;
+    await this.tracking?.settled();
   }
 
   refresh(snapshot: WorkspaceSnapshot) {
@@ -384,11 +404,41 @@ class RepoManager {
     this.root.hidden = !manager;
     this.main.inert = manager;
     this.toggle.textContent = manager ? "Work" : "Manager";
+    this.toggle.title = manager ? "Return to Work" : "Repo Manager (⇧⌘M or Ctrl+Shift+M)";
+    if (manager) this.toggle.removeAttribute("aria-keyshortcuts");
+    else this.toggle.setAttribute("aria-keyshortcuts", "Meta+Shift+M Control+Shift+M");
     this.tabs.inert = manager;
     this.edit = undefined;
     this.render();
     this.host.work(!manager);
     if (manager) document.getElementById("manager-search")?.focus();
+  }
+
+  private pickFromWork(event: Event) {
+    if (!event.isTrusted || this.inFlight || this.main.inert || this.visible || document.querySelector("dialog[open]")) return;
+    // The picker can fail or be dismissed. Only a real proposal should
+    // cover the current log, and no checkout in the family starts checked.
+    this.run(async () => {
+      const proposal = await this.host.pick(false);
+      if (!proposal) return;
+      // A window-local dialog can take focus while Git checks the folder.
+      if (this.main.inert || document.querySelector("dialog[open]")) {
+        await this.host.cancel();
+        return;
+      }
+      this.replaceProposal(undefined, proposal);
+      this.switchMode(true);
+    });
+  }
+
+  private showTarget() {
+    const { target, tabs } = this.state;
+    if (this.main.inert || this.visible || this.inFlight || target === null || document.querySelector("dialog[open]")) return;
+    if (tabs.length >= 32 && !tabs.includes(target)) {
+      this.message("Close a tab before opening the Work Target. All 32 tabs are in use.");
+      return;
+    }
+    this.open(target);
   }
 
   private open(id: number) {
@@ -408,14 +458,22 @@ class RepoManager {
   private key(event: KeyboardEvent) {
     if (document.getElementById?.("change-view")?.hidden === false) return;
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key === "Process" ||
-        event.altKey || document.querySelector("dialog[open]")) return;
+        (event.metaKey && event.ctrlKey) || document.querySelector("dialog[open]")) return;
     const mod = event.metaKey || event.ctrlKey;
-    if (this.visible && mod && !event.shiftKey && (event.key.toLowerCase() === "f" || event.code === "KeyF")) {
+    if (this.visible && mod && !event.altKey && !event.shiftKey && (event.key.toLowerCase() === "f" || event.code === "KeyF")) {
       event.preventDefault();
       if (!(event.target instanceof HTMLInputElement)) document.getElementById("manager-search")?.focus();
       return;
     }
     if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) return;
+    if (event.altKey) {
+      if (!this.visible && mod && !event.shiftKey && event.code === "KeyT" &&
+          !(event.ctrlKey && event.getModifierState("AltGraph"))) {
+        event.preventDefault();
+        if (!event.repeat) this.showTarget();
+      }
+      return;
+    }
     if (this.visible) {
       if (event.key === "Escape" && !this.inFlight) {
         event.preventDefault();
@@ -427,7 +485,13 @@ class RepoManager {
     const { tabs, viewing } = this.state;
     const code = event.code;
     const bracket = mod && event.shiftKey && (code === "BracketLeft" || code === "BracketRight");
-    if ((event.ctrlKey && !event.metaKey && event.key === "Tab") || bracket) {
+    if (mod && !event.shiftKey && code === "KeyO") {
+      event.preventDefault();
+      if (!event.repeat) this.pickFromWork(event);
+    } else if (mod && event.shiftKey && code === "KeyM") {
+      event.preventDefault();
+      if (!event.repeat && !this.inFlight) this.switchMode(true);
+    } else if ((event.ctrlKey && !event.metaKey && event.key === "Tab") || bracket) {
       event.preventDefault();
       const position = tabs.indexOf(this.queuedTab ?? this.openingTab ?? viewing!);
       const previous = bracket ? code === "BracketLeft" : event.shiftKey;
@@ -438,6 +502,7 @@ class RepoManager {
       if (id !== undefined) this.open(id);
     } else if (mod && code === "KeyT") {
       event.preventDefault();
+      if (event.repeat || this.inFlight) return;
       if (event.shiftKey) {
         if (this.state.reopen !== null) this.apply({ kind: "reopen" });
       } else this.addTab();
@@ -448,6 +513,7 @@ class RepoManager {
   }
 
   private addTab() {
+    if (this.inFlight) return;
     this.source = "all";
     this.search = "";
     this.switchMode(true);
@@ -506,6 +572,7 @@ class RepoManager {
       current && !current.members.includes(target.id) ? "Outside space" : ""].filter(Boolean).join(" · ") : "None";
     describe(ui("pinned"), "Work Target · " + label);
     if (target) ui("pinned").title += "\n" + this.describeEntry(target);
+    ui("show-target").hidden = !target || target.id === s.viewing;
   }
 
   private drawManager() {
@@ -642,6 +709,9 @@ class RepoManager {
     const footer = managerNode("div", "mgr-actions");
     const target = managerNode("span", "mgr-muted", s.tabs.length + "/32 open" + (this.modified ? " · Temporary changes" : ""));
     footer.append(target);
+    if (this.source === "all" && s.entries.length > 1) {
+      footer.append(managerButton("Forget Multiple…", () => this.chooseForget(), "", "manager-forget-multiple"));
+    }
     if (s.reopen !== null) {
       const reopen = managerButton("Reopen Closed Tab", () => this.apply({ kind: "reopen" }, () => this.switchMode(false)), "", "manager-reopen");
       reopen.title = this.describeEntry(this.entry(s.reopen));
@@ -677,8 +747,7 @@ class RepoManager {
     const s = this.state;
     const source = this.edit?.source ?? this.source;
     const query = logSearchKey((this.edit?.search ?? this.search).trim());
-    const matches = (entry: WorkspaceEntry) => !query ||
-      [entry.name, entry.alias, entry.path, entry.branch].some(value => value && logSearchKey(value).includes(query));
+    const matches = (entry: WorkspaceEntry) => managerMatch(entry, query);
     list.replaceChildren();
     if (source === "recent" || source === "tabs") {
       const ids = source === "tabs" ? s.tabs : s.recent;
@@ -795,6 +864,10 @@ class RepoManager {
       spaces.title = "Repo Spaces · " + memberships.join("\n");
       row.append(spaces);
     }
+    if (!this.paused && !this.checking) {
+      const button = this.tracking?.button(entry);
+      if (button) row.append(button);
+    }
     if (this.paused) return row;
     const inTabs = this.state.tabs.includes(repo);
     if (inTabs && this.state.target !== repo) {
@@ -807,7 +880,7 @@ class RepoManager {
       const alias = managerButton("Alias…", () => this.rename(entry), "Edit family alias · " + entry.name);
       alias.dataset.alias = String(repo);
       alias.disabled = !entry.available;
-      const forget = managerButton("Forget…", () => this.forget(entry), "Forget from catalog · " + entry.name);
+      const forget = managerButton("Forget…", () => this.forget([repo]), "Forget from catalog · " + entry.name);
       forget.dataset.forget = String(repo);
       row.append(alias, forget);
     }
@@ -953,18 +1026,85 @@ class RepoManager {
     input?.select();
   }
 
-  private forget(entry: WorkspaceEntry) {
-    const blocked = [
+  private forgetReferences(entry: WorkspaceEntry) {
+    return [
       entry.starred ? "Favorites" : "", this.state.target === entry.id ? "Work Target" : "",
       this.state.tabs.includes(entry.id) ? "Open Tabs" : "",
       ...this.state.spaces.filter(space => space.members.includes(entry.id)).map(space => space.name),
     ].filter(Boolean);
-    if (blocked.length) {
-      this.message("Still in use · " + blocked.join(", ") + ". Remove those references before forgetting.");
-      return;
+  }
+
+  private chooseForget() {
+    const dialog = managerNode("dialog", "mgr-dialog");
+    dialog.setAttribute("aria-label", "Select checkouts to forget");
+    const selected = new Set<number>();
+    const field = managerInput("manager-forget-search", "Find by name, alias, branch or path", this.search);
+    field.type = "search";
+    const list = managerNode("div", "mgr-members");
+    const actions = managerNode("div", "mgr-actions");
+    const review = managerButton("Review", () => {
+      dialog.close();
+      this.forget([...selected]);
+    }, "", "manager-forget-review");
+    const update = () => {
+      review.textContent = "Review " + selected.size + "…";
+      review.disabled = !selected.size;
+    };
+    const filter = () => {
+      const query = logSearchKey(field.value.trim());
+      list.replaceChildren();
+      for (const entry of this.state.entries) {
+        if (!managerMatch(entry, query)) continue;
+        const row = managerNode("label", "mgr-row");
+        const check = managerNode("input");
+        check.type = "checkbox";
+        check.dataset.forgetMember = String(entry.id);
+        check.checked = selected.has(entry.id);
+        check.onchange = () => {
+          if (check.checked) selected.add(entry.id);
+          else selected.delete(entry.id);
+          update();
+        };
+        const caption = this.caption(entry);
+        const blocked = this.forgetReferences(entry);
+        check.disabled = !!blocked.length;
+        if (blocked.length) caption.append(managerNode("span", "mgr-muted", "In use · " + blocked.join(", ")));
+        row.append(check, caption);
+        list.append(row);
+      }
+      if (!list.childElementCount) list.append(managerNode("p", "mgr-note", "No matching worktrees."));
+    };
+    managerText(field, filter, () => list.querySelector<HTMLInputElement>("input:enabled")?.focus());
+    actions.append(managerButton("Cancel", () => dialog.close()), review);
+    dialog.append(managerNode("h2", "", "Select unused checkouts to forget"),
+      managerNode("p", "", "Selections stay checked across searches. A saved draft blocks the entire request."),
+      field, list, actions);
+    filter();
+    update();
+    document.body.append(dialog);
+    dialog.onclose = () => dialog.remove();
+    dialog.showModal();
+    field.focus();
+  }
+
+  private forget(ids: number[]) {
+    // Draft membership is private to the native profile. Never retry a
+    // rejected group by dropping the blocked row or sending single actions.
+    if (!ids.length) return;
+    for (const id of ids) {
+      const entry = this.entry(id);
+      const blocked = this.forgetReferences(entry);
+      if (blocked.length) {
+        this.message("Still in use · " + entry.name + " · " + blocked.join(", ") + ". Remove those references before forgetting.");
+        return;
+      }
     }
-    this.confirm("Forget from Catalog", entry.name, "Remove this registration only. No files or Git data will be deleted.",
-      [entry.id], () => this.apply({ kind: "forget", members: [entry.id] }));
+    const families = new Set(ids.map(id => this.entry(id).family));
+    const tracked = this.state.entries.some(entry => entry.tracking === "on" && families.has(entry.family));
+    this.confirm("Forget from Catalog", ids.length === 1 ? this.entry(ids[0]).name : "Forget " + ids.length + " checkouts?",
+      "Remove these registrations and reading positions from this profile. No files or Git data will be deleted." +
+        (tracked ? " This also stops tracking for each selected family, including its other worktrees." : ""),
+      ids, () => this.apply({ kind: "forget", members: ids }));
   }
 
   private saveTabs() {

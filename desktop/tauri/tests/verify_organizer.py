@@ -56,6 +56,7 @@ def check_report(proc, restart, expected):
     assert proc.returncode == 0 and data["ok"] is True and report["ok"] is True, report.get("reason")
     assert data["secondary"] is None and report["restart"] is restart
     assert report["roots"] == (0 if practice.WINDOWS else 1)
+    assert report["tracking"] is (sys.platform == "darwin")
     assert report["preview"] is (sys.platform == "darwin")
     assert report["refs"] and report["overview"]
     assert report["columns"] and report["drafts"]
@@ -86,6 +87,11 @@ def check_saved(state, report):
     for field in ("tabs", "target", "viewing"):
         assert saved[field] == report[field], field
     assert saved.get("columns") is None
+    tracked = saved["members"][saved["viewing"]].get("tracking")
+    if report["tracking"]:
+        assert len(tracked["parents"]) == 1 and len(tracked["registered"]) == 1
+    else:
+        assert tracked is None
     draft, = saved["drafts"]["records"]
     assert draft["target"] == saved["target"]
     sample = "  길 안내\n<draft> · " + unicodedata.normalize("NFD", "한글") + "\n"

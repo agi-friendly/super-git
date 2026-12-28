@@ -17,6 +17,9 @@ body > main[inert] { grid-area: 2 / 1; visibility: hidden; }
 #repos .mgr-tab button { max-width: none; padding-inline: 6px; }
 #repos .mgr-tab button[data-close], #repos #tab-add { flex: none; padding-inline: 7px; font-size: 16px; }
 #pinned { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; min-width: 0; }
+#show-target { height: 22px; padding-inline: 6px; }
+main[inert] ~ footer #show-target { display: none; }
+#work-open-folder { padding-inline: 8px; }
 .mgr-alert { flex: none; background: var(--warning); color: var(--alert); padding: 6px 12px; overflow-wrap: anywhere; }
 .mgr-body, .mgr-panes {
   display: grid; grid-template-columns: minmax(170px, 20%) minmax(0, 1fr);
@@ -81,6 +84,8 @@ body > main[inert] { grid-area: 2 / 1; visibility: hidden; }
 .mgr-dialog::backdrop { background: #1116; }
 .mgr-dialog p { margin: 0; }
 .mgr-dialog .mgr-members { flex: auto; max-height: 44vh; padding: 6px; }
+.mgr-dialog label.mgr-row { flex-wrap: nowrap; }
+.mgr-dialog label.mgr-row .mgr-muted { overflow-wrap: anywhere; }
 .mgr-dialog .mgr-actions { justify-content: flex-end; }
 .mgr-dialog .mgr-path, #manager > .mgr-panel .mgr-path {
   white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text;

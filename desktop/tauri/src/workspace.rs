@@ -49,6 +49,7 @@ pub struct Space {
 // directory, family identity, discovery approval or verification result.
 #[derive(Debug, Clone, Serialize)]
 pub struct Entry {
+    pub tracking: Option<&'static str>,
     pub id: usize,
     pub family: usize,
     pub name: String,
@@ -199,6 +200,21 @@ impl Workspace {
         next.linked = Some(serde_json::to_value(links).map_err(|_| INVALID)?);
         self.persist(next)
     }
+    pub fn tracked_parents(&self, id: usize) -> Option<&crate::tracking::ParentSet> {
+        self.state.tracking(id)
+    }
+    pub fn direct_members(&self, id: usize) -> Result<Vec<Checkout>, String> {
+        self.state.registered(id)
+    }
+    pub fn track(
+        &mut self,
+        expected: u64,
+        id: usize,
+        parents: Option<crate::tracking::ParentSet>,
+    ) -> Result<(), String> {
+        self.change(expected, |s| s.track(id, parents))
+    }
+
     pub fn jump(&mut self, jump: crate::links::Jump) -> Result<(), String> {
         // Save the destination and exact reading row together. A failed save
         // must not silently move the user's pin, prior tabs or selection.

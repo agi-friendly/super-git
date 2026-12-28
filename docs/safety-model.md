@@ -53,6 +53,12 @@ objects. Keep them separate from the checkout. The commit preview
 always specifies a selected subset. Never transfer its plan ID as
 execution authority or infer a clean tree from a missing comparison.
 
+Tauri family tracking is an additional read-only permission on macOS.
+Only direct registrations can contribute parent folders. Enforce the
+verified parent boundary before any endpoint inspection. Stop on a
+changed approval or missing registration and keep outside locations
+private. Tracking cannot authorize registration or mutation.
+
 ## Principles
 
 ### JSON First

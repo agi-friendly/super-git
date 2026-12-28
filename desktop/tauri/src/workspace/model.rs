@@ -20,6 +20,8 @@ const MAX_SPACES: usize = 256;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Member {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tracking: Option<crate::tracking::ParentSet>,
     checkout: Checkout,
     family: usize,
     reading: Option<Reading>,
@@ -104,6 +106,39 @@ impl State {
         self.member(id).map(|row| &row.checkout)
     }
 
+    pub fn tracking(&self, id: usize) -> Option<&crate::tracking::ParentSet> {
+        self.member(id)?.tracking.as_ref()
+    }
+    pub fn track(
+        &mut self,
+        id: usize,
+        parents: Option<crate::tracking::ParentSet>,
+    ) -> Result<(), String> {
+        let member = self
+            .members
+            .get_mut(id)
+            .and_then(Option::as_mut)
+            .ok_or(MISSING)?;
+        if !member.checkout.main || member.checkout.scope.is_some() {
+            return Err(APPROVAL.into());
+        }
+        member.tracking = parents;
+        Ok(())
+    }
+    pub fn registered(&self, id: usize) -> Result<Vec<Checkout>, String> {
+        let anchor = self.member(id).ok_or(MISSING)?;
+        if !anchor.checkout.main || anchor.checkout.scope.is_some() {
+            return Err(APPROVAL.into());
+        }
+        Ok(self
+            .members
+            .iter()
+            .flatten()
+            .filter(|m| m.family == anchor.family && m.checkout.scope.is_none())
+            .map(|m| m.checkout.clone())
+            .collect())
+    }
+
     pub fn root(&self, id: usize) -> Option<(&Path, &str)> {
         self.roots
             .get(id)
@@ -122,6 +157,15 @@ impl State {
                 branch: row.branch.clone(),
                 main: row.main,
                 path: row.path.to_str().map(str::to_owned),
+                tracking: if cfg!(target_os = "macos") && row.main && row.scope.is_none() {
+                    Some(if member.tracking.is_some() {
+                        "on"
+                    } else {
+                        "off"
+                    })
+                } else {
+                    None
+                },
                 reading: member.reading.clone(),
                 other_scopes: member.other_scopes.clone(),
                 alias: None,
@@ -276,6 +320,7 @@ impl State {
             checkout,
             family,
             reading: None,
+            tracking: None,
             other_scopes: Vec::new(),
         }));
         Ok(id)
@@ -313,6 +358,17 @@ impl State {
                 || self.spaces.iter().any(|space| space.members.contains(&id))
             {
                 return Err(IN_USE.into());
+            }
+        }
+        // Forgetting an individual checkout also removes any ongoing
+        // permission to inspect its parent through that family.
+        let affected = ids
+            .iter()
+            .filter_map(|&id| self.member(id).map(|m| m.family))
+            .collect::<HashSet<_>>();
+        for member in self.members.iter_mut().flatten() {
+            if affected.contains(&member.family) {
+                member.tracking = None;
             }
         }
         for &id in ids {
@@ -591,6 +647,12 @@ impl State {
         let mut mains = HashSet::new();
         for member in self.members.iter().flatten() {
             let c = &member.checkout;
+            if let Some(parents) = &member.tracking {
+                if !c.main || c.scope.is_some() {
+                    return Err(INVALID.into());
+                }
+                parents.validate(c, None)?;
+            }
             let group = groups.get(&member.family).ok_or(INVALID)?;
             if c.family != group.family
                 || c.instance != group.instance

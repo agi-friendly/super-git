@@ -85,3 +85,20 @@ pub async fn overview_tab(
     .await
     .map_err(|_| DENIED)?
 }
+
+#[tauri::command]
+pub async fn track_family(
+    window: WebviewWindow,
+    host: State<'_, Host>,
+    session: String,
+    generation: u64,
+    request: session::tracking::Request,
+) -> Result<session::tracking::ResultView, String> {
+    let manager = host.manager(&window, &session)?;
+    let view = host.views[0].clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        view.track(&manager, &session, generation, request)
+    })
+    .await
+    .map_err(|_| DENIED)?
+}

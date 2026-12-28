@@ -2,6 +2,7 @@
 //! cancellation stay window-local, including when a closed window is reopened.
 mod inspector;
 mod reviews;
+pub mod tracking;
 use inspector::Inspector;
 pub use reviews::{LinkReply, Panel};
 use std::sync::{

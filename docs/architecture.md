@@ -81,6 +81,17 @@ the worker verifies index and file evidence, and the host compares the
 pinned identity and saved draft again before publication. A preview
 operation cannot execute its plan.
 
+### Family observation in Tauri
+
+A primary macOS Organizer can record a bounded set of direct parent
+identities for a registered main checkout. A five-minute, single-use
+native proposal is bound to the exact layout revision. A second
+inspection must reproduce the reviewed family before the profile
+transaction can save the rule. A later explicit recheck compares only
+within those parent folders. It does not publish new grants. Forget
+revokes tracking for every affected family. Discovery-only and Windows
+checkouts have no tracking permission.
+
 ## Trial entry point
 
 The native [profile chooser](adr/0015-unified-trial.md) runs before session

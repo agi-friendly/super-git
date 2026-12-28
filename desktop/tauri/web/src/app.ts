@@ -288,6 +288,11 @@ class LogApp {
       return this.proposal;
     };
     return {
+      tracking: this.info.native_signals ? async (request, signal) => {
+        const reply = await window.sg.track(request, signal);
+        if (reply.workspace) this.workspace = reply.workspace;
+        return reply;
+      } : undefined,
       action: action => update({kind: "layout", action}),
       pick: async scan => { await update({kind: "pick", scan}); return this.proposal; },
       more: () => review({kind: "more", token: this.proposal?.token ?? ""}),
