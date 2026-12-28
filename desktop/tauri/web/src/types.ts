@@ -97,6 +97,7 @@ interface AppInfo {
   selected_files: boolean;
   selected_example: boolean;
   file_statistics: boolean;
+  bookmarks: boolean;
 }
 
 interface Window {
@@ -134,6 +135,7 @@ interface Window {
     fetchReview: FetchBridge;
     overview(request: OverviewRequest, signal: AbortSignal): Promise<OverviewSummary>;
     combined(request: CombinedRequest, signal: AbortSignal): Promise<CombinedReply>;
+    bookmarks(request: BookmarkRequest, signal: AbortSignal): Promise<BookmarkReply>;
     links(request: LinkRequest, signal: AbortSignal): Promise<{ reply: LinkReply; workspace: WorkspaceSnapshot | null }>;
     second(): Promise<void>;
     report(data: string): Promise<void>;

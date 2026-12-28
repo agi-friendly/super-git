@@ -236,6 +236,7 @@ def verify():
 
     expected = oracle(profile, home)
     reports = []
+    original_bookmark = None
     flags = ["--timing"] if sys.argv[1:] == ["--timing"] else []
     for restart in (False, True):
         # The setup and corrupt-profile control stay unchanged. Make the
@@ -253,6 +254,27 @@ def verify():
             assert all(manager_timing.summary(trace)["reported_ok"] for trace in traces)
         assert state.is_file() and organizer.digest(repos) == before and same_index()
         check_saved(state, reports[-1])
+        # Compare the actual native record with the independent Git anchor.
+        # A restart, a second save, and a visit cannot reset its deadline.
+        persisted = json.loads(state.read_bytes())
+        if "--selected-files" in sys.argv or "--branches" in sys.argv:
+            assert reports[-1]["bookmark"] is None and "bookmarks" not in persisted
+        else:
+            section = persisted["bookmarks"]
+            assert section["version"] == 1
+            book = section["data"]
+            mark, = book["marks"]
+            assert mark["status"] == "saved" and mark["expires"] - mark["created"] == 86_400_000
+            assert mark["created"] <= book["high_water_ms"] < mark["expires"]
+            key = mark["key"]
+            assert key["sha"] == expected[2] and key["repo"] == reports[-1]["viewing"]
+            assert key["scope"] == "HEAD" and key["branch"] == "main"
+            assert reports[-1]["bookmark"] == {"id": mark["id"], "sha": key["sha"]}
+            if restart:
+                assert mark == original_bookmark and book["revision"] == 3
+            else:
+                assert book["revision"] == 1
+                original_bookmark = mark
     first, restored = reports
     for field in ("ids", "tabs", "spaces", "target", "viewing", "reading"):
         assert first[field] == restored[field], field

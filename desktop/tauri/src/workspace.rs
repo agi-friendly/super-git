@@ -161,6 +161,7 @@ pub enum Action {
 }
 
 pub struct Workspace {
+    bookmark_clock: Option<crate::bookmarks::Clock>,
     store: Store,
     state: State,
 }
@@ -177,7 +178,11 @@ impl Workspace {
             store.verify_copy(&state)?;
         }
         state.validate()?;
-        Ok(Self { store, state })
+        Ok(Self {
+            store,
+            state,
+            bookmark_clock: Some(Default::default()),
+        })
     }
 
     #[cfg(any(
@@ -247,6 +252,28 @@ impl Workspace {
         let mut next = self.state.clone();
         next.checkpoints = Some(checkpoints);
         self.persist(next)
+    }
+
+    pub(crate) fn bookmark_time(&mut self, floor: u64) -> Result<crate::bookmarks::Sample, String> {
+        self.bookmark_clock.as_mut().ok_or(STALE)?.observe(floor)
+    }
+
+    pub(crate) fn bookmarks(&self) -> Result<crate::bookmarks::Bookmarks, String> {
+        self.store.verified_generation()?;
+        crate::bookmarks::Bookmarks::load(self.state.bookmarks.as_ref())
+    }
+
+    pub(crate) fn set_bookmarks(
+        &mut self,
+        bookmarks: crate::bookmarks::Bookmarks,
+    ) -> Result<(), String> {
+        let mut next = self.state.clone();
+        next.bookmarks = Some(bookmarks.encode()?);
+        // A failed clock-floor write can leave the durable result uncertain.
+        // Refuse further bookmark responses until a fresh open verifies it.
+        self.persist(next).inspect_err(|_| {
+            self.bookmark_clock = None;
+        })
     }
 
     pub fn links(&self) -> Result<crate::links::State, String> {

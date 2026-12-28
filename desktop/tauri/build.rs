@@ -96,6 +96,7 @@ fn main() {
         "overview_tab",
         "combined_history",
         "linked_work",
+        "commit_bookmarks",
         "stop_review",
         "sample_preview",
         "inspect_changes",

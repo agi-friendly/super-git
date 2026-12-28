@@ -169,6 +169,25 @@ separate one-use review, fresh comparison and acknowledged local save.
 These operations have separate cancellation generations. No selection
 is a mutation approval.
 
+### Commit bookmarks
+
+The standard primary Organizer exposes a typed, profile-only bookmark
+command. The renderer passes a native page ticket and row for Save and
+Visit, an opaque ID for Visit and Remove, and an independent bookmark
+revision for changes and visits. List and Remove need no repository read.
+The host checks active layout and window generation around the existing
+bounded Linked Work **row** inspection. The saved-location scan is never
+used. Visiting returns a validation result for an already loaded row.
+The renderer can select that row without a new checkout or history grant.
+
+An optional versioned section holds a checksum, the observed UTC floor,
+opaque record IDs, exact scope, checkout branch, full SHA, grant binding
+digest and timestamps. The private profile lock and atomic replacement
+also protect these records. A malformed section blocks bookmark operations
+independently of saved messages. Bookmark changes leave the layout revision
+and reading hints alone. An explicit successful visit then uses ordinary
+single-row selection and its usual reading hint.
+
 ### Reference positions and tab comparisons
 
 The primary Organizer retains at most 32 recent scope hints per granted

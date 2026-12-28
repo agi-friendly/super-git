@@ -87,6 +87,7 @@
     "cancel_panel",
     "catalog",
     "combined_history",
+    "commit_bookmarks",
     "committed_patch",
     "dismiss",
     "draft",

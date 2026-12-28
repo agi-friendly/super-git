@@ -259,6 +259,7 @@ async function runChecks(app: LogApp): Promise<void> {
   }
 
   async function exercise() {
+    expect(!app.info.bookmarks && !app.bookmarks && !ui("bookmark-save") && !ui("bookmark-list"));
     expect(app.info.practice && app.info.check && app.info.repos.length === 3 &&
       !app.info.patch_export && !app.info.direct_finder);
     await ready();

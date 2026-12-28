@@ -548,6 +548,26 @@ impl Organizer {
         f(&mut state.model)
     }
 
+    // A passive verification can mark a slot unavailable without
+    // revising the tab layout. Fence both observations at publication.
+    pub fn with_bookmark_row<T>(
+        &self,
+        revision: u64,
+        repo: usize,
+        check: impl FnOnce(&mut Workspace) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut state = self.lock()?;
+        let snapshot = state.model.snapshot();
+        if snapshot.revision != revision
+            || snapshot.viewing != Some(repo)
+            || !snapshot.tabs.contains(&repo)
+            || matches!(state.checks.get(&repo), Some(Err(_)))
+        {
+            return Err(STALE.into());
+        }
+        check(&mut state.model)
+    }
+
     pub fn with_layout<T>(
         &self,
         revision: u64,

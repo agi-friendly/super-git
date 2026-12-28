@@ -99,12 +99,6 @@ impl Store {
         Ok(store)
     }
 
-    #[cfg(any(
-        feature = "fetch-practice",
-        feature = "workspace-write-lab",
-        feature = "manager-branches",
-        feature = "organizer-changes"
-    ))]
     pub(super) fn verified_generation(&self) -> Result<&str, String> {
         if self.observe()? != self.saved {
             return Err(STALE.into());

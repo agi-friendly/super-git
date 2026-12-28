@@ -31,7 +31,7 @@ const logActions: readonly LogActionItem[] = [
     aliases: "latest top cmd+up ctrl+up cmd up ctrl up 최신 최근 맨 위",
     hint: "First row in this local history" },
   { id: "back", title: "Return to Reading Position",
-    aliases: "back restore bookmark 돌아가기 복귀 이전 위치",
+    aliases: "back restore 돌아가기 복귀 이전 위치",
     hint: "Restore the selection and scroll position before the jump" },
   { id: "revision-head", title: "HEAD Files",
     aliases: "current checkout tree files 현재 체크아웃 파일",

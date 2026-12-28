@@ -133,6 +133,42 @@ details or selected-commit tree. The palette does not search repository
 content, change the pinned target or offer write, network or trial actions.
 A changed log context invalidates a pending choice.
 
+## Commit bookmarks
+
+In the standard primary **Organizer** or **Manager Practice** window,
+select one loaded Work commit and click **Bookmark**. The profile saves
+it for 24 hours. **Bookmarks…** shows its source, exact scope, full ID
+and expiry. Hover over the label for the original save time. **Remove**
+only removes the local record. The limit is 128 records, including expired
+ones. Repeating a save does not extend the deadline. To start a new
+period, remove the old record and explicitly save again.
+
+To revisit a commit, return to its original checkout and log scope. Load
+the exact row, then choose **Verify & Go**. This checks the loaded page
+again before moving the selection. It cannot fetch, switch a branch,
+open a sibling checkout or scan other histories. A different checkout
+with the same commit is still a different source. The stored ID is not a
+grant. A stale or unavailable row requires a fresh log. The list can still
+remove an unavailable record.
+
+- A local branch viewed through HEAD can advance while the bookmarked
+  commit remains in the newly verified page on that branch. Detached
+  HEAD, named refs and All Commits require the original snapshot.
+- The native host uses UTC and elapsed time. A detected clock rollback
+  blocks existing records. A bookmark stops working at its original
+  deadline. It may remain listed as expired until explicitly removed.
+  An offline app cannot detect every clock change while closed.
+- Return remains a temporary jump back. A reading hint still follows
+  the latest single selection. Bookmarks do not pin a target, attach
+  anything to a draft, mark a link or advance a checkpoint. F3 still
+  finds the next match. Standalone and secondary logs, Combined and
+  separate trial roles have no bookmark action.
+
+The current build reads older Organizer profiles without bookmarks.
+The first save adds a profile section that older builds may reject even
+after the last removal. Use separate, closed disposable profile copies
+for compatibility checks. No automatic migration is performed.
+
 ## Selected Files in macOS Practice
 
 This opt-in build supports the primary Practice and Manager Practice logs.

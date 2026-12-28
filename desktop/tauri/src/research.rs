@@ -41,6 +41,26 @@ pub async fn combined_history(
 }
 
 #[tauri::command]
+pub async fn commit_bookmarks(
+    window: WebviewWindow,
+    host: State<'_, Host>,
+    session: String,
+    generation: u64,
+    request: crate::bookmarks::Request,
+) -> Result<crate::bookmarks::Reply, String> {
+    if !crate::BOOKMARKS {
+        return Err(DENIED.into());
+    }
+    let manager = host.manager(&window, &session)?;
+    let view = host.views[0].clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        view.bookmarks(&manager, &session, generation, request)
+    })
+    .await
+    .map_err(|_| DENIED)?
+}
+
+#[tauri::command]
 pub async fn linked_work(
     window: WebviewWindow,
     host: State<'_, Host>,

@@ -55,6 +55,7 @@ class LogApp {
   readonly workHistory: WorkHistory | null;
   readonly combined: CombinedPane | null;
   readonly links: LinkedWork | null;
+  readonly bookmarks?: CommitBookmarks;
   private destination: WorkspaceSnapshot | null = null;
   readonly draft: DraftEditor | null;
   private columnError = "";
@@ -112,6 +113,13 @@ class LogApp {
       contextPreview: supportsActionPalette(info),
       check: info.check,
     }, this.workspace?.columns);
+    if (info.bookmarks && this.workspace && !info.secondary && supportsActionPalette(info)) {
+      this.bookmarks = new CommitBookmarks(this.history, () => this.workspace, window.sg.bookmarks, index => {
+        this.history.select(index);
+        this.reveal(index);
+        this.grid.focus({preventScroll:true});
+      });
+    }
     this.signals = new LogSignals(this.history, {
       checkpoints: info.native_signals ? "profile" : "off",
       nativeSignals: info.native_signals,
@@ -191,6 +199,7 @@ class LogApp {
       this.following?.pause();
       document.querySelector("main")!.inert = true;
       ui("repos").inert = true;
+      this.bookmarks?.refresh();
       ui<HTMLButtonElement>("manager-toggle").disabled = true;
       ui("show-draft").hidden = true;
       ui("show-overview").hidden = true;
@@ -316,6 +325,7 @@ class LogApp {
   }
 
   private updateChanges() {
+    this.bookmarks?.refresh();
     const comparing = !!this.combined?.visible;
     ui("show-overview").hidden = comparing || this.info.sealed_changes || !this.workspace?.tabs.length ||
       !!this.manager?.visible || !ui("change-view").hidden;
@@ -415,6 +425,7 @@ class LogApp {
       scanAvailable: this.info.scan_available && !this.info.sealed_changes,
       fixedExamples: this.info.sealed_changes ? "changes" : this.info.fetch_example ? "fetch" : undefined,
       work: visible => {
+        this.bookmarks?.refresh();
         if (!visible) { if (this.fetchReview) this.fetchReview.button.hidden = true; ui("show-overview").hidden = true; ui("show-combined").hidden = true; ui("show-changes").hidden = true; ui("show-draft").hidden = true; }
         else this.updateChanges();
         if (!visible) {

@@ -1,0 +1,412 @@
+//! Short-lived references to a displayed row, separate from reading hints,
+//! link membership, review checkpoints and the pinned editor.
+mod clock;
+#[cfg(test)]
+mod tests;
+pub(crate) use clock::{Clock, Sample};
+
+use crate::{links, reader::Checkout, revision::Anchor, workspace::Workspace};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+use uuid::Uuid;
+
+const LIMIT: usize = 128;
+const INVALID: &str = "Cannot verify saved bookmarks. The original profile was preserved.";
+const STALE: &str = "Bookmarks or the active checkout changed. Reopen Bookmarks.";
+const CLOCK: &str = "Clock changed. Check the system time before saving a bookmark.";
+const FULL: &str = "Remove a bookmark before saving another (128 maximum).";
+
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct Row {
+    pub ticket: String,
+    pub row: usize,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum Request {
+    List {},
+    Save { revision: u64, row: Row },
+    Visit { revision: u64, id: String, row: Row },
+    Remove { revision: u64, id: String },
+}
+
+impl Request {
+    pub fn row(&self) -> Option<&Row> {
+        match self {
+            Self::Save { row, .. } | Self::Visit { row, .. } => Some(row),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Key {
+    repo: usize,
+    binding: String,
+    scope: String,
+    branch: Option<String>,
+    sha: String,
+    evidence: Option<String>,
+}
+
+impl Key {
+    pub fn new(row: &Anchor, checkout: &Checkout) -> Result<Self, String> {
+        if row.identity != checkout.identity || row.snapshot.is_empty() {
+            return Err(STALE.into());
+        }
+        // HEAD can advance on the original branch. A detached HEAD or
+        // named/aggregate scope has no such shortcut for a moved ref.
+        let evidence = if row.scope == "HEAD" && row.branch.is_some() {
+            None
+        } else {
+            Some(digest(&row.snapshot)?)
+        };
+        Ok(Self {
+            repo: row.repo,
+            binding: links::bookmark_binding(checkout)?,
+            scope: row.scope.clone(),
+            branch: row.branch.clone(),
+            sha: row.selection.clone(),
+            evidence,
+        })
+    }
+
+    // A changed proof for the same visible key needs explicit removal.
+    // It must not create an indistinguishable, freshly dated second record.
+    fn label(&self) -> (usize, &str, Option<&str>, &str) {
+        (self.repo, &self.scope, self.branch.as_deref(), &self.sha)
+    }
+
+    fn valid(&self) -> bool {
+        let hex = |s: &str| {
+            s.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        };
+        self.repo < 8192
+            && self.binding.len() == 64
+            && hex(&self.binding)
+            && matches!(self.sha.len(), 40 | 64)
+            && hex(&self.sha)
+            && !self.scope.is_empty()
+            && self.scope.len() <= 1024
+            && !self.scope.chars().any(char::is_control)
+            && self.branch.as_ref().is_none_or(|b| {
+                !b.is_empty() && b.len() <= 4096 && !b.chars().any(char::is_control)
+            })
+            && match &self.evidence {
+                None => self.scope == "HEAD" && self.branch.is_some(),
+                Some(id) => {
+                    (self.scope != "HEAD" || self.branch.is_none()) && id.len() == 64 && hex(id)
+                }
+            }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Status {
+    Saved,
+    Expired,
+    Clock,
+    Unavailable,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Mark {
+    id: String,
+    key: Key,
+    created: u64,
+    expires: u64,
+    status: Status,
+}
+
+#[derive(Default, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bookmarks {
+    revision: u64,
+    high_water_ms: u64,
+    marks: Vec<Mark>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stored {
+    version: u8,
+    data: Bookmarks,
+    checksum: String,
+}
+
+fn digest(value: impl Serialize) -> Result<String, String> {
+    let bytes = serde_json::to_vec(&value).map_err(|_| INVALID)?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+#[derive(Serialize)]
+pub struct Reply {
+    revision: u64,
+    observed: u64,
+    result: &'static str,
+    marks: Vec<Item>,
+}
+
+#[derive(Serialize)]
+struct Item {
+    id: String,
+    repo: usize,
+    scope: String,
+    branch: Option<String>,
+    sha: String,
+    created: u64,
+    expires: u64,
+    status: Status,
+}
+
+impl Bookmarks {
+    pub fn load(value: Option<&Value>) -> Result<Self, String> {
+        let Some(value) = value else {
+            return Ok(Self::default());
+        };
+        let stored: Stored = serde_json::from_value(value.clone()).map_err(|_| INVALID)?;
+        if stored.version != 1 || stored.checksum != digest(&stored.data)? {
+            return Err(INVALID.into());
+        }
+        stored.data.validate()?;
+        Ok(stored.data)
+    }
+
+    pub fn encode(self) -> Result<Value, String> {
+        self.validate()?;
+        serde_json::to_value(Stored {
+            version: 1,
+            checksum: digest(&self)?,
+            data: self,
+        })
+        .map_err(|_| INVALID.into())
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let mut ids = HashSet::new();
+        let mut keys = HashSet::new();
+        if self.revision > 9_007_199_254_740_991 || self.marks.len() > LIMIT {
+            return Err(INVALID.into());
+        }
+        for m in &self.marks {
+            if Uuid::parse_str(&m.id).ok().is_none_or(|id| {
+                id.get_version_num() != 4
+                    || id.get_variant() != uuid::Variant::RFC4122
+                    || id.to_string() != m.id
+            }) || !ids.insert(&m.id)
+                || !keys.insert(m.key.label())
+                || !m.key.valid()
+                || m.created == 0
+                || m.created > self.high_water_ms
+                || m.created.checked_add(clock::TTL_MS) != Some(m.expires)
+                || m.status == Status::Unavailable
+            {
+                return Err(INVALID.into());
+            }
+        }
+        Ok(())
+    }
+
+    fn check(&self, request: &Request, key: Option<&Key>) -> Result<(), String> {
+        let revision = match request {
+            Request::List {} => return Ok(()),
+            Request::Save { revision, .. }
+            | Request::Visit { revision, .. }
+            | Request::Remove { revision, .. } => *revision,
+        };
+        if revision != self.revision {
+            return Err(STALE.into());
+        }
+        match request {
+            Request::Save { .. } => {
+                let key = key.ok_or(STALE)?;
+                if !key.valid()
+                    || self
+                        .marks
+                        .iter()
+                        .any(|m| m.key.label() == key.label() && m.key != *key)
+                {
+                    return Err(STALE.into());
+                }
+                Ok(())
+            }
+            Request::Visit { id, .. } | Request::Remove { id, .. } => {
+                let mark = self.marks.iter().find(|m| &m.id == id).ok_or(STALE)?;
+                if matches!(request, Request::Visit { .. }) && key != Some(&mark.key) {
+                    return Err("The loaded row is outside the original bookmark scope.".into());
+                }
+                Ok(())
+            }
+            _ => Err(STALE.into()),
+        }
+    }
+
+    fn observe(&mut self, sample: &clock::Sample) {
+        self.high_water_ms = sample.high_water_ms;
+        for mark in &mut self.marks {
+            // Expiry and loss of clock evidence survive a later clock reset.
+            if sample.now_ms >= mark.expires {
+                mark.status = Status::Expired;
+            } else if sample.rollback && mark.status == Status::Saved {
+                mark.status = Status::Clock;
+            }
+        }
+    }
+
+    fn apply(
+        &mut self,
+        request: &Request,
+        key: Option<Key>,
+        sample: &clock::Sample,
+    ) -> Result<&'static str, String> {
+        self.check(request, key.as_ref())?;
+        self.observe(sample);
+        match request {
+            Request::List {} => Ok("listed"),
+            Request::Save { .. } => {
+                let key = key.ok_or(STALE)?;
+                if let Some(mark) = self.marks.iter().find(|m| m.key == key) {
+                    return Ok(if mark.status == Status::Saved {
+                        "exists"
+                    } else {
+                        "listed"
+                    });
+                }
+                let created = sample.high_water_ms;
+                let expires = created.checked_add(clock::TTL_MS).ok_or(CLOCK)?;
+                if sample.rollback || expires <= sample.now_ms {
+                    return Err(CLOCK.into());
+                }
+                if self.marks.len() >= LIMIT {
+                    return Err(FULL.into());
+                }
+                self.marks.insert(
+                    0,
+                    Mark {
+                        id: Uuid::new_v4().to_string(),
+                        key,
+                        created,
+                        expires,
+                        status: Status::Saved,
+                    },
+                );
+                self.revision += 1;
+                Ok("saved")
+            }
+            Request::Visit { id, .. } => {
+                let mark = self.marks.iter().find(|m| &m.id == id).ok_or(STALE)?;
+                Ok(if mark.status == Status::Saved {
+                    "located"
+                } else {
+                    "listed"
+                })
+            }
+            Request::Remove { id, .. } => {
+                self.marks.retain(|m| &m.id != id);
+                self.revision += 1;
+                Ok("removed")
+            }
+        }
+    }
+
+    fn reply(&self, model: &Workspace, result: &'static str, observed: u64) -> Reply {
+        let marks = self
+            .marks
+            .iter()
+            .map(|m| {
+                let key = &m.key;
+                let bound = model
+                    .entry(key.repo)
+                    .and_then(|entry| links::bookmark_binding(entry).ok());
+                let status = if m.status == Status::Saved && bound.as_ref() != Some(&key.binding) {
+                    Status::Unavailable
+                } else {
+                    m.status
+                };
+                Item {
+                    id: m.id.clone(),
+                    repo: key.repo,
+                    scope: key.scope.clone(),
+                    branch: key.branch.clone(),
+                    sha: key.sha.clone(),
+                    created: m.created,
+                    expires: m.expires,
+                    status,
+                }
+            })
+            .collect();
+        Reply {
+            revision: self.revision,
+            observed,
+            result,
+            marks,
+        }
+    }
+}
+
+// A click with an already expired bookmark cannot dispatch a worker.
+// Recheck the same deadline again after any wait for Git or profile IO.
+pub fn preflight(model: &mut Workspace, request: &Request, key: &Key) -> Result<(), String> {
+    let mut state = model.bookmarks()?;
+    state.check(request, Some(key))?;
+    let sample = model.bookmark_time(state.high_water_ms)?;
+    state.observe(&sample);
+    let terminal = state
+        .marks
+        .iter()
+        .any(|m| m.key == *key && m.status != Status::Saved);
+    if sample.rollback || (terminal && matches!(request, Request::Visit { .. })) {
+        if state.revision != 0 {
+            model.set_bookmarks(state)?;
+        }
+        return Err(if sample.rollback { CLOCK } else { STALE }.into());
+    }
+    Ok(())
+}
+
+pub fn publish(
+    model: &mut Workspace,
+    request: &Request,
+    key: Option<Key>,
+) -> Result<Reply, String> {
+    let mut state = model.bookmarks()?;
+    state.check(request, key.as_ref())?;
+    let sample = model.bookmark_time(state.high_water_ms)?;
+    let result = state.apply(request, key, &sample);
+    let mut reply = state.reply(
+        model,
+        result.as_ref().copied().unwrap_or("listed"),
+        sample.now_ms,
+    );
+    // A passive list must not upgrade a legacy or empty profile. Once a
+    // bookmark exists the durable clock floor is part of the same save.
+    if state.revision != 0 {
+        model.set_bookmarks(state)?;
+    }
+    result?;
+    if let Request::Visit { id, .. } = request {
+        // A save may have stalled at fsync. Never publish a usable result
+        // if the original deadline passed while waiting for the disk.
+        let after = model.bookmark_time(sample.high_water_ms)?;
+        if after.rollback
+            || reply
+                .marks
+                .iter()
+                .any(|m| &m.id == id && m.status == Status::Saved && after.now_ms >= m.expires)
+        {
+            let mut state = model.bookmarks()?;
+            state.observe(&after);
+            reply = state.reply(model, "listed", after.now_ms);
+            model.set_bookmarks(state)?;
+        }
+    }
+    Ok(reply)
+}

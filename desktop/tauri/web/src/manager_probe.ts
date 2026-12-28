@@ -317,6 +317,8 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     expect(state().entries.every(row => row.starred === [north, one, two].includes(row.id)));
     expect(state().active === all.id && sameMembers(state().tabs, day));
     const reading = position(map);
+    stage = "bookmark save, restore and verified row";
+    const bookmark = await checkBookmark(app, restart, false);
     if (app.info.selected_files) {
       // Check the opt-in Manager after restoring a distant page, not only
       // the stand-alone log where every launch starts at the newest row.
@@ -369,6 +371,8 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     expect(ui("pinned").textContent?.includes("Outside tabs"));
     if (!restart) await click(`button[data-repo="${one}"]`);
     work(one, map);
+    stage = "bookmark outside target";
+    await checkBookmark(app, restart, true);
     stage = "action palette outside target";
     if (!app.info.selected_files && !app.info.manager_branches) {
       checkActionPalette(app, "workspace");
@@ -446,7 +450,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     const saved = state();
     return {
       ok: true, tracking: app.info.native_signals, preview: app.info.sample_changes, overview: true, refs: true, linked: true, combined: true, signals: true, checkpoint: app.info.native_signals, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
-      branches, combinedHeads, linkedHeads, contexts, patchPreview: app.info.patch_export, fileStatistics, tabChooser: true,
+      branches, bookmark, combinedHeads, linkedHeads, contexts, patchPreview: app.info.patch_export, fileStatistics, tabChooser: true,
       selectedFiles: app.info.selected_files && app.selectedFiles !== null && app.quickLook !== null,
       tabs: saved.tabs, spaces: saved.spaces.map(space => space.members),
       viewing: saved.viewing, target: saved.target,

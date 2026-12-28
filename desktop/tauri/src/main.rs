@@ -1,5 +1,6 @@
 //! The trusted launcher owns profile and folder selection. A webview can
 //! request native review, but cannot supply a checkout path or authorize Git writes.
+mod bookmarks;
 mod changes;
 mod combined;
 mod discovery;
@@ -55,6 +56,8 @@ const ISOLATED_LAB: bool = cfg!(any(
     feature = "fetch-practice",
     feature = "workspace-write-lab"
 ));
+// A separate profile protocol. Isolated trials cannot opt themselves in.
+const BOOKMARKS: bool = !ISOLATED_LAB && !BRANCH_TRIAL && !SELECTION_TRIAL;
 const DENIED: &str = "This request is unavailable.";
 #[cfg(not(any(
     feature = "organizer-changes",
@@ -112,6 +115,7 @@ struct AppInfo {
     secondary: bool,
     practice: bool,
     workspace: Option<workspace::Snapshot>,
+    bookmarks: bool,
     scan_available: bool,
     direct_finder: bool,
     sample_changes: bool,
@@ -156,6 +160,7 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
     let example = !ISOLATED_LAB && i == 0 && host.organizer.as_ref().is_some_and(|m| m.practice());
     Ok(AppInfo {
         workspace: if i == 0 { workspace } else { None },
+        bookmarks: BOOKMARKS && i == 0 && host.organizer.is_some(),
         scan_available: !ISOLATED_LAB && cfg!(target_os = "macos"),
         sealed_changes: SEALED && i == 0 && host.practice(),
         sealed_restart: host.sealed_restart,
@@ -774,6 +779,7 @@ fn run() -> Result<(), String> {
             session::branches::manager_branches,
             research::combined_history,
             research::linked_work,
+            research::commit_bookmarks,
             research::stop_review,
             inspection::sample_preview,
             inspection::inspect_changes

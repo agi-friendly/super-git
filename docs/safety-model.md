@@ -319,6 +319,28 @@ Preserve exact paths for dedicated path copying. Keep keyboard commands
 out of an active input composition. The Manager's **Forget** command
 requires its own confirmation and never deletes a folder.
 
+### Temporary commit bookmarks
+
+Only the primary standard Organizer can persist a [commit bookmark](../desktop/tauri/README.md#commit-bookmarks).
+Use native session and page grants for the exact viewed checkout, scope,
+branch and commit. Reject a missing registration, a replacement member,
+a moved checkout, a different row, stale layout, stale bookmark revision
+or a canceled review. Bind the original family, instance, member, root,
+admin directory and approved discovery boundary. Preserve exact snapshot
+evidence for named and aggregate histories and detached HEAD. A bookmark
+cannot start a lookup beyond the user's loaded selection or confer write
+permission. A list entry is not a successful live verification.
+
+Apply a fixed 86,400,000 ms lifetime from the original native UTC save.
+Observe UTC and monotonic elapsed time, recheck before publication, and
+persist expiry or detected rollback without renewing any record. The
+list may advance the clock floor in that profile. Fail closed on malformed
+data, unverified storage, unsafe time or a lost write. The checksum detects
+accidental damage, not a malicious local writer. An offline profile cannot
+prove elapsed time across arbitrary system clock changes or replacement
+with an older copy. Expiry prevents use, not physical retention of the
+entry. Keep old profile copies separate for rollback.
+
 ### Browsing references
 
 Changing the displayed history cannot select a write target. Resolve full

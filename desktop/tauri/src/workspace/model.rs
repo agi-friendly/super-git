@@ -64,6 +64,9 @@ pub(super) struct State {
     // Validate this opaque section only when explicitly entering Linked Work.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) linked: Option<serde_json::Value>,
+    // A damaged bookmark section must not prevent recovery of a draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) bookmarks: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Drafts::is_initial")]
     drafts: Drafts,
     version: u8,
