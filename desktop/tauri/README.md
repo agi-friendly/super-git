@@ -417,6 +417,27 @@ including the 1 MiB patch limit. Keep these private. Copy depends on a trusted b
 The app never reads clipboard contents. The automated checks use strings
 in memory and cannot certify a host clipboard gesture.
 
+**Copy Context…** is available from **Copy** or a selected row's context
+menu in a standard Work log. Select 1–32 commits. Review the exact plain
+text and choose **Copy to Clipboard**. Cancel, switching windows, starting
+composition or changing the selection discards the review. Ordinary
+Command/Ctrl+C still copies visible log rows.
+
+- Each selected commit appears in log order with its full ID and the
+  parents listed in the loaded snapshot. Gaps do not add intervening
+  commits. A shallow log may omit earlier parents.
+- Organizer uses profile-local repository family and checkout numbers.
+  Standalone and secondary logs only know a window-local checkout number.
+  These numbers cannot identify a repository on another machine.
+- By default the text excludes subjects, names, paths, branch labels,
+  contact details, messages and diffs. **Include commit subjects** starts
+  unchecked each time. Subjects are quoted as JSON strings, not redacted.
+  Inspect them for secrets or private information before copying.
+- Context is limited to 64 KiB of UTF-8 without truncation. This is a
+  snapshot of loaded rows, with no new Git read or check for a moved ref
+  on disk. Super Git sends nothing to a service. OS clipboard history,
+  sync and other applications can retain copied text.
+
 Use **Draft** in Organizer to open the message for the pinned checkout.
 A target outside the active space keeps its own message. **Save Draft**
 stores local plain text. It does not select files or run a Git operation.

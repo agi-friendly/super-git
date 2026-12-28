@@ -7,13 +7,13 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const ts = require("typescript");
 
-const code = ["history", "ref_picker", "columns", "revision"].map(file =>
+const code = ["history", "ref_picker", "columns", "copy_context", "revision"].map(file =>
   readFileSync(join(__dirname, "../src", file + ".ts"), "utf8")).join("\n");
 const { outputText } = ts.transpileModule(code, {
   compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.None },
 });
 const script = new vm.Script(outputText + `
-  ({logLayout, logSelection, logSource, logWidth, sameLogSelection, logCopyText, LogColumns, LogHistory, RevisionPanel})`);
+  ({logLayout, logSelection, logSource, logWidth, sameLogSelection, logCopyText, LogColumns, LogHistory, RevisionPanel, CopyContextPreview})`);
 
 function sample(index) {
   return {
@@ -29,7 +29,7 @@ function fixture() {
   const document = { activeElement: grid, querySelector: () => null };
   const window = { getSelection: () => "" };
   const model = script.runInNewContext({
-    document, window, TextEncoder,
+    document, window, TextEncoder, ui: id => document.getElementById(id),
     refLabel: ref => ref.name, refDescription: ref => ref.name,
     renderGraph: () => ({ tag: "svg" }), describe(el, text) { el.textContent = text; },
   });
@@ -351,4 +351,160 @@ test("divider drag applies bounded widths once and lost capture rolls the edit b
   node.onpointerup({ ...event, type: "pointerup" });
   assert.equal(saved.length, 1);
   assert.equal(saved[0].widths.Subject, 4000);
+});
+
+// The modal and the final copy event use the real production path. All
+// events, the DOM and the text/plain destination below are in-memory fakes.
+function previewFixture() {
+  const run = fixture();
+  const { controls, state, host, h, document, window, grid, status, CopyContextPreview, logSelection } = run;
+  const dom = new Map([["history", grid], ["log-copy-status", status]]);
+  function node() {
+    return {
+      children: [], dataset: {}, setAttribute() {},
+      append(child) { this.children.push(child); },
+      contains(child) { return this.children.includes(child); },
+      focus() { document.activeElement = this; },
+      close() { this.open = false; },
+      showModal() { this.open = true; },
+    };
+  }
+  for (const id of ["context-cancel", "context-subjects", "context-preview", "context-copy",
+      "context-text", "scope", "search", "manager-toggle"]) dom.set(id, node());
+  document.getElementById = id => dom.get(id);
+  document.createElement = node;
+  document.hasFocus = () => true;
+  document.addEventListener = window.addEventListener = function(type, fn) { this["on" + type] = fn; };
+  grid.focus = () => { document.activeElement = grid; };
+  Object.assign(h.repo, {identity: "checkout-3"});
+  h.rows.forEach((row, i) => { row.parents = [sample(i + 1).sha]; });
+  h.rows[0].subject = "Confidential: example@example.invalid";
+  h.shallow = false;
+  Object.assign(state, {revision: 1, tabs: [3, 4], target: 4});
+  Object.assign(state.entries[0], {family: 5, main: false});
+  dom.get("scope").value = h.scope;
+  dom.get("search").value = "";
+  host.contextPreview = true;
+  const preview = new CopyContextPreview(h, host, (e, request) => controls.request(e, request));
+  const copy = dom.get("context-copy");
+  const dialog = dom.get("context-preview");
+  const text = dom.get("context-text");
+  const subjects = dom.get("context-subjects");
+  function offer() {
+    const menu = node();
+    menu.showModal();
+    preview.offer(menu, logSelection(h));
+    return menu.children[0];
+  }
+  function open() {
+    const item = offer();
+    assert.ok(!item.disabled);
+    item.onclick();
+    assert.ok(dialog.open && !subjects.checked && !copy.disabled);
+    return text.textContent;
+  }
+  return {...run, dom, dialog, copy, text, subjects, offer, open, preview,
+    confirm: () => copy.onclick({isTrusted: true})};
+}
+
+test("explicit context confirmation publishes exactly the reviewed plain text once", () => {
+  const f = previewFixture();
+  const minimal = f.open();
+  assert.ok(!minimal.includes("Confidential") && minimal.includes("family #5 · Checkout #3"));
+  f.copy.onclick({isTrusted: false});
+  assert.equal(f.dialog.open, true);
+  f.host.check = true;
+  f.confirm();
+  assert.deepEqual(f.sink, []);
+  f.host.check = false;
+  f.document.execCommand = name => {
+    assert.equal(name, "copy");
+    f.controls.write(f.copyEvent());
+    f.controls.write(f.copyEvent());
+    return true;
+  };
+  const old = f.copy.onclick;
+  f.confirm();
+  old({isTrusted: true});
+  assert.deepEqual(f.sink, [minimal]);
+  assert.ok(!f.dialog.open && !f.text.textContent && f.copy.disabled);
+  f.open();
+  f.subjects.checked = true;
+  f.subjects.onchange();
+  const withTitles = f.text.textContent;
+  assert.match(withTitles, /Confidential/);
+  f.confirm();
+  assert.deepEqual(f.sink, [minimal, withTitles]);
+  assert.equal(f.open(), minimal);
+  f.dom.get("context-cancel").onclick();
+  assert.deepEqual(f.sink, [minimal, withTitles]);
+});
+
+test("context cannot outlive a selection, owner, IME, workspace or payload change", () => {
+  for (const change of [
+    f => f.h.select(1), f => f.h.repo = {...f.h.repo}, f => f.h.snapshot = "moved",
+    f => f.h.scope = "ALL", f => f.dom.get("scope").value = "ALL",
+    f => f.host.composing = () => true, f => f.document.hasFocus = () => false,
+    f => f.state.revision++, f => f.state.viewing = 4, f => f.state.entries[0].family++,
+    f => f.state.entries[0].available = false, f => f.h.rows[0].parents = [sample(80).sha],
+    f => f.h.error = "unavailable", f => f.dom.get("search").value = "new search",
+    f => f.document.oncompositionstart(), f => f.document.onkeydown({keyCode: 229}),
+    f => f.window.onblur(), f => f.dom.get("manager-toggle").disabled = true,
+  ]) {
+    for (const phase of ["review", "event"]) {
+      const f = previewFixture();
+      f.open();
+      const confirm = f.copy.onclick;
+      if (phase === "review") change(f);
+      else f.document.execCommand = () => {
+        change(f);
+        f.controls.write(f.copyEvent());
+        return true;
+      };
+      confirm({isTrusted: true});
+      assert.deepEqual(f.sink, [], phase + " " + change);
+      assert.equal(f.controls.pending, undefined);
+    }
+  }
+});
+
+test("a refreshed selection or focus loss on close cannot reuse a previous approval", () => {
+  const f = previewFixture();
+  f.open();
+  const confirm = f.copy.onclick;
+  f.h.select(1);
+  f.preview.invalidate();
+  f.h.select(0);
+  confirm({isTrusted: true});
+  assert.deepEqual(f.sink, []);
+  f.open();
+  f.status.textContent = "Copied from 1 commit";
+  f.grid.focus = () => { f.document.activeElement = null; };
+  f.confirm();
+  assert.match(f.status.textContent, /not copied/);
+  assert.deepEqual(f.sink, []);
+});
+
+test("review text, title consent, menu lifetime and selection cap are checked explicitly", () => {
+  const f = previewFixture();
+  const item = f.offer();
+  f.window.onblur();
+  item.onclick();
+  assert.ok(!f.dialog.open);
+  f.open();
+  f.text.textContent += "modified";
+  f.confirm();
+  f.open();
+  f.subjects.checked = true;
+  f.confirm();
+  f.open();
+  f.subjects.checked = true;
+  f.subjects.onchange();
+  f.h.rows[0].subject = "Changed";
+  f.confirm();
+  f.h.select(31, true);
+  assert.ok(!f.offer().disabled);
+  f.h.select(32, true);
+  assert.ok(f.offer().disabled);
+  assert.deepEqual(f.sink, []);
 });

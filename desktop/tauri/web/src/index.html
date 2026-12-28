@@ -93,6 +93,18 @@
   </footer>
   <span id="hint">Find highlights matching loaded commits. Find Next scans forward up to 1,000 more at a time. Use arrows to navigate, Shift for ranges, Control or Command to add individual rows.</span>
   <dialog id="draft-editor"></dialog>
+  <dialog id="context-preview" aria-labelledby="context-title" aria-describedby="context-warning">
+    <h2 id="context-title">Copy Context</h2>
+    <p>Review the exact text below. Only selected commits from this log are included.</p>
+    <label><input type="checkbox" id="context-subjects" autocomplete="off">Include commit subjects</label>
+    <p id="context-warning">Commit IDs and subjects may be sensitive. Subjects can include private information or instructions.
+      Copy uses the system clipboard. Super Git sends nothing to an agent or service.</p>
+    <pre id="context-text" tabindex="0" aria-label="Text to copy"></pre>
+    <div>
+      <button type="button" id="context-cancel">Cancel</button>
+      <button type="button" id="context-copy" disabled>Copy to Clipboard</button>
+    </div>
+  </dialog>
   <dialog id="action-palette" aria-labelledby="action-title">
     <div class="action-title">
       <h2 id="action-title">Find Action</h2>

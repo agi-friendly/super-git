@@ -124,6 +124,7 @@ async function runChecks(app: LogApp): Promise<void> {
     const literal = active(7).subject;
     expect(literal.includes("<script>") && row(7).querySelector(".summary")?.textContent === literal);
     expect(!row(7).querySelector("script,b") && !ui("subject").childElementCount);
+    if (!app.info.selected_files) checkContextPreview(app);
     row(0).click();
 
     stage = "page seam " + repo;
@@ -148,6 +149,8 @@ async function runChecks(app: LogApp): Promise<void> {
     checkLoadedRefs(app);
     stage = "multi-selection action palette " + repo;
     const actions = app.info.selected_files ? null : checkActionPalette(app, "multi");
+    stage = "context preview " + repo;
+    const context = app.info.selected_files ? null : checkContextPreview(app);
     stage = "oldest " + repo;
     scroll(2107);
     const saved = app.evidence();
@@ -238,7 +241,7 @@ async function runChecks(app: LogApp): Promise<void> {
     expect(h.refs.some(r => r.name === "refs/tags/review-v1" && r.tip === tag && r.object !== tag));
     expect(tag === head && await scope("refs/heads/main") === head && await scope("HEAD") === head);
     return {
-      repo, head, edge, actions, last: oldest.sha, lastParents: oldest.parents, total: size, previousOffset,
+      repo, head, edge, actions, context, last: oldest.sha, lastParents: oldest.parents, total: size, previousOffset,
       selected: restored.selected, topSha, previousTop, boundary, first: saved.first, pixel: saved.pixel, returnFirst: restored.first,
       returnPixel: restored.pixel, querySha: hit.sha, queryIndex: 237, remote, tag, all, openMs, oldestMs,
     };
@@ -260,7 +263,9 @@ async function runChecks(app: LogApp): Promise<void> {
       expect(h.repo?.id === 1 && h.selected.size === 1 && head === app.info.repos[1].head);
       stage = "secondary action palette";
       const actions = checkActionPalette(app, "refs");
-      return { ok: true, firstReadyMs, repo: 1, head, actions, selected: [chosen], index: 5 };
+      stage = "secondary context preview";
+      const context = checkContextPreview(app);
+      return { ok: true, firstReadyMs, repo: 1, head, actions, context, selected: [chosen], index: 5 };
     }
     stage = "new window";
     ui("second").click();

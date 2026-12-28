@@ -31,6 +31,7 @@ interface LogColumnsHost {
   details?(action: "details" | "message"): void;
   pinChangedFiles?(): void;
   check: boolean;
+  contextPreview: boolean;
 }
 
 function logWidth(id: LogColumnId, value: number) {
@@ -186,10 +187,14 @@ class LogColumns {
   private readonly records = new WeakMap<HTMLElement, Commit>();
   private layout: LogColumnLayout;
   private source = "";
-  private pending?: { selection: LogSelection; text: string };
+  private readonly preview?: CopyContextPreview;
+  private pending?: { selection: LogSelection; text: string; current?: () => boolean; delivered?: boolean };
 
   constructor(private history: LogHistory, private host: LogColumnsHost, saved?: LogColumnLayout | null) {
     this.layout = logLayout(saved);
+    if (host.contextPreview) {
+      this.preview = new CopyContextPreview(history, host, (event, copy) => this.request(event, copy));
+    }
     const columns = columnButton("Columns", event => this.openOptions(event));
     columns.id = "log-columns";
     this.copy.id = "log-copy";
@@ -233,6 +238,7 @@ class LogColumns {
   refresh() {
     this.copy.disabled = this.history.busy || !!this.history.error || !this.history.selected.size;
     this.status.textContent = "";
+    this.preview?.invalidate();
     const label = logSource(this.history.repo, this.host.workspace()).label;
     if (this.source !== label) {
       this.source = label;
@@ -472,6 +478,7 @@ class LogColumns {
       this.actions.append(button);
     };
     add(single ? "Copy Row" : "Copy " + selected.rows.length + " Rows", "rows");
+    this.preview?.offer(this.actions, selected);
     add(single ? "Copy Full SHA" : "Copy Full SHAs", "sha");
     add(single ? "Copy Subject" : "Copy Subjects", "subject");
     if (single && this.host.details) add("Copy Full Message…", "message");
@@ -529,15 +536,23 @@ class LogColumns {
 
   // A user gesture and its synchronous native copy event must agree. Never
   // request generic clipboard access, read it, or finish a copy asynchronously.
-  private request(event: Event, action: LogCopyAction, message?: LogMessage) {
-    if (!event.isTrusted || this.host.check || !this.focused()) return;
+  private request(event: Event, action: LogCopyAction | ContextCopy, message?: LogMessage) {
+    if (!event.isTrusted || this.host.check || this.pending || !this.focused()) return;
     const selection = logSelection(this.history);
     if (!selection) return;
-    const text = this.text(action, selection, message);
-    if (!text) return;
-    this.pending = { selection, text };
+    if (typeof action === "string") {
+      const text = this.text(action, selection, message);
+      if (!text) return;
+      this.pending = { selection, text };
+    } else {
+      if (!this.host.contextPreview || !sameLogSelection(action.selection, selection) || !action.current()) {
+        this.status.textContent = "Context expired. Nothing copied.";
+        return;
+      }
+      this.pending = { ...action };
+    }
     try {
-      if (document.execCommand("copy") && !this.pending) return;
+      if (document.execCommand("copy") && this.pending.delivered) return;
     } catch {
       // Some hosts decline scripted copy even inside a trusted gesture.
     } finally {
@@ -548,8 +563,12 @@ class LogColumns {
 
   private write(event: ClipboardEvent) {
     if (this.host.check || !event.isTrusted || event.defaultPrevented || !event.clipboardData || !this.focused()) return;
+    // Keep the request installed until execCommand returns. A second event
+    // in that gesture must never fall back to the normal (richer) TSV.
+    if (this.pending?.delivered) return;
     const current = logSelection(this.history);
     if (!current || (this.pending && !sameLogSelection(this.pending.selection, current))) return;
+    if (this.pending?.current && !this.pending.current()) return;
     const value = this.pending?.text ?? this.text("rows", current);
     if (!value) return;
     try {
@@ -559,7 +578,7 @@ class LogColumns {
       this.status.textContent = "Copy unavailable. Focus the log and try again.";
       return;
     }
-    this.pending = undefined;
+    if (this.pending) this.pending.delivered = true;
     this.status.textContent = this.history.selected.size === 1 ? "Copied from 1 commit" :
       "Copied from " + this.history.selected.size + " commits";
   }

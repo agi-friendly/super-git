@@ -1,3 +1,57 @@
+// Hidden release checks observe rendered metadata only. The check role
+// cannot enter the trusted clipboard event path, even on confirmation.
+function checkContextPreview(app: LogApp) {
+  const h = app.history;
+  const before = JSON.stringify(app.evidence());
+  const workspace = app.workspace;
+  const target = workspace?.target;
+  const revision = h.revision;
+  const selected = h.rows.filter(row => h.selected.has(row.sha));
+  const dialog = ui<HTMLDialogElement>("context-preview");
+  const subjects = ui<HTMLInputElement>("context-subjects");
+  const text = ui("context-text");
+  const copy = ui<HTMLButtonElement>("context-copy");
+  function expect(ok: unknown): asserts ok {
+    if (!ok) throw Error("Context preview");
+  }
+  function open() {
+    ui("log-copy").click();
+    const action = document.querySelector<HTMLButtonElement>('#log-copy-actions [data-copy="context"]');
+    expect(action && !action.disabled);
+    action.click();
+    expect(dialog.open && !subjects.checked && !copy.disabled &&
+      document.activeElement === ui("context-cancel") && !text.childElementCount);
+  }
+  expect(app.info.check && h.repo && selected.length && !h.shallow);
+  open();
+  const entry = workspace?.entries.find(item => item.id === h.repo?.id);
+  const info = entry ? "Repository family #" + entry.family + " · Checkout #" + entry.id +
+    (entry.main ? " (main)" : " (linked)") + " · profile-local"
+    : "Repository family unavailable · Checkout #" + h.repo.id + " · window-local";
+  const lines = ["Super Git · " + selected.length +
+    (selected.length === 1 ? " selected commit" : " selected commits") + " · log order", info];
+  for (const row of selected) {
+    lines.push("", "Commit " + row.sha, "Parents " + (row.parents.join(" ") || "(none listed)"));
+  }
+  const original = text.textContent;
+  expect(original === lines.join("\n"));
+  const ids = original.split("\n").filter(line => line.startsWith("Commit ")).map(line => line.slice(7));
+  subjects.click();
+  expect(subjects.checked && !text.childElementCount &&
+    selected.every(row => text.textContent?.includes("Subject " + JSON.stringify(row.subject))));
+  copy.click();
+  expect(dialog.open && !ui("log-copy-status").textContent);
+  ui("context-cancel").click();
+  expect(!dialog.open && !text.textContent && document.activeElement === app.grid);
+  open();
+  expect(text.textContent === original);
+  dialog.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+  expect(!dialog.open && !text.textContent && document.activeElement === app.grid);
+  expect(before === JSON.stringify(app.evidence()) && app.workspace === workspace &&
+    app.workspace?.target === target && revision === h.revision);
+  return ids;
+}
+
 // Hidden ManagerPractice only. Verify WebView controls and the native profile
 // acknowledgement. Copy formats go to strings, never to the system clipboard.
 async function checkColumns(app: LogApp): Promise<void> {
@@ -78,7 +132,9 @@ async function checkColumns(app: LogApp): Promise<void> {
     control("#row-995").dispatchEvent(new MouseEvent("contextmenu", {bubbles: true, cancelable: true}));
     expect(actions.open && control('#log-copy-actions [data-copy="rows"]').textContent === "Copy 2 Rows");
     expect(!actions.querySelector('[data-copy="details"],[data-copy="message"]'));
+    if (app.info.selected_files || app.info.manager_branches) expect(!actions.querySelector('[data-copy="context"]'));
     actions.close();
+    if (!app.info.selected_files && !app.info.manager_branches) checkContextPreview(app);
     const selection = logSelection(log);
     const rowA = app.row(994);
     const rowB = app.row(995);

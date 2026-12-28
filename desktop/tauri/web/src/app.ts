@@ -107,6 +107,8 @@ class LogApp {
       save: layout => this.saveColumns(layout),
       details: info.sealed_changes ? undefined : action => this.revision.openDetails(action === "message"),
       pinChangedFiles: this.quickLook ? () => this.quickLook?.pin() : undefined,
+      // Only the standard Work views receive the extra review action.
+      contextPreview: supportsActionPalette(info),
       check: info.check,
     }, this.workspace?.columns);
     this.signals = new LogSignals(this.history, {
@@ -536,7 +538,10 @@ class LogApp {
   }
 
   private key(event: KeyboardEvent) {
-    if (event.defaultPrevented || event.isComposing || this.composing() || event.keyCode === 229 || event.altKey) return;
+    if (event.defaultPrevented || event.isComposing || this.composing() || event.keyCode === 229 ||
+        event.key === "Process" || event.altKey) return;
+    // A held confirmation or dismissal may have just restored grid focus.
+    if (event.repeat && (event.key === "Enter" || event.key === "Escape")) return;
     const h = this.history;
     const shortcut = event.metaKey || event.ctrlKey;
     const changesShortcut = this.info.sealed_changes

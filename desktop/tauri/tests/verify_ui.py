@@ -55,6 +55,7 @@ def verify(report):
             assert boundary["selected"] == [rows[-201].split()[0], rows[-200].split()[0]]
             assert sample["selected"] == [sample["head"], edge["sha"]]
             assert sample["actions"] == 5
+            assert sample["context"] == [rows[0].split()[0], rows[99].split()[0]]
             assert sample["first"] == sample["returnFirst"] and 0 < sample["first"] < 100
             assert sample["pixel"] == sample["returnPixel"] and 0 < sample["pixel"] < 30
             assert sample["topSha"] == rows[sample["first"]].split()[0]
@@ -71,7 +72,7 @@ def verify(report):
             assert window["newest"] == all_rows[0] == sample["remote"]
             if index == 1:
                 assert secondary["head"] == sample["head"]
-                assert secondary["selected"] == [rows[5].split()[0]]
+                assert secondary["selected"] == secondary["context"] == [rows[5].split()[0]]
 
 
 if __name__ == "__main__":
