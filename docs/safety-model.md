@@ -41,9 +41,11 @@ token and validates the anchor, scope, range and committed text again
 before rotating the ticket. A displayed origin ID never grants permission
 to browse a different object or change a checkout.
 
-The primary macOS Organizer's **Create Patch** request requires a live
-Details ticket. The host retains the page, exact checkout, commit and
-source grant. Only the parent ordinal and raw or email format are choices.
+Only the primary macOS Manager Practice window can prepare an export
+preview or save a patch from an example checkout. **Create Patch** requires a
+live Details ticket. The host retains the page, exact checkout, commit and
+source grant. The launcher checks the complete example stamp before and
+after each patch read. Only the parent ordinal and raw or email format are choices.
 A merge requires an explicit parent and supports raw comparison only.
 The isolated worker formats committed objects with a private Git admin
 directory and empty working tree. It grants no index or ref access for
@@ -1025,17 +1027,19 @@ history edit, fetch and verified worktree execution remain subject to
 their existing platform-specific refusals. Windows scoped registration
 from a parent and persistent family tracking remain unavailable.
 
-The Windows Organizer can list marker metadata below an explicitly
-chosen parent. Check ancestor markers to reject a nested root. Never
+On Windows, ordinary Organizer uses Add Folder for registration. Restrict
+marker search and direct review of its results to the Manager Practice
+example root. Check ancestor markers to reject a nested root. Never
 follow a gitfile to its target or invoke Git during that search. Keep
 the native witnesses out of the renderer. A continuation revalidates
 the walk and rotates the five-minute search token.
 
 Direct review consumes that token before a native prompt which defaults
-to No. Show the exact checkout and warn about reading linked folders
-outside the search. Check the primary window, session, generations and
-deadline again before dispatch and publication. Only the native Yes
-permits one fresh direct preview. The example boundary still applies.
+to No. Show the exact checkout and explain the linked family lookup.
+Check the primary window, session, generations and deadline again
+before dispatch and publication. Only the native Yes
+permits one fresh direct preview. Reject linked paths outside the
+approved example root even after confirmation.
 A separate choice of exact members and a fresh family check are required
 to register anything. Cancellation, expiry or a failed check requires
 a new search. Never convert search metadata into a checkout grant.

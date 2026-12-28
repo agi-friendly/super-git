@@ -25,12 +25,12 @@ granted before delivering a page. AppKit stays available.
   rows per action. Recheck the root and selected metadata before publishing
   the whole batch. Reject an over-budget confirmation. A currently
   blocking worker can take longer to stop than the scan's 15-second budget.
-- On Windows, Find Repositories offers a metadata-only parent search on
-  local fixed NTFS. A marker cannot enter a registration batch. Review
-  directly consumes the search token before displaying a native Yes/No
-  dialog on the primary window. An explicit Yes permits a new direct
-  family preview that may inspect siblings outside the search. The
-  Practice boundary still applies. The preview starts unchecked with
+- On Windows, ordinary Organizer uses Add Folder for direct selection.
+  Only Manager Practice offers Find Repositories, a metadata-only search
+  of its example root on local fixed NTFS. A marker cannot enter a
+  registration batch. **Review directly…** consumes the search token before
+  displaying a native Yes/No dialog on the primary window. An explicit Yes permits a new direct
+  family preview confined to that root. The preview starts unchecked with
   a fresh token. No root or ongoing permission is saved by this path.
 - Window sessions own cancellation and grant tokens. Native IPC receives
   verified row indices and local layout actions. The UI may display paths

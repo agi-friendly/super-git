@@ -1,4 +1,4 @@
-//! Only the primary Organizer may export. The workers have no destination
+//! Only primary Manager Practice may export. The workers have no destination
 //! and the renderer never receives a path or supplies approval.
 use super::{inspector::Inspector, View, Window};
 use crate::{
@@ -154,7 +154,14 @@ pub async fn committed_patch(
                 }
                 select(window, message, cancel)
             },
-            worker::patch,
+            |source, plan, cancel| {
+                // The launcher owns the sample stamp. Do not let a changed
+                // example become a new source between preview and save.
+                manager.verify_sample()?;
+                let output = worker::patch(source, plan, cancel)?;
+                manager.verify_sample()?;
+                Ok(output)
+            },
         )
     })
     .await
@@ -174,6 +181,11 @@ fn run(
         &AtomicBool,
     ) -> Result<crate::patch_export::Output, String>,
 ) -> Result<Reply, String> {
+    // A valid Details ticket on an ordinary checkout permits inspection only.
+    // Enforce the launch boundary before spending a ticket or showing a dialog.
+    if !manager.practice() {
+        return Err(DENIED.into());
+    }
     if matches!(request, Request::Cancel {}) {
         // Revoking a ticket must work even if all read slots are occupied
         // or the workspace cannot provide a fresh snapshot.

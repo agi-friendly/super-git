@@ -212,7 +212,8 @@ async function runChecks(app: LogApp): Promise<void> {
   }
 
   async function exercise() {
-    expect(app.info.practice && app.info.check && app.info.repos.length === 3);
+    expect(app.info.practice && app.info.check && app.info.repos.length === 3 &&
+      !app.info.patch_export && !app.info.direct_finder);
     await ready();
     expect(active(0).sha === app.info.repos[0].head);
     if (app.info.secondary) {

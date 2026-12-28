@@ -406,7 +406,7 @@ class RevisionPanel {
           !!sameLogSelection(selection, logSelection(this.log)));
       }, "revision-export"));
     } else {
-      this.path.append(revisionNode("span", "Patch export requires the primary macOS Organizer."));
+      this.path.append(revisionNode("span", "Patch export is available only in the main macOS Manager Practice window."));
     }
     if (forCopy) this.status.textContent = details.message
       ? "Review the message below, then choose Copy Full Message."

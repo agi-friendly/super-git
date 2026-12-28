@@ -21,8 +21,8 @@ def verify():
     git = practice.git_executable(qa.env["PATH"])
     identity = ["-c", "user.name=Patch Example", "-c", "user.email=patch@example.invalid"]
 
-    def base(name):
-        folder = qa.root / name
+    def base(name, directory=qa.root):
+        folder = directory / name
         folder.mkdir(mode=0o700)
         qa.git(folder, "init", "-q", "--template=", "-b", "main", "--object-format=sha1")
         (folder / "map").write_bytes(b"first\n")
@@ -52,7 +52,9 @@ def verify():
             assert set(reply) == {"Ok"}, reply.get("Err")
             return reply["Ok"]
 
-    tree = base("Patch source")
+    boundary = qa.root / "organizer" / "v1" / "practice-check-patch" / "repos"
+    boundary.mkdir(mode=0o700, parents=True)
+    tree = base("Patch source", boundary)
     parent = qa.git(tree, "rev-parse", "HEAD")
     (tree / "map").write_bytes("한글 route\n".encode())
     (tree / "binary").write_bytes(b"\0\xff\x01")
@@ -65,14 +67,19 @@ def verify():
     (tree / "map").write_bytes(b"working\n")
     proofs = {}
     with qa.protect(tree, "export"):
-        checkout, = worker({"Folder": str(tree)}, {"Family": {"boundary": None}})
-        grant = {"Member": dict(id=5, checkout=checkout, boundary=None)}
+        checkout, = worker({"Folder": str(tree)}, {"Family": {"boundary": str(boundary)}})
+        grant = {"Member": dict(id=5, checkout=checkout, boundary=str(boundary))}
         identity_key = checkout["identity"]
         page = worker(grant, {"Read": dict(identity=identity_key,
                       request=dict(repo=5, scope="HEAD", snapshot=None, offset=0, mode="page"))})
         anchor = dict(repo=5, identity=identity_key, scope="HEAD", offset=0, selection=head,
                       snapshot=page["snapshot"], branch="main", head=head)
         plan = dict(anchor=anchor, nonce="native", ticket="row", row=0, parent=None)
+        # Keep the same valid row and checkout. An ordinary grant, arbitrary
+        # containing folder or sibling practice area cannot request a patch.
+        for rejected in [None, str(qa.root), str(boundary.parents[1] / "practice-v1" / "repos")]:
+            other = {"Member": dict(grant["Member"], boundary=rejected)}
+            worker(other, {"Patch": dict(plan, format="raw")}, bad_grant=True)
         for mode in ["raw", "email"]:
             body = worker(grant, {"Patch": dict(plan, format=mode)})
             artifact = body["artifact"]
@@ -99,9 +106,9 @@ def verify():
     with qa.protect(tree, "head moved"):
         worker(grant, {"Patch": dict(plan, format="raw")}, denied=True)
     result = dict(binary=hashlib.sha256(qa.binary.read_bytes()).hexdigest(),
-                  patches=proofs, refusals=5, unchanged=qa.unchanged)
+                  patches=proofs, refusals=8, unchanged=qa.unchanged)
     (qa.root / "patch.json").write_text(json.dumps(result, indent=2) + "\n")
-    print("Verified raw and email patches, exact trees, five refusals and unchanged Git state.")
+    print("Verified raw and email patches, exact trees, eight refusals and unchanged Git state.")
 
 
 if __name__ == "__main__":

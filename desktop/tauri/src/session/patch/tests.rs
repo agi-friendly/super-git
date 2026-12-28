@@ -40,12 +40,20 @@ fn git(root: &Path, args: &[&str]) -> String {
 
 impl Case {
     fn new() -> Self {
+        Self::profile(true)
+    }
+
+    fn profile(practice: bool) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
-        let checkout = root.join("Example");
-        let folder = root.join("organizer/v1/local-patch");
-        fs::create_dir_all(&folder).unwrap();
-        fs::create_dir(&checkout).unwrap();
+        let folder = root.join("organizer/v1").join(if practice {
+            "practice-v1-patch"
+        } else {
+            "local-patch"
+        });
+        let repos = folder.join("repos");
+        let checkout = repos.join("Example");
+        fs::create_dir_all(&checkout).unwrap();
         git(&checkout, &["init", "-q", "--template=", "-b", "main"]);
         fs::write(checkout.join("note"), "original\n").unwrap();
         git(&checkout, &["add", "note"]);
@@ -54,9 +62,10 @@ impl Case {
         git(&checkout, &["add", "note"]);
         fs::write(checkout.join("note"), "working\n").unwrap();
 
-        let manager = Organizer::open(&folder.join("profile"), false, false).unwrap();
-        let family = Library::preview_family(&checkout, None).unwrap();
-        let library = Library::checkout_bound(&family[0], 0, None).unwrap();
+        let manager = Organizer::open(&folder.join("profile"), practice, false).unwrap();
+        let boundary = practice.then_some(repos.as_path());
+        let family = Library::preview_family(&checkout, boundary).unwrap();
+        let library = Library::checkout_bound(&family[0], 0, boundary).unwrap();
         manager
             .with_layout(0, |model| {
                 model.register(0, family)?;
@@ -167,6 +176,34 @@ fn save(preview: &Value) -> Request {
 }
 
 #[test]
+fn ordinary_details_never_authorize_the_patch_reader_or_picker() {
+    let c = Case::profile(false);
+    for request in [
+        Request::Preview {
+            ticket: c.ticket.clone(),
+            parent: None,
+            format: Format::Raw,
+        },
+        Request::Save {
+            ticket: c.ticket.clone(),
+        },
+    ] {
+        let rejected = run(
+            &c.view,
+            &c.manager,
+            &c.session,
+            1,
+            request,
+            |_, _| panic!("ordinary profile opened the picker"),
+            |_, _, _| panic!("ordinary profile read a patch"),
+        );
+        assert_eq!(rejected.err().as_deref(), Some(DENIED));
+    }
+    let state = c.view.window.lock().unwrap();
+    assert!(state.viewer.details_row(&c.ticket).is_ok());
+}
+
+#[test]
 fn only_opaque_tickets_ordinals_and_formats_may_cross_ipc() {
     for key in [
         "path",
@@ -226,7 +263,9 @@ fn picker_cancel_retry_close_and_profile_destination_deny_replay() {
     );
     assert!(c.call(3, save(&file), |_| panic!()).is_err());
     let file = c.preview(4);
-    let profile = c.root.join("organizer/v1/local-patch/profile/output.patch");
+    let profile = c
+        .root
+        .join("organizer/v1/practice-v1-patch/profile/output.patch");
     assert!(c.call(5, save(&file), |_| Some(profile.clone())).is_err());
     assert!(!profile.exists());
     assert!(c.call(6, save(&file), |_| panic!()).is_err());
@@ -359,7 +398,7 @@ fn changed_profile_cannot_publish_or_replay_a_save() {
     let output = c.root.join("moved.patch");
     let state = c
         .root
-        .join("organizer/v1/local-patch/profile/workspace.json");
+        .join("organizer/v1/practice-v1-patch/profile/workspace.json");
     assert!(c
         .call(2, save(&file), |_| {
             fs::write(&state, b"external change").unwrap();

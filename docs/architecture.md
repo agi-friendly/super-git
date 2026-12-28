@@ -58,7 +58,8 @@ again before publishing results. These operations do not invoke a writer.
 
 ### Tauri committed patch export
 
-The primary macOS Organizer can export a single committed comparison.
+Only the primary macOS Manager Practice window can prepare an export
+preview or save a patch from an example checkout.
 Details retains the originating page ticket and row. A separate inspector
 resolves the parent ordinal, prepares exact bytes through a short-lived
 worker and keeps them native. The webview has a bounded preview and an
@@ -884,13 +885,15 @@ configuration before Git runs. The read-member generation is separate
 from the write-bound generation, which still refuses Windows.
 This does not change the AppKit UI or enable Windows index mutations.
 
-The Windows Organizer's Find operation sends the native picker's root
-to the private metadata worker. The host retains the exact root, marker
-witnesses and continuation cursor. A Finder reply exposes only display
-rows, a search token and progress. The renderer can request one row by
+On Windows, only Manager Practice offers Find. Its native picker supplies
+the example root to the private metadata worker. The host retains the
+exact root, marker witnesses and continuation cursor. A Finder reply exposes
+only display rows, a search token and progress. The renderer can request one row by
 index. The host consumes the search, asks the original primary HWND for
 consent and moves a confirmed grant into a single worker call. The
-worker holds the selected marker during the direct family lookup and
-rechecks it before returning. The result enters the same unchecked
-direct proposal path as Add Folder. The macOS scoped search still uses
-its own walk, proof and registration contract.
+worker holds the selected marker during the direct family lookup, stays
+inside the example root and rechecks the marker before returning. The
+result enters the same unchecked direct proposal path as Add Folder.
+Ordinary Windows Organizer uses Add Folder for direct registration.
+The macOS scoped search still uses its own walk, proof and registration
+contract.

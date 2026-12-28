@@ -465,7 +465,7 @@ function finderFixture() {
   const { mgr, sent, Element, state } = navigation();
   const found = {
     token: "marker-only", title: "Find checkouts", summary: "2 checked", more: true,
-    notice: "Outside family review needs direct consent.",
+    notice: "Review checkouts inside the example folder only.",
     items: [
       { id: 0, name: "Garden", branch: "main", path: "north/Garden" },
       { id: 1, name: "Garden", linked_marker: true, path: "south/별빛 <Garden>", reason: "Review required" },
@@ -491,6 +491,20 @@ function finderFixture() {
   };
   return { mgr, sent, found, controls, state };
 }
+
+test("a direct-only Manager keeps Add Folder without offering a parent search", async () => {
+  const { mgr, sent, state, Element } = navigation();
+  Object.assign(mgr, { source: "all", search: "", collapsed: new Set() });
+  Object.assign(state, { roots: [], entries: [], tabs: [], active: null });
+  mgr.host.scanAvailable = false;
+  const panel = new Element();
+  mgr.browse(panel);
+  const actions = panel.children[0].children;
+  assert.ok(actions.every(node => !["manager-find", "manager-scan", "manager-rescan"].includes(node.id)));
+  actions.find(node => node.id === "manager-add").onclick();
+  await mgr.settled();
+  assert.deepEqual(sent, [{ scan: false }]);
+});
 
 test("Windows metadata results cannot register or inherit choices, including a linked marker", async () => {
   const { mgr, sent, found, controls, state } = finderFixture();

@@ -20,10 +20,12 @@ receipts, Windows working status and network actions remain separate gates.
 [The first Tauri slice](adr/0028-tauri-log.md) targets macOS and Windows
 with a shared read-only log. Verify both platform webviews and native
 input independently. The [Organizer](adr/0029-tauri-workspace.md) adds linked checkout grants,
-scoped macOS search, tabs, target and space persistence. Windows has a
-metadata search with individual native direct review. Validate that
-dialog and cancellation on Windows before release. Batch registration
-from a Windows search and ongoing family tracking remain separate work.
+scoped macOS search, tabs, target and space persistence. Windows Manager
+Practice limits metadata search and individual direct review to its
+examples. Ordinary Windows Organizer keeps Add Folder. Validate the
+native confirmation dialog and cancellation before expanding access.
+Batch registration from a Windows search and ongoing family tracking
+remain separate work.
 The primary Organizer now saves column layouts and per-checkout messages.
 The macOS Organizer can compare a small set of staged versions with a
 saved draft. A proposed new index remains confined to the sealed sample.
@@ -35,7 +37,8 @@ across merges or renames remain separate work. Write approvals require
 separate platform gates for identity, locks and recovery. AppKit remains
 available throughout the transition.
 
-The primary macOS Organizer supports [single-commit patch export](../desktop/tauri/README.md#save-one-committed-patch-on-macos).
+The primary macOS Manager Practice window offers [single-commit patch export](../desktop/tauri/README.md#save-one-committed-patch-on-macos)
+for examples only. Manual validation of the native Save panel is pending.
 Windows export still needs an independently verified native destination
 and publication contract. Applying patches and sending mail remain outside
 this workflow.

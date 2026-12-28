@@ -253,7 +253,8 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
 
   async function exercise() {
     expect(app.info.check && !app.info.practice && !app.info.secondary && app.info.workspace_changes &&
-      !app.info.sample_changes && app.manager?.visible && app.changes && app.draft && !state().entries.length);
+      !app.info.sample_changes && !app.info.patch_export && !app.info.direct_finder &&
+      app.manager?.visible && app.changes && app.draft && !state().entries.length);
     stage = "direct family registration";
     await register(1);
     await register(3);

@@ -274,7 +274,7 @@ impl Organizer {
         })
     }
 
-    // Only the sealed example can reach the stage/commit preview.
+    // Recheck the sealed example before using Practice-only operations.
     // Read-only inspection of a real work target uses a different grant.
     pub fn verify_sample(&self) -> Result<(), String> {
         if self.examples.is_none() {
@@ -505,6 +505,17 @@ impl Organizer {
         let mut pending = {
             let mut state = self.lock()?;
             view.authorize(key)?;
+            // A hidden control is not a permission check. Reject Finder
+            // requests before touching an ordinary direct-folder proposal.
+            #[cfg(windows)]
+            if !self.practice()
+                && matches!(
+                    request,
+                    Request::Find {} | Request::FindMore { .. } | Request::ReviewDirect { .. }
+                )
+            {
+                return Err(finder::PRACTICE_ONLY.into());
+            }
             if generation <= state.generation {
                 return Err(STALE.into());
             }

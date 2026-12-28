@@ -171,6 +171,25 @@ pub fn changes(
     invoke(source, Operation::Changes { request }, cancel)
 }
 
+// Internal requests must carry the Manager Practice boundary as well as
+// a checkout grant. A regular Organizer profile has no such boundary.
+pub(crate) fn practice_boundary(root: &Path) -> bool {
+    let Some(base) = root.parent() else {
+        return false;
+    };
+    root.is_absolute()
+        && root.file_name() == Some("repos".as_ref())
+        && base.parent().is_some_and(|p| p.ends_with("organizer/v1"))
+        && base
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|name| {
+                ["practice-v1", "practice-check"]
+                    .iter()
+                    .any(|p| name == *p || name.starts_with(&format!("{p}-")))
+            })
+}
+
 fn sample_library(source: &Source) -> Result<(Library, Repository), String> {
     let Source::Member {
         id,
@@ -182,18 +201,8 @@ fn sample_library(source: &Source) -> Result<(Library, Repository), String> {
     };
     // Even a private pipe request may not turn an ordinary folder into
     // this fixed comparison fixture. Require the synthetic layout and tip.
-    let base = root.parent().ok_or(FAILED)?;
     if !cfg!(target_os = "macos")
-        || root.file_name() != Some("repos".as_ref())
-        || !base.parent().is_some_and(|p| p.ends_with("organizer/v1"))
-        || !base
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|name| {
-                ["practice-v1", "practice-check"]
-                    .iter()
-                    .any(|p| name == *p || name.starts_with(&format!("{p}-")))
-            })
+        || !practice_boundary(root)
         || !checkout.main
         || checkout.path.as_os_str() != root.join("Map 1k").as_os_str()
         || checkout.git_dir.as_os_str() != checkout.path.join(".git").as_os_str()
@@ -709,10 +718,24 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
     match operation {
         #[cfg(target_os = "macos")]
         Operation::Patch(plan) => {
-            let Source::Member { id, checkout, .. } = &source else {
+            let Source::Member {
+                id,
+                checkout,
+                boundary: Some(root),
+            } = &source
+            else {
                 return Err(FAILED.into());
             };
-            if *id != plan.anchor().repo || checkout.identity != plan.anchor().identity {
+            if !practice_boundary(root)
+                || !checkout.path.starts_with(root)
+                || !checkout.git_dir.starts_with(root)
+                || checkout
+                    .scope
+                    .as_ref()
+                    .is_some_and(|scope| !scope.root.starts_with(root))
+                || *id != plan.anchor().repo
+                || checkout.identity != plan.anchor().identity
+            {
                 return Err(FAILED.into());
             }
             crate::changes::settings::require_local(&checkout.path).map_err(|_| FAILED)?;

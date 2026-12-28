@@ -25,12 +25,14 @@ pub(crate) fn review_direct(
     grant: DirectGrant,
     boundary: Option<&Path>,
 ) -> Result<Vec<Checkout>, String> {
-    if boundary
-        .is_some_and(|root| !grant.root().starts_with(root) || !grant.item().path.starts_with(root))
-    {
-        return Err("The checkout is outside the allowed example folder.".into());
-    }
+    let root = boundary
+        .filter(|root| {
+            crate::worker::practice_boundary(root)
+                && grant.root().as_os_str() == root.as_os_str()
+                && grant.item().path.starts_with(root)
+        })
+        .ok_or("The checkout is outside the allowed example folder.")?;
     with_direct_candidate(grant.root(), grant.root_id(), grant.item(), |path| {
-        Library::preview_family(path, boundary)
+        Library::preview_family(path, Some(root))
     })
 }

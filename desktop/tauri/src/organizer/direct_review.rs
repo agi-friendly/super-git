@@ -28,7 +28,7 @@ const MAX_MARKER_BYTES: usize = 4096;
 const LIFETIME: Duration = Duration::from_secs(300);
 
 pub(crate) const FINDER_NOTICE: &str =
-    "This is a new direct family review, not a parent-folder registration. It may inspect linked worktrees outside the searched folder. Nothing is registered until you choose the exact worktrees in the next review.";
+    "Review this checkout and its linked worktrees inside the example folder? A family with worktrees outside the searched folder is blocked. Nothing is registered until you choose the exact worktrees in the next review.";
 
 fn bounded_text(value: &str, max: usize) -> bool {
     !value.is_empty() && value.len() <= max && !value.chars().any(char::is_control)
@@ -503,8 +503,15 @@ mod tests {
             .prefix("sg-finder-consent-")
             .tempdir()
             .unwrap();
-        let root = tmp.path().canonicalize().unwrap().join("projects");
-        fs::create_dir(&root).unwrap();
+        let root = tmp
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("organizer")
+            .join("v1")
+            .join("practice-check-finder")
+            .join("repos");
+        fs::create_dir_all(&root).unwrap();
         (tmp, root)
     }
     fn repo(path: &Path) {
@@ -561,7 +568,7 @@ mod tests {
         let refused = prompt
             .confirm_test(&cancel, |message| {
                 assert!(message.contains(&root.join("Garden").display().to_string()));
-                assert!(message.contains("outside the searched folder"));
+                assert!(message.contains("outside the searched folder is blocked"));
                 assert!(message.contains("Nothing is registered"));
                 false
             })
@@ -687,19 +694,15 @@ mod tests {
         );
     }
 
-    #[test]
-    fn explicit_test_yes_then_real_native_family_review_not_registration() {
-        let (_tmp, root) = fixture();
-        let outside = root.parent().unwrap().join("MainOutside");
-        fs::create_dir(&outside).unwrap();
-        git(&outside, &["init", "-b", "main", "--template="]);
+    fn linked_family(main: &Path, side: &Path) {
+        fs::create_dir(main).unwrap();
+        git(main, &["init", "-b", "main", "--template="]);
         git(
-            &outside,
+            main,
             &["commit", "--allow-empty", "--no-gpg-sign", "-m", "fixture"],
         );
-        let side = root.join("Linked");
         git(
-            &outside,
+            main,
             &[
                 "worktree",
                 "add",
@@ -708,6 +711,14 @@ mod tests {
                 side.to_str().unwrap().strip_prefix(r"\\?\").unwrap(),
             ],
         );
+    }
+
+    #[test]
+    fn direct_review_cannot_follow_an_outside_family_even_with_test_consent() {
+        let (_tmp, root) = fixture();
+        let outside = root.parent().unwrap().join("MainOutside");
+        let side = root.join("Linked");
+        linked_family(&outside, &side);
         let marker = fs::read(side.join(".git")).unwrap();
         let mut pending = one(&root);
         let review = pending.review("native-window-a").unwrap();
@@ -726,30 +737,38 @@ mod tests {
             "Practice restriction still applies"
         );
 
-        let mut pending = one(&root);
-        let t = token(&pending);
-        let grant = pending
-            .begin_direct("native-window-a", &t, 0)
-            .unwrap()
-            .confirm_test(&AtomicBool::new(false), |_| true)
-            .unwrap()
-            .unwrap();
-        let family = review_direct(grant, None).unwrap();
+        assert_eq!(fs::read(side.join(".git")).unwrap(), marker);
+    }
+
+    #[test]
+    fn direct_review_needs_a_fresh_in_scope_marker_and_exact_practice_boundary() {
+        let (_tmp, root) = fixture();
+        let main = root.join("Main");
+        let side = root.join("Linked");
+        linked_family(&main, &side);
+        let marker = fs::read(side.join(".git")).unwrap();
+        let consent = || {
+            let mut pending = one(&root);
+            let t = token(&pending);
+            let id = pending.items.iter().position(|c| c.path == side).unwrap();
+            pending
+                .begin_direct("native-window-a", &t, id)
+                .unwrap()
+                .confirm_test(&AtomicBool::new(false), |_| true)
+                .unwrap()
+                .unwrap()
+        };
+        assert!(review_direct(consent(), None).is_err());
+        assert!(review_direct(consent(), root.parent()).is_err());
+        let family = review_direct(consent(), Some(&root)).unwrap();
         assert_eq!(family.len(), 2);
         assert!(family.iter().all(|row| row.scope.is_none()));
-        assert!(family.iter().any(|row| row.path == outside));
+        assert!(family.iter().any(|row| row.path == main));
         assert!(family.iter().any(|row| row.path == side));
         assert_eq!(fs::read(side.join(".git")).unwrap(), marker);
         // A separate later consent cannot be used after that marker drifts.
-        let mut pending = one(&root);
-        let t = token(&pending);
-        let grant = pending
-            .begin_direct("native-window-a", &t, 0)
-            .unwrap()
-            .confirm_test(&AtomicBool::new(false), |_| true)
-            .unwrap()
-            .unwrap();
+        let grant = consent();
         fs::write(side.join(".git"), "changed").unwrap();
-        assert!(review_direct(grant, None).is_err());
+        assert!(review_direct(grant, Some(&root)).is_err());
     }
 }

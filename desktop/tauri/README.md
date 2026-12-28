@@ -87,6 +87,8 @@ The original Practice and Workspace launchers keep their existing scope.
    On macOS a separate folder search can find checkouts below a root.
    Review each batch and use Rescan for an approved root. A family extending
    outside that root needs a separate direct choice.
+   On Windows use **Add Folder…** for your own checkouts. Only Manager
+   Practice offers [marker search](#find-a-windows-checkout-for-direct-review).
    Star the main worktree to see its whole registered family in Favorites.
    If only linked worktrees are listed, register the main worktree to
    change that family's star.
@@ -116,17 +118,18 @@ separately. No AppKit data is required.
 
 ### Find a Windows checkout for direct review
 
-Choose **Find Repositories…** in Manager and pick a local NTFS project
-folder. The list shows marker metadata without running Git. A Git file
+Run `ManagerPractice.cmd` on a local fixed NTFS drive. In Manager choose
+**Find Repositories…** and **All six example worktrees**. The list
+shows marker metadata without running Git. A Git file
 may be a linked worktree or an invalid pointer. Its target has not been
-checked. Skipped paths and partial searches appear separately. Choose
-**Continue** to check the next 100 markers. A search stops at five levels,
-2,000 folders, 20,000 entries or a time limit. Narrow the folder if needed.
+checked. The scanner reports skipped paths and partial searches separately.
+It checks up to 100 markers per step, five levels, 2,000 folders and
+20,000 entries, subject to a time limit.
 
 Choose **Review directly…** for one marker. Check the exact path in
-the Windows prompt. **Yes** allows a new direct family review that may
-read linked folders outside the search. Practice stays inside its example
-folder. **No** is the default. Either answer closes the search. Only the
+the Windows prompt. **Yes** allows one fresh family review, including
+linked folders within the example root. Paths outside that root remain
+blocked. **No** is the default. Either answer closes the search. Only the
 new family screen offers registration. Check the exact worktrees you
 want and choose **Register**. The search root is never saved and no
 family tracking starts. Search again if the five-minute review expires.
@@ -134,15 +137,15 @@ family tracking starts. Search again if the five-minute review expires.
 **Windows release check.** Run the locked native tests and
 `py -3 -I -B tests/verify_organizer.py` on a disposable root. The hidden
 window checks six markers, absence of registration controls, cancellation,
-direct folder picks and restart. It never answers a permission dialog.
-Also run `ManagerPractice.cmd --fresh` visibly in an isolated session.
+direct folder picks and restart. The physical Windows confirmation dialog
+still needs a manual check. Run `ManagerPractice.cmd --fresh` visibly
+in an isolated session.
 Verify the default No, repeat the search, confirm a linked checkout,
 check that all family boxes start empty, register one, and reopen the
 profile. Confirm only that member appears and the Git fingerprint is
 unchanged. Replacing a marker or closing the owner must not publish a
-review. On a disposable Organizer profile, check a linked checkout
-with a main folder outside the chosen parent. A fresh direct review
-requires the same explicit warning and confirmation.
+review. Confirm that a fresh ordinary `Organizer.cmd` profile offers
+**Add Folder…** and has no **Find Repositories…** action.
 
 ## Return to work and recheck a family
 
@@ -262,10 +265,9 @@ log. Use the second log window for independent navigation.
 
 ### Save one committed patch on macOS
 
-In the primary **Organizer** or **Manager Practice** window, select one
-commit, open **Details**, then **Create Patch…**. For a simple trial in
-Manager Practice, open Map 1k and select its oldest commit. Most later
-commits in this synthetic history deliberately share the same tree.
+Run `ManagerPractice.command`. In the primary window open Map 1k and
+select its oldest commit. Most later commits in this synthetic history
+deliberately share the same tree. Open **Details**, then **Create Patch…**.
 
 - **Raw Patch** compares the selected commit to its parent, or an empty
   tree for a root. For a merge, explicitly choose one numbered parent.
@@ -283,9 +285,10 @@ commits in this synthetic history deliberately share the same tree.
   preview. If a result is uncertain, check the destination before retrying.
 
 The selected committed tree supplies the contents. Working files, staged
-changes, drafts and the Work Target are independent. Keep patches private
-until you inspect them for sensitive data. Export is unavailable on
-Windows, in standalone logs and in secondary windows.
+changes, drafts and the Work Target are independent. Both the export
+preview and **Save As…** are limited to the macOS Manager Practice
+examples. Ordinary Organizer, standalone Practice and Workspace logs,
+secondary windows and Windows have no export controls.
 
 ### See who last changed each committed line
 
@@ -459,9 +462,10 @@ the resulting Git trees. The hidden webview checks both
 formats and an untrusted click. Its host always cancels a save request.
 Rust tests substitute the native choice in a disposable directory and
 exercise actual artifact generation, filesystem checks, replay denial,
-head drift, Git apply and mail application. The system Save panel needs
-a separate manual check. On Map 1k try Cancel, then a new private file,
-then a preexisting name. Check that its old contents survive.
+head drift, Git apply and mail application. The macOS system Save panel
+(`NSSavePanel`) still needs a manual check. In Manager Practice on Map 1k
+try Cancel, then a new private file, then a preexisting name. Check that
+its old contents survive.
 
 For macOS choose an existing, private external test root. Use the same
 root for all commands and write the report outside a checkout.

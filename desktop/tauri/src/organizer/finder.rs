@@ -4,9 +4,27 @@ use super::{
     direct_review::{FinderReview, PendingFinder},
     proposal, worker, Organizer, Prepared, Proposal, Request, View, BUSY, STALE,
 };
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 use windows_sys::Win32::Foundation::HWND;
+
+pub(super) const PRACTICE_ONLY: &str =
+    "Folder search requires Manager Practice. Choose an exact checkout with Add Folder.";
+
+// The broker can return only the fixed example directory. The scanner
+// returns its verbatim disk spelling. Never accept a subfolder or alias.
+fn check_root(manager: &Organizer, root: &Path) -> Result<(), String> {
+    let expected = manager.examples.as_deref().ok_or(PRACTICE_ONLY)?;
+    if root.as_os_str() != expected.as_os_str() {
+        let mut verbatim = std::ffi::OsString::from(r"\\?\");
+        verbatim.push(expected);
+        if root.as_os_str() != verbatim {
+            return Err(STALE.into());
+        }
+    }
+    Ok(())
+}
 
 pub(super) struct Session {
     markers: PendingFinder,
@@ -79,11 +97,11 @@ impl Job<'_> {
             let Some(root) = path else {
                 return Ok(Prepared::Dismissed);
             };
-            manager.allow_path(&root)?;
+            check_root(manager, &root)?;
             self.check(manager, cancel, hwnd)?;
             let batch = worker::find(root, None, None, cancel)?;
             self.check(manager, cancel, hwnd)?;
-            manager.allow_path(&batch.root)?;
+            check_root(manager, &batch.root)?;
             return Ok(Prepared::Finder(Box::new(Session {
                 markers: PendingFinder::new(self.key, batch)?,
                 revision: self.revision,
@@ -97,7 +115,9 @@ impl Job<'_> {
         match request {
             Request::FindMore { token } => {
                 let (root, id, cursor) = prior.markers.continuation(self.key, token)?;
-                manager.allow_path(&root)?;
+                check_root(manager, &root)?;
+                manager.verify_sample()?;
+                self.check(manager, cancel, hwnd)?;
                 let batch = worker::find(root, Some(cursor), Some(id), cancel)?;
                 self.check(manager, cancel, hwnd)?;
                 prior.markers.append(self.key, token, batch)?;
@@ -105,7 +125,7 @@ impl Job<'_> {
             }
             Request::ReviewDirect { token, id } => {
                 let (root, _) = prior.markers.saved_root(self.key, token)?;
-                manager.allow_path(&root)?;
+                check_root(manager, &root)?;
                 let deadline = prior.markers.deadline();
                 let prompt = prior.markers.begin_direct(self.key, token, *id)?;
                 let grant = {
@@ -122,6 +142,7 @@ impl Job<'_> {
                 };
                 let selected = grant.item().path.clone();
                 manager.allow_path(&selected)?;
+                manager.verify_sample()?;
                 let current = || {
                     self.check(manager, cancel, hwnd)?;
                     if Instant::now() >= deadline {
@@ -135,8 +156,7 @@ impl Job<'_> {
                 // The Practice picker offers only its example root. Use
                 // that verified root in the worker's exact verbatim spelling,
                 // even if the launch path was a regular Windows disk path.
-                let boundary = manager.examples.as_ref().map(|_| root);
-                let family = worker::review_direct(grant, boundary, cancel, current)?;
+                let family = worker::review_direct(grant, Some(root), cancel, current)?;
                 current()?;
                 if !family
                     .iter()
@@ -165,6 +185,41 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn ordinary_manager_rejects_finder_before_opening_a_picker_or_invalidating_a_job() {
+        let temp = tempfile::Builder::new()
+            .prefix("sg-finder-local-")
+            .tempdir()
+            .unwrap();
+        let base = temp
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("organizer")
+            .join("v1")
+            .join("local");
+        fs::create_dir_all(&base).unwrap();
+        let manager = Organizer::open(&base.join("profile"), false, false).unwrap();
+        let view = View::default();
+        let owner = view.begin().unwrap();
+        let active = std::sync::Arc::new(AtomicBool::new(false));
+        manager.lock().unwrap().active = Some(active.clone());
+        for request in [
+            Request::Find {},
+            Request::FindMore { token: "t".into() },
+            Request::ReviewDirect {
+                token: "t".into(),
+                id: 0,
+            },
+        ] {
+            let error = manager.handle(&view, &owner, 0, 1, request, None).err();
+            assert_eq!(error.as_deref(), Some(PRACTICE_ONLY));
+        }
+        assert!(!active.load(Ordering::Acquire));
+        assert_eq!(manager.lock().unwrap().generation, 0);
+        assert!(check_root(&manager, &base.join("repos")).is_err());
+    }
+
+    #[test]
     fn finder_cannot_register_and_hidden_missing_owner_never_prompts() {
         let temp = tempfile::Builder::new()
             .prefix("sg-finder-central-")
@@ -177,6 +232,9 @@ mod tests {
         fs::create_dir_all(&checkout).unwrap();
         fs::write(checkout.join(".git"), "gitdir: missing\n").unwrap();
         let manager = Organizer::open(&base.join("profile"), true, true).unwrap();
+        check_root(&manager, &root).unwrap();
+        assert!(check_root(&manager, &checkout).is_err());
+        assert!(check_root(&manager, &base).is_err());
         let view = View::default();
         let owner = view.begin().unwrap();
         let issue = || {

@@ -685,7 +685,7 @@ class RepoManager {
       const finder = this.host.finder;
       if (finder) {
         actions.append(managerButton("Find Repositories…", () => this.check(() => finder.search()),
-          "Find checkout markers for individual direct review", "manager-find"));
+          "Find example checkouts for individual direct review", "manager-find"));
       } else if (this.host.scanAvailable) {
         actions.append(managerButton("Find Repositories…", () => this.pick(true), "", "manager-scan"));
         if (s.roots.length) {
