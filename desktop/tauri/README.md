@@ -403,7 +403,32 @@ execution approval is restored.
 
 With the log focused, use **Branches & Tags** or Command/Ctrl+Shift+B.
 Search the loaded local ref catalog by full name, object ID, peeled tip or
-subject. Limit it to refs at the selected row, inspect the symbolic target
+subject, or enter part of a UTC timestamp. Click **Committed (UTC)**,
+**Name**, **Subject** or **Vs base** to sort. Click again to reverse the
+order. Sorting keeps the exact ref selected even when another name has
+the same tip. The date belongs to the tip commit's committer. An
+annotated tag shows the peeled commit's time. It cannot tell you when a
+checkout was last used.
+
+The initial base is the checkout HEAD at log load, even when viewing
+another branch. Pick a ref and choose **Set as base** to compare with its
+full tip ID. **Use HEAD** resets the comparison. Changing the base leaves
+the log, Work Target and draft in place. Reopening the picker resets the
+base and retains the sort in that window.
+
+| Vs base | Evidence in this log |
+|---|---|
+| Same tip | Both labels point to the same commit. |
+| Ancestor | Following one or more known parent edges from the base reaches this tip. |
+| Outside | The complete parent walk from the base ended without this tip. |
+| Unknown | Evidence is incomplete. The base can be absent from the loaded rows, an edge can leave the current window or the repository can be shallow. |
+| No commit | The reference does not identify a commit. |
+
+The picker uses the loaded snapshot only. It does not page in history,
+probe other worktrees or check a server. Reachability alone cannot show
+that a change survived a revert or that a branch is safe to delete.
+
+Limit the list to refs at the selected row, inspect the symbolic target
 or view a cached origin branch. Opening the exact ref reads its current
 local history. The picker does not fetch or switch the checkout. The
 primary Organizer remembers one reading hint in each of the last 32
@@ -709,6 +734,7 @@ root for all commands and write the report outside a checkout.
 ```sh
 ./Practice.command --check > "$SUPER_GIT_DOGFOOD_ROOT/check.json"
 python3 -I -B tests/verify_ui.py --report "$SUPER_GIT_DOGFOOD_ROOT/check.json"
+python3 -I -B tests/verify_ref_review.py
 ./Workspace.command --check
 python3 -I -B tests/verify_reader.py
 python3 -I -B tests/verify_blame.py
@@ -724,6 +750,7 @@ redirection to preserve UTF-8, including in older PowerShell versions.
 ```powershell
 cmd /d /c '.\Practice.cmd --check > "%SUPER_GIT_DOGFOOD_ROOT%\check.json"'
 py -3 -I -B tests/verify_ui.py --report "$env:SUPER_GIT_DOGFOOD_ROOT\check.json"
+py -3 -I -B tests/verify_ref_review.py
 .\Workspace.cmd --check
 py -3 -I -B tests/verify_reader.py
 py -3 -I -B tests/verify_blame.py

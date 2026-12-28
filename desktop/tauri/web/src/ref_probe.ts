@@ -1,3 +1,70 @@
+// Exercise the actual picker and its virtual rows without opening another
+// log. The secondary window and the primary use separate comparison state.
+function checkLoadedRefs(app: LogApp) {
+  const h = app.history;
+  const saved = JSON.stringify(app.evidence());
+  const revision = h.revision;
+  const snapshot = app.workspace;
+  const head = h.head;
+  const remote = h.refs.find(ref => ref.name === "refs/remotes/origin/main");
+  const dialog = ui<HTMLDialogElement>("ref-picker");
+  const active = () => ui("ref-evidence").textContent?.split("\n")[0];
+  function expect(ok: unknown): asserts ok {
+    if (!ok) throw Error("Local ref comparison");
+  }
+  function row(name: string) {
+    const match = Array.from(ui("ref-space").children).find(node => (node as HTMLElement).title.startsWith(name + " ·"));
+    expect(match && match.children.length === 6);
+    return match;
+  }
+  expect(head && remote?.tip);
+  app.grid.focus();
+  ui("browse-refs").click();
+  expect(dialog.open && ui("ref-base").textContent?.includes(head));
+  const selected = active();
+  for (const column of ["committed", "name", "subject", "relation"]) {
+    const button = ui("ref-sort-" + column);
+    button.click();
+    const direction = button.dataset.direction;
+    button.click();
+    expect(active() === selected && direction && button.dataset.direction !== direction);
+  }
+  const local = "refs/heads/main";
+  const tag = "refs/tags/review-v1";
+  expect(row(local).children[4].textContent === "Same tip");
+  expect(row(tag).children[3].textContent === row(local).children[3].textContent);
+  const when = row(remote.name).children[3].textContent;
+  expect(when && when === refCommitTime(remote.timestamp) && when.length === 19);
+  const previousWidth = dialog.style.width;
+  dialog.style.width = "750px";
+  const list = ui("ref-list");
+  list.dispatchEvent(new Event("scroll"));
+  expect(dialog.scrollWidth <= dialog.clientWidth + 1 && ui("ref-space").scrollWidth <= list.clientWidth + 1);
+  for (const cell of [3, 4]) {
+    const data = row(local).children[cell];
+    const bounds = data.getBoundingClientRect();
+    const header = ui("ref-headers").children[cell].getBoundingClientRect();
+    expect(bounds.width > 0 && data.scrollWidth <= data.clientWidth + 1 &&
+      Math.abs(bounds.left - header.left) <= 1 && Math.abs(bounds.right - header.right) <= 1);
+  }
+  expect(ui("ref-open").getBoundingClientRect().bottom <= dialog.getBoundingClientRect().bottom);
+  dialog.style.width = previousWidth;
+  (row(remote.name) as HTMLElement).click();
+  ui("ref-use-base").click();
+  expect(document.activeElement === list && active() === remote.name && ui("ref-base").textContent?.includes(remote.tip));
+  expect(row(remote.name).children[4].textContent === "Same tip");
+  const loaded = h.rows.some(commit => commit.sha === remote.tip);
+  expect(row(local).children[4].textContent === (loaded ? "Ancestor" : "Unknown"));
+  ui("ref-reset-base").click();
+  expect(ui("ref-base").textContent?.includes(head) && row(local).children[4].textContent === "Same tip");
+  expect(document.activeElement === list);
+  list.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+  expect(ui("ref-list").getAttribute("aria-activedescendant") === "ref-row-0");
+  list.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(!dialog.open && document.activeElement === app.grid && app.workspace === snapshot &&
+    revision === h.revision && saved === JSON.stringify(app.evidence()));
+}
+
 // Only ManagerPractice --check runs this. Use the same local selectors and
 // real history reader as the user. IME events here are scripted, not OS input.
 async function checkRefPicker(app: LogApp, restart: boolean) {
@@ -45,8 +112,14 @@ async function checkRefPicker(app: LogApp, restart: boolean) {
   shortcut(app.grid);
   expect(dialog.open && document.activeElement === search && detail().includes("refs/heads/main"));
   expect(ui("ref-quick").title.includes(remote.name));
+  ui("ref-sort-committed").click();
+  expect(ui("ref-sort-committed").dataset.direction === "ascending" && detail().includes("refs/heads/main"));
+  ui("ref-sort-committed").click();
   filter(tag.object, "tag");
   expect(detail().includes(tag.name) && detail().includes(tag.object) && detail().includes(head));
+  ui("ref-use-base").click();
+  expect(ui("ref-base").textContent?.includes(tag.name) && ui("ref-base").textContent?.includes(head));
+  expect(app.workspace?.target === target && h.revision === initial);
   filter("remote preview", "local");
   expect(ui<HTMLButtonElement>("ref-open").disabled);
   key(search, "Enter");

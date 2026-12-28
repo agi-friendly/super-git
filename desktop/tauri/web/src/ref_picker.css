@@ -1,28 +1,40 @@
 #ref-picker {
-  width: min(1000px, 94vw); max-height: 92vh; padding: 16px;
+  width: min(1150px, 96vw); max-height: 92vh; padding: 16px;
   color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
 }
 #ref-picker::backdrop { background: rgb(0 0 0 / .2); }
 #ref-title { display: inline; margin: 0 12px 0 0; font-size: 16px; }
 #ref-count, #ref-context, #ref-picker p { color: var(--muted); font-size: 12px; }
-#ref-context, #ref-space [role=option] > *, #ref-quick {
+#ref-context, #ref-base, #ref-space [role=option] > *, #ref-quick {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 #ref-context, #ref-picker p { margin: 6px 0; }
-#ref-tools, #ref-actions, #ref-tools label { display: flex; align-items: center; gap: 8px; }
+#ref-tools, #ref-compare, #ref-actions, #ref-tools label { display: flex; align-items: center; gap: 8px; }
 #ref-tools { margin-block: 10px; }
 #ref-search { flex: 1; min-width: 0; }
-#ref-tools label { gap: 4px; }
+#ref-tools label { gap: 4px; white-space: nowrap; }
 #ref-at { margin: 0; }
+#ref-base { flex: 1; font: 12px var(--mono); user-select: text; -webkit-user-select: text; }
+#ref-compare { margin-bottom: 6px; }
+#ref-headers, #ref-space [role=option] {
+  display: grid; align-items: center; padding: 0 8px; gap: 8px;
+  grid-template-columns: 104px minmax(126px, 24%) 80px 151px 90px minmax(0, 1fr);
+}
+#ref-headers { max-width: calc(100% - 2px); margin-left: 1px; color: var(--muted); font-size: 12px; }
+#ref-headers button {
+  text-align: left; font-weight: 600; padding: 0; border: 0; border-radius: 0;
+}
+#ref-headers button[data-direction="ascending"]::after { content: " ↑"; }
+#ref-headers button[data-direction="descending"]::after { content: " ↓"; }
+#ref-headers button:not([data-direction=""]) { color: var(--blue); }
 #ref-list {
-  height: clamp(124px, 40vh, 440px); overflow: auto; overscroll-behavior: contain;
+  height: clamp(112px, min(40vh, 91vh - 356px), 440px); overflow: auto; overscroll-behavior: contain;
   border: 1px solid var(--line); border-radius: 4px;
 }
 #ref-space { position: relative; }
 #ref-space [role=option] {
-  position: absolute; width: 100%; display: grid; height: 31px; align-items: center;
-  grid-template-columns: 104px minmax(128px, 31%) 82px 82px minmax(0, 1fr);
-  padding: 0 8px; gap: 8px; border-bottom: 1px solid var(--faint); cursor: default;
+  position: absolute; width: 100%; height: 31px; border-bottom: 1px solid var(--faint);
+  font-variant-numeric: tabular-nums; cursor: default;
 }
 #ref-space [role=option] span { font-size: 12px; color: var(--muted); }
 #ref-space [role=option] code { font: 12px var(--mono); }
@@ -31,7 +43,7 @@
 #ref-evidence {
   user-select: text; -webkit-user-select: text; white-space: pre-wrap; overflow-wrap: anywhere;
   font: 12px/1.5 var(--mono); background: var(--toolbar); margin-top: 8px; padding: 8px;
-  min-height: 70px; max-height: 105px; overflow: auto;
+  height: 88px; overflow: auto;
 }
 #ref-close { margin-left: auto; }
 #ref-open { color: var(--blue); }

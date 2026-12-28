@@ -12,8 +12,8 @@ const code = ["ime", "history", "ref_picker"].map(name =>
 const { outputText } = ts.transpileModule(code, {
   compilerOptions: {target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.None},
 });
-const { SearchImeGuard, RefPicker, refCatalog, matchingRefs, referenceBadges, cachedOrigin } =
-  new vm.Script(outputText + "\n({SearchImeGuard, RefPicker, refCatalog, matchingRefs, referenceBadges, cachedOrigin})")
+const { SearchImeGuard, RefPicker, refCatalog, refCommitTime, referenceEvidence, matchingRefs, referenceBadges, cachedOrigin } =
+  new vm.Script(outputText + "\n({SearchImeGuard, RefPicker, refCatalog, refCommitTime, referenceEvidence, matchingRefs, referenceBadges, cachedOrigin})")
     .runInNewContext({Event, refLabel: ref => ref.name});
 
 const head = "a".repeat(40);
@@ -147,4 +147,78 @@ test("keyboard composition, Process-only Enter and auto-repeat do not change sco
     key("Enter");
     assert.deepEqual(changes, [["change", remote.name]]);
   }
+});
+
+test("committer seconds in UTC sort both ways; invalid values stay last", () => {
+  const earlier = ref("refs/heads/one", { timestamp: 0 });
+  const later = ref("refs/heads/two", { timestamp: 1 });
+  const missing = ref("refs/tags/z", { timestamp: 9e20 });
+  const input = [later, unsupported, missing, earlier];
+  const sort = descending => refCatalog(input, undefined, {column: "committed", descending});
+  assert.deepEqual(Array.from(sort(false), item => item.ref), [earlier, later, unsupported, missing]);
+  assert.deepEqual(Array.from(sort(true), item => item.ref), [later, earlier, unsupported, missing]);
+  assert.equal(refCommitTime(-1), "1969-12-31 23:59:59");
+  assert.equal(sort(true)[0].stamp, "1970-01-01 00:00:01");
+  assert.equal(sort(true)[2].stamp, "—");
+  assert.equal(matchingRefs(sort(true), "00:00:00", "", null)[0].ref, earlier);
+  assert.equal(input[0], later);
+});
+
+test("name and subject sorting preserve full identities when normalized labels collide", () => {
+  const a = ref("refs/heads/한글", { subject: "A" });
+  const b = ref("refs/heads/한글".normalize("NFD"), { subject: "B" });
+  const z = ref("refs/tags/z", { subject: "" });
+  const input = [a, z, b];
+  for (const descending of [false, true]) {
+    const sort = column => Array.from(refCatalog(input, undefined, {column, descending}), item => item.ref);
+    assert.deepEqual(sort("name"), descending ? [b, a, z] : [z, b, a]);
+    assert.deepEqual(sort("subject"), descending ? [b, a, z] : [a, b, z]);
+  }
+});
+
+test("prove both parents at a seam but never exclude unseen history", () => {
+  const right = "c".repeat(40);
+  const separate = "d".repeat(40);
+  const rows = [{sha:head, parents:[other, right]}, {sha:other, parents:[]}];
+  const truncated = referenceEvidence(rows, head, false);
+  assert.equal(truncated(right), "Ancestor");
+  assert.equal(truncated(head), "Same tip");
+  assert.equal(truncated(null), "No commit");
+  assert.equal(truncated(separate), "Unknown");
+  rows.push({sha:right, parents:[]});
+  assert.equal(referenceEvidence(rows, head, true)(separate), "Unknown");
+  assert.equal(referenceEvidence(rows, separate, false)(head), "Unknown");
+  assert.equal(referenceEvidence(rows, null, false)(head), "Unknown");
+  const complete = referenceEvidence(rows, head, false);
+  assert.equal(complete(separate), "Outside");
+  const refs = [unsupported, ref("refs/heads/diverged", {tip:separate}), remote, local];
+  const items = refCatalog(refs, complete, {column:"relation", descending:false});
+  assert.deepEqual(Array.from(items, item => item.status), ["Same tip", "Ancestor", "Outside", "No commit"]);
+});
+
+test("the ref cap stays searchable with a non-recursive walk and full SHA-256 identity", () => {
+  const id = n => "f".repeat(40) + n.toString(16).padStart(24,"0");
+  const commits = Array.from({length:1000}, (_, i) => ({sha:id(i), parents:[id(i + 1)]}));
+  const evidence = referenceEvidence(commits, id(0), false);
+  const input = Array.from({length:4096}, (_, i) => ref("refs/heads/topic/"+i, {object:id(i), tip:id(i)}));
+  const catalog = refCatalog(input, evidence, {column:"relation", descending:false});
+  assert.equal(catalog.filter(row => row.status === "Ancestor").length, 1000);
+  assert.equal(catalog.filter(row => row.status === "Unknown").length, 3095);
+  assert.equal(matchingRefs(catalog, id(4095), "", null)[0].ref, input[4095]);
+  assert.equal(evidence(id(0).slice(0,40)), "Unknown");
+});
+
+test("composition and stale rows cannot change the local comparison or log", () => {
+  const {pane, log, changes} = picker();
+  pane.baseRef = null;
+  pane.rebuild = () => assert.fail("unexpected ref comparison");
+  pane.ime.start();
+  pane.compare(remote);
+  pane.navigate(remote);
+  pane.ime.reset();
+  pane.compare({...remote});
+  log.revision++;
+  pane.compare(local);
+  assert.equal(pane.baseRef, null);
+  assert.deepEqual(changes, []);
 });

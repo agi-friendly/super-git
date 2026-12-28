@@ -13,6 +13,40 @@ at this revision, even when Rust already has a helper. **Gated** means an
 additional platform, storage, write or network contract must pass before
 the action can be offered. A disabled control does not count as parity.
 
+## Read surfaces and cutover checks
+
+Use the table below for the integrated baseline `f55be7e`. The historical
+inventory remains useful for finding the AppKit entry points. A separately
+built example never establishes access to ordinary workspaces.
+
+| AppKit flow | Standard Tauri entry and scope | Remaining gate |
+|---|---|---|
+| Open and browse history | Workspace reads one exact checkout. Organizer adds local registrations, tabs, spaces, a work target, saved messages and reading positions on both hosts. | Check native pickers and failed saves. The limited macOS copy rehearsal cannot migrate every existing profile. |
+| Manager and family approval | Both hosts support direct review. macOS adds parent search and Track Family. | Windows parent search in Manager Practice requires separate direct review. No implicit approval of a sibling. |
+| References and investigation | Work → Branches & Tags reads the loaded catalog on both hosts. Combined HEADs, Linked Work, columns, copy and text cues are available. | Branch Manager is a separate macOS example. Path cues, checkpoints and Overview are macOS Organizer features. |
+| Commit details and Files | On both hosts one verified revision can open Details, Files, folder history and supported Blame reads. | Modeless exploration across log sources remains open. The selected-files viewer and per-file counts have separate example gates. |
+| Working changes | The primary macOS Organizer can inspect supported staged and working versions and review staged sets. | Standard Windows status stays unavailable. Work Changes binds two sealed examples only. |
+| Execute and reconcile | Stage, Commit and Work History require the separate macOS Writer Lab and generated inputs. | Ordinary writes, multi-repository recovery and Windows write safety remain open. |
+| Transfer | The macOS Organizer can review locally. Fetch Practice has its own examples. | Standard packages cannot transfer. Live accounts and remote operations require separate approval. |
+
+### Windows branch inspection prerequisite
+
+Keep the macOS-only branch role isolated. A Windows port first needs a
+fixed-volume equivalent of the registered family proof. Bind the exact
+approved root, members, checkout generations and administrative slots.
+Reject any unapproved destination **before** opening the endpoint. Keep
+handle and identity evidence across the read, then recheck membership and
+the base ref and tip before publication. Reject stale tickets, aliases,
+junctions, replacement and unsupported layouts. A direct family read
+cannot substitute for a scoped proof.
+
+Compare a synthetic family with Git on NTFS, including equal tips,
+detached, locked and missing checkouts, different author and committer
+times and a changed comparison base. Keep working status unknown until
+a separate working reader is verified. Require native role refusals,
+cancellation, restart and unchanged profiles and Git data. The existing
+ordinary picker uses only one loaded log and cannot certify these cases.
+
 ## Run the references
 
 Start at the checkout root with a fresh external `SUPER_GIT_DOGFOOD_ROOT`.

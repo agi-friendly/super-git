@@ -143,6 +143,8 @@ async function runChecks(app: LogApp): Promise<void> {
     expect(row(99).querySelectorAll("svg path").length >= 2 && row(100).querySelector("svg path"));
     const edge = { sha: merge.sha, parents: merge.parents, next: next.sha, nextParents: next.parents, lanes };
 
+    stage = "local reference comparison " + repo;
+    checkLoadedRefs(app);
     stage = "oldest " + repo;
     scroll(2107);
     const saved = app.evidence();
@@ -198,6 +200,7 @@ async function runChecks(app: LogApp): Promise<void> {
     stage = "references " + repo;
     const remote = await scope("refs/remotes/origin/main");
     expect(remote !== head && h.head === head && active(0).parents[0] === head);
+    checkLoadedRefs(app);
     expect(await scope("ALL") === remote);
     const all = await checkShortPage(repo, size, remote, oldest.sha);
     stage = "tag and head " + repo;
@@ -223,6 +226,7 @@ async function runChecks(app: LogApp): Promise<void> {
       const head = active(0).sha;
       row(5).click();
       const chosen = active(5).sha;
+      checkLoadedRefs(app);
       expect(h.repo?.id === 1 && h.selected.size === 1 && head === app.info.repos[1].head);
       return { ok: true, firstReadyMs, repo: 1, head, selected: [chosen], index: 5 };
     }
