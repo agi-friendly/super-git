@@ -21,7 +21,10 @@ pub use discovery::{
 };
 
 #[cfg(windows)]
-pub use discovery::register;
+pub use discovery::{
+    register, scan_direct_candidates, standalone_assess, standalone_scan, with_direct_candidate,
+    Assessment, DirectCandidate, FinderBatch, StandaloneBatch, StandaloneCursor,
+};
 #[cfg(windows)]
 pub(super) fn windows_preflight(path: &Path) -> Result<(PathBuf, PathBuf, String)> {
     discovery::windows_preflight(path).map_err(|reason| invalid(reason).into())
