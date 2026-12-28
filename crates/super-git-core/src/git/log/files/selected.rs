@@ -424,3 +424,5 @@ pub fn inspect(input: Request, cancelled: impl Fn() -> bool) -> Result<Report> {
 
 #[cfg(all(test, unix))]
 mod tests;
+
+pub mod diff;

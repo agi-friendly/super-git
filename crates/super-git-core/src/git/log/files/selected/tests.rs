@@ -333,3 +333,225 @@ fn raw_parser_rejects_malformed_paths_status_and_bounds() {
     let bad = format!(":100644 100644 {oid} {oid} X\0file\0");
     assert!(parse(bad.as_bytes(), 40).is_err());
 }
+
+fn selected_diff(repo: &Path, picks: &[&str], path: &[u8]) -> diff::View {
+    diff::read(
+        diff::Query {
+            selection: Request {
+                selected: grants(repo, 0, picks),
+            },
+            source: 0,
+            token: encode(path),
+        },
+        || false,
+    )
+    .unwrap()
+}
+
+#[test]
+fn contiguous_accumulated_diff_exact_endpoints_and_revert() {
+    let d = setup();
+    let repo = d.path();
+    fs::write(repo.join("file"), b"first\n").unwrap();
+    let first = commit(repo, "first");
+    fs::write(repo.join("file"), b"middle\n").unwrap();
+    let middle = commit(repo, "middle");
+    fs::write(repo.join("file"), b"last\n").unwrap();
+    let last = commit(repo, "last");
+    let diff::View::Accumulated {
+        base,
+        revision,
+        selected,
+        no_net_changes,
+        text,
+        ..
+    } = selected_diff(repo, &[&last, &middle], b"file")
+    else {
+        panic!()
+    };
+    assert_eq!(base.as_deref(), Some(first.as_str()));
+    assert_eq!(revision, last);
+    assert_eq!(
+        selected
+            .iter()
+            .map(|s| s.commit.as_str())
+            .collect::<Vec<_>>(),
+        vec![&middle, &last]
+    );
+    assert!(!no_net_changes);
+    let oracle = output(
+        repo,
+        &[
+            "diff",
+            "--full-index",
+            "--no-renames",
+            &first,
+            &last,
+            "--",
+            "file",
+        ],
+        None,
+    );
+    assert_eq!(text.unwrap().as_bytes(), oracle);
+    let diff::View::Accumulated {
+        base,
+        no_net_changes,
+        text,
+        ..
+    } = selected_diff(repo, &[&first, &middle, &last], b"file")
+    else {
+        panic!()
+    };
+    assert!(base.is_none());
+    assert!(!no_net_changes);
+    assert!(text.unwrap().contains("+last"));
+    fs::write(repo.join("file"), b"first\n").unwrap();
+    let revert = commit(repo, "revert");
+    let diff::View::Accumulated {
+        no_net_changes,
+        text,
+        ..
+    } = selected_diff(repo, &[&middle, &last, &revert], b"file")
+    else {
+        panic!()
+    };
+    assert!(no_net_changes && text.is_none());
+    // Two selected commits: A introduces an edit, B reverts A. Preserve
+    // both touches in the union even though the accumulated patch is empty.
+    fs::write(repo.join("file"), b"change\n").unwrap();
+    let a = commit(repo, "A");
+    fs::write(repo.join("file"), b"first\n").unwrap();
+    let b = commit(repo, "Revert A");
+    let union = inspect(
+        Request {
+            selected: grants(repo, 0, &[&a, &b]),
+        },
+        || false,
+    )
+    .unwrap();
+    assert_eq!(union.rows.len(), 1);
+    assert_eq!(union.rows[0].changes.len(), 2);
+    assert!(matches!(
+        selected_diff(repo, &[&a, &b], b"file"),
+        diff::View::Accumulated {
+            no_net_changes: true,
+            text: None,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn sparse_and_rename_selected_diffs_are_separate_verified_edges() {
+    let d = setup();
+    let repo = d.path();
+    fs::write(repo.join("file"), b"first\n").unwrap();
+    let first = commit(repo, "first");
+    fs::write(repo.join("file"), b"omitted\n").unwrap();
+    let _omitted = commit(repo, "omitted");
+    fs::write(repo.join("file"), b"last\n").unwrap();
+    let last = commit(repo, "last");
+    let diff::View::Separate { edges, reason, .. } = selected_diff(repo, &[&first, &last], b"file")
+    else {
+        panic!()
+    };
+    assert!(reason.contains("not one contiguous"));
+    assert_eq!(edges.len(), 2);
+    assert!(edges[0].text.as_deref().unwrap().contains("+first"));
+    assert!(edges[1]
+        .text
+        .as_deref()
+        .unwrap()
+        .contains("-omitted\n+last"));
+    fs::rename(repo.join("file"), repo.join("other")).unwrap();
+    let renamed = commit(repo, "rename");
+    let diff::View::Separate { edges, reason, .. } =
+        selected_diff(repo, &[&last, &renamed], b"other")
+    else {
+        panic!()
+    };
+    assert!(reason.contains("Renamed"));
+    assert_eq!(edges.len(), 1);
+    assert_eq!(
+        edges[0].counterpart.as_deref(),
+        Some(encode(b"file").as_str())
+    );
+    assert!(edges[0]
+        .text
+        .as_deref()
+        .unwrap()
+        .contains("rename from file\nrename to other"));
+}
+
+#[test]
+fn selected_diff_rejects_unrelated_path_and_cross_repo_never_combines() {
+    let d = setup();
+    let repo = d.path();
+    fs::write(repo.join("file"), b"one\n").unwrap();
+    let first = commit(repo, "first");
+    fs::write(repo.join("file"), b"two\n").unwrap();
+    let second = commit(repo, "second");
+    let clone = tempfile::tempdir().unwrap();
+    git(
+        clone.path(),
+        &["clone", "-q", "--no-hardlinks", repo.to_str().unwrap(), "."],
+    );
+    let mut picks = grants(repo, 0, &[&first, &second]);
+    picks.extend(grants(clone.path(), 1, &[&second]));
+    let query = diff::Query {
+        selection: Request { selected: picks },
+        source: 0,
+        token: encode(b"file"),
+    };
+    assert!(
+        matches!(diff::read(query.clone(),||false).unwrap(),diff::View::Separate{edges,..} if edges.len()==2)
+    );
+    let mut wrong = query.clone();
+    wrong.token = encode(b"not selected");
+    assert!(diff::read(wrong, || false).is_err());
+    assert!(diff::read(query, || true).is_err());
+}
+
+#[test]
+fn sha256_root_range_and_type_change_are_verified() {
+    let d = tempfile::tempdir().unwrap();
+    let repo = d.path();
+    git(
+        repo,
+        &[
+            "init",
+            "-q",
+            "-b",
+            "main",
+            "--template=",
+            "--object-format=sha256",
+        ],
+    );
+    fs::write(repo.join("file"), b"target\n").unwrap();
+    let first = commit(repo, "first");
+    fs::remove_file(repo.join("file")).unwrap();
+    std::os::unix::fs::symlink("target", repo.join("file")).unwrap();
+    let last = commit(repo, "type change");
+    let report = inspect(
+        Request {
+            selected: grants(repo, 0, &[&first, &last]),
+        },
+        || false,
+    )
+    .unwrap();
+    check_oracle(&report, 0, repo);
+    check_oracle(&report, 1, repo);
+    assert_eq!(report.rows[0].changes[1].kind, Kind::TypeChanged);
+    let diff::View::Accumulated {
+        base,
+        revision,
+        text,
+        ..
+    } = selected_diff(repo, &[&first, &last], b"file")
+    else {
+        panic!()
+    };
+    assert!(base.is_none());
+    assert_eq!(revision, last);
+    assert!(text.unwrap().contains("new file mode 120000"));
+}
