@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Branches &amp; Worktrees · Super Git Practice</title>
+  <link rel="stylesheet" href="app.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Branches &amp; Worktrees</h1>
+    <span class="practice">Practice · Read-only</span>
+    <span id="base"></span>
+  </header>
+  <div class="toolbar">
+    <div role="group" aria-label="Show">
+      <button id="all" aria-pressed="true">All</button>
+      <button id="worktrees" aria-pressed="false">Worktrees</button>
+      <button id="branches" aria-pressed="false">Branches</button>
+    </div>
+    <input type="search" id="search" aria-label="Search branches, upstreams, SHAs, subjects and paths"
+           placeholder="Branch, upstream, SHA, subject or path" spellcheck="false" autocomplete="off" autocapitalize="off">
+    <span id="count" role="status">Reading local snapshot…</span>
+  </div>
+  <main>
+    <table aria-label="Local branch tips and worktree HEADs">
+      <thead><tr id="columns"></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p id="empty" hidden>No matching rows.</p>
+    <p id="failure" role="alert" hidden>Could not verify this practice snapshot. Reopen Practice to try again.</p>
+  </main>
+  <section aria-label="Selected row">
+    <dl id="details"></dl>
+  </section>
+  <footer>Table dates are UTC. Details keep recorded offsets. Commit dates do not show last worktree use or whether a branch is safe to delete.</footer>
+</body>
+</html>

@@ -4,6 +4,10 @@ edition.workspace = true
 license.workspace = true
 version.workspace = true
 
+[features]
+# Only the separate synthetic branch inspector opts into this reader.
+branch-practice = []
+
 [dependencies]
 directories.workspace = true
 serde.workspace = true

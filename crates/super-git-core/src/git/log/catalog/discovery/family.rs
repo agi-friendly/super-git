@@ -489,6 +489,35 @@ impl Snapshot {
     }
 }
 
+// Keep the practice reader on the same all-siblings proof as Track Family.
+// It may only inspect direct children of its single synthetic root.
+#[cfg(feature = "branch-practice")]
+impl FamilyResult {
+    pub(crate) fn under(root: &Path, main: &Entry) -> Check<(String, Vec<Entry>)> {
+        let snapshot = inspect_family(FamilyQuery {
+            path: main.path.clone(),
+            family: main.family.clone(),
+            instance: main.instance.clone(),
+            git_dir: main.git_dir.clone(),
+            included_only: false,
+            roots: Some(vec![root.to_owned()]),
+            parents: None,
+            proof: None,
+        })?;
+        if snapshot.excluded != 0 {
+            return Err(SCOPE);
+        }
+        Ok((
+            snapshot.proof,
+            snapshot
+                .entries
+                .into_iter()
+                .map(|member| member.entry)
+                .collect(),
+        ))
+    }
+}
+
 pub fn inspect_family(query: FamilyQuery) -> Check<FamilyResult> {
     let main = query.primary()?;
     let before = Snapshot::inspect(&query, main)?;

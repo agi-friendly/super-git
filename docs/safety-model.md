@@ -19,6 +19,12 @@ Each window uses a separate session. Changing a viewing scope grants no
 authority to pin a target or mutate Git. Status is unavailable. A cached
 remote-tracking ref says nothing about current server state.
 
+The separate [branch inspector](../desktop/tauri/branch-practice/README.md)
+uses a generated family and a private home. It compares the sealed example
+before and after inspection and rejects stale or outside family metadata.
+A missing checkout or failed status is never treated as clean. Neither
+tip age nor reachability confers permission to modify or remove anything.
+
 The [Organizer](adr/0029-tauri-workspace.md) adds explicit local checkout
 and family review. The launcher handles native choices. The application
 revalidates scoped grants, their directory generations and selected

@@ -16,6 +16,8 @@ use crate::git::worktree::parse_worktree_list;
 use crate::model::WorktreeInfo;
 use crate::Result;
 
+#[cfg(all(unix, feature = "branch-practice"))]
+pub mod branches;
 pub mod catalog;
 mod changes;
 pub mod checkpoint;

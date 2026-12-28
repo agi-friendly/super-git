@@ -19,6 +19,10 @@ transport is confined to an optional macOS practice build. User repository
 transfers, work execution receipts and Windows working status remain gated.
 
 
+[Branch Practice](../desktop/tauri/branch-practice/README.md) evaluates a
+local branch and worktree table on synthetic macOS data. Adoption in a
+regular workspace and Windows validation remain open.
+
 [The first Tauri slice](adr/0028-tauri-log.md) targets macOS and Windows
 with a shared read-only log. Verify both platform webviews and native
 input independently. The [Organizer](adr/0029-tauri-workspace.md) adds linked checkout grants,

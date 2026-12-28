@@ -16,6 +16,15 @@ commit ID and keeps a temporary reading position. It has no write adapter,
 path input or connection to the AppKit session store. See the
 [build and verification guide](../desktop/tauri/README.md).
 
+### Branch and worktree experiment
+
+[Branch Practice](../desktop/tauri/branch-practice/README.md) has its own
+macOS Tauri build. Only this build opts into the core branch reader.
+Before creating its window it binds a fixed example to its scoped family,
+checks branch tips in batches and pairs them with verified worktree
+records. The renderer receives an immutable snapshot. Its only other
+command reports the hidden interaction check as a boolean.
+
 ### Tauri Organizer
 
 [ADR 0029](adr/0029-tauri-workspace.md) adds a primary-window catalog.
