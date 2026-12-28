@@ -72,6 +72,23 @@ pub struct ChangedFile {
 }
 
 pub fn inspect(request: HistoryRequest) -> Result<CommitDetails> {
+    inspect_history(request, None)
+}
+
+/// Verify a native work receipt for the original checkout generation.
+/// A reachable older commit can be inspected without resolving a lost write.
+pub fn inspect_member(request: HistoryRequest, expected_member: &str) -> Result<CommitDetails> {
+    if request.proof.is_none() {
+        return Err(invalid("A work receipt is required for this checkout.").into());
+    }
+    super::verify_member(&request.path, &request.git_dir, expected_member)?;
+    inspect_history(request, Some(expected_member))
+}
+
+fn inspect_history(
+    request: HistoryRequest,
+    expected_member: Option<&str>,
+) -> Result<CommitDetails> {
     let page = read_log(LogRequest {
         path: request.path.clone(),
         git_dir: Some(request.git_dir.clone()),
@@ -83,6 +100,9 @@ pub fn inspect(request: HistoryRequest) -> Result<CommitDetails> {
     })?;
     if page.instance.is_empty() || page.instance != request.instance {
         return Err(invalid("The original repository instance is unavailable.").into());
+    }
+    if expected_member.is_some_and(|member| member != page.member_id) {
+        return Err(invalid("The original checkout generation is unavailable.").into());
     }
     let tip = page
         .head
@@ -97,8 +117,9 @@ pub fn inspect(request: HistoryRequest) -> Result<CommitDetails> {
     // changing any byte of the selected commit or its receipt.
     let git = Git::default();
     let boundary = graph_boundary(&git, &page.path)?;
-    let mut details = commit_details(&request.path, &request.sha)?;
 
+    // Bind the saved work before reading its patch. A missing or mismatched
+    // receipt must never fall back to a plain object lookup.
     let evidence = if let Some(proof) = request.proof {
         let check = ReconcileInput {
             path: request.path.clone(),
@@ -110,12 +131,20 @@ pub fn inspect(request: HistoryRequest) -> Result<CommitDetails> {
             head: proof.parent,
             branch: proof.branch,
         };
-        let receipt = historical_receipt(&check)?;
-        if receipt.commit != details.sha
-            || receipt.tree != details.tree
-            || receipt.tree != proof.tree
-            || details.parents != [receipt.parent.as_str()]
-        {
+        let receipt = historical_receipt(&check, expected_member)?;
+        if receipt.commit != request.sha || receipt.tree != proof.tree {
+            return Err(
+                invalid("The historical commit differs from the saved work receipt.").into(),
+            );
+        }
+        Some((check, receipt))
+    } else {
+        None
+    };
+
+    let mut details = commit_details(&request.path, &request.sha)?;
+    if let Some((_, receipt)) = &evidence {
+        if receipt.tree != details.tree || details.parents != [receipt.parent.as_str()] {
             return Err(
                 invalid("The historical commit differs from the saved work receipt.").into(),
             );
@@ -127,10 +156,7 @@ pub fn inspect(request: HistoryRequest) -> Result<CommitDetails> {
                 );
             }
         }
-        Some((check, receipt))
-    } else {
-        None
-    };
+    }
 
     // The branch can have advanced since the original commit. It must still
     // contain this ID and remain stable while assembling this inspection.
@@ -150,7 +176,7 @@ pub fn inspect(request: HistoryRequest) -> Result<CommitDetails> {
         return Err(invalid("The current branch or HEAD changed. Reload the history.").into());
     }
     if let Some((check, receipt)) = evidence {
-        if historical_receipt(&check)? != receipt {
+        if historical_receipt(&check, expected_member)? != receipt {
             return Err(invalid("The receipt changed during verification.").into());
         }
         details.verified = true;

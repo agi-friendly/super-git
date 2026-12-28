@@ -50,6 +50,8 @@ impl Source {
 #[serde(deny_unknown_fields)]
 enum Operation {
     Catalog,
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    WorkHistory(Box<crate::writer::history::ProofRead>),
     Family {
         boundary: Option<PathBuf>,
     },
@@ -223,6 +225,15 @@ pub fn statistics(
         Operation::Statistics(Box::new(plan.clone())),
         cancel,
     )
+}
+
+#[cfg(all(target_os = "macos", feature = "workspace-write-lab", not(test)))]
+pub(crate) fn recorded_work(
+    source: &Source,
+    request: crate::writer::history::ProofRead,
+    cancel: &AtomicBool,
+) -> Result<crate::writer::history::Evidence, String> {
+    invoke(source, Operation::WorkHistory(Box::new(request)), cancel)
 }
 
 pub fn revision(
@@ -644,6 +655,8 @@ fn invoke_checked<T: DeserializeOwned>(
                 ..
             }
         );
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    let local_scratch = local_scratch || matches!(operation, Operation::WorkHistory(_));
     let data = serde_json::to_vec(&(source, operation)).map_err(|_| FAILED)?;
     if data.len() > if tracking { FAMILY_INPUT } else { INPUT } {
         return Err(LIMIT.into());
@@ -954,6 +967,8 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
         return Err(FAILED.into());
     }
     match operation {
+        #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+        Operation::WorkHistory(query) => reply(crate::writer::history::read_proof(&source, *query)),
         #[cfg(target_os = "macos")]
         Operation::Patch(plan) => {
             let anchor = plan.anchor();

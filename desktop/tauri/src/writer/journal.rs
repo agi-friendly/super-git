@@ -34,6 +34,7 @@ const FULL: &str =
     "The operation record exceeds its storage limit. No additional attempt can start.";
 const STALE: &str = "This operation does not match the current unresolved attempt.";
 const PENDING: &str = "Check the previous operation before starting another.";
+const REFRESH: &str = "Refresh Work History and choose a recorded attempt.";
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -42,6 +43,7 @@ enum Record {
     Finish(ResultRecord),
 }
 
+#[derive(Clone)]
 pub(super) struct Attempt {
     pub intent: Intent,
     pub outcome: Option<ResultRecord>,
@@ -56,6 +58,7 @@ pub(super) struct Journal {
 struct History {
     latest: Option<Attempt>,
     ids: HashSet<String>,
+    selected: Vec<Attempt>,
 }
 
 impl History {
@@ -98,7 +101,11 @@ impl Journal {
     }
 
     fn verified(&self) -> Result<History, String> {
-        let (history, head) = self.files.read()?;
+        self.verified_matching(|_, _| false)
+    }
+
+    fn verified_matching(&self, include: impl Fn(usize, usize) -> bool) -> Result<History, String> {
+        let (history, head) = self.files.read_matching(include)?;
         if head != self.head {
             return Err(INVALID.into());
         }
@@ -107,6 +114,34 @@ impl Journal {
 
     pub(super) fn latest(&self) -> Result<Option<Attempt>, String> {
         Ok(self.verified()?.latest)
+    }
+
+    pub(super) fn page(
+        &self,
+        offset: usize,
+        limit: usize,
+    ) -> Result<(usize, Vec<Attempt>, [u8; 32]), String> {
+        if !(1..=50).contains(&limit) || offset >= MAX_ATTEMPTS {
+            return Err(REFRESH.into());
+        }
+        let range = offset..offset + limit;
+        let mut history = self.verified_matching(|_, newer| range.contains(&newer))?;
+        let total = history.ids.len();
+        if offset != 0 && offset >= total {
+            return Err(REFRESH.into());
+        }
+        history.selected.reverse();
+        Ok((total, history.selected, self.head))
+    }
+
+    pub(super) fn recorded(&self, ordinal: usize, seal: [u8; 32]) -> Result<Attempt, String> {
+        if !(1..=MAX_ATTEMPTS).contains(&ordinal) || seal != self.head {
+            return Err(REFRESH.into());
+        }
+        self.verified_matching(|number, _| number == ordinal)?
+            .selected
+            .pop()
+            .ok_or_else(|| REFRESH.into())
     }
 
     pub(super) fn begin(&mut self, intent: &Intent) -> Result<(), String> {
@@ -244,6 +279,13 @@ impl Files {
     }
 
     fn read(&self) -> Result<(History, [u8; 32]), String> {
+        self.read_matching(|_, _| false)
+    }
+
+    fn read_matching(
+        &self,
+        include: impl Fn(usize, usize) -> bool,
+    ) -> Result<(History, [u8; 32]), String> {
         // Check both files across the whole read. The first can change
         // while reading the second or validating a long history.
         let before = self.verify_paths()?;
@@ -262,6 +304,14 @@ impl Files {
             }
             if n > 0 {
                 history.accept(serde_json::from_slice(line).map_err(|_| INVALID)?)?;
+                // Each later attempt has two seals except a possible pending tail.
+                // Collect only requested rows, but verify the entire chain before returning.
+                let attempt = history.latest.as_ref().ok_or(INVALID)?;
+                if (attempt.outcome.is_some() || seals.len() == 0)
+                    && include(history.ids.len(), seals.len().div_ceil(2))
+                {
+                    history.selected.push(attempt.clone());
+                }
             }
         }
         if seals.next().is_some() || self.verify_paths()? != before {

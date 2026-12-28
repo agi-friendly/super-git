@@ -162,6 +162,24 @@ snapshot. Only the lab's independent grant can create an intent and ask
 for confirmation. The ordinary application has no route to that planner
 or executor.
 
+### Writer Lab history
+
+The optional Writer Lab reads its existing version 1 journal in newest-first
+pages of 50. A native ticket binds the window, page coordinates and verified
+seal. Opening one row checks the entire journal, derives its original
+registration and requests a read-only proof through the bounded worker.
+The history inspector owns a cancellation generation independent of the
+writer's one-use decision. No recovery or execution token is returned.
+
+The modern historical commit reader requires an exact checkout generation
+and a v2 binding for the attempt. Unlike reconciliation it permits a later
+tip when the original commit is still reachable. The host checks the
+restricted loose object store before and after the worker. The UI exposes
+the committed message and patch only for a verified commit. For older
+staging it checks the live index and its installation receipt separately.
+See [Work History](../desktop/tauri/WRITER-LAB.md#work-history) for the
+scope of the recorded metadata.
+
 ### Family observation in Tauri
 
 A primary macOS Organizer can record a bounded set of direct parent

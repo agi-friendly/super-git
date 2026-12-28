@@ -647,6 +647,8 @@ fn run() -> Result<(), String> {
             fetch::fetch_review,
             #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
             writer::write_review,
+            #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+            writer::history::work_history,
             catalog,
             history,
             cancel,

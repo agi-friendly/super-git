@@ -1,4 +1,6 @@
 use super::*;
+use crate::reader::Checkout;
+use crate::writer::{Kind, Proof};
 use std::fs::{self, Permissions};
 use std::os::unix::fs::{symlink, PermissionsExt};
 use tempfile::{tempdir, TempDir};
@@ -9,6 +11,138 @@ fn fixture() -> (TempDir, PathBuf, Journal) {
     fs::set_permissions(&path, Permissions::from_mode(0o700)).unwrap();
     let journal = Journal::open(&path, true).unwrap();
     (tmp, path, journal)
+}
+
+fn intent(root: &Path) -> Intent {
+    let path = root.join("Garden");
+    Intent {
+        id: Uuid::new_v4().to_string(),
+        action: Kind::Stage,
+        checkout: Checkout {
+            git_dir: path.join(".git"),
+            path,
+            family: "family".into(),
+            instance: "instance".into(),
+            member_id: "member".into(),
+            identity: "identity".into(),
+            name: "Garden".into(),
+            branch: "main".into(),
+            main: true,
+            scope: None,
+        },
+        head: "a".repeat(40),
+        plan: "plan".into(),
+        paths: vec!["map.txt".into()],
+        index: "b".repeat(64),
+    }
+}
+
+fn finish(journal: &mut Journal, intent: &Intent, proof: Proof) {
+    let result = ResultRecord {
+        id: intent.id.clone(),
+        proof,
+    };
+    journal.finish(&intent.id, &result).unwrap();
+}
+
+#[test]
+fn only_the_first_page_can_be_empty_and_queries_are_bounded() {
+    let (_tmp, _, journal) = fixture();
+    let (total, page, head) = journal.page(0, 50).unwrap();
+    assert_eq!(total, 0);
+    assert!(page.is_empty());
+    assert!(journal.recorded(1, head).is_err());
+    for (offset, limit) in [(1, 1), (0, 0), (0, 51), (usize::MAX, 1), (0, usize::MAX)] {
+        assert!(journal.page(offset, limit).is_err());
+    }
+}
+
+#[test]
+fn pages_count_attempts_newest_first_including_a_pending_tail_after_restart() {
+    let (_tmp, path, mut journal) = fixture();
+    let first = intent(&path);
+    journal.begin(&first).unwrap();
+    finish(&mut journal, &first, Proof::NotApplied);
+    let second = intent(&path);
+    journal.begin(&second).unwrap();
+    let staged = Proof::Staged {
+        index: "c".repeat(64),
+    };
+    finish(&mut journal, &second, staged.clone());
+    let pending = intent(&path);
+    journal.begin(&pending).unwrap();
+    drop(journal);
+
+    let evidence = || [RECORDS, SEALS].map(|file| fs::read(path.join(file)).unwrap());
+    let before = evidence();
+    let journal = Journal::open(&path, false).unwrap();
+    let (total, page, head) = journal.page(0, 2).unwrap();
+    assert_eq!((total, page.len()), (3, 2));
+    assert!(page[0].intent == pending && page[0].outcome.is_none());
+    assert!(page[1].intent == second && page[1].outcome.as_ref().unwrap().proof == staged);
+    let (total, page, older_head) = journal.page(2, 2).unwrap();
+    assert_eq!((total, page.len(), older_head), (3, 1, head));
+    assert!(page[0].intent == first);
+    assert!(page[0].outcome.as_ref().unwrap().proof == Proof::NotApplied);
+    assert!(journal.page(3, 1).is_err());
+    assert!(journal.recorded(0, head).is_err());
+    assert!(journal.recorded(4, head).is_err());
+    assert!(journal.recorded(1, head).unwrap().intent == first);
+    assert!(journal.recorded(2, head).unwrap().intent == second);
+    assert!(journal.recorded(3, head).unwrap().outcome.is_none());
+    assert!(journal.latest().unwrap().unwrap().intent == pending);
+    assert!(journal.verified().unwrap().selected.is_empty());
+    assert_eq!(evidence(), before);
+}
+
+#[test]
+fn a_record_ticket_expires_on_finish_or_append_even_for_older_rows() {
+    let (_tmp, path, mut journal) = fixture();
+    let first = intent(&path);
+    journal.begin(&first).unwrap();
+    let (_, _, pending) = journal.page(0, 1).unwrap();
+    finish(&mut journal, &first, Proof::NotApplied);
+    assert!(journal.recorded(1, pending).is_err());
+    let (_, rows, completed) = journal.page(0, 1).unwrap();
+    assert!(rows[0].outcome.is_some());
+    journal.begin(&intent(&path)).unwrap();
+    assert!(journal.recorded(1, completed).is_err());
+    let (_, _, current) = journal.page(0, 1).unwrap();
+    assert!(journal.recorded(1, current).unwrap().intent == first);
+}
+
+#[test]
+fn damage_outside_the_requested_page_blocks_both_lookups() {
+    let (_tmp, path, mut journal) = fixture();
+    let first = intent(&path);
+    journal.begin(&first).unwrap();
+    finish(&mut journal, &first, Proof::NotApplied);
+    journal.begin(&intent(&path)).unwrap();
+    let (_, _, head) = journal.page(0, 1).unwrap();
+    let mut proofs = fs::read(path.join(SEALS)).unwrap();
+    proofs[32] ^= 1;
+    fs::write(path.join(SEALS), proofs).unwrap();
+    assert!(journal.page(0, 1).is_err());
+    assert!(journal.recorded(2, head).is_err());
+}
+
+#[test]
+fn a_sealed_but_mismatched_finish_blocks_earlier_rows() {
+    let (_tmp, path, mut journal) = fixture();
+    let first = intent(&path);
+    journal.begin(&first).unwrap();
+    finish(&mut journal, &first, Proof::NotApplied);
+    journal.begin(&intent(&path)).unwrap();
+    let wrong = Record::Finish(ResultRecord {
+        id: first.id,
+        proof: Proof::NotApplied,
+    });
+    let mut bytes = serde_json::to_vec(&wrong).unwrap();
+    bytes.push(b'\n');
+    journal.head = seal(journal.head, &bytes);
+    journal.files.persist(&bytes, &journal.head).unwrap();
+    assert!(journal.page(1, 1).is_err());
+    assert!(journal.recorded(1, journal.head).is_err());
 }
 
 #[test]

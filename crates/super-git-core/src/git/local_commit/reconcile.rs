@@ -219,9 +219,15 @@ fn bound_receipt(
 
 // A historical receipt proves association only. Its caller must independently
 // check the object and current ancestry. It cannot resolve a pending write.
-pub(super) fn historical_receipt(input: &ReconcileInput) -> Result<Receipt> {
+pub(super) fn historical_receipt(
+    input: &ReconcileInput,
+    expected_member: Option<&str>,
+) -> Result<Receipt> {
     validate_input(input)?;
-    let (_, receipt) = bound_receipt(input, None)?;
+    if expected_member.is_some() {
+        require_attempt(input)?;
+    }
+    let (_, receipt) = bound_receipt(input, expected_member)?;
     Ok(receipt)
 }
 
@@ -361,6 +367,11 @@ pub fn reconcile(input: &ReconcileInput) -> Result<Receipt> {
 /// Check a recorded write attempt without issuing a new approval. Only a
 /// v2 binding proves the member and the exact UUID generated for this attempt.
 pub fn reconcile_attempt(input: &ReconcileInput, member_id: &str) -> Result<Receipt> {
+    require_attempt(input)?;
+    verify_completion(input, Some(member_id))
+}
+
+fn require_attempt(input: &ReconcileInput) -> Result<()> {
     // Native attempt IDs are canonical lowercase UUIDv4. Older callers
     // can also have unscoped or non-v4 records.
     if !input.work_id.as_deref().is_some_and(|id| {
@@ -370,7 +381,7 @@ pub fn reconcile_attempt(input: &ReconcileInput, member_id: &str) -> Result<Rece
     }) {
         return Err(invalid("The approved attempt UUID is required.").into());
     }
-    verify_completion(input, Some(member_id))
+    Ok(())
 }
 
 fn verify_completion(input: &ReconcileInput, expected_member: Option<&str>) -> Result<Receipt> {

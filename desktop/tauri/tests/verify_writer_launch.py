@@ -193,7 +193,7 @@ def verify(default_app, setup_only):
         primary = report["primary"]
         assert report["ok"] is True and report["secondary"] is None
         assert all(primary[key] is True for key in ("ok", "writer", "stage", "commit", "retained"))
-        assert primary["cancelled"] == 2
+        assert primary["cancelled"] == 2 and primary["emptyHistory"]
         sample, = set(parent.iterdir()) - existing
         assert sample.name.startswith("workspace-check-writer-")
         assert digest(fixed) == damaged and oracle(sample, env) == heads
