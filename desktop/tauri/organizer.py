@@ -1,6 +1,7 @@
 """Launch the local organizer or its isolated examples with a native folder broker."""
 
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
@@ -311,7 +312,7 @@ def workspace_check(base):
     return profile
 
 
-def launch(profile, expected, check, home, app):
+def launch(profile, expected, check, home, app, *, timing=False):
     mode = "--manager-practice" if expected is not None else "--organizer"
     flags = ["--check"] if check else []
     env = practice.isolated(home)
@@ -321,14 +322,22 @@ def launch(profile, expected, check, home, app):
                        SG_CHANGES_XDG=str(profile.parent / "xdg"))
         else:
             changes_settings(env, os.environ)
+    if timing:
+        if not check or expected is None or app != practice.APP:
+            raise ValueError("Timing requires a hidden Manager Practice check.")
+        import manager_timing
+        env["SG_MANAGER_CHECK_TIMING"] = "1"
     with subprocess.Popen([app, *flags, mode, profile], cwd=home, env=env,
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE if timing else None) as child:
         try:
-            report = broker(child, profile, expected, check, home)
+            # Keep the stdout picker and final report protocol unchanged.
+            with manager_timing.capture(child, profile.parent.parent) if timing else nullcontext():
+                report = broker(child, profile, expected, check, home)
+                code = child.wait()
         except BaseException:
             child.kill()
             raise
-        code = child.wait()
     if report is not None:
         sys.stdout.buffer.write(report + b"\n")
         if not code and not json.loads(report)["ok"]:
@@ -360,6 +369,7 @@ def main():
     parser.add_argument("--fresh", action="store_true", help="Use a new profile for this invocation only")
     parser.add_argument("--setup-only", action="store_true", help="Print the profile directory and exit")
     parser.add_argument("--check", action="store_true", help="Check a disposable catalog in a hidden window")
+    parser.add_argument("--timing", action="store_true", help="Keep a private timing trace of --check")
     parser.add_argument("--check-changes", action="store_true",
                         help="Test an empty macOS Organizer on new synthetic checkouts")
     parser.add_argument("--selected-files", action="store_true",
@@ -370,6 +380,8 @@ def main():
     copies.add_argument("--copied", metavar="ID", help="Open a previously verified copy on this Mac")
     args = parser.parse_args()
     demo = args.mode == "practice"
+    if args.timing and (not demo or not args.check or args.selected_files or args.setup_only or args.check_changes):
+        parser.error("--timing requires a standard hidden Manager Practice check.")
     app = practice.APP
     if args.selected_files:
         if not demo or sys.platform != "darwin":
@@ -428,7 +440,7 @@ def main():
         sys.stdout.buffer.write((str(profile) + "\n").encode("utf-8"))
         return 0
     with tempfile.TemporaryDirectory(dir=base) as home:
-        result = launch(profile, expected, args.check or args.check_changes, home, app)
+        result = launch(profile, expected, args.check or args.check_changes, home, app, timing=args.timing)
         if args.check_changes and digest(profile.parent / "repos") != before:
             raise ValueError("Workspace check changed its Git fixtures.")
         return result

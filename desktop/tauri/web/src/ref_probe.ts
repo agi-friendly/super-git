@@ -55,6 +55,7 @@ async function checkRefPicker(app: LogApp, restart: boolean) {
   expect(!dialog.open && h.revision === initial && document.activeElement === app.grid);
   expect(JSON.stringify(app.evidence()) === JSON.stringify(saved));
 
+  managerStage("ref-remote");
   stage = "refs composition and named view";
   ui("browse-refs").click();
   expect(dialog.open);
@@ -82,11 +83,13 @@ async function checkRefPicker(app: LogApp, restart: boolean) {
   expect(dialog.open && detail().includes(remote.name) && !detail().includes(tag.name));
   ui("ref-open").click();
   expect(!dialog.open && h.scope === remote.name && !h.busy);
+  managerStage("ref-return");
   app.scope.value = saved.scope;
   app.scope.dispatchEvent(new Event("change", { bubbles: true }));
   await app.settled();
   expect(app.evidence().active === saved.active && app.evidence().first === saved.first &&
     Math.abs(app.evidence().pixel - saved.pixel) * devicePixelRatio <= 1);
+  managerStage("ref-oldest");
   ui("oldest").click();
   await app.settled();
   app.scroll.scrollTop = (saved.first - h.offset) * 30 + saved.pixel;

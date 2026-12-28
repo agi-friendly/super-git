@@ -202,8 +202,21 @@ def verify():
 
     expected = oracle(profile, home)
     reports = []
+    flags = ["--timing"] if sys.argv[1:] == ["--timing"] else []
     for restart in (False, True):
-        reports.append(check_report(launch(env), restart, expected))
+        # The setup and corrupt-profile control stay unchanged. Make the
+        # trace discoverable even if the app never publishes its report.
+        proc = launch(env, *flags)
+        if flags:
+            import manager_timing
+            traces = list(profile.parent.parent.glob("manager-timing-*.jsonl"))
+            assert len(traces) == 1 + int(restart)
+            for trace in traces:
+                if not manager_timing.summary(trace)["reported_ok"]:
+                    print("Incomplete Manager check", base.name, trace.name, file=sys.stderr)
+        reports.append(check_report(proc, restart, expected))
+        if flags:
+            assert all(manager_timing.summary(trace)["reported_ok"] for trace in traces)
         assert state.is_file() and organizer.digest(repos) == before and same_index()
         check_saved(state, reports[-1])
     first, restored = reports
@@ -220,7 +233,8 @@ def verify():
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run without -O so all assertions are checked.")
-    if sys.argv[1:] and (sys.argv[1:] != ["--selected-files"] or sys.platform != "darwin"):
-        raise SystemExit("Only macOS supports the optional --selected-files check.")
+    if sys.argv[1:] not in ([], ["--timing"]):
+        if sys.argv[1:] != ["--selected-files"] or sys.platform != "darwin":
+            raise SystemExit("Use --timing or the separate macOS --selected-files check.")
     os.umask(0o077)
     verify()

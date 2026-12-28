@@ -48,6 +48,7 @@ async function checkCombined(app: LogApp): Promise<void> {
       control("combined-status").textContent?.startsWith(n + " shown ·"), "loaded rows " + n);
   }
 
+  managerStage("combined-open");
   control("show-combined").click();
   await pane.settled();
   expect(control<HTMLDialogElement>("combined-dialog").open, "opened");
@@ -59,6 +60,7 @@ async function checkCombined(app: LogApp): Promise<void> {
   expect(selected().dataset.source === "viewer" && selected().dataset.sha === before.active, "linked HEAD");
   filter(map.path);
   count(100);
+  managerStage("combined-key");
   press("End");
   const anchor = selected();
   expect(anchor.dataset.source === "target" && anchor.dataset.combinedRow === "99", "keyboard to Map 100");
@@ -76,6 +78,7 @@ async function checkCombined(app: LogApp): Promise<void> {
   const search = control<HTMLInputElement>("combined-search");
   search.focus({ preventScroll: true });
   const key = selected().dataset.key;
+  managerStage("combined-scroll");
   list.scrollTop = list.scrollHeight - list.clientHeight - 73;
   // Hidden webviews may not deliver the native event. Exercise the same
   // handler twice while the real paired reader has a request outstanding.
@@ -93,6 +96,7 @@ async function checkCombined(app: LogApp): Promise<void> {
   filter("");
   count(301);
 
+  managerStage("combined-cancel");
   control("combined-next").click();
   control("combined-close").click();
   await pane.settled();

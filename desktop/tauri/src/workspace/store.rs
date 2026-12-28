@@ -141,6 +141,7 @@ impl Store {
     }
 
     pub fn save(&mut self, bytes: Vec<u8>) -> Result<(), String> {
+        let _span = crate::timing::Span::start("host", "save");
         if bytes.len() > MAX_BYTES {
             return Err("This workspace exceeds the 8 MiB profile limit.".into());
         }

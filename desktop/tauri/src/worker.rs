@@ -28,6 +28,7 @@ const FAILED: &str = "The isolated history reader could not complete this reques
 const GIT: &str = "Git was not found in a supported installation directory on PATH.";
 const LIMIT: &str = "The request or history exceeds the reader limits.";
 const CANCELLED: &str = "History request cancelled.";
+const TIMEOUT_ERROR: &str = "History request timed out. Retry or choose a narrower branch.";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Source {
@@ -114,6 +115,58 @@ enum Operation {
         identity: String,
         request: ReadRequest,
     },
+}
+
+impl Operation {
+    // Never format the Debug representation of an operation: it may
+    // contain a path, draft, identity or authorization evidence.
+    fn timing_name(&self) -> &'static str {
+        use crate::revision::Action as Revision;
+        match self {
+            Self::Catalog => "catalog",
+            Self::Family { .. } => "family",
+            Self::ReviewFamily => "review-family",
+            Self::Overview => "overview",
+            Self::Track(_) => "track",
+            Self::Preview { .. } => "preview",
+            Self::Signals { .. } => "signals",
+            Self::Link(_) => "link",
+            #[cfg(target_os = "macos")]
+            Self::Patch(_) => "patch",
+            #[cfg(target_os = "macos")]
+            Self::Statistics(_) => "statistics",
+            Self::Revision { action, .. } => match action {
+                Revision::Head => "revision-head",
+                Revision::Details => "revision-details",
+                Revision::Tree(_) => "revision-tree",
+                Revision::Blob(_) => "revision-blob",
+                Revision::Blame { .. } => "revision-blame",
+                Revision::Trace { .. } => "revision-trace",
+                Revision::History(_) => "revision-history",
+                Revision::Diff { .. } => "revision-diff",
+            },
+            Self::Changes { .. } => "changes",
+            #[cfg(windows)]
+            Self::Find { .. } => "find",
+            #[cfg(windows)]
+            Self::ReviewDirect { .. } => "review-direct",
+            Self::Scan { .. } => "scan",
+            Self::Verify { .. } => "verify",
+            Self::Read { request, .. } => match request.mode.as_str() {
+                "oldest" => "oldest",
+                "window" => "window",
+                "restore" => "restore",
+                "page" if request.offset > 0 => "next",
+                _ => "read",
+            },
+            #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
+            Self::FetchReview { .. } => "fetch-review",
+            #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+            Self::WorkHistory(_) => "work-history",
+            #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+            Self::Selected { .. } | Self::Follow { .. } => "selection",
+        }
+    }
 }
 
 pub fn track(
@@ -634,6 +687,24 @@ fn invoke_checked<T: DeserializeOwned>(
     cancel: &AtomicBool,
     before_dispatch: impl FnOnce() -> Result<(), String>,
 ) -> Result<T, String> {
+    let span = crate::timing::Span::start("worker", operation.timing_name());
+    let result = dispatch(source, operation, cancel, before_dispatch, &span);
+    span.end(match result.as_ref().err().map(String::as_str) {
+        None => "ok",
+        Some(CANCELLED) => "cancel",
+        Some(TIMEOUT_ERROR) => "timeout",
+        Some(_) => "error",
+    });
+    result
+}
+
+fn dispatch<T: DeserializeOwned>(
+    source: &Source,
+    operation: Operation,
+    cancel: &AtomicBool,
+    before_dispatch: impl FnOnce() -> Result<(), String>,
+    span: &crate::timing::Span,
+) -> Result<T, String> {
     if cancel.load(Ordering::Acquire) {
         return Err(CANCELLED.into());
     }
@@ -682,7 +753,8 @@ fn invoke_checked<T: DeserializeOwned>(
         return Err(CANCELLED.into());
     }
     let child = cmd.spawn().map_err(|_| FAILED)?;
-    exchange(child, data, cancel, before_dispatch)
+    span.step("spawn");
+    exchange_observed(child, data, cancel, before_dispatch, span)
 }
 
 // Only used after termination, when no further group signal will be sent.
@@ -738,11 +810,23 @@ pub(crate) fn check_objects(mut command: Command, cancel: &AtomicBool) -> Result
     }
 }
 
+#[cfg(test)]
 fn exchange<T: DeserializeOwned>(
+    child: Child,
+    data: Vec<u8>,
+    cancel: &AtomicBool,
+    before_dispatch: impl FnOnce() -> Result<(), String>,
+) -> Result<T, String> {
+    let span = crate::timing::Span::start("worker", "read");
+    exchange_observed(child, data, cancel, before_dispatch, &span)
+}
+
+fn exchange_observed<T: DeserializeOwned>(
     mut child: Child,
     data: Vec<u8>,
     cancel: &AtomicBool,
     before_dispatch: impl FnOnce() -> Result<(), String>,
+    span: &crate::timing::Span,
 ) -> Result<T, String> {
     // No request bytes are sent until the whole tree can be stopped.
     let tree = match platform::Tree::attach(&child) {
@@ -769,11 +853,13 @@ fn exchange<T: DeserializeOwned>(
     let started = Instant::now();
     let writer = thread::Builder::new().spawn(move || input.write_all(&data));
     let reader = thread::Builder::new().spawn(move || bytes(output, OUTPUT));
+    // Dispatch has been scheduled, not necessarily consumed by the child.
+    span.step("sent");
     let abort = || {
         if cancel.load(Ordering::Acquire) {
             Some(CANCELLED)
         } else if started.elapsed() >= TIMEOUT {
-            Some("History request timed out. Retry or choose a narrower branch.")
+            Some(TIMEOUT_ERROR)
         } else {
             None
         }
@@ -788,6 +874,9 @@ fn exchange<T: DeserializeOwned>(
         };
         let failure = abort().or_else(|| (writer.is_err() || reader.is_err()).then_some(FAILED));
         if exited || failure.is_some() {
+            if exited {
+                span.step("exit");
+            }
             // A successful worker has no legitimate background work either.
             // Release the group/job before reaping or joining either pipe.
             let stopped = tree.stop(exited);
@@ -821,6 +910,7 @@ fn exchange<T: DeserializeOwned>(
     }
     writer.join().map_err(|_| FAILED)?.map_err(|_| FAILED)?;
     let response = reader.join().map_err(|_| FAILED)??;
+    span.step("pipes");
     if let Some(reason) = abort() {
         return Err(reason.into());
     }

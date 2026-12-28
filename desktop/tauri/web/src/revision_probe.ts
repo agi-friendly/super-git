@@ -69,6 +69,7 @@ async function checkRevision(app: LogApp): Promise<void> {
     expect(log.repo?.name === "Map 1k" && log.head && saved.active && saved.selected.length === 1);
     expect(saved.scope === "HEAD" && log.offset + log.active === 995);
 
+    managerStage("revision-cancel");
     stage = "revision cancel";
     button("#revision-files").click();
     expect(dialog.open);
@@ -76,6 +77,7 @@ async function checkRevision(app: LogApp): Promise<void> {
     await app.revision.settled();
     expect(!dialog.open && !ui("revision-alert").textContent);
 
+    managerStage("root-files");
     stage = "revision root comparison";
     app.scroll.scrollTop = app.scroll.scrollHeight;
     app.scroll.dispatchEvent(new Event("scroll"));
@@ -84,6 +86,7 @@ async function checkRevision(app: LogApp): Promise<void> {
     expect(oldest && !app.row(999)?.parents.length);
     await click("#revision-files");
     source("HEAD", oldest);
+    managerStage("root-trace");
     stage = "revision root line trace";
     await click('button[data-revision-entry="0"]');
     await click("#revision-preview");
@@ -100,8 +103,10 @@ async function checkRevision(app: LogApp): Promise<void> {
       root[2].textContent === app.row(999)?.subject && ui("trace-boundary").textContent?.includes("root commit"));
     expect(!dialog.querySelector("a") && app.revision["ticket"] !== rootBlob);
     await rejectBlame(trace);
+    managerStage("root-blame");
     await click("#blame-all");
     attribution("HEAD", oldest, oldest);
+    managerStage("root-history");
     stage = "revision root comparison";
     await click("#revision-close");
     await click("#revision-files");
@@ -113,11 +118,13 @@ async function checkRevision(app: LogApp): Promise<void> {
     await click("#revision-close");
     expect(app.evidence().active === oldest);
 
+    managerStage("root-details");
     stage = "revision changed files";
     await click("#revision-details");
     source("HEAD", oldest);
     expect(ui("revision-patch").textContent?.includes("+journey"));
     if (app.info.patch_export) {
+      managerStage("patch-preview");
       stage = "revision export native preview";
       await click("#revision-export");
       await click("#patch-raw");
@@ -149,6 +156,7 @@ async function checkRevision(app: LogApp): Promise<void> {
     expect(button('[data-revision-entry="0"]').textContent?.includes("map.txt"));
     await click("#revision-close");
 
+    managerStage("revision-remote");
     stage = "revision scope and selection";
     const remote = "refs/remotes/origin/main";
     await scope(remote);
@@ -166,12 +174,14 @@ async function checkRevision(app: LogApp): Promise<void> {
         app.workspace.target === target && JSON.stringify([app.workspace.tabs, app.workspace.spaces]) === layout);
       button("#selected-close").click();
     }
+    managerStage("remote-details");
     await click("#row-0");
     await click("#revision-details");
     source(remote, tip);
     expect(ui("revision-message").textContent?.includes("Remote preview"));
     await click("#revision-close");
 
+    managerStage("remote-files");
     stage = "revision committed bytes";
     await click("#revision-files");
     source(remote, tip);
@@ -182,6 +192,7 @@ async function checkRevision(app: LogApp): Promise<void> {
     await click("#revision-preview");
     expect(ui("revision-body").querySelector("pre")?.textContent === "journey\n");
 
+    managerStage("blame-refusal");
     stage = "revision blame ticket and field refusal";
     const blob = app.revision["ticket"];
     expect(blob);
@@ -191,6 +202,7 @@ async function checkRevision(app: LogApp): Promise<void> {
     await rejectBlame(extra);
     await rejectBlame({ ...request, range: { first: 1, last: 2 } });
 
+    managerStage("blame-remote");
     stage = "revision blame selected commit";
     await click("#revision-blame");
     attribution(remote, tip, oldest);
@@ -203,6 +215,7 @@ async function checkRevision(app: LogApp): Promise<void> {
     await click("#blame-range");
     expect(ui("blame-error").textContent && app.revision["ticket"] === all);
 
+    managerStage("blame-range");
     stage = "revision blame inclusive range";
     ui<HTMLInputElement>("blame-first").value = "1";
     ui<HTMLInputElement>("blame-last").value = "1";
@@ -214,6 +227,7 @@ async function checkRevision(app: LogApp): Promise<void> {
     attribution(remote, tip, oldest);
     expect(app.revision["ticket"] !== range);
 
+    managerStage("trace-limit");
     stage = "revision trace ancestry limit";
     await click("#trace-range");
     source(remote, tip);
@@ -222,6 +236,7 @@ async function checkRevision(app: LogApp): Promise<void> {
     await click("#blame-all");
     attribution(remote, tip, oldest);
 
+    managerStage("blame-cancel");
     stage = "revision blame close during read";
     button("#blame-range").click();
     expect(ui("revision-area").inert);
@@ -229,6 +244,7 @@ async function checkRevision(app: LogApp): Promise<void> {
     expect(!dialog.open && !ui("revision-body").childElementCount && !ui("revision-source").textContent);
     expect(app.evidence().active === tip && log.scope === remote && app.workspace.target === target);
 
+    managerStage("blame-head");
     stage = "revision blame independent HEAD";
     await click("#revision-head");
     source("HEAD", head);
@@ -239,6 +255,7 @@ async function checkRevision(app: LogApp): Promise<void> {
     await click("#revision-preview");
     expect(!dialog.querySelector("#revision-attribution") &&
       ui("revision-body").querySelector("pre")?.textContent === "journey\n");
+    managerStage("trace-cancel");
     stage = "revision close during trace";
     button("#trace-range").click();
     expect(ui("revision-area").inert);
@@ -246,6 +263,7 @@ async function checkRevision(app: LogApp): Promise<void> {
     expect(!dialog.open && !ui("revision-body").childElementCount &&
       app.evidence().active === tip && log.scope === remote && app.workspace.target === target);
 
+    managerStage("literal-message");
     stage = "revision literal message";
     const literal = log.rows.findIndex(row => row.subject.includes("<script>"));
     expect(literal >= 0);
@@ -261,6 +279,7 @@ async function checkRevision(app: LogApp): Promise<void> {
     expect(dialog.open && !ui("log-copy-status").textContent);
     await click("#revision-close");
 
+    managerStage("revision-return");
     stage = "revision return";
     await scope(saved.scope);
     await click("#oldest");

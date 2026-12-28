@@ -52,9 +52,11 @@ async function checkDraft(app: LogApp, restart: boolean) {
     app.history.offset + app.history.active === 995, "source");
   const [pair, day] = state.spaces;
   const sample = "  길 안내\n<draft> · " + "한글".normalize("NFD") + "\n";
+  managerStage("draft-switch");
   await space(pair.id);
   expect(app.workspace?.target === map.id && !app.workspace.tabs.includes(map.id) &&
     app.workspace.viewing === linked.id, "outside target");
+  managerStage("draft-open");
   await click("#show-draft");
   const field = message();
   const label = control(".draft-target").textContent;
@@ -72,6 +74,7 @@ async function checkDraft(app: LogApp, restart: boolean) {
     field.dispatchEvent(enter);
     expect(enter.defaultPrevented && !field.readOnly && app.draft.isOpen, "IME confirmation");
     field.dispatchEvent(new KeyboardEvent("keydown", { ctrlKey: true, code: "Digit1", bubbles: true }));
+    managerStage("draft-save");
     await click("#draft-save");
     expect(ui("draft-status").textContent === "Saved locally" && message().value === sample, "saved locally");
   }
@@ -82,7 +85,9 @@ async function checkDraft(app: LogApp, restart: boolean) {
   await click("#draft-close");
   await click("#draft-confirm");
   expect(!app.draft.isOpen && app.workspace?.viewing === linked.id, "drop edits only");
+  managerStage("draft-return");
   await space(day.id);
+  managerStage("draft-linked");
   await pin(linked.id);
   await click("#show-draft");
   expect(message() !== field && !message().value &&
@@ -98,7 +103,9 @@ async function checkDraft(app: LogApp, restart: boolean) {
     expect(!message().value && ui("draft-status").textContent === "No saved message", "discard linked only");
   }
   await click("#draft-close");
+  managerStage("draft-repin");
   await pin(map.id);
+  managerStage("draft-reopen");
   await click("#show-draft");
   expect(message().value === sample && !document.querySelector("#draft-editor draft"), "exact pinned text");
   await click("#draft-close");
