@@ -4,7 +4,7 @@
   const invoke = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);
   const pages = new Map();
   let session, latest = 0, generation = 0;
-  let changesGeneration = 0;
+  let changesGeneration = 0, writerGeneration = 0;
   const counters = {tracking:0, combined:0, links:0, overview:0, preview:0};
   const stop = (panel, generation) => invoke("stop_review", {session, generation, panel});
   function query(panel, command, request, signal) {
@@ -29,6 +29,7 @@
       return invoke("log_signals", {session, generation, request});
     },
     cancelSignals: generation => stop("signals", generation),
+    writer: request => invoke("write_review", {session, generation: ++writerGeneration, request}),
     preview: (request, signal) => query("preview", "sample_preview", request, signal),
     track: (request, signal) => query("tracking", "track_family", request, signal),
     overview: (request, signal) => query("overview", "overview_tab", request, signal),

@@ -1,7 +1,14 @@
 fn main() {
+    if std::env::var_os("CARGO_FEATURE_WORKSPACE_WRITE_LAB").is_some()
+        && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
+    {
+        build_writer_consent();
+    }
     println!("cargo:rerun-if-changed=web/dist");
     println!("cargo:rerun-if-changed=permissions/log.toml");
     let manifest = tauri_build::AppManifest::new().commands(&[
+        #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+        "write_review",
         "catalog",
         "history",
         "cancel",
@@ -25,4 +32,40 @@ fn main() {
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(manifest))
         .expect("build the read-only Tauri application");
+}
+
+// Compile only the system AppKit boundary. No shell, script evaluator or
+// file-dialog plugin is exposed to the webview.
+fn build_writer_consent() {
+    use std::{env, path::PathBuf, process::Command};
+    let object = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("writer-consent.o");
+    let arch = match env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
+        Ok("aarch64") => "arm64",
+        Ok("x86_64") => "x86_64",
+        _ => panic!("Unsupported macOS build architecture"),
+    };
+    println!("cargo:rerun-if-changed=native/WriterConsent.m");
+    let status = Command::new("/usr/bin/xcrun")
+        .args([
+            "--sdk",
+            "macosx",
+            "clang",
+            "-arch",
+            arch,
+            "-fobjc-arc",
+            "-fblocks",
+            "-Werror",
+            "-c",
+            "native/WriterConsent.m",
+            "-o",
+        ])
+        .arg(&object)
+        .status()
+        .expect("Compile the native macOS consent sheet");
+    assert!(
+        status.success(),
+        "Could not compile the macOS consent sheet"
+    );
+    println!("cargo:rustc-link-arg={}", object.display());
+    println!("cargo:rustc-link-lib=framework=AppKit");
 }

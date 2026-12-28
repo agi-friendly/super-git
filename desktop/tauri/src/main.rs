@@ -17,6 +17,8 @@ mod signals;
 mod tracking;
 mod worker;
 mod workspace;
+#[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+mod writer;
 
 use navigation::{Action, Reply};
 use reader::Repository;
@@ -50,6 +52,8 @@ struct Host {
     check: bool,
     reports: Mutex<[Option<Value>; 2]>,
     opening: AtomicBool,
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    writer: Arc<writer::Writer>,
 }
 impl Host {
     fn practice(&self) -> bool {
@@ -88,12 +92,17 @@ struct AppInfo {
     scan_available: bool,
     sample_changes: bool,
     workspace_changes: bool,
+    workspace_writer: bool,
     native_signals: bool,
 }
 
 #[tauri::command]
 fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, String> {
     let i = index(window.label())?;
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    if i == 0 {
+        host.writer.revoke();
+    }
     let key = host.views[i].begin()?;
     if i == 0 {
         if let Some(o) = &host.organizer {
@@ -107,7 +116,8 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
     };
     Ok(AppInfo {
         workspace: if i == 0 { workspace } else { None },
-        scan_available: cfg!(target_os = "macos"),
+        scan_available: cfg!(target_os = "macos") && !cfg!(feature = "workspace-write-lab"),
+        workspace_writer: i == 0 && cfg!(all(target_os = "macos", feature = "workspace-write-lab")),
         native_signals: i == 0 && host.organizer.is_some() && cfg!(target_os = "macos"),
         workspace_changes: i == 0
             && host.organizer.as_ref().is_some_and(|m| !m.practice())
@@ -285,7 +295,9 @@ fn internal_url(url: &tauri::Url) -> bool {
 fn create_view(app: &AppHandle, secondary: bool) -> tauri::Result<()> {
     let host = app.state::<Host>();
     let label = if secondary { "secondary" } else { "primary" };
-    let title = if host.practice() {
+    let title = if !secondary && cfg!(all(target_os = "macos", feature = "workspace-write-lab")) {
+        "Super Git · Writer Lab · Local examples only"
+    } else if host.practice() {
         "Super Git · Practice · Read Only"
     } else {
         "Super Git · Log · Read Only"
@@ -313,10 +325,24 @@ fn create_view(app: &AppHandle, secondary: bool) -> tauri::Result<()> {
     let window = builder.build()?;
     let view = host.views[usize::from(secondary)].clone();
     let manager = host.organizer.clone();
+    let is_primary = !secondary;
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    let writer = host.writer.clone();
     window.on_window_event(move |event| {
+        #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+        if is_primary {
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } if writer.busy() => {
+                    writer.revoke();
+                    api.prevent_close();
+                }
+                tauri::WindowEvent::Destroyed => writer.revoke(),
+                _ => {}
+            }
+        }
         if let tauri::WindowEvent::Destroyed = event {
             view.close();
-            if !secondary {
+            if is_primary {
                 if let Some(manager) = &manager {
                     let _ = manager.reset();
                 }
@@ -416,11 +442,22 @@ fn run() -> Result<(), String> {
     }
     let check = args.next_if(|s| s == "--check").is_some();
     let test = !check && args.next_if(|s| s == "--probe").is_some();
-    let (source, organizer) = match (
-        args.next().as_deref().and_then(|s| s.to_str()),
-        args.next(),
-        args.next(),
-    ) {
+    let mode = args.next();
+    let mode = mode.as_deref().and_then(|s| s.to_str());
+    // The experimental executable cannot upgrade an ordinary launch grant.
+    if cfg!(all(target_os = "macos", feature = "workspace-write-lab"))
+        && mode != Some("--workspace-writer")
+    {
+        return Err(DENIED.into());
+    }
+    let (source, organizer) = match (mode, args.next(), args.next()) {
+        #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+        (Some("--workspace-writer"), Some(path), None) if !test => {
+            let profile = std::path::Path::new(&path);
+            writer::prepare(profile, check)?;
+            let manager = organizer::Organizer::open(profile, false, check)?;
+            (None, Some(Arc::new(manager)))
+        }
         (Some("--practice"), Some(path), None) => (Some(Source::Practice(path.into())), None),
         (Some("--folder"), Some(path), None) if !check => (Some(Source::Folder(path.into())), None),
         (Some(mode @ ("--organizer" | "--manager-practice")), Some(path), None)
@@ -461,6 +498,11 @@ fn run() -> Result<(), String> {
             std::process::exit(1);
         });
     }
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    let writer = Arc::new(writer::Writer::open(
+        organizer.as_ref().ok_or(DENIED)?,
+        check,
+    )?);
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.activate_ignoring_other_apps(!check);
@@ -474,8 +516,12 @@ fn run() -> Result<(), String> {
             check,
             reports: Default::default(),
             opening: AtomicBool::new(false),
+            #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+            writer,
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+            writer::write_review,
             catalog,
             history,
             cancel,
@@ -511,6 +557,17 @@ fn run() -> Result<(), String> {
         }
         app
     };
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    app.run(|app, event| {
+        if let tauri::RunEvent::ExitRequested { api, .. } = event {
+            let host = app.state::<Host>();
+            if host.writer.busy() {
+                host.writer.revoke();
+                api.prevent_exit();
+            }
+        }
+    });
+    #[cfg(not(all(target_os = "macos", feature = "workspace-write-lab")))]
     app.run(|_, _| {});
     Ok(())
 }

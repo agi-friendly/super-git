@@ -94,6 +94,9 @@ pub async fn track_family(
     generation: u64,
     request: session::tracking::Request,
 ) -> Result<session::tracking::ResultView, String> {
+    if cfg!(all(target_os = "macos", feature = "workspace-write-lab")) {
+        return Err(crate::DENIED.into());
+    }
     let manager = host.manager(&window, &session)?;
     let view = host.views[0].clone();
     tauri::async_runtime::spawn_blocking(move || {

@@ -8,6 +8,9 @@ publish = false
 # Keep the desktop SDK out of the CLI workspace and its Rust-only CI.
 [workspace]
 
+[features]
+workspace-write-lab = []
+
 [build-dependencies]
 tauri-build = "=2.8.1"
 

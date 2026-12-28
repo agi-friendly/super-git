@@ -348,7 +348,7 @@ fn verify_entries(root: &Path, root_id: Option<&str>, entries: &[Checkout]) -> R
     Ok(())
 }
 
-const OFFLINE: &[(&str, &str)] = &[
+pub(crate) const OFFLINE: &[(&str, &str)] = &[
     ("GIT_CONFIG_NOSYSTEM", "1"),
     ("GIT_ATTR_NOSYSTEM", "1"),
     ("GIT_TERMINAL_PROMPT", "0"),
@@ -445,7 +445,8 @@ fn invoke<T: DeserializeOwned>(
     }
     let tracking = matches!(operation, Operation::Track(_));
     let workspace = matches!(operation, Operation::Changes { .. })
-        && matches!(source, Source::Member { boundary: None, .. });
+        && (matches!(source, Source::Member { boundary: None, .. })
+            || cfg!(all(target_os = "macos", feature = "workspace-write-lab")));
     let data = serde_json::to_vec(&(source, operation)).map_err(|_| FAILED)?;
     if data.len() > if tracking { FAMILY_INPUT } else { INPUT } {
         return Err(LIMIT.into());
@@ -488,6 +489,41 @@ fn reap_stopped(mut child: Child) -> Result<(), String> {
         .spawn(move || child.wait())
         .map(|_| ())
         .map_err(|_| FAILED.into())
+}
+
+#[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+pub(crate) fn check_objects(mut command: Command, cancel: &AtomicBool) -> Result<bool, String> {
+    // Only the read-only integrity scan is interruptible. Never send a
+    // timeout signal to a process holding an index or ref transaction.
+    if cancel.load(Ordering::Acquire) {
+        return Err(CANCELLED.into());
+    }
+    platform::configure(&mut command, Path::new("/usr/bin"))?;
+    let mut child = command.spawn().map_err(|_| FAILED)?;
+    let tree = platform::Tree::attach(&child)?;
+    let start = Instant::now();
+    loop {
+        let exited = match tree.exited(&mut child) {
+            Ok(done) => done,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => false,
+            Err(_) => return Err(FAILED.into()),
+        };
+        let stop = cancel.load(Ordering::Acquire) || start.elapsed() >= TIMEOUT;
+        if stop || exited {
+            let stopped = tree.stop(exited);
+            if !exited {
+                if stopped.is_err() {
+                    let _ = child.kill();
+                }
+                reap_stopped(child)?;
+                return Err(FAILED.into());
+            }
+            let done = child.wait().map_err(|_| FAILED)?;
+            stopped?;
+            return Ok(!stop && done.success());
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 fn exchange<T: DeserializeOwned>(
@@ -615,12 +651,29 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
             Source::Member {
                 id,
                 checkout,
-                boundary: None,
+                boundary,
             },
             Operation::Changes { request },
         ) = (&source, operation)
         {
-            return reply(crate::changes::workspace(checkout, *id, request));
+            if cfg!(feature = "workspace-write-lab") != boundary.is_some() {
+                return Err(FAILED.into());
+            }
+            #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+            {
+                let root = boundary.as_ref().ok_or(FAILED)?;
+                let profile = root.parent().ok_or(FAILED)?.join("profile");
+                crate::writer::validate_location(&profile, checkout)?;
+                if root.file_name() != Some("repos".as_ref()) {
+                    return Err(FAILED.into());
+                }
+            }
+            return reply(crate::changes::workspace(
+                checkout,
+                *id,
+                request,
+                boundary.as_deref(),
+            ));
         }
         return Err(FAILED.into());
     }

@@ -172,6 +172,11 @@ impl Workspace {
         Ok(Self { store, state })
     }
 
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    pub(crate) fn verify_current(&self) -> Result<(), String> {
+        self.store.verify_current()
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         self.state.snapshot()
     }

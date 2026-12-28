@@ -3,7 +3,9 @@
 A read-only Tauri application for macOS and Windows. Practice uses real
 local Git repositories. The [AppKit trial](../../docs/desktop.md) remains
 available with its own profiles, Manager, Files, pinned drafts and commits.
-This application has no Git write or network controls.
+This standard application has no Git write or network controls.
+[Writer Lab](WRITER-LAB.md) is an optional macOS build with its own
+disposable workspaces and a separate native confirmation step.
 
 ## Build
 

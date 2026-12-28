@@ -239,10 +239,15 @@ pub fn read(
 // Run only in the dedicated child, with standard configuration sources.
 // Never borrow the empty history HOME for a working-tree observation.
 #[cfg(target_os = "macos")]
-pub fn workspace(checkout: &Checkout, id: usize, request: Request) -> Result<Reply, String> {
+pub fn workspace(
+    checkout: &Checkout,
+    id: usize,
+    request: Request,
+    boundary: Option<&std::path::Path>,
+) -> Result<Reply, String> {
     let initial = settings::preflight(checkout)?;
     let settings = settings::capture()?;
-    let library = Library::checkout_bound(checkout, id, None).map_err(|_| STALE)?;
+    let library = Library::checkout_bound(checkout, id, boundary).map_err(|_| STALE)?;
     let repos = library.catalog();
     let [pin] = repos.as_slice() else {
         return Err(STALE.into());

@@ -1,0 +1,469 @@
+//! Opt-in native adapter. A review can ask the owning window for consent
+//! exactly once. No web request or persisted record can provide that consent.
+mod environment;
+mod guard;
+mod journal;
+mod plan;
+mod prompt;
+#[cfg(test)]
+mod tests;
+
+use crate::{organizer::Organizer, reader::Checkout, session::View, Host, DENIED};
+pub(crate) use environment::{prepare, validate_location};
+use journal::{Attempt, Journal};
+use plan::Review;
+use serde::{Deserialize, Serialize};
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::{Duration, Instant},
+};
+use tauri::{State, WebviewWindow};
+use uuid::Uuid;
+
+const STALE: &str =
+    "This review is no longer current. Refresh Changes and review the pinned checkout.";
+const BUSY: &str = "Finish or cancel the current review first.";
+const UNKNOWN: &str =
+    "No verified result. Check the recorded attempt and the checkout. Do not retry.";
+const TTL: Duration = Duration::from_secs(300);
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Kind {
+    Stage,
+    Commit,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub(crate) enum Request {
+    State {},
+    Preview {
+        action: Kind,
+        snapshot: String,
+        rows: Vec<usize>,
+    },
+    #[serde(rename = "request")]
+    Confirm {
+        token: String,
+    },
+    Verify {
+        token: String,
+    },
+    Cancel {},
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Intent {
+    id: String,
+    action: Kind,
+    checkout: Checkout,
+    head: String,
+    plan: String,
+    paths: Vec<String>,
+    index: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct ResultRecord {
+    id: String,
+    proof: Proof,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+enum Proof {
+    Staged { index: String },
+    Committed { commit: String, tree: String },
+    NotApplied,
+}
+
+#[derive(Clone, Serialize, PartialEq, Eq)]
+pub(crate) struct Display {
+    action: Kind,
+    branch: String,
+    target: String,
+    head: String,
+    paths: Vec<String>,
+}
+
+impl Intent {
+    fn display(&self) -> Result<Display, String> {
+        Ok(Display {
+            action: self.action,
+            branch: self.checkout.branch.clone(),
+            target: self.checkout.path.to_str().ok_or(STALE)?.to_owned(),
+            head: self.head.clone(),
+            paths: self.paths.clone(),
+        })
+    }
+}
+
+#[derive(Serialize, Clone, PartialEq, Eq)]
+pub(crate) struct Preview {
+    #[serde(flatten)]
+    display: Display,
+    token: String,
+    overwrites: Vec<String>,
+    remaining_staged: Vec<String>,
+    patch: String,
+    excluded: Vec<String>,
+    excluded_patch: String,
+    author: Option<String>,
+    committer: Option<String>,
+    message: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub(crate) enum Reply {
+    Ready,
+    Cancelled,
+    Blocked {
+        reason: String,
+    },
+    Unknown {
+        reason: &'static str,
+    },
+    Preview(Box<Preview>),
+    Record {
+        #[serde(flatten)]
+        display: Display,
+        token: Option<String>,
+        outcome: &'static str,
+        commit: Option<String>,
+        tree: Option<String>,
+        index: Option<String>,
+    },
+}
+
+fn record(
+    intent: &Intent,
+    proof: Option<&Proof>,
+    token: Option<String>,
+    checked: bool,
+) -> Result<Reply, String> {
+    let (outcome, commit, tree, index) = match proof {
+        Some(Proof::Committed { commit, tree }) => {
+            ("verified", Some(commit.clone()), Some(tree.clone()), None)
+        }
+        Some(Proof::Staged { index }) => ("verified", None, None, Some(index.clone())),
+        Some(Proof::NotApplied) => ("notApplied", None, None, None),
+        None => ("unknown", None, None, None),
+    };
+    Ok(Reply::Record {
+        display: intent.display()?,
+        token,
+        outcome: if !checked && proof.is_some_and(|p| *p != Proof::NotApplied) {
+            "recorded"
+        } else {
+            outcome
+        },
+        commit,
+        tree,
+        index,
+    })
+}
+
+struct Check {
+    token: String,
+    id: String,
+    issued: Instant,
+}
+
+#[derive(Default)]
+struct Owner {
+    key: String,
+    generation: u64,
+    review: Option<Box<Review>>,
+    evidence: Option<Check>,
+    active: Option<Arc<AtomicBool>>,
+}
+
+pub struct Writer {
+    profile: PathBuf,
+    journal: Mutex<Journal>,
+    owner: Mutex<Owner>,
+    busy: AtomicBool,
+    check: bool,
+    #[cfg(test)]
+    interrupt_after_git: AtomicBool,
+    #[cfg(test)]
+    cancel_after_intent: AtomicBool,
+}
+
+struct Job<'a> {
+    writer: &'a Writer,
+    stop: Arc<AtomicBool>,
+    key: &'a str,
+    view: &'a View,
+}
+impl Drop for Job<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut owner) = self.writer.owner.lock() {
+            owner.active = None;
+        }
+        self.writer.busy.store(false, Ordering::Release);
+    }
+}
+impl Job<'_> {
+    fn current(&self) -> Result<(), String> {
+        if self.stop.load(Ordering::Acquire) {
+            return Err(STALE.into());
+        }
+        self.view.authorize(self.key)
+    }
+}
+
+impl Writer {
+    pub fn open(manager: &Organizer, check: bool) -> Result<Self, String> {
+        let profile = environment::profile_of(manager)?;
+        environment::context(&profile, check)?;
+        let journal =
+            manager.with_write_pin(|_| Journal::open(&profile, environment::fresh(&profile)?))?;
+        Ok(Self {
+            profile,
+            journal: Mutex::new(journal),
+            owner: Mutex::default(),
+            busy: AtomicBool::new(false),
+            #[cfg(test)]
+            interrupt_after_git: AtomicBool::new(false),
+            #[cfg(test)]
+            cancel_after_intent: AtomicBool::new(false),
+            check,
+        })
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy.load(Ordering::Acquire)
+    }
+
+    pub fn revoke(&self) {
+        if let Ok(mut owner) = self.owner.lock() {
+            if let Some(active) = &owner.active {
+                active.store(true, Ordering::Release);
+            }
+            *owner = Owner::default();
+        }
+    }
+
+    fn handle(
+        &self,
+        manager: &Organizer,
+        view: &View,
+        key: &str,
+        generation: u64,
+        request: Request,
+        consent: impl FnOnce(Kind, bool, String, Arc<AtomicBool>) -> bool,
+    ) -> Result<Reply, String> {
+        view.authorize(key)?;
+        let (job, review, evidence) = {
+            let mut owner = self.owner.lock().map_err(|_| DENIED)?;
+            if generation == 0
+                || generation > 9_007_199_254_740_991
+                || (owner.key == key && generation <= owner.generation)
+            {
+                return Err(STALE.into());
+            }
+            if owner.key != key {
+                if let Some(active) = &owner.active {
+                    active.store(true, Ordering::Release);
+                }
+                *owner = Owner {
+                    key: key.to_owned(),
+                    ..Owner::default()
+                };
+            }
+            owner.generation = generation;
+            // Cancellation never competes for the work slot. It can retire a
+            // prompt but it cannot interrupt an already dispatched transaction.
+            if matches!(request, Request::Cancel {}) {
+                owner.review = None;
+                owner.evidence = None;
+                if let Some(active) = &owner.active {
+                    active.store(true, Ordering::Release);
+                }
+                return Ok(Reply::Cancelled);
+            }
+            if self.busy.swap(true, Ordering::AcqRel) {
+                return Err(BUSY.into());
+            }
+            let stop = Arc::new(AtomicBool::new(false));
+            owner.active = Some(stop.clone());
+            (
+                Job {
+                    writer: self,
+                    stop,
+                    key,
+                    view,
+                },
+                owner.review.take(),
+                owner.evidence.take(),
+            )
+        };
+        job.current()?;
+        let mut journal = self.journal.lock().map_err(|_| UNKNOWN)?;
+        let last = journal.latest()?;
+        match request {
+            Request::State {} => {
+                let Some(last) = last else {
+                    return Ok(Reply::Ready);
+                };
+                let target = manager.with_write_pin(|model| {
+                    Ok(model
+                        .snapshot()
+                        .target
+                        .and_then(|id| model.entry(id))
+                        .cloned())
+                })?;
+                let token = if target.as_ref() == Some(&last.intent.checkout)
+                    && !last
+                        .outcome
+                        .as_ref()
+                        .is_some_and(|r| r.proof == Proof::NotApplied)
+                {
+                    let token = Uuid::new_v4().to_string();
+                    let mut owner = self.owner.lock().map_err(|_| DENIED)?;
+                    job.current()?;
+                    owner.evidence = Some(Check {
+                        token: token.clone(),
+                        id: last.intent.id.clone(),
+                        issued: Instant::now(),
+                    });
+                    Some(token)
+                } else {
+                    None
+                };
+                record(
+                    &last.intent,
+                    last.outcome.as_ref().map(|r| &r.proof),
+                    token,
+                    false,
+                )
+            }
+            Request::Verify { token } => {
+                let selection = evidence
+                    .filter(|c| c.token == token && c.issued.elapsed() < TTL)
+                    .ok_or(STALE)?;
+                let attempt = last.filter(|a| a.intent.id == selection.id).ok_or(STALE)?;
+                self.verify(manager, &job, &mut journal, attempt)
+            }
+            Request::Preview {
+                action,
+                snapshot,
+                rows,
+            } => {
+                if last.is_some_and(|a| a.outcome.is_none()) {
+                    return Err(UNKNOWN.into());
+                }
+                let ready = Review::new(self, manager, action, snapshot, rows)?;
+                let answer = Reply::Preview(Box::new(ready.preview.clone()));
+                let mut owner = self.owner.lock().map_err(|_| DENIED)?;
+                job.current()?;
+                owner.review = Some(Box::new(ready));
+                Ok(answer)
+            }
+            Request::Confirm { token } => {
+                let review = review.filter(|r| r.preview.token == token).ok_or(STALE)?;
+                if last.is_some_and(|a| a.outcome.is_none()) {
+                    return Err(UNKNOWN.into());
+                }
+                review.validate(self, manager)?;
+                job.current()?;
+                if self.check
+                    || !consent(
+                        review.intent.action,
+                        !review.preview.overwrites.is_empty(),
+                        review.confirmation()?,
+                        job.stop.clone(),
+                    )
+                {
+                    return Ok(Reply::Cancelled);
+                }
+                job.current()?;
+                review.validate(self, manager)?;
+                job.current()?;
+                review.dispatch(self, manager, &job, &mut journal)
+            }
+            Request::Cancel {} => unreachable!(),
+        }
+    }
+
+    fn verify(
+        &self,
+        manager: &Organizer,
+        job: &Job<'_>,
+        journal: &mut Journal,
+        prior: Attempt,
+    ) -> Result<Reply, String> {
+        let intent = &prior.intent;
+        let check = || {
+            manager.with_write_pin(|workspace| {
+                let pinned = workspace.snapshot().target.and_then(|i| workspace.entry(i));
+                if pinned != Some(&intent.checkout) {
+                    return Err(STALE.into());
+                }
+                job.current()
+            })
+        };
+        check()?;
+        let result = intent.evidence(self);
+        check()?;
+        if !matches!(journal.latest()?,Some(a) if a.intent==*intent && a.outcome==prior.outcome) {
+            return Err(UNKNOWN.into());
+        }
+        let Ok(proof) = result else {
+            return record(intent, None, None, true);
+        };
+        if prior.outcome.as_ref().is_some_and(|r| r.proof != proof) {
+            return record(intent, None, None, true);
+        }
+        // Recover only a matching completion. Retrying this save never
+        // invokes either executor or consumes the saved draft.
+        if prior.outcome.is_none() {
+            journal.finish(
+                &intent.id,
+                &ResultRecord {
+                    id: intent.id.clone(),
+                    proof: proof.clone(),
+                },
+            )?;
+        }
+        record(intent, Some(&proof), None, true)
+    }
+}
+
+#[tauri::command]
+pub async fn write_review(
+    window: WebviewWindow,
+    host: State<'_, Host>,
+    session: String,
+    generation: u64,
+    request: Request,
+) -> Result<Reply, String> {
+    let manager = host.manager(&window, &session)?;
+    let writer = host.writer.clone();
+    let view = host.views[0].clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        match writer.handle(
+            &manager,
+            &view,
+            &session,
+            generation,
+            request,
+            |action, replace, text, stop| prompt::approve(&window, action, replace, text, stop),
+        ) {
+            Ok(reply) => reply,
+            Err(reason) if reason == UNKNOWN => Reply::Unknown { reason: UNKNOWN },
+            Err(reason) => Reply::Blocked { reason },
+        }
+    })
+    .await
+    .map_err(|_| UNKNOWN.into())
+}

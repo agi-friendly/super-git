@@ -131,7 +131,8 @@ class LogApp {
     };
     const mode = changesMode(info);
     this.changes = mode ? new ChangesPane(ui("change-view"), window.sg.changes,
-      () => this.leaveChanges(), () => this.workspace, mode) : null;
+      () => this.leaveChanges(), () => this.workspace, mode,
+      info.workspace_writer && mode === "workspace" && !info.secondary && !info.practice ? window.sg.writer : undefined) : null;
     ui("show-changes").setAttribute("aria-keyshortcuts", "Meta+Shift+D");
     ui("show-changes").onclick = () => {
       if (!this.changes?.pinned || this.history.busy || this.manager?.visible ||
@@ -295,7 +296,7 @@ class LogApp {
       return this.proposal;
     };
     return {
-      tracking: this.info.native_signals ? async (request, signal) => {
+      tracking: this.info.native_signals && !this.info.workspace_writer ? async (request, signal) => {
         const reply = await window.sg.track(request, signal);
         if (reply.workspace) this.workspace = reply.workspace;
         return reply;

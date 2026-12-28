@@ -77,6 +77,7 @@ function changeTitle(file: ChangedPath): string {
 
 class ChangesPane {
   private readonly preview: PreviewDialog;
+  private readonly writer?: WriterDialog;
   private opened?: { pin: WorkspaceEntry; revision: number };
   private readonly target = changeNode("strong", "changes-target");
   private readonly search = changeNode("input");
@@ -110,6 +111,7 @@ class ChangesPane {
     private readonly back: () => void,
     private readonly workspace: () => WorkspaceSnapshot | null,
     private readonly mode: ChangesMode,
+    write?: WriterBridge,
   ) {
     root.classList.add("changes-pane");
     root.setAttribute("aria-label", "Work target changes");
@@ -128,7 +130,17 @@ class ChangesPane {
     this.preview = new PreviewDialog(mode === "sample"
       ? { mode, read: window.sg.preview }
       : { mode, read, currentPin: () => this.currentPin() });
-    heading.append(this.preview.button, refresh, this.cancel);
+    heading.append(this.preview.button);
+    if (mode === "workspace" && write) {
+      this.writer = new WriterDialog(write, () => this.currentPin(), () => this.list, async () => {
+        // A successful receipt doesn't make the old comparisons valid. Even
+        // an interrupted request may have replaced the index or moved HEAD.
+        this.clearSelection();
+        await this.refresh();
+      });
+      heading.append(this.writer.button);
+    }
+    heading.append(refresh, this.cancel);
     this.search.type = "search";
     this.search.placeholder = "Filter paths";
     this.search.setAttribute("aria-label", "Filter changed paths");
@@ -183,6 +195,7 @@ class ChangesPane {
   close() {
     this.root.hidden = true;
     this.opened = undefined;
+    this.writer?.dismiss();
     this.search.value = "";
     this.filter.value = "all";
     this.clearList();
@@ -210,18 +223,21 @@ class ChangesPane {
   async settled() {
     while (this.jobs.size) await Promise.all(this.jobs);
     await this.preview.settled();
+    await this.writer?.settled();
   }
 
   private stop() {
     this.pending?.abort();
     this.pending = undefined;
     this.preview.comparing(false);
+    this.writer?.comparing(false);
     this.cancel.hidden = true;
   }
 
   private begin() {
     this.stop();
     this.pending = new AbortController();
+    this.writer?.comparing(true);
     this.cancel.hidden = false;
     return this.pending;
   }
@@ -290,6 +306,7 @@ class ChangesPane {
       this.search.disabled = this.filter.disabled = this.layout.disabled = false;
       this.renderFiles();
       this.pending = undefined;
+      this.writer?.comparing(false);
       this.cancel.hidden = true;
       if (previous?.snapshot === list.snapshot) await this.select(previous.row, previous.side);
     } catch {
@@ -404,6 +421,7 @@ class ChangesPane {
       if (this.pending === current) {
         this.pending = undefined;
         this.preview.comparing(false);
+        this.writer?.comparing(false);
         this.cancel.hidden = true;
       }
     }

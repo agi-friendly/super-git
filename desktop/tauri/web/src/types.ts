@@ -68,6 +68,7 @@ interface AppInfo {
   scan_available: boolean;
   sample_changes: boolean;
   workspace_changes: boolean;
+  workspace_writer: boolean;
   native_signals: boolean;
 }
 
@@ -86,6 +87,7 @@ interface Window {
     draft(request: DraftRequest): Promise<DraftReply>;
     signals(generation: number, request: SignalRequest): Promise<SignalReply>;
     cancelSignals(generation: number): Promise<void>;
+    writer: WriterBridge;
     preview(request: PreviewRequest, signal: AbortSignal): Promise<PreviewReply>;
     track: TrackingSend;
     overview(request: OverviewRequest, signal: AbortSignal): Promise<OverviewSummary>;
