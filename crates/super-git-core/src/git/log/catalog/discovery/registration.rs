@@ -4,9 +4,13 @@ use super::{
     non_link_metadata, text, Check, Layout, BARE, CHANGED, GIT, MARKER, OUTSIDE, PATH, POINTER,
 };
 use crate::git::log::catalog::{read, Catalog, CatalogRequest};
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path, PathBuf};
+#[cfg(unix)]
+use std::path::Component;
+use std::path::{Path, PathBuf};
 
 pub fn register(input: CatalogRequest) -> Check<Catalog> {
     // The direct helper has historically accepted a shortcut or subdirectory.
@@ -18,8 +22,17 @@ pub fn register(input: CatalogRequest) -> Check<Catalog> {
     {
         return Err(BARE);
     }
+    #[cfg(unix)]
     let selected = fs::canonicalize(&input.path).map_err(|_| PATH)?;
+    #[cfg(windows)]
+    let selected = crate::git::log::windows_identity::directory(&input.path)
+        .map_err(|_| PATH)?
+        .0;
+    #[cfg(unix)]
     let mut path = selected.as_path();
+    #[cfg(windows)]
+    let path = selected.as_path();
+    #[cfg(unix)]
     while non_link_metadata(&path.join(".git"))?.is_none() {
         path = path.parent().ok_or(MARKER)?;
     }
@@ -57,7 +70,8 @@ pub fn register(input: CatalogRequest) -> Check<Catalog> {
 // Find the common ancestor lexically. Layout then checks the original
 // pointer component by component, including any traversal through "..".
 // Never use this wider boundary for search or its review action.
-fn direct_root(path: &Path) -> Check<PathBuf> {
+#[cfg(unix)]
+pub(super) fn direct_root(path: &Path) -> Check<PathBuf> {
     let marker = path.join(".git");
     let device = non_link_metadata(path)?.ok_or(PATH)?.dev();
     if non_link_metadata(&marker)?.ok_or(MARKER)?.is_dir() {
@@ -88,6 +102,32 @@ fn direct_root(path: &Path) -> Check<PathBuf> {
             }
             _ => return Err(OUTSIDE),
         }
+    }
+    path.ancestors()
+        .find(|dir| dir.parent().is_some() && target.starts_with(dir))
+        .map(Path::to_owned)
+        .ok_or(OUTSIDE)
+}
+
+#[cfg(windows)]
+pub(super) fn direct_root(path: &Path) -> Check<PathBuf> {
+    use super::windows;
+    let marker = path.join(".git");
+    let device = non_link_metadata(path)?.ok_or(PATH)?.dev();
+    if non_link_metadata(&marker)?.ok_or(MARKER)?.is_dir() {
+        return Ok(path.to_owned());
+    }
+    let raw = text(&marker, device)?;
+    let value = raw
+        .strip_prefix("gitdir: ")
+        .ok_or(POINTER)?
+        .trim_end_matches(['\r', '\n']);
+    let target = windows::resolve_local(path, Path::new(value), device)?;
+    if !target
+        .parent()
+        .is_some_and(|p| p.ends_with(".git/worktrees"))
+    {
+        return Err(POINTER);
     }
     path.ancestors()
         .find(|dir| dir.parent().is_some() && target.starts_with(dir))

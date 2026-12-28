@@ -1,23 +1,51 @@
 //! Verify one existing checkout. Discovery never walks sibling pointers,
 //! including those Git itself would consult for a full worktree list.
+#[cfg(unix)]
 use std::fs;
+#[cfg(unix)]
 use std::io::{ErrorKind, Read};
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path, PathBuf};
+#[cfg(unix)]
+use std::path::Component;
+use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use std::process::{Command, Stdio};
 
-use super::{full_id, repository_instance, Catalog, Entry};
+#[cfg(unix)]
+use super::Catalog;
+use super::{full_id, repository_instance, Entry};
 use sha2::{Digest, Sha256};
 
+#[cfg(unix)]
 mod family;
 mod registration;
 mod settings;
+#[cfg(windows)]
+mod windows;
 use crate::config::store::repository_id;
+#[cfg(unix)]
 use crate::git::space_fetch::git_program;
+#[cfg(unix)]
 pub use family::{inspect_family, FamilyQuery, FamilyResult};
 pub use registration::register;
 
 type Check<T> = Result<T, &'static str>;
+#[cfg(unix)]
+type Metadata = fs::Metadata;
+#[cfg(windows)]
+use windows::{checkout_path, non_link_metadata, resolve, text, Metadata};
+
+#[cfg(windows)]
+pub(super) fn windows_preflight(path: &Path) -> Check<(PathBuf, PathBuf, String)> {
+    let root = registration::direct_root(path)?;
+    let layout = Layout::inspect(&root, path)?;
+    if layout.review {
+        return Err(REVIEW);
+    }
+    windows::verify_family_records(&layout.common)?;
+    Ok((layout.common, layout.admin, layout.proof))
+}
 
 const PATH: &str = "Choose an exact checkout inside the discovery root.";
 const VOLUME: &str = "Discovery cannot cross a volume boundary. Choose the checkout directly.";
@@ -32,6 +60,7 @@ const MISSING_ADMIN: &str = "Linked worktree metadata is missing. Reconnect the 
 const REVIEW: &str = "Unknown local metadata settings. Review this checkout before registering it.";
 const MISMATCH: &str =
     "Linked worktree gitfile and return path disagree. Check the exact folder spelling and Git metadata.";
+#[cfg(unix)]
 const SUBMODULE: &str = "Submodules are skipped during discovery.";
 const MARKER: &str = "Missing or invalid Git metadata. Choose a working checkout.";
 const CONFIG: &str =
@@ -50,7 +79,7 @@ const LIMIT: &str =
 const FILE_LIMIT: u64 = 64 * 1024;
 
 #[derive(PartialEq, Eq)]
-struct Layout {
+pub(super) struct Layout {
     common: PathBuf,
     admin: PathBuf,
     instance: String,
@@ -59,6 +88,7 @@ struct Layout {
     review: bool,
 }
 
+#[cfg(unix)]
 #[derive(Debug, serde::Serialize)]
 pub struct Assessment {
     #[serde(flatten)]
@@ -67,6 +97,7 @@ pub struct Assessment {
     pub needs_review: bool,
 }
 
+#[cfg(unix)]
 pub fn discover(root: &Path, path: &Path) -> Check<Catalog> {
     let result = assess(root, path, None)?;
     if result.needs_review {
@@ -75,10 +106,12 @@ pub fn discover(root: &Path, path: &Path) -> Check<Catalog> {
     Ok(result.catalog)
 }
 
+#[cfg(unix)]
 pub fn assess(root: &Path, path: &Path, approval: Option<&str>) -> Check<Assessment> {
     assess_with(root, path, approval, Layout::verify_git)
 }
 
+#[cfg(unix)]
 fn assess_with(
     root: &Path,
     path: &Path,
@@ -126,7 +159,7 @@ impl Layout {
             .and_then(|s| s.to_str())
             .ok_or(PATH)?;
         Ok(Entry {
-            member_id: crate::git::log::worktree_generation(path, &self.admin)
+            member_id: crate::git::log::read_member_generation(path, &self.admin)
                 .map_err(|_| MARKER)?,
             path: path.to_owned(),
             main: self.admin == self.common,
@@ -153,7 +186,7 @@ impl Layout {
         }
         for name in ["objects", "refs"] {
             metadata(&common.join(name), device)?
-                .filter(fs::Metadata::is_dir)
+                .filter(|info| info.is_dir())
                 .ok_or(MARKER)?;
         }
         for name in ["objects/info", "objects/pack", "refs/heads", "info"] {
@@ -183,7 +216,7 @@ impl Layout {
                 return Err(MARKER);
             }
             metadata(&common.join("HEAD"), device)?
-                .filter(fs::Metadata::is_file)
+                .filter(|info| info.is_file())
                 .ok_or(MARKER)?;
         }
         let config = text(&common.join("config"), device)?;
@@ -224,6 +257,7 @@ impl Layout {
         })
     }
 
+    #[cfg(unix)]
     fn verify_git(&self, path: &Path) -> Check<()> {
         // Only the three path queries used by the direct reader are relevant.
         // Never invoke worktree list here: it may probe unrelated checkout paths.
@@ -255,6 +289,7 @@ impl Layout {
     }
 }
 
+#[cfg(unix)]
 fn isolated_git(path: &Path) -> Check<Command> {
     let mut command = Command::new(git_program());
     command
@@ -276,6 +311,7 @@ fn isolated_git(path: &Path) -> Check<Command> {
     Ok(command)
 }
 
+#[cfg(unix)]
 fn non_link_metadata(path: &Path) -> Check<Option<fs::Metadata>> {
     match fs::symlink_metadata(path) {
         Ok(info) if info.is_symlink() => Err(LINK),
@@ -287,7 +323,7 @@ fn non_link_metadata(path: &Path) -> Check<Option<fs::Metadata>> {
 
 // A mount can look like an ordinary directory inside the selected root.
 // Use the same device as the walker, including for metadata Git would read.
-fn metadata(path: &Path, device: u64) -> Check<Option<fs::Metadata>> {
+fn metadata(path: &Path, device: u64) -> Check<Option<Metadata>> {
     match non_link_metadata(path)? {
         Some(info) if info.dev() != device => Err(VOLUME),
         info => Ok(info),
@@ -302,6 +338,7 @@ fn absent(path: &Path, device: u64) -> Check<()> {
     }
 }
 
+#[cfg(unix)]
 fn checkout_path(root: &Path, path: &Path) -> Check<u64> {
     // Path equality normally folds repeated separators and "." components.
     // The walker's candidate is literal. Do not silently rewrite its spelling.
@@ -327,7 +364,7 @@ fn checkout_path(root: &Path, path: &Path) -> Check<u64> {
         // Ancestors of the explicitly chosen directory may be on another
         // volume. Reject symlinks there before taking the root's identity.
         let info = non_link_metadata(&current)?
-            .filter(fs::Metadata::is_dir)
+            .filter(|info| info.is_dir())
             .ok_or(PATH)?;
         if !current.starts_with(root) {
             continue;
@@ -350,6 +387,7 @@ fn checkout_path(root: &Path, path: &Path) -> Check<u64> {
     root_device.ok_or(PATH)
 }
 
+#[cfg(unix)]
 fn text(path: &Path, device: u64) -> Check<String> {
     let before = metadata(path, device)?.ok_or(MARKER)?;
     if !before.is_file() || before.nlink() != 1 {
@@ -386,6 +424,7 @@ fn text(path: &Path, device: u64) -> Check<String> {
 // Follow only the three reciprocal files of a standard linked checkout.
 // Check each component before processing ".." so a link cannot be hidden
 // by a later parent component. Never canonicalize an unchecked target.
+#[cfg(unix)]
 fn resolve(root: &Path, file: &Path, prefix: &str, device: u64) -> Check<PathBuf> {
     let raw = text(file, device)?;
     let value = raw
@@ -435,7 +474,7 @@ fn linked(root: &Path, marker: &Path, device: u64) -> Check<(PathBuf, PathBuf)> 
         return Err(VOLUME);
     }
     metadata(&admin, device)?
-        .filter(fs::Metadata::is_dir)
+        .filter(|info| info.is_dir())
         .ok_or(POINTER)?;
     for key in ["HEAD", "commondir", "gitdir"] {
         metadata(&admin.join(key), device)?.ok_or(MISSING_ADMIN)?;
@@ -504,7 +543,7 @@ fn check_local_config(admin: &Path, enabled: bool, device: u64) -> Check<Option<
     Ok(Some(raw))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

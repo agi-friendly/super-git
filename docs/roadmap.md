@@ -419,3 +419,11 @@ prediction, and graduated execution, not from generic Git summaries.
 - conflict helper
 - patch create/apply workflow
 - reflog and branch browser
+
+### Windows core portability
+
+First prove offline log, direct catalog and revision Files on local fixed
+NTFS volumes. Keep generation-bound writes blocked until a native locking,
+atomic replacement, hidden-path and interruption test suite demonstrates
+equivalent safety. Broader discovery, working status and a shared desktop
+UI are independent later gates.

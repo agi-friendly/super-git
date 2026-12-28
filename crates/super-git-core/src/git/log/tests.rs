@@ -4,6 +4,8 @@ use std::process::Command;
 use super::*;
 use crate::config::store::SavedRepository;
 
+#[cfg(windows)]
+mod windows_reads;
 #[cfg(unix)]
 mod working_diffs;
 

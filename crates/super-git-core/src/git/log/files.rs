@@ -8,7 +8,7 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 use super::refs::{self, RefRequest};
-use super::{bounded_output, full_id, invalid, offline, worktree_generation};
+use super::{bounded_output, full_id, invalid, offline, read_member_generation};
 use crate::git::command::{os_path_from_bytes, Git};
 use crate::Result;
 
@@ -112,7 +112,7 @@ pub fn inspect(input: Request) -> Result<Files> {
 
 fn verify_row(input: &Request, selection: &str) -> Result<bool> {
     let mut query = input.query.clone();
-    let generation = || worktree_generation(&input.query.path, &input.query.git_dir);
+    let generation = || read_member_generation(&input.query.path, &input.query.git_dir);
     if generation()? != input.member_id {
         return Err(invalid("Checkout changed. Reopen the log.").into());
     }

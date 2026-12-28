@@ -1,12 +1,17 @@
 //! Private offline registration of one selected checkout and its linked trees.
 use std::io::{self, Read};
+#[cfg(unix)]
 use std::path::PathBuf;
 
 use serde::Deserialize;
 use serde_json::json;
 #[cfg(unix)]
-use super_git_core::git::log::catalog::{assess, inspect_family, register, FamilyQuery};
-use super_git_core::git::log::catalog::{discover, CatalogRequest};
+use super_git_core::git::log::catalog::discover;
+#[cfg(any(unix, windows))]
+use super_git_core::git::log::catalog::register;
+use super_git_core::git::log::catalog::CatalogRequest;
+#[cfg(unix)]
+use super_git_core::git::log::catalog::{assess, inspect_family, FamilyQuery};
 use super_git_core::Result;
 
 #[path = "support/offline.rs"]
@@ -19,13 +24,17 @@ enum Request {
     #[cfg(unix)]
     Family(FamilyRequest),
     Direct(CatalogRequest),
+    #[cfg(unix)]
     Discover(DiscoveryRequest),
+    #[cfg(unix)]
     Assess(AssessmentRequest),
+    #[cfg(unix)]
     Verify(ReviewRequest),
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg(unix)]
 struct DiscoveryRequest {
     path: PathBuf,
     discovery_root: PathBuf,
@@ -35,6 +44,7 @@ struct DiscoveryRequest {
 // from widening a scoped review to the direct family operation.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg(unix)]
 struct AssessmentRequest {
     path: PathBuf,
     discovery_root: PathBuf,
@@ -43,6 +53,7 @@ struct AssessmentRequest {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg(unix)]
 struct ReviewRequest {
     path: PathBuf,
     discovery_root: PathBuf,
@@ -95,7 +106,12 @@ fn run() -> Result<serde_json::Value> {
         )?),
         _ => Err(failure("Invalid catalog request.").into()),
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let Request::Direct(request) = request;
+        Ok(serde_json::to_value(register(request).map_err(failure)?)?)
+    }
+    #[cfg(not(any(unix, windows)))]
     Err(failure("Catalog verification requires local checkout identity support.").into())
 }
 

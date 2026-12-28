@@ -1,4 +1,5 @@
 //! A local, single-HEAD log. History-edit limits belong to write planning.
+#[cfg(any(not(windows), test))]
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -9,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::config::store::repository_id;
 use crate::git::command::trace::TraceCommand;
 use crate::git::command::Git;
+#[cfg(not(windows))]
 use crate::git::repository::normalize_existing_path;
 use crate::git::worktree::parse_worktree_list;
 use crate::model::WorktreeInfo;
@@ -23,6 +25,8 @@ pub(crate) mod filters;
 pub mod locate;
 pub mod overview;
 pub mod refs;
+#[cfg(windows)]
+mod windows_identity;
 pub mod working_diff;
 pub use changes::FileChange;
 
@@ -123,21 +127,45 @@ fn repository_instance(common: &std::path::Path) -> io::Result<String> {
 }
 
 // Normal history remains usable where the stronger local check is unavailable.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn repository_instance(_common: &std::path::Path) -> io::Result<String> {
     Ok(String::new())
+}
+
+#[cfg(windows)]
+fn repository_instance(common: &Path) -> io::Result<String> {
+    windows_identity::generation(common)
 }
 
 /// A common repository can outlive a linked checkout. Bind both the
 /// working directory and its own Git directory, using the same identity
 /// that the first family catalog used for existing profiles.
 pub fn worktree_generation(path: &Path, git_dir: &Path) -> io::Result<String> {
+    #[cfg(windows)]
+    {
+        let _ = (path, git_dir);
+        Err(invalid(
+            "Cannot verify local directory generation for Windows writes.",
+        ))
+    }
+    #[cfg(not(windows))]
+    read_member_generation(path, git_dir)
+}
+
+/// Identity for offline browsing only. Windows write approval requires
+/// its own validated locking and replacement contract.
+pub fn read_member_generation(path: &Path, git_dir: &Path) -> io::Result<String> {
     use sha2::{Digest, Sha256};
     let mut digest = Sha256::new();
     digest.update(b"super-git.family.member.v1");
     for dir in [path, git_dir] {
+        #[cfg(not(windows))]
         if !dir.is_absolute() || !fs::symlink_metadata(dir)?.is_dir() {
             return Err(invalid("Expected a local checkout and Git directory."));
+        }
+        #[cfg(windows)]
+        if windows_identity::directory(dir)?.0.as_os_str() != dir.as_os_str() {
+            return Err(invalid("Use the verified canonical checkout path."));
         }
         let generation = repository_instance(dir)?;
         if generation.is_empty() {
@@ -167,20 +195,41 @@ pub fn read_desktop_log_at(request: LogRequest, expected_root: &Path) -> Result<
     read_page(request, true, Some(expected_root))
 }
 
+fn canonical_git_dir(path: PathBuf) -> io::Result<PathBuf> {
+    #[cfg(windows)]
+    return windows_identity::directory(&path).map(|(path, _)| path);
+    #[cfg(not(windows))]
+    fs::canonicalize(path)
+}
+
 fn checkout(
     git: &Git,
     request: &LogRequest,
     expected_root: Option<&Path>,
 ) -> Result<(LogPage, PathBuf)> {
+    #[cfg(not(windows))]
     let folder = normalize_existing_path(&request.path)?;
+    #[cfg(windows)]
+    let folder = windows_identity::directory(&request.path)?.0;
+    #[cfg(windows)]
+    let trusted_layout = catalog::windows_preflight(&folder)?;
     // Refuse Git versions without offline reads, even on a partial clone.
-    let path = fs::canonicalize(
+    let path = canonical_git_dir(
         git.run_path_in(&folder, ["--no-lazy-fetch", "rev-parse", "--show-toplevel"])?,
     )?;
-    if expected_root.is_some_and(|root| root != path) {
+    #[cfg(windows)]
+    if !windows_identity::same_directory(&folder, &path) {
         return Err(invalid("Git found a different checkout from the selected marker.").into());
     }
-    let common = fs::canonicalize(git.run_path_in(
+    #[cfg(windows)]
+    let mismatched_root =
+        expected_root.is_some_and(|root| !windows_identity::same_directory(root, &path));
+    #[cfg(not(windows))]
+    let mismatched_root = expected_root.is_some_and(|root| root != path);
+    if mismatched_root {
+        return Err(invalid("Git found a different checkout from the selected marker.").into());
+    }
+    let common = canonical_git_dir(git.run_path_in(
         &path,
         [
             "--no-lazy-fetch",
@@ -189,7 +238,7 @@ fn checkout(
             "--git-common-dir",
         ],
     )?)?;
-    let git_dir = fs::canonicalize(git.run_path_in(
+    let git_dir = canonical_git_dir(git.run_path_in(
         &path,
         ["--no-lazy-fetch", "rev-parse", "--absolute-git-dir"],
     )?)?;
@@ -208,6 +257,32 @@ fn checkout(
         ["--no-lazy-fetch", "worktree", "list", "--porcelain", "-z"],
     )?;
     let worktrees = parse_worktree_list(&output.stdout);
+    #[cfg(windows)]
+    let worktrees = worktrees
+        .into_iter()
+        .map(|mut tree| {
+            if let Ok((canonical, _)) = windows_identity::directory(&tree.path) {
+                tree.path = canonical;
+            }
+            tree
+        })
+        .collect::<Vec<_>>();
+    #[cfg(windows)]
+    if trusted_layout != catalog::windows_preflight(&path)?
+        || trusted_layout.0 != common
+        || trusted_layout.1 != git_dir
+    {
+        return Err(invalid("Checkout metadata changed during inspection.").into());
+    }
+    #[cfg(windows)]
+    if worktrees
+        .iter()
+        .filter(|tree| !tree.bare && tree.path == path)
+        .count()
+        != 1
+    {
+        return Err(invalid("Ambiguous checkout in Git's list.").into());
+    }
     let current = worktrees
         .iter()
         .find(|tree| !tree.bare && tree.path == path)
@@ -244,9 +319,9 @@ fn checkout(
     let page = LogPage {
         family,
         instance: repository_instance(&common)?,
-        #[cfg(unix)]
-        member_id: worktree_generation(&path, &git_dir)?,
-        #[cfg(not(unix))]
+        #[cfg(any(unix, windows))]
+        member_id: read_member_generation(&path, &git_dir)?,
+        #[cfg(not(any(unix, windows)))]
         member_id: String::new(),
         name,
         path,

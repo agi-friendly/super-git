@@ -59,7 +59,7 @@ fn revalidate(plan: CommitPreview, expected: &str) -> Result<Review> {
 // live index. A separate temporary copy supplies the tree to commit.
 struct IndexLock {
     path: PathBuf,
-    file: File,
+    _file: File,
 }
 
 impl IndexLock {
@@ -67,7 +67,7 @@ impl IndexLock {
         let path = input.git_dir.join("index.lock");
         let file = File::create_new(&path)
             .map_err(|_| invalid("Index is busy or unavailable. Check other Git operations."))?;
-        Ok(Self { path, file })
+        Ok(Self { path, _file: file })
     }
 }
 
@@ -76,7 +76,7 @@ impl Drop for IndexLock {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
-            let (Ok(ours), Ok(now)) = (self.file.metadata(), fs::symlink_metadata(&self.path))
+            let (Ok(ours), Ok(now)) = (self._file.metadata(), fs::symlink_metadata(&self.path))
             else {
                 return;
             };
