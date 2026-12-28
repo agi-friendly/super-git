@@ -115,10 +115,15 @@ async function checkRevision(app: LogApp): Promise<void> {
     const literal = log.rows.findIndex(row => row.subject.includes("<script>"));
     expect(literal >= 0);
     await click("#row-" + literal);
-    await click("#revision-details");
+    await click("#log-copy");
+    await click('#log-copy-actions [data-copy="message"]');
     source(remote, log.rows[literal].sha);
     const message = ui("revision-message");
     expect(!message.childElementCount && message.textContent?.includes(log.rows[literal].subject));
+    expect(ui("revision-status").textContent?.includes("Copy Full Message"));
+    // A scripted click may open a preview but must never publish it.
+    await click("#revision-copy");
+    expect(dialog.open && !ui("log-copy-status").textContent);
     await click("#revision-close");
 
     stage = "revision return";

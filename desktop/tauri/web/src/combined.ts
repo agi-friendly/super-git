@@ -181,6 +181,7 @@ class CombinedPane {
   private readonly stop = combinedNode("button", "stop", "Stop");
   private readonly height = 30;
   private composing = false;
+  private query = "";
   private readonly ime = new SearchImeGuard();
   private job = Promise.resolve();
   private pending?: AbortController;
@@ -188,6 +189,8 @@ class CombinedPane {
   private log?: CombinedLog;
   private rows: CombinedRow[] = [];
   private active = -1;
+  private lastTop = 0;
+  private advance = 0;
   private bookmark?: { active: string; first: string; pixel: number };
 
   constructor(
@@ -244,7 +247,22 @@ class CombinedPane {
     this.list.setAttribute("role", "listbox");
     this.list.setAttribute("aria-label", "Combined local commits");
     this.list.append(this.space);
-    this.list.onscroll = () => this.paint();
+    this.list.onscroll = event => {
+      const delta = this.list.scrollTop - this.lastTop;
+      this.lastTop = this.list.scrollTop;
+      this.paint();
+      if (delta !== 0) this.advance = 0;
+      if (delta > 0) this.readNearEnd(event);
+    };
+    this.list.addEventListener("wheel", event => {
+      // Another page can insert only earlier rows. A further scroll at the
+      // same bottom edge then produces no scroll event.
+      if (!event.ctrlKey && event.deltaY > 0 && this.list.scrollTop > 0 &&
+          this.list.scrollTop + this.list.clientHeight >= this.rows.length * this.height - 1) {
+        this.readNearEnd(event);
+      }
+    }, { passive: true });
+    this.list.onblur = () => { this.advance = 0; };
     this.list.onclick = event => {
       const row = (event.target as Element).closest<HTMLElement>("[data-combined-row]");
       if (!row || this.composing) return;
@@ -280,7 +298,8 @@ class CombinedPane {
     this.log = this.bookmark = undefined;
     this.rows = [];
     this.active = -1;
-    this.search.value = "";
+    this.lastTop = this.advance = 0;
+    this.search.value = this.query = "";
     this.sources.replaceChildren();
     this.details.replaceChildren();
     this.space.replaceChildren();
@@ -290,10 +309,22 @@ class CombinedPane {
 
   settled() { return this.job; }
 
+  private readNearEnd(event: Event) {
+    // The hidden Practice check supplies its own input. Browser-generated
+    // events in a background window must not start another pair of reads.
+    // A Windows IME can mark Process/229 input without compositionstart.
+    if (!this.dialog.open || !this.rows.length || this.composing || this.ime.pending ||
+        !this.list.clientHeight ||
+        this.list.closest("[hidden],[inert]") || (event.isTrusted && document.hidden)) return;
+    const remaining = this.rows.length * this.height - this.list.scrollTop - this.list.clientHeight;
+    if (remaining < 10 * this.height) this.load("next");
+  }
+
   private load(kind: CombinedRequest["kind"]) {
     if (this.pending || !this.dialog.open || (kind === "next" && this.next.disabled)) return;
     const operation = new AbortController();
     this.pending = operation;
+    this.advance = 0;
     this.controls("Verifying both local histories…");
     this.job = this.receive(kind, operation);
   }
@@ -305,6 +336,7 @@ class CombinedPane {
       const extending = kind === "next";
       const log = combinedLog(this.workspace(), reply, extending ? this.log : undefined);
       const position = extending ? this.position() : undefined;
+      const advance = extending ? this.advance : 0;
       if (!extending) this.bookmark = undefined;
       this.log = log;
       const viewing = combinedNode("div");
@@ -313,6 +345,11 @@ class CombinedPane {
       describe(target, "Work target · " + combinedLabel(log.target));
       this.sources.replaceChildren(viewing, target);
       this.display(position);
+      // Only a still-focused keyboard move past the boundary can change
+      // selection. Locate it by checkout and SHA after interleaving the rows.
+      if (advance && document.activeElement === this.list && this.rows[this.active]?.key === position?.active) {
+        this.select(this.active + advance);
+      }
       this.pending = undefined;
       this.failed = false;
       this.controls();
@@ -328,6 +365,7 @@ class CombinedPane {
   private cancel() {
     this.pending?.abort();
     this.pending = undefined;
+    this.advance = 0;
     // The native pair may already have advanced just before cancellation.
     this.failed = true;
     this.controls("Stopped. Reload both logs to continue.");
@@ -342,7 +380,7 @@ class CombinedPane {
     this.status.classList.toggle("warning", this.failed && !this.pending);
     const count = log ? this.rows.length + " shown · " + log.rows.length + " loaded" : "";
     const scope = limited ? "10,000 per source limit" :
-      log?.next ? "More local history available" : "End of both local histories";
+      log?.next ? "Scroll down or choose Next pages for more" : "End of both local histories";
     this.status.textContent = [count, message || scope].filter(Boolean).join(" · ");
   }
 
@@ -356,8 +394,11 @@ class CombinedPane {
   }
 
   private filter() {
+    // A background page may arrive during IME composition. Filter the new
+    // rows with the last committed query, never with unfinished preedit.
+    this.query = this.search.value.trim();
     if (!this.log) return;
-    const filtering = !!this.search.value.trim();
+    const filtering = !!this.query;
     if (filtering && !this.bookmark) this.bookmark = this.position();
     this.display(filtering ? undefined : this.bookmark);
     if (!filtering) this.bookmark = undefined;
@@ -365,7 +406,7 @@ class CombinedPane {
 
   private display(position?: ReturnType<CombinedPane["position"]>) {
     if (!this.log) return;
-    this.rows = combinedFilter(this.log, this.search.value);
+    this.rows = combinedFilter(this.log, this.query);
     this.space.style.height = this.rows.length * this.height + "px";
     const first = this.rows.findIndex(row => row.key === position?.first);
     const active = this.rows.findIndex(row => row.key === position?.active);
@@ -375,11 +416,12 @@ class CombinedPane {
   }
 
   private select(index: number, reveal = true) {
+    this.advance = 0;
     this.active = this.rows.length ? Math.max(0, Math.min(index, this.rows.length - 1)) : -1;
     const row = this.rows[this.active];
     if (!row || !this.log) {
       this.list.removeAttribute("aria-activedescendant");
-      this.details.textContent = this.search.value ? "No matches in loaded commits." : "No local commits.";
+      this.details.textContent = this.query ? "No matches in loaded commits." : "No local commits.";
     } else {
       this.list.setAttribute("aria-activedescendant", "combined-row-" + this.active);
       const c = row.commit;
@@ -399,6 +441,9 @@ class CombinedPane {
         }
       }
     }
+    // Restoring an anchor can move it hundreds of pixels. The resulting
+    // asynchronous scroll is not another request to extend the histories.
+    this.lastTop = this.list.scrollTop;
     this.paint();
   }
 
@@ -436,12 +481,12 @@ class CombinedPane {
   }
 
   private key(event: KeyboardEvent) {
-    const composing = event.isComposing || event.keyCode === 229 || this.composing;
+    const composing = event.isComposing || event.keyCode === 229 || event.key === "Process" || this.composing || this.ime.pending;
     if (event.altKey || event.shiftKey) return;
     if (event.ctrlKey || event.metaKey) {
       if (event.code === "KeyF") {
         event.preventDefault();
-        if (!composing && !this.ime.pending) this.search.focus();
+        if (!composing) this.search.focus();
       } else if (!composing && event.code === "KeyL" && event.target === this.list) {
         event.preventDefault();
         if (!event.repeat) this.load("next");
@@ -455,7 +500,12 @@ class CombinedPane {
     };
     if (Object.prototype.hasOwnProperty.call(delta, event.key)) {
       event.preventDefault();
-      this.select(this.active + delta[event.key]);
+      const index = this.active + delta[event.key];
+      this.select(index);
+      if (delta[event.key] > 0) {
+        this.readNearEnd(event);
+        if (event.key !== "End" && this.pending) this.advance = index - this.active;
+      }
     }
   }
 }

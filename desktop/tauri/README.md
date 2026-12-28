@@ -146,7 +146,11 @@ or secondary log the layout lasts for the current window. With the log
 focused, Command/Ctrl+A selects loaded rows. Command/Ctrl+C copies visible
 text columns in display order, omitting the graph. Use **Copy** or the
 context menu for full IDs, subjects or the available checkout path with
-full ID. Keep these private. Copy depends on a trusted browser event.
+full ID. For one selected commit, **Copy Full Message…** opens Details.
+Review the message, then choose **Copy Full Message** there to copy the
+subject and body with their line breaks. Opening or closing the preview
+alone never copies text. This uses the same verified read as Details,
+including the 1 MiB patch limit. Keep these private. Copy depends on a trusted browser event.
 The app never reads clipboard contents. The automated checks use strings
 in memory and cannot certify a host clipboard gesture.
 
@@ -183,9 +187,14 @@ block the comparison. Windows reports this capability as unavailable.
 
 - In Organizer, open a different checkout while keeping a work target
   pinned. **Combined HEADs** shows the two local HEAD histories. Search
-  loaded rows by source, author, committer, subject, ID or ref. **Next
-  pages** checks both snapshots and boundaries before advancing either
-  side. A shared ID is collapsed only within the same verified local
+  loaded rows by source, author, committer, subject, ID or ref. Scroll
+  down or move toward the last few rows with the keyboard. Each request
+  checks both snapshots and page boundaries before advancing either side.
+  One pair can be in flight at a time. Appending rows keeps the active
+  source and commit, the first visible row and its pixel offset where
+  possible. **Next pages** and Command/Ctrl+L in the list remain available,
+  including when a filter hides the end. Stop or a failed check requires
+  **Reload both**. A shared ID is collapsed only within the same verified local
   family and instance. The two reads do not form an atomic Git transaction.
   If the source orders cannot be reconciled, inspect them individually.
   Each source is limited to 10,000 loaded commits. Return to the previous

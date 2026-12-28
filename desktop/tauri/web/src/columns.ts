@@ -28,8 +28,7 @@ interface LogColumnsHost {
   composing(): boolean;
   repaint(): void;
   save(layout: LogColumnLayout | null): void;
-  details?(): void;
-  message?(): string | null;
+  details?(action: "details" | "message"): void;
   check: boolean;
 }
 
@@ -117,15 +116,20 @@ function logSelection(history: LogHistory) {
 }
 
 type LogSelection = NonNullable<ReturnType<typeof logSelection>>;
+interface LogMessage {
+  selection: LogSelection;
+  text: string;
+}
 
 function sameLogSelection(before: LogSelection, after: LogSelection | undefined) {
   return after && before.repo === after.repo && before.revision === after.revision &&
     before.snapshot === after.snapshot && before.scope === after.scope && before.head === after.head &&
+    before.branch === after.branch &&
     before.rows.length === after.rows.length && before.rows.every((row, i) => row === after.rows[i]);
 }
 
 function logCopyText(action: LogCopyAction, selection: LogSelection, layout: LogColumnLayout,
-                     host: Pick<LogColumnsHost, "refs" | "workspace" | "message">): string | null {
+                     host: Pick<LogColumnsHost, "refs" | "workspace">, message?: LogMessage): string | null {
   const { rows, repo, head } = selection;
   const source = logSource(repo, host.workspace());
   const fields = visibleLogFields(layout).filter(id => id !== "Graph");
@@ -145,8 +149,8 @@ function logCopyText(action: LogCopyAction, selection: LogSelection, layout: Log
       case "sha": line = row.sha; break;
       case "subject": line = row.subject; break;
       case "message":
-        if (rows.length !== 1) return null;
-        line = host.message?.() ?? "";
+        if (rows.length !== 1 || !message || !sameLogSelection(message.selection, selection)) return null;
+        line = message.text;
         break;
       case "paths":
         // Printable aliases and escaped paths must never be pasted as real paths.
@@ -460,7 +464,7 @@ class LogColumns {
           this.status.textContent = "Selection changed. Choose the commits again.";
           return;
         }
-        if (action === "details") this.host.details?.();
+        if (action === "details" || action === "message") this.host.details?.(action);
         else this.request(click, action);
       });
       button.dataset.copy = action;
@@ -469,7 +473,7 @@ class LogColumns {
     add(single ? "Copy Row" : "Copy " + selected.rows.length + " Rows", "rows");
     add(single ? "Copy Full SHA" : "Copy Full SHAs", "sha");
     add(single ? "Copy Subject" : "Copy Subjects", "subject");
-    if (single && this.host.message) add("Copy Full Message", "message");
+    if (single && this.host.details) add("Copy Full Message…", "message");
     if (logSource(selected.repo, this.host.workspace()).path) {
       add(single ? "Copy Worktree Path & Full SHA" : "Copy Worktree Paths & Full SHAs", "paths");
     }
@@ -499,8 +503,13 @@ class LogColumns {
       !document.querySelector("dialog[open]") && !this.host.composing() && !window.getSelection()?.toString();
   }
 
-  private text(action: LogCopyAction, selected: LogSelection) {
-    const value = logCopyText(action, selected, this.layout, this.host);
+  copyMessage(event: MouseEvent, message: LogMessage) {
+    this.grid.focus({ preventScroll: true });
+    this.request(event, "message", message);
+  }
+
+  private text(action: LogCopyAction, selected: LogSelection, message?: LogMessage) {
+    const value = logCopyText(action, selected, this.layout, this.host, message);
     if (!value) this.status.textContent = action === "paths" ? "Cannot copy this path. Copy full SHAs instead." :
       "Nothing copied. Choose verified, nonempty text up to 8 MiB.";
     return value;
@@ -508,11 +517,11 @@ class LogColumns {
 
   // A user gesture and its synchronous native copy event must agree. Never
   // request generic clipboard access, read it, or finish a copy asynchronously.
-  private request(event: Event, action: LogCopyAction) {
+  private request(event: Event, action: LogCopyAction, message?: LogMessage) {
     if (!event.isTrusted || this.host.check || !this.focused()) return;
     const selection = logSelection(this.history);
     if (!selection) return;
-    const text = this.text(action, selection);
+    const text = this.text(action, selection, message);
     if (!text) return;
     this.pending = { selection, text };
     try {

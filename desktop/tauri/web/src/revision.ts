@@ -115,13 +115,13 @@ class RevisionPanel {
   private readonly preview = revisionButton("Open", () => this.browse(), "revision-preview");
   private readonly history = revisionButton("History", () => this.showHistory(), "revision-history");
   private readonly up = revisionButton("Up", () => this.ascend(this.depth - 1), "revision-up");
-  private readonly details = revisionButton("Details", () => this.open("details"), "revision-details");
+  private readonly details = revisionButton("Details", () => this.openDetails(), "revision-details");
   private readonly files = revisionButton("Files", () => this.open("files"), "revision-files");
   private readonly head = revisionButton("HEAD Files", () => this.open("head"), "revision-head");
   private ticket = "";
   private generation = 0;
   private pending = Promise.resolve();
-  private anchor?: { repo: number; scope: string; sha: string };
+  private anchor?: { repo: number; scope: string; sha: string; selection?: LogSelection; forCopy: boolean };
   private depth = 0;
   private selected = -1;
   private items: RevisionEntry[] = [];
@@ -129,7 +129,8 @@ class RevisionPanel {
   private sections: HTMLElement[] = [];
   private edges: RevisionEdge[] = [];
 
-  constructor(private readonly log: LogHistory) {
+  constructor(private readonly log: LogHistory,
+              private readonly copyMessage: (event: MouseEvent, message: LogMessage) => void) {
     const controls = revisionNode("div", "", "revision-controls");
     this.details.title = "Read the full message and first-parent patch for one selected commit";
     this.files.title = "Browse files at one selected commit";
@@ -222,8 +223,9 @@ class RevisionPanel {
   refresh() {
     const h = this.log;
     const active = h.rows[h.active];
-    this.details.disabled = this.files.disabled = h.busy || !active ||
+    this.files.disabled = h.busy || !active ||
       h.selected.size !== 1 || !h.selected.has(active.sha);
+    this.details.disabled = this.files.disabled || !!h.error;
     this.head.disabled = h.busy || !h.head || !h.rows.length;
   }
 
@@ -255,15 +257,21 @@ class RevisionPanel {
     this.area.hidden = true;
   }
 
-  private open(mode: RevisionMode) {
+  openDetails(forCopy = false) {
+    this.open("details", forCopy);
+  }
+
+  private open(mode: RevisionMode, forCopy = false) {
     const h = this.log;
     if (h.busy || !h.repo || this.dialog.open) return;
     const atHead = mode === "head";
     const index = atHead ? 0 : h.active;
     const sha = atHead ? h.head : h.rows[index]?.sha;
     if (!sha || !h.rows[index] || (!atHead && (h.selected.size !== 1 || !h.selected.has(sha)))) return;
+    const selection = mode === "details" ? logSelection(h) : undefined;
+    if (mode === "details" && !selection) return;
     this.reset();
-    this.anchor = { repo: h.repo.id, scope: atHead ? "HEAD" : h.scope, sha };
+    this.anchor = { repo: h.repo.id, scope: atHead ? "HEAD" : h.scope, sha, selection, forCopy };
     this.source.textContent = h.repo.name + " · " + sha;
     this.dialog.showModal();
     const absolute = h.offset + index;
@@ -292,8 +300,10 @@ class RevisionPanel {
       this.source.textContent = mode + " · " + result.source + " (#" + result.repo +
         ") · " + result.scope + " · " + result.selection;
       if (result.kind === "details") {
-        if (result.details.sha !== result.selection || result.details.verified) throw Error();
-        this.showDetails(result.details);
+        const {selection, forCopy} = this.anchor;
+        if (!selection || result.details.sha !== result.selection || result.details.verified ||
+            !sameLogSelection(selection, logSelection(this.log))) throw Error();
+        this.showDetails(result.details, selection, forCopy);
       } else {
         switch (result.action) {
           case "tree": this.showFolder(result); break;
@@ -316,11 +326,29 @@ class RevisionPanel {
     }
   }
 
-  private showDetails(details: RevisionDetails) {
+  private showDetails(details: RevisionDetails, selection: LogSelection, forCopy: boolean) {
     this.commit = details;
     const comparison = details.parents.length > 1 ? "Merge · First parent → commit"
       : details.parents.length ? "Parent → commit" : "Empty tree → root commit";
     this.path.textContent = comparison + " · Git object only";
+    // A completed read may arrive after another copy. Only a new user gesture
+    // can publish the exact text from this still-current, reviewed selection.
+    const copy = revisionNode("button", "Copy Full Message", "revision-copy");
+    copy.disabled = !details.message;
+    copy.onclick = event => {
+      if (!event.isTrusted || !this.dialog.open || this.commit !== details) return;
+      if (!sameLogSelection(selection, logSelection(this.log))) {
+        copy.disabled = true;
+        this.alert.textContent = "Selection changed. Reopen Details to copy this message.";
+        return;
+      }
+      this.close();
+      this.copyMessage(event, { selection, text: details.message });
+    };
+    this.path.append(copy);
+    if (forCopy) this.status.textContent = details.message
+      ? "Review the message below, then choose Copy Full Message."
+      : "This commit has no message to copy.";
     const meta = revisionNode("pre", "Author   " + details.author + " · " + details.date +
       "\nTree     " + details.tree + "\nParents  " + (details.parents.join("  ") || "None"));
     const message = revisionNode("pre", details.message, "revision-message");

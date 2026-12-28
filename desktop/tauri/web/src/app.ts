@@ -55,7 +55,7 @@ class LogApp {
   private destination: WorkspaceSnapshot | null = null;
   readonly draft: DraftEditor | null;
   private columnError = "";
-  readonly revision = new RevisionPanel(this.history);
+  readonly revision = new RevisionPanel(this.history, (event, message) => this.columns.copyMessage(event, message));
   readonly changes: ChangesPane | null;
   workspace: WorkspaceSnapshot | null;
   private proposal: CatalogProposal | null = null;
@@ -78,7 +78,7 @@ class LogApp {
       composing: () => this.composing(),
       repaint: () => { this.visible.clear(); this.space.replaceChildren(); this.paint(); },
       save: layout => this.saveColumns(layout),
-      details: () => ui("revision-details").click(),
+      details: action => this.revision.openDetails(action === "message"),
       check: info.check,
     }, this.workspace?.columns);
     this.signals = new LogSignals(this.history, {

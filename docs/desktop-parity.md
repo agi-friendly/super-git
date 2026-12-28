@@ -287,3 +287,13 @@ settings separately. The ordinary Workspace single-folder launcher remains
 a standalone log. General Git writes, Windows working status and execution
 receipts are independent gates. Keep the legacy profile handoff rehearsal
 as a condition for retirement.
+
+## Log navigation follow-up
+
+In the shared web UI, moving down near the end of Combined HEADs
+requests one verified pair at a time. The explicit continuation action
+remains available. The search applies only to loaded rows. Copy Full Message
+opens Details for a single selection and needs a second, trusted gesture.
+No clipboard permission is added. The packaged Manager Practice check
+uses the actual readers and a scripted negative copy event. Verify the
+physical clipboard gesture separately on both supported hosts.
