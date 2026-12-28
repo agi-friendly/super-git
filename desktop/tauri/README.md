@@ -118,6 +118,56 @@ run bypasses the OS picker and uses the same proposal and registration
 controls. Test the real picker, IME, accessibility and native dragging
 separately. No AppKit data is required.
 
+### Copy a closed AppKit profile on this Mac
+
+Use this optional Terminal command for a small, trusted workspace on the
+same Mac. Keep AppKit installed. Close it and leave the original directory
+and every checkout in place. Use a private external data root separate
+from the source profile. From this directory run
+
+```sh
+./Organizer.command --copy-appkit "/absolute/path/to/closed-workspace"
+```
+
+1. Check the displayed paths, branches and family boundary. Type the
+   displayed **VERIFY** phrase to permit offline verification, including
+   linked metadata under the main checkout's parent. Until then the copy
+   command reads only the chosen profile. Press Return to cancel.
+2. Check the verified counts, Work Target, independent Viewing checkout
+   and number of file choices staying behind. Type the displayed **COPY**
+   phrase to recheck and save a new private Organizer profile. Only draft
+   text transfers. Select files again before any later review.
+3. Keep the printed ID. Run `./Organizer.command --copied ID` with the
+   same external data root each time. Check the saved space order, live
+   tabs, selected commits and pinned message. Normal Organizer startup
+   continues to use its separate default profile. To roll back, close
+   Organizer and reopen the original AppKit build and profile.
+
+This version accepts only the two original private files `session.json`
+(up to 512 KiB) and `session.lock`. It requires Manager version 1, one
+complete directly registered family of up to eight available checkouts
+under the main checkout's parent, main listed first, a pin and a viewed
+tab. Up to 32 saved spaces retain their own orders. Each saved visit
+requires an exact full SHA within the first 100 HEAD rows. At most one
+active named ref and matching first-page bookmark per checkout can
+transfer. A single pinned message must still match its own branch and
+HEAD. File picks are counted, then left behind. Unknown fields, sidecars,
+discovery grants, tracking, aliases, approvals, unsupported settings and
+unresolved selections stop the whole copy.
+
+Copies live under `organizer/v1/local-copy-ID/profile`. Keep each ID with
+its original directory. Organizer checks the ID inside the saved state
+on open, on save and on `--copied ID --setup-only`. A swapped directory,
+a document from another copy or an earlier experimental copy without an
+ID cannot be opened this way. Keep those files intact and make a new
+copy from AppKit. Do not rename copies or edit IDs by hand.
+
+A crash before
+publication can leave a private `.pending-ID` directory. It is never
+opened, removed or retried automatically. Keep the original and review
+any saved ID before starting over. See the [closed-profile check](../../docs/desktop-parity.md#repeat-the-limited-copy-rehearsal-on-macos)
+for a disposable test with real AppKit data.
+
 ### Find a Windows checkout for direct review
 
 Run `ManagerPractice.cmd` on a local fixed NTFS drive. In Manager choose
