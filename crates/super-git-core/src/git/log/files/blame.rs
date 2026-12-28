@@ -168,35 +168,89 @@ pub fn inspect(input: BlameRequest) -> Result<Blame> {
 // This private minimal bare control directory references the already scoped
 // object store read-only, not arbitrary command-line paths or Git config.
 struct Bare {
-    root: tempfile::TempDir,
+    // Keep the verified private control paths pinned while Git runs, then
+    // release these BEFORE the TempDir attempts automatic cleanup.
+    #[cfg(windows)]
+    _dos_control: super::super::windows_identity::GitDosDirectory,
+    #[cfg(windows)]
+    _private_files: Vec<super::super::windows_identity::Held>,
+    _root: tempfile::TempDir,
+    control: PathBuf,
     objects: PathBuf,
     empty: PathBuf,
+    #[cfg(windows)]
+    _dos_objects: super::super::windows_identity::GitDosDirectory,
 }
 
 impl Bare {
     fn new(objects: &Path, width: usize) -> Result<Self> {
+        // Git for Windows does not resolve an extended path in
+        // GIT_OBJECT_DIRECTORY as its verified ordinary DOS equivalent.
+        // Convert only after a real raw DOS Win32 handle proves the same
+        // native directory; keep both handles and ancestors through blame.
+        #[cfg(windows)]
+        let dos_objects = super::super::windows_identity::git_dos_directory(objects)?;
+        #[cfg(windows)]
+        let objects = dos_objects.path.clone();
+        #[cfg(not(windows))]
+        let objects = objects.to_owned();
         let root = tempfile::tempdir()?;
         let path = root.path();
         fs::create_dir(path.join("refs"))?;
         fs::create_dir(path.join("objects"))?;
-        fs::write(path.join("HEAD"), b"ref: refs/heads/unused\n")?;
+        let head = b"ref: refs/heads/unused\n";
+        fs::write(path.join("HEAD"), head)?;
         let config = match width {
             40 => "[core]\n repositoryformatversion=0\n bare=true\n",
             64 => "[core]\n repositoryformatversion=1\n bare=true\n[extensions]\n objectFormat=sha256\n",
             _ => return Err(invalid(INVALID).into()),
         };
         fs::write(path.join("config"), config)?;
-        let empty = path.join("empty");
-        fs::write(&empty, b"")?;
+        fs::write(path.join("empty"), b"")?;
+        // Native desktop worker TEMP is itself a verified verbatim path.
+        // Git for Windows also needs the private GIT_DIR, HOME and empty
+        // config/mailmap paths in proven ordinary DOS spelling.
+        #[cfg(windows)]
+        let dos_control = super::super::windows_identity::git_dos_created_directory(path)?;
+        #[cfg(windows)]
+        let private_files = {
+            let mut files = Vec::new();
+            for (name, expected) in [
+                ("HEAD", head.as_slice()),
+                ("config", config.as_bytes()),
+                ("empty", b"".as_slice()),
+            ] {
+                let held = super::super::windows_identity::read_exact(
+                    &dos_control.canonical().join(name),
+                )?;
+                if held.read_bounded(64 * 1024)?.as_slice() != expected {
+                    return Err(invalid(INVALID).into());
+                }
+                files.push(held);
+            }
+            files
+        };
+        #[cfg(windows)]
+        let control = dos_control.path.clone();
+        #[cfg(not(windows))]
+        let control = path.to_owned();
+        let empty = control.join("empty");
         Ok(Self {
-            root,
-            objects: objects.to_owned(),
+            #[cfg(windows)]
+            _dos_control: dos_control,
+            #[cfg(windows)]
+            _private_files: private_files,
+            _root: root,
+            control,
+            objects,
             empty,
+            #[cfg(windows)]
+            _dos_objects: dos_objects,
         })
     }
 
     fn command(&self) -> Command {
-        let root = self.root.path();
+        let root = self.control.as_path();
         let mut git = command(root);
         git.env_clear();
         // Keep only executable discovery / Windows system-loader essentials.
@@ -517,3 +571,95 @@ fn parse(
 
 #[cfg(all(test, unix))]
 mod tests;
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use crate::git::log::refs::Scope;
+    use crate::git::log::{read_desktop_log, LogRequest};
+
+    fn git(root: &Path, args: &[&str]) -> String {
+        let result = Command::new("git")
+            .current_dir(root)
+            .args([
+                "-c",
+                "user.name=Native Blame Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "core.autocrlf=false",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "NUL")
+            .env("GIT_TEMPLATE_DIR", "")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{args:?}: {:?}", result.stderr);
+        String::from_utf8(result.stdout).unwrap().trim().to_owned()
+    }
+
+    #[test]
+    fn real_windows_old_revision_blame_uses_verified_dos_object_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        git(&root, &["init", "-q", "-b", "main", "--template="]);
+        let name = "안내 Guide.txt";
+        fs::write(root.join(name), b"first\r\nsecond\r\nthird").unwrap();
+        git(&root, &["add", "--", name]);
+        git(&root, &["commit", "-qm", "first"]);
+        let old = git(&root, &["rev-parse", "HEAD"]);
+        fs::write(root.join(name), b"first\r\nchanged\r\nthird").unwrap();
+        git(&root, &["add", "--", name]);
+        git(&root, &["commit", "-qm", "second"]);
+        fs::write(root.join(name), b"uncommitted\n").unwrap();
+        let index = fs::read(root.join(".git/index")).unwrap();
+        let bare = Bare::new(&root.join(".git/objects"), 40).unwrap();
+        let scratch = bare._root.path().to_owned();
+        assert!(bare.control.is_dir() && scratch.is_dir());
+        drop(bare);
+        assert!(
+            !scratch.exists(),
+            "private bare cleanup must release all native handles first"
+        );
+        let page = read_desktop_log(LogRequest {
+            path: root.clone(),
+            family: None,
+            git_dir: None,
+            cursor: None,
+            selection: None,
+            metadata_only: false,
+            include_changes: false,
+        })
+        .unwrap();
+        let request = BlameRequest {
+            query: RefRequest {
+                path: page.path,
+                git_dir: page.git_dir,
+                family: page.family,
+                instance: page.instance,
+                selection: Some(old.clone()),
+                head: page.head,
+                branch: page.branch,
+                scope: Scope {
+                    kind: "head".into(),
+                    name: None,
+                    snapshot: page.snapshot,
+                },
+                offset: 0,
+            },
+            member_id: page.member_id,
+            token: encode(name.as_bytes()),
+            range: Some(LineRange { first: 2, last: 3 }),
+        };
+        let result = inspect(request).unwrap();
+        assert_eq!(result.total_lines, Some(3));
+        assert_eq!(result.lines.len(), 2);
+        assert_eq!(result.lines[0].text, "second\r");
+        assert_eq!(result.lines[0].revision, old);
+        assert_eq!(result.lines[1].text, "third");
+        assert_eq!(result.lines[1].origin_token, encode(name.as_bytes()));
+        assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+        assert_eq!(fs::read(root.join(name)).unwrap(), b"uncommitted\n");
+    }
+}
