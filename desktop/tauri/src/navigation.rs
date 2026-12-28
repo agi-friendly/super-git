@@ -17,6 +17,7 @@ pub enum Action {
     Previous { ticket: String },
     Newest { ticket: String },
     Oldest { ticket: String },
+    Restore { ticket: String },
 }
 #[derive(Serialize)]
 pub struct Reply {
@@ -28,6 +29,7 @@ pub struct Reply {
 pub struct Navigation {
     names: HashMap<usize, HashSet<String>>,
     current: Option<History>,
+    pub saved: Option<(usize, crate::workspace::Reading)>,
 }
 struct History {
     repo: usize,
@@ -44,6 +46,7 @@ type Witness = [u8; 32];
 
 struct Grant {
     ticket: String,
+    rows: Vec<String>,
     first: Option<Witness>,
     next: Option<Witness>,
 }
@@ -88,6 +91,7 @@ fn validate_page(page: &Page) -> Result<Grant, String> {
     }
     Ok(Grant {
         ticket: uuid::Uuid::new_v4().to_string(),
+        rows: page.commits.iter().map(|c| c.sha.clone()).collect(),
         first: page
             .commits
             .first()
@@ -101,13 +105,54 @@ fn validate_page(page: &Page) -> Result<Grant, String> {
 }
 
 impl Navigation {
+    // Persist the native row, not a SHA or offset supplied by the webview.
+    pub fn reading(
+        &self,
+        ticket: &str,
+        row: usize,
+        first: usize,
+        pixel: f64,
+    ) -> Result<(usize, crate::workspace::Reading), String> {
+        let live = self.current.as_ref().ok_or(INVALID)?;
+        let (&base, grant) = live
+            .grants
+            .iter()
+            .find(|(_, g)| g.ticket == ticket)
+            .ok_or(INVALID)?;
+        let sha = grant.rows.get(row).ok_or(INVALID)?.clone();
+        if !live
+            .grants
+            .get(&(first / 100 * 100))
+            .is_some_and(|g| first % 100 < g.rows.len())
+            || !pixel.is_finite()
+            || !(0.0..30.0).contains(&pixel)
+        {
+            return Err(INVALID.into());
+        }
+        Ok((
+            live.repo,
+            crate::workspace::Reading {
+                scope: live.scope.clone(),
+                sha,
+                offset: base + row,
+                first,
+                pixel,
+            },
+        ))
+    }
+
     pub fn plan(&self, action: &Action, repos: &[Repository]) -> Result<ReadRequest, String> {
         if let Action::Open { repo, scope } = action {
             if !repos
-                .get(*repo)
+                .iter()
+                .find(|entry| entry.id == *repo)
                 .is_some_and(|entry| entry.id == *repo && entry.available)
                 || scope.len() > 1024
                 || (!matches!(scope.as_str(), "HEAD" | "ALL")
+                    && !self
+                        .saved
+                        .as_ref()
+                        .is_some_and(|(id, hint)| id == repo && hint.scope == *scope)
                     && !self
                         .names
                         .get(repo)
@@ -128,6 +173,7 @@ impl Navigation {
             Action::Open { .. } => return Err(INVALID.into()),
             Action::Next { ticket }
             | Action::Previous { ticket }
+            | Action::Restore { ticket }
             | Action::Oldest { ticket }
             | Action::Newest { ticket } => ticket,
         };
@@ -143,6 +189,14 @@ impl Navigation {
             Action::Previous { .. } if base >= 100 => ("window", base - 100),
             Action::Newest { .. } => ("window", 0),
             Action::Oldest { .. } => ("oldest", 0),
+            Action::Restore { .. } if base == 0 => {
+                let (repo, saved) = self.saved.as_ref().ok_or(INVALID)?;
+                if *repo != history.repo || saved.scope != history.scope || saved.offset >= 200_000
+                {
+                    return Err(INVALID.into());
+                }
+                ("window", saved.offset / 100 * 100)
+            }
             _ => return Err(INVALID.into()),
         };
         Ok(ReadRequest {
@@ -199,6 +253,7 @@ impl Navigation {
                 return Err(DRIFT.into());
             }
         } else {
+            self.names.clear();
             self.names.insert(
                 page.repo,
                 page.refs

@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
-use crate::reader::{Library, Page, ReadRequest, Repository};
+use crate::discovery::{self, Batch, Cursor};
+use crate::reader::{Checkout, Library, Page, ReadRequest, Repository};
 
 const INPUT: usize = 64 * 1024;
 const OUTPUT: usize = 5 * 1024 * 1024;
@@ -25,6 +26,7 @@ const CANCELLED: &str = "History request cancelled.";
 pub enum Source {
     Practice(PathBuf),
     Folder(PathBuf),
+    Member { id: usize, checkout: Box<Checkout> },
 }
 
 impl Source {
@@ -37,6 +39,16 @@ impl Source {
 #[serde(deny_unknown_fields)]
 enum Operation {
     Catalog,
+    Family,
+    ReviewFamily,
+    Scan {
+        prior: Option<Cursor>,
+        expected: Option<String>,
+    },
+    Verify {
+        root_id: Option<String>,
+        entries: Vec<Checkout>,
+    },
     Read {
         identity: String,
         request: ReadRequest,
@@ -61,6 +73,102 @@ pub fn read(
         },
         cancel,
     )
+}
+
+pub fn family(path: PathBuf, cancel: &AtomicBool) -> Result<Vec<Checkout>, String> {
+    invoke(&Source::Folder(path), Operation::Family, cancel)
+}
+pub fn scan(
+    root: PathBuf,
+    prior: Option<Cursor>,
+    expected: Option<String>,
+    cancel: &AtomicBool,
+) -> Result<Batch, String> {
+    invoke(
+        &Source::Folder(root),
+        Operation::Scan { prior, expected },
+        cancel,
+    )
+}
+
+pub fn verify(
+    root: Option<&(PathBuf, String)>,
+    entries: &[Checkout],
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    if entries.is_empty() || entries.len() > 100 {
+        return Err(LIMIT.into());
+    }
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let budget = || {
+        if cancel.load(Ordering::Acquire) {
+            return Err(CANCELLED.to_owned());
+        }
+        if Instant::now() >= deadline {
+            return Err("Review timed out. Select a smaller batch.".to_owned());
+        }
+        Ok(())
+    };
+    let Some((path, id)) = root else {
+        // All checked rows in a direct review belong to the same family.
+        // Compare every selected proposal against one new family snapshot.
+        let source = Source::Member {
+            id: 0,
+            checkout: Box::new(entries[0].clone()),
+        };
+        let fresh: Vec<Checkout> = invoke(&source, Operation::ReviewFamily, cancel)?;
+        if !entries.iter().all(|entry| fresh.contains(entry)) {
+            return Err("The checkout family changed. Review it again.".into());
+        }
+        return budget();
+    };
+    let witness = || -> Result<Vec<String>, String> {
+        discovery::verify_root(path, id)?;
+        entries
+            .iter()
+            .map(|entry| discovery::approval_witness(path, entry))
+            .collect()
+    };
+    let before = witness()?;
+    // Bound pipe size and recheck the earliest candidates after the last
+    // batch. No subset reaches the profile if one grant fails.
+    for group in entries.chunks(10) {
+        budget()?;
+        invoke::<()>(
+            &Source::Folder(path.clone()),
+            Operation::Verify {
+                root_id: Some(id.clone()),
+                entries: group.to_vec(),
+            },
+            cancel,
+        )?;
+    }
+    if witness()? != before {
+        return Err("The reviewed folders changed. Start a new search.".into());
+    }
+    budget()?;
+    Ok(())
+}
+
+fn verify_entries(root: &Path, root_id: Option<&str>, entries: &[Checkout]) -> Result<(), String> {
+    if entries.is_empty() || entries.len() > 10 {
+        return Err(LIMIT.into());
+    }
+    if let Some(id) = root_id {
+        discovery::verify_root(root, id)?;
+    }
+    for entry in entries {
+        match (&entry.scope, root_id) {
+            (Some(scope), Some(_)) if scope.root.as_os_str() == root.as_os_str() => (),
+            (None, None) => (),
+            _ => return Err(FAILED.into()),
+        }
+        Library::verify_registration(entry)?;
+    }
+    if let Some(id) = root_id {
+        discovery::verify_root(root, id)?;
+    }
+    Ok(())
 }
 
 const OFFLINE: &[(&str, &str)] = &[
@@ -294,21 +402,63 @@ pub fn serve() -> Result<(), String> {
     let input = bytes(io::stdin().lock(), INPUT)?;
     let (source, operation): (Source, Operation) =
         serde_json::from_slice(&input).map_err(|_| FAILED)?;
-    let library = match (&source, &operation) {
-        (Source::Practice(root), Operation::Catalog) => Library::practice(root),
-        (Source::Folder(path), Operation::Catalog) => Library::folder(path),
-        (Source::Practice(root), Operation::Read { identity, request }) => {
-            Library::practice_member(root, request.repo, identity)
-        }
-        (Source::Folder(path), Operation::Read { identity, .. }) => {
-            Library::folder_bound(path, identity)
-        }
-    };
     match operation {
-        Operation::Catalog => reply(library.map(|lib| lib.catalog())),
-        Operation::Read { identity, request } => {
-            reply(library.and_then(|lib| lib.read_bound(request, &identity)))
+        Operation::Catalog => reply(
+            match source {
+                Source::Practice(root) => Library::practice(&root),
+                Source::Folder(path) => Library::folder(&path),
+                Source::Member { id, checkout } => {
+                    Library::checkout_bound(&checkout, id).and_then(|lib| {
+                        if lib.location(id)?.identity != checkout.identity {
+                            return Err(FAILED.into());
+                        }
+                        Ok(lib)
+                    })
+                }
+            }
+            .map(|lib| lib.catalog()),
+        ),
+        Operation::Read { identity, request } => reply(
+            bound(&source, request.repo, &identity)
+                .and_then(|lib| lib.read_bound(request, &identity)),
+        ),
+        Operation::ReviewFamily => match source {
+            Source::Member { checkout, .. } => reply(Library::review_family(&checkout)),
+            _ => Err(FAILED.into()),
+        },
+        Operation::Family => reply(Library::preview_family(selected_path(&source)?)),
+        Operation::Scan { prior, expected } => {
+            let root = selected_path(&source)?;
+            reply(match expected {
+                Some(id) if prior.is_none() => discovery::scan_saved(root, &id),
+                None => discovery::scan(root, prior.as_ref()),
+                _ => Err(FAILED.into()),
+            })
         }
+        Operation::Verify { root_id, entries } => reply(verify_entries(
+            selected_path(&source)?,
+            root_id.as_deref(),
+            &entries,
+        )),
+    }
+}
+
+fn selected_path(source: &Source) -> Result<&Path, String> {
+    if let Source::Folder(path) = source {
+        Ok(path)
+    } else {
+        Err(FAILED.into())
+    }
+}
+
+fn bound(source: &Source, repo: usize, identity: &str) -> Result<Library, String> {
+    match source {
+        Source::Practice(root) => Library::practice_member(root, repo, identity),
+        Source::Folder(path) if repo == 0 => Library::folder_bound(path, identity),
+        Source::Member { id, checkout } if *id == repo && identity == checkout.identity => {
+            Library::checkout_bound(checkout, repo)
+        }
+        _ => Err(FAILED.into()),
     }
 }
 

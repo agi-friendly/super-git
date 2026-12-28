@@ -1,0 +1,269 @@
+"""Launch the local organizer or its isolated examples with a native folder broker."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import practice
+
+MEMBERS = ("Map 1k", "north/Garden", "south/Garden", "north/기록 하나", "north/Second", "south/Third")
+REPORT_LIMIT = 256 * 1024
+
+
+def members(profile):
+    return [profile.parent / "repos" / name for name in MEMBERS]
+
+
+def examples(profile, env):
+    executable = practice.git_executable(env["PATH"])
+    family_env = dict(env, GIT_AUTHOR_DATE="1700100000 +0000", GIT_COMMITTER_DATE="1700100000 +0000")
+
+    def git(tree, *args):
+        subprocess.run([executable, *args], cwd=tree, env=family_env, check=True, timeout=60,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+
+    history, north, south, first, second, third = members(profile)
+    practice.history(history, 1_000, env)
+    # The same path has three distinct versions for Changes. Keep a separate
+    # staged addition and an untracked file to catch accidental side mixing.
+    (history / "map.txt").write_bytes(b"Staged trail\n")
+    (history / "guide.md").write_bytes(b"Landmarks\n")
+    git(history, "add", "--", "map.txt", "guide.md")
+    (history / "map.txt").write_bytes(b"Working trail\n")
+    (history / "notes").mkdir()
+    (history / "notes/길 안내.txt").write_bytes(b"A note\n")
+
+    for primary in (north, south):
+        primary.mkdir(parents=True)
+        git(primary, "init", "-q", "--initial-branch=main", "--object-format=sha1", "--template=")
+        (primary / "garden.txt").write_bytes((primary.parent.name + "\n").encode())
+        git(primary, "add", "--", "garden.txt")
+        git(primary, "-c", "user.name=Builder", "-c", "user.email=build@example.invalid",
+            "commit", "-q", "-m", "Start the garden")
+    for index, linked in enumerate((first, second, third), start=1):
+        git(linked.parent / "Garden", "worktree", "add", "-q", "-b", f"review-{index}", linked)
+
+
+def private(directory):
+    info = practice.external_path(directory).lstat()
+    if not practice.WINDOWS and (info.st_uid != os.getuid() or info.st_mode & 0o077):
+        raise ValueError("Expected a private profile directory.")
+
+
+def digest(repos):
+    # practice.fingerprint omits its own marker. Our stamp lives outside
+    # the examples so no file or directory inside the examples is exempt.
+    practice.external_path(repos)
+    if practice.dogfood.metadata(repos / practice.MARKER) is not None:
+        raise ValueError("Unexpected practice marker.")
+    return practice.fingerprint(repos)
+
+
+def prepare(base, demo, check, fresh):
+    # The hidden probe changes layout and tabs. Never reuse a manual session.
+    name = "practice-v1" if demo else "local"
+    if check:
+        name = "practice-check"
+    if fresh:
+        root = Path(tempfile.mkdtemp(prefix=name + "-", dir=base))
+        new = True
+    else:
+        root = practice.external_path(base / name)
+        new = practice.dogfood.metadata(root) is None
+        if new:
+            root.mkdir(mode=0o700)
+    private(root)
+    profile = root / "profile"
+    if new:
+        profile.mkdir(mode=0o700)
+    private(profile)
+    if not demo:
+        return profile, None
+
+    repos = root / "repos"
+    stamp = root / "examples.sha256"
+    if new:
+        repos.mkdir(mode=0o700)
+        with tempfile.TemporaryDirectory(dir=base) as home:
+            examples(profile, practice.isolated(home))
+        with stamp.open("x", encoding="ascii") as stream:
+            stream.write(digest(repos))
+    info = stamp.lstat()
+    if (practice.redirected(info) or not stat.S_ISREG(info.st_mode)
+            or info.st_nlink != 1 or info.st_size != 64
+            or (not practice.WINDOWS and info.st_uid != os.getuid())):
+        raise ValueError("Unsafe evidence file.")
+    expected = stamp.read_text(encoding="ascii")
+    if digest(repos) != expected:
+        raise ValueError("Examples changed.")
+    return profile, expected
+
+
+# Use the built-in macOS dialogs even when Python has no working Tk.
+# argv contains only fixed labels, never renderer data or script fragments.
+MAC_PICKER = """
+on run argv
+    try
+        if (count of argv) is 1 then
+            return POSIX path of (choose folder with prompt (item 1 of argv))
+        end if
+        set choices to rest of argv
+        set picked to choose from list choices with prompt (item 1 of argv)
+        if picked is false then return ""
+        repeat with i from 1 to (count of choices)
+            if (item 1 of picked) is (item i of choices) then return i
+        end repeat
+    on error number -128
+        return ""
+    end try
+end run
+"""
+
+
+def windows_picker(title, labels):
+    import tkinter as tk
+    from tkinter import filedialog
+
+    panel = tk.Tk()
+    try:
+        if not labels:
+            panel.withdraw()
+            return filedialog.askdirectory(parent=panel, title=title, mustexist=True)
+        panel.title("Super Git · Manager Practice")
+        tk.Label(panel, text=title, padx=20, pady=12).pack()
+        selected = tk.StringVar()
+
+        def pick(value):
+            selected.set(value)
+            panel.quit()
+
+        for index, name in enumerate(labels, start=1):
+            tk.Button(panel, text=name, command=lambda n=index: pick(str(n))).pack(fill="x", padx=12, pady=2)
+        tk.Button(panel, text="Cancel", command=panel.quit).pack(pady=12)
+        panel.bind("<Escape>", lambda event: panel.quit())
+        panel.protocol("WM_DELETE_WINDOW", panel.quit)
+        panel.mainloop()
+        return selected.get()
+    finally:
+        panel.destroy()
+
+
+def choose(scan, profile, demo, home):
+    title = "Choose a parent folder to search" if scan else "Choose an existing Git worktree"
+    labels = []
+    if demo:
+        labels = ["All six example worktrees"] if scan else list(MEMBERS)
+        title = "Search the examples" if scan else "Choose an example worktree"
+    if practice.WINDOWS:
+        answer = windows_picker(title, labels)
+    else:
+        raw = subprocess.check_output(["/usr/bin/osascript", "-e", MAC_PICKER, title, *labels],
+                                      stdin=subprocess.DEVNULL, env=practice.isolated(home), cwd=home)
+        answer = raw.decode("utf-8").removesuffix("\n")
+    if not answer:
+        return None
+    if not demo:
+        # Tk uses '/' even on Windows. AppleScript appends a folder slash.
+        # Remove only that dialog syntax. Rust checks the exact path.
+        if practice.WINDOWS:
+            return answer.replace("/", "\\")
+        return answer.removesuffix("/") if answer != "/" else answer
+    if answer not in {str(i + 1) for i in range(len(labels))}:
+        raise ValueError("Unexpected example selection.")
+    return profile.parent / "repos" if scan else members(profile)[int(answer) - 1]
+
+
+def broker(child, profile, expected, check, home):
+    pending = iter(members(profile))
+    report = None
+    while True:
+        line = child.stdout.readline(REPORT_LIMIT + 1)
+        if not line:
+            break
+        if report is not None or len(line) > REPORT_LIMIT or not line.endswith(b"\n"):
+            raise ValueError("Invalid launcher message.")
+        message = line[:-1].removesuffix(b"\r")
+        if message in (b"SG_PICK root", b"SG_PICK folder"):
+            scan = message == b"SG_PICK root"
+            if check:
+                folder = profile.parent / "repos" if scan else next(pending, None)
+            else:
+                folder = choose(scan, profile, expected is not None, home)
+            if expected is not None and digest(profile.parent / "repos") != expected:
+                raise ValueError("Examples changed during selection.")
+            if folder is not None and not Path(folder).is_absolute():
+                raise ValueError("Expected an absolute folder.")
+            reply = json.dumps({"path": str(folder) if folder is not None else None}, ensure_ascii=True)
+            if len(reply) >= 65536:
+                # A truncated JSON reply would corrupt the next picker request.
+                print("The selected path exceeds the picker limit.", file=sys.stderr)
+                reply = '{"path":null}'
+            child.stdin.write(reply.encode("ascii") + b"\n")
+            child.stdin.flush()
+        elif check:
+            data = json.loads(message.decode("utf-8"))
+            if not isinstance(data, dict) or not isinstance(data.get("ok"), bool):
+                raise ValueError("Invalid check report.")
+            report = message
+        else:
+            raise ValueError("Unknown launcher request.")
+    return report
+
+
+def launch(profile, expected, check, home):
+    mode = "--manager-practice" if expected is not None else "--organizer"
+    flags = ["--check"] if check else []
+    with subprocess.Popen([practice.APP, *flags, mode, profile], cwd=home, env=practice.isolated(home),
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+        try:
+            report = broker(child, profile, expected, check, home)
+        except BaseException:
+            child.kill()
+            raise
+        code = child.wait()
+    if report is not None:
+        sys.stdout.buffer.write(report + b"\n")
+        if not code and not json.loads(report)["ok"]:
+            return 1
+    elif check and code == 0:
+        raise ValueError("Missing check report.")
+    return code
+
+
+def main():
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("mode", choices=("organizer", "practice"))
+    parser.add_argument("--fresh", action="store_true", help="Use a new profile for this invocation only")
+    parser.add_argument("--setup-only", action="store_true", help="Print the profile directory and exit")
+    parser.add_argument("--check", action="store_true", help="Check Manager Practice in a hidden window")
+    args = parser.parse_args()
+    demo = args.mode == "practice"
+    if args.check and not demo:
+        parser.error("--check requires Manager Practice.")
+    if not args.setup_only and (not practice.APP.is_file() or not os.access(practice.APP, os.X_OK)):
+        raise SystemExit("Build the release app before running Organizer.")
+    practice.git_executable(os.environ.get("PATH", ""))
+    base = practice.external_path(practice.dogfood_root() / "organizer/v1")
+    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private(base)
+    profile, expected = prepare(base, demo, args.check, args.fresh)
+    if args.setup_only:
+        sys.stdout.buffer.write((str(profile) + "\n").encode("utf-8"))
+        return 0
+    with tempfile.TemporaryDirectory(dir=base) as home:
+        return launch(profile, expected, args.check, home)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, ImportError, subprocess.SubprocessError):
+        raise SystemExit("Cannot open Organizer. Check the private data root and native picker. "
+                         "Existing data kept. Use --fresh for a separate profile.") from None

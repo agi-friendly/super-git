@@ -1,5 +1,5 @@
-//! The process gets one exact standalone checkout, or the three fixed names
-//! in Practice. No catalog fallback to a parent and no sibling enumeration.
+//! Standalone and Practice paths never enumerate siblings. The separate
+//! Workspace guard checks approved family metadata before a wider Git read.
 use std::fs::{self, Metadata};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -14,6 +14,9 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 use super::{digest, CHANGED, LIMIT, UNAVAILABLE};
+
+mod workspace;
+pub(super) use workspace::Layout;
 
 type Check<T> = Result<T, &'static str>;
 const PRACTICE_ERROR: &str = "Invalid Practice folder. Start with the Practice launcher.";

@@ -204,3 +204,27 @@ with `measure_work_navigation.py`, `measure_manager.py`, `measure_family.py`
 and `measure_cues.py`. Verify real keyboard and IME input, text focus,
 native picker, accessibility and independent windows on each OS.
 Automated event replay cannot establish those manual results.
+
+### Legacy profile handoff before retirement
+
+Restoring a new Tauri session does not prove that an AppKit profile
+can be transferred. Repeat the [copy-only rehearsal](desktop.md#try-a-copy-of-a-previous-workspace)
+on the same Mac before removing AppKit.
+
+1. Create a disposable profile in the actual AppKit build. Use two synthetic
+   worktrees, reorder a saved space and its live tabs, pin a message draft
+   to A and select a different history and full commit ID in B. Close the app.
+2. Fingerprint the original profile, both worktrees, refs, index and files.
+   Import only a private copy into a new Tauri profile. Revalidate checkout
+   generations and scopes. Restart and compare the saved order, live order,
+   reading position, exact selection, target and draft. Recheck file choices
+   before a write. No old approval is transferable.
+3. Interrupt import and simulate a failed save. Verify the source files and
+   Git fingerprints, reopen the untouched source in AppKit and confirm that
+   **Retry Save** only retries local persistence. It must not replay a Git
+   action. Preserve the fallback until the recovery rehearsal passes.
+4. Test native Windows profile creation, restart and recovery separately.
+   Do not translate absolute paths across operating systems.
+
+This is a retirement gate. There is no legacy importer in the initial
+workspace delivery.

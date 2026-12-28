@@ -1,0 +1,146 @@
+"""Exercise ManagerPractice's hidden native window on a fresh external profile.
+
+Run python3 -I -B desktop/tauri/tests/verify_organizer.py after packaging.
+Only the trusted fixture builder supplies paths to Git. The webview report
+contains ordered IDs and observed commits, never checkout paths.
+"""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+TAURI = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(TAURI))
+import organizer
+import practice
+
+
+def launch(env, *args):
+    if practice.WINDOWS:
+        command = [env["COMSPEC"], "/d", "/c", "ManagerPractice.cmd"]
+    else:
+        command = [TAURI / "ManagerPractice.command"]
+    return subprocess.run([*command, "--check", *args], cwd=TAURI, env=env, stdin=subprocess.DEVNULL,
+                          capture_output=True, timeout=210)
+
+
+def oracle(profile, home):
+    env = practice.isolated(home)
+    git = practice.git_executable(env["PATH"])
+
+    def read(path, *args):
+        return subprocess.check_output([git, *args], cwd=path, env=env, timeout=30).decode().strip()
+
+    trees = organizer.members(profile)
+    branches = [read(tree, "symbolic-ref", "--short", "HEAD") for tree in trees]
+    assert branches == ["main", "main", "main", "review-1", "review-2", "review-3"]
+    heads = [read(tree, "rev-parse", "HEAD") for tree in trees]
+    assert heads[0] == practice.HEADS["Map 1k"]
+    # Exercise a mixed file so an unnoticed index refresh or write is observable.
+    assert read(trees[0], "show", "HEAD:map.txt") == "journey"
+    assert read(trees[0], "show", ":map.txt") == "Staged trail"
+    assert (trees[0] / "map.txt").read_text(encoding="utf-8").strip() == "Working trail"
+    anchor = read(trees[0], "rev-list", "--topo-order", "--skip=995", "-1", "HEAD")
+    assert len(anchor) == 40 and anchor != heads[0]
+    return branches, heads, anchor
+
+
+def check_report(proc, restart, expected):
+    assert proc.stdout.strip(), ("Missing ManagerPractice report", proc.returncode)
+    data = json.loads(proc.stdout)
+    report = data["primary"]
+    assert proc.returncode == 0 and data["ok"] is True and report["ok"] is True, report.get("reason")
+    assert data["secondary"] is None and report["restart"] is restart
+    assert report["roots"] == (0 if practice.WINDOWS else 1)
+    ids = report["ids"]
+    assert len(ids) == len(set(ids)) == 6
+    atlas, north, south, one, two, three = ids
+    assert report["tabs"] == [atlas, north, south, one, three, two]
+    assert report["spaces"] == [[three, one], report["tabs"]]
+    assert report["viewing"] == atlas == report["target"]
+    branches, heads, anchor = expected
+    if not restart:
+        assert [row["id"] for row in report["opened"]] == ids
+        assert [row["branch"] for row in report["opened"]] == branches
+        assert [row["head"] for row in report["opened"]] == heads
+    reading = report["reading"]
+    assert reading["sha"] == anchor and 900 <= reading["first"] <= 995
+    assert 0 <= reading["pixel"] < 30
+    return report
+
+
+def check_saved(state, report):
+    # Check the persisted lists independently. A renderer can show a correct
+    # in-memory layout while saving a different list or losing an old anchor.
+    saved = json.loads(state.read_bytes())
+    for field in ("tabs", "target", "viewing"):
+        assert saved[field] == report[field], field
+    pair, day = saved["spaces"]
+    assert [pair["members"], day["members"]] == report["spaces"]
+    assert saved["active"] == day["id"] and pair["id"] != day["id"]
+    assert pair["lastViewed"] == pair["members"][1] and day["lastViewed"] == saved["viewing"]
+    reading = saved["members"][saved["viewing"]]["reading"]
+    assert reading["offset"] == 995 and reading["sha"] == report["reading"]["sha"]
+    assert reading["scope"] == "HEAD" and reading["first"] == report["reading"]["first"]
+
+
+def check_rejection(env, state):
+    # Keep the valid profile for inspection. Only the disposable QA session
+    # gets an invalid document, and a failed launch must not replace it.
+    backup = state.with_suffix(".saved")
+    state.rename(backup)
+    invalid = b'{"version":1,"members":['
+    try:
+        with state.open("xb") as stream:
+            stream.write(invalid)
+        refused = launch(env)
+        assert refused.returncode != 0 and not refused.stdout.strip()
+        assert b"Cannot open the local workspace profile." in refused.stderr
+        assert state.read_bytes() == invalid
+    finally:
+        backup.replace(state)
+
+
+def verify():
+    root = practice.dogfood_root()
+    root.mkdir(parents=True, mode=0o700, exist_ok=True)
+    base = Path(tempfile.mkdtemp(dir=root, prefix="organizer-check-"))
+    home = base / "home"
+    home.mkdir()
+    env = practice.isolated(home)
+    # The launch scripts also need the system shell and Python. The launcher
+    # narrows PATH again for every Git and native app subprocess.
+    env.update(PATH=os.environ["PATH"], SUPER_GIT_DOGFOOD_ROOT=str(base))
+    setup = launch(env, "--setup-only")
+    assert setup.returncode == 0
+    profile = practice.external_path(Path(setup.stdout.decode().strip()))
+    assert profile.is_relative_to(base) and profile.name == "profile"
+    state = profile / "workspace.json"
+    assert not state.exists()
+    repos = profile.parent / "repos"
+    before = organizer.digest(repos)
+    expected = oracle(profile, home)
+    reports = []
+    for restart in (False, True):
+        reports.append(check_report(launch(env), restart, expected))
+        assert state.is_file() and organizer.digest(repos) == before
+        check_saved(state, reports[-1])
+    first, restored = reports
+    for field in ("ids", "tabs", "spaces", "target", "viewing", "reading"):
+        assert first[field] == restored[field], field
+    check_rejection(env, state)
+    assert organizer.digest(repos) == before
+    evidence = {"runs": reports, "unchanged": before, "invalidProfileRejected": True}
+    with (base / "evidence.json").open("x", encoding="utf-8") as stream:
+        json.dump(evidence, stream, indent=2)
+    print(f"ManagerPractice verified six checkouts, two spaces, restart and profile refusal. Evidence: {base}")
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Run without -O so all assertions are checked.")
+    os.umask(0o077)
+    verify()

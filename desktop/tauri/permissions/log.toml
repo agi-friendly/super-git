@@ -5,5 +5,5 @@ commands.allow = ["catalog", "history", "cancel", "report"]
 
 [[permission]]
 identifier = "open-history"
-description = "Open a second window on the same read-only grant."
-commands.allow = ["second"]
+description = "Open another viewer and organize locally approved checkouts in the primary window."
+commands.allow = ["second","organize","dismiss","remember"]

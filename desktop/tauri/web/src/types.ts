@@ -37,7 +37,7 @@ interface ReadRequest {
   scope: string;
   snapshot: string | null;
   offset: number;
-  mode: "page" | "oldest" | "window";
+  mode: "page" | "oldest" | "window" | "restore";
 }
 
 interface Page {
@@ -63,6 +63,8 @@ interface AppInfo {
   practice: boolean;
   secondary: boolean;
   check: boolean;
+  workspace: WorkspaceSnapshot | null;
+  scan_available: boolean;
 }
 
 interface Window {
@@ -70,7 +72,18 @@ interface Window {
     info(): Promise<AppInfo>;
     read(generation: number, request: ReadRequest): Promise<Page>;
     cancel(generation: number): Promise<void>;
+    organize(revision: number, request: OrganizerRequest): Promise<{ workspace: WorkspaceSnapshot; proposal: CatalogProposal | null }>;
+    dismiss(): Promise<void>;
+    remember(offset: number, first: number, pixel: number): Promise<void>;
     second(): Promise<void>;
     report(data: string): Promise<void>;
   };
 }
+
+type OrganizerRequest =
+  | {kind: "layout"; action: WorkspaceAction}
+  | {kind: "pick"; scan: boolean}
+  | {kind: "more"; token: string}
+  | {kind: "register"; token: string; ids: number[]}
+  | {kind: "verify"}
+  | {kind: "rescan"; root: number};

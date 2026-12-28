@@ -1,0 +1,233 @@
+//! Private native grants. Discovery never gains the wider permission of a
+//! directly picked family, and a verified sibling is only a proposal.
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::{catalog, guard, Grant, Library, Slot, CHANGED};
+
+pub(super) const BLOCKED: &str =
+    "Cannot verify the selected checkout, linked worktree records or Git settings.";
+#[cfg(unix)]
+const REVIEW: &str =
+    "This checkout needs individual settings review. It cannot be added from this search.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scope {
+    pub root: PathBuf,
+    pub proof: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Checkout {
+    pub path: PathBuf,
+    pub git_dir: PathBuf,
+    pub family: String,
+    pub instance: String,
+    pub member_id: String,
+    pub identity: String,
+    pub name: String,
+    pub branch: String,
+    pub main: bool,
+    #[serde(default)]
+    pub scope: Option<Scope>,
+}
+
+impl Checkout {
+    pub(super) fn new(entry: &catalog::Entry, identity: String, scope: Option<Scope>) -> Self {
+        Self {
+            path: entry.path.clone(),
+            git_dir: entry.git_dir.clone(),
+            family: entry.family.clone(),
+            instance: entry.instance.clone(),
+            member_id: entry.member_id.clone(),
+            identity,
+            name: entry.name.clone(),
+            branch: entry.branch.clone(),
+            main: entry.main,
+            scope,
+        }
+    }
+
+    fn checked(
+        entry: &catalog::Entry,
+        layout: &guard::Layout,
+        scope: Option<Scope>,
+    ) -> Result<Self, String> {
+        if !entry.available
+            || entry.main != (entry.git_dir == layout.common)
+            || entry.instance.is_empty()
+            || entry.family.is_empty()
+            || entry.branch.is_empty()
+        {
+            return Err(BLOCKED.into());
+        }
+        let identity = layout.identity(&entry.path, &entry.git_dir, &entry.member_id)?;
+        Ok(Self::new(entry, identity, scope))
+    }
+
+    // Never run even a metadata-only Git command in a replacement checkout.
+    fn bound_layout(&self) -> Result<guard::Layout, String> {
+        let layout =
+            guard::Layout::inspect(&self.path, Some(&self.git_dir), self.scope.as_ref(), true)?;
+        if self.main != (self.git_dir == layout.common)
+            || self.identity != layout.identity(&self.path, &self.git_dir, &self.member_id)?
+        {
+            return Err(CHANGED.into());
+        }
+        if let Some(scope) = &self.scope {
+            let (entry, current) = scoped_entry(&scope.root, &self.path, Some(&scope.proof))?;
+            if Self::new(&entry, self.identity.clone(), Some(current)) != *self {
+                return Err(CHANGED.into());
+            }
+        }
+        Ok(layout)
+    }
+
+    pub(super) fn verify(&self) -> Result<(), String> {
+        self.bound_layout()?.validate_endpoints()?;
+        Ok(())
+    }
+
+    pub(super) fn preflight(&self) -> Result<(), String> {
+        preflight(&self.bound_layout()?)
+    }
+}
+
+// Validate the full inventory before Git can consult any sibling. The Unix
+// core's family query checks HEAD, config, slots and reciprocal pointers
+// before worktree list. Windows makes that check in the checkout reader.
+fn preflight(layout: &guard::Layout) -> Result<(), String> {
+    layout.validate_endpoints()?;
+    #[cfg(unix)]
+    {
+        let main = layout.common.parent().ok_or(BLOCKED)?;
+        let primary = catalog::discover(main, main).map_err(|_| BLOCKED)?;
+        let [entry] = primary.entries.as_slice() else {
+            return Err(BLOCKED.into());
+        };
+        if layout.paths.len() == 1 {
+            return Ok(());
+        }
+        let mut roots = Vec::new();
+        for path in layout.paths.values() {
+            let root = path.parent().ok_or(BLOCKED)?;
+            if !roots.contains(&root) {
+                roots.push(root);
+            }
+        }
+        let query = serde_json::from_value(serde_json::json!({
+            "path": main, "git_dir": layout.common,
+            "family": entry.family, "instance": entry.instance, "roots": roots,
+        }))
+        .map_err(|_| BLOCKED)?;
+        catalog::inspect_family(query).map_err(|_| BLOCKED)?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn scoped_entry(
+    root: &Path,
+    path: &Path,
+    proof: Option<&str>,
+) -> Result<(catalog::Entry, Scope), String> {
+    // In the core, passing a proof to assess also approves review-only
+    // metadata. A Workspace proof is only a stale-choice witness.
+    let assessment = catalog::assess(root, path, None).map_err(String::from)?;
+    if assessment.needs_review {
+        return Err(REVIEW.into());
+    }
+    if proof.is_some_and(|prior| prior != assessment.proof) {
+        return Err(CHANGED.into());
+    }
+    let [entry] = <[_; 1]>::try_from(assessment.catalog.entries).map_err(|_| BLOCKED)?;
+    Ok((
+        entry,
+        Scope {
+            root: root.to_owned(),
+            proof: assessment.proof,
+        },
+    ))
+}
+
+#[cfg(not(unix))]
+fn scoped_entry(_: &Path, _: &Path, _: Option<&str>) -> Result<(catalog::Entry, Scope), String> {
+    Err("Folder discovery is unavailable on this platform.".into())
+}
+
+impl Library {
+    pub fn preview_family(path: &Path) -> Result<Vec<Checkout>, String> {
+        let path = guard::exact_path(path).map_err(|_| BLOCKED)?;
+        let layout = guard::Layout::inspect(&path, None, None, true)?;
+        preflight(&layout)?;
+        let registered = catalog::register(catalog::CatalogRequest { path: path.clone() })
+            .map_err(|_| BLOCKED)?;
+        if registered.selected.as_os_str() != path.as_os_str()
+            || registered.entries.len() != layout.paths.len()
+            || !registered
+                .entries
+                .iter()
+                .any(|entry| entry.path.as_os_str() == path.as_os_str())
+        {
+            return Err(CHANGED.into());
+        }
+        let after = guard::Layout::inspect(&path, Some(&layout.selected_admin), None, true)?;
+        let mut proposals = Vec::with_capacity(registered.entries.len());
+        for entry in registered.entries {
+            let proposal = Checkout::checked(&entry, &layout, None)?;
+            if proposal.identity != after.identity(&entry.path, &entry.git_dir, &entry.member_id)? {
+                return Err(CHANGED.into());
+            }
+            proposals.push(proposal);
+        }
+        Ok(proposals)
+    }
+
+    #[cfg(unix)]
+    pub fn preview_scoped(
+        root: &Path,
+        path: &Path,
+        proof: Option<&str>,
+    ) -> Result<Checkout, String> {
+        // The discovery helper confines its query to this one candidate.
+        // Never use the direct family reader to bypass this root or review.
+        let (entry, scope) = scoped_entry(root, path, proof)?;
+        let layout = guard::Layout::inspect(path, Some(&entry.git_dir), Some(&scope), false)?;
+        Checkout::checked(&entry, &layout, Some(scope))
+    }
+
+    /// Confirm a direct proposal once per family. The host still matches
+    /// every checked row against this result before saving the batch.
+    pub fn review_family(checkout: &Checkout) -> Result<Vec<Checkout>, String> {
+        if checkout.scope.is_some() {
+            return Err(BLOCKED.into());
+        }
+        checkout.verify()?;
+        let current = Self::preview_family(&checkout.path)?;
+        if !current.contains(checkout) {
+            return Err(CHANGED.into());
+        }
+        Ok(current)
+    }
+
+    /// A history request will consult the worktree list. Before approving a
+    /// scoped candidate, refuse any outside endpoint without following it.
+    /// Only the chosen checkout can be registered.
+    pub fn verify_registration(checkout: &Checkout) -> Result<(), String> {
+        if checkout.scope.is_some() {
+            checkout.preflight()?;
+        } else {
+            Self::review_family(checkout)?;
+        }
+        Ok(())
+    }
+
+    pub fn checkout_bound(checkout: &Checkout, id: usize) -> Result<Self, String> {
+        checkout.preflight()?;
+        let slot = Slot::metadata(id, checkout.clone(), Grant::Workspace)?;
+        Ok(Self(vec![slot]))
+    }
+}

@@ -48,6 +48,33 @@ impl View {
             *window = Window::default();
         }
     }
+    pub fn authorize(&self, key: &str) -> Result<(), String> {
+        let window = self.window.lock().map_err(|_| CANCELED)?;
+        if key.is_empty() || key != window.key {
+            return Err(CANCELED.into());
+        }
+        Ok(())
+    }
+    pub fn invalidate(&self) {
+        if let Ok(mut window) = self.window.lock() {
+            window.stop();
+            window.navigation = Navigation::default();
+        }
+    }
+    pub fn reading(
+        &self,
+        key: &str,
+        ticket: &str,
+        row: usize,
+        first: usize,
+        pixel: f64,
+    ) -> Result<(usize, crate::workspace::Reading), String> {
+        let window = self.window.lock().map_err(|_| CANCELED)?;
+        if key.is_empty() || key != window.key {
+            return Err(CANCELED.into());
+        }
+        window.navigation.reading(ticket, row, first, pixel)
+    }
     pub fn cancel(&self, key: &str, generation: u64) -> Result<(), String> {
         let mut window = self.window.lock().map_err(|_| CANCELED)?;
         if !key.is_empty() && window.key == key && generation >= window.generation {
@@ -57,12 +84,24 @@ impl View {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub fn schedule(
         &self,
         key: &str,
         generation: u64,
         action: &Action,
         repos: &[Repository],
+    ) -> Result<Task, String> {
+        self.schedule_read(key, generation, action, repos, None)
+    }
+
+    pub fn schedule_read(
+        &self,
+        key: &str,
+        generation: u64,
+        action: &Action,
+        repos: &[Repository],
+        saved: Option<(usize, crate::workspace::Reading)>,
     ) -> Result<Task, String> {
         let mut window = self.window.lock().map_err(|_| CANCELED)?;
         if key.is_empty()
@@ -72,6 +111,7 @@ impl View {
         {
             return Err(CANCELED.into());
         }
+        window.navigation.saved = saved;
         let request = window.navigation.plan(action, repos)?;
         // Bound the number of blocked jobs too, even if a renderer floods IPC.
         if self.pending.fetch_add(1, Ordering::AcqRel) >= 8 {

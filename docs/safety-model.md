@@ -12,12 +12,20 @@ inspect -> preview -> execute -> undo
 ## Tauri log
 
 The [read-only application](adr/0028-tauri-log.md) admits only exact
-standalone checkouts. Each request verifies the approved directory
+standalone checkouts in its original folder mode. Each request verifies the approved directory
 generation, config and Git layout in a new offline reader. Its IPC cannot
 supply a Git command, filesystem location, revision expression or cursor.
 Each window uses a separate session. Changing a viewing scope grants no
 authority to pin a target or mutate Git. Status is unavailable. A cached
 remote-tracking ref says nothing about current server state.
+
+The [Organizer](adr/0029-tauri-workspace.md) adds explicit local checkout
+and family review. The launcher handles native choices. The application
+revalidates scoped grants, their directory generations and selected
+records before publication. The separate local work target designates
+a checkout. It grants no Git operation. Workspace files never import
+the AppKit registry or approvals. Reject stale, locked and malformed
+state without replacing it.
 
 ## Principles
 

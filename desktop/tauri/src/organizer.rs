@@ -1,0 +1,516 @@
+//! The primary window arranges a local catalog. A saved row authorizes
+//! neither a different checkout at the same path nor any Git mutation.
+mod proposal;
+use crate::{
+    reader::{Checkout, Repository},
+    session::View,
+    worker::{self, Source},
+    workspace::{Action, Reading, Snapshot, Workspace},
+};
+use proposal::{Proposal, Review};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard,
+    },
+};
+
+const STALE: &str = "The workspace or review changed. Try again.";
+const BUSY: &str = "Wait for the current review to finish or cancel it.";
+const UNAVAILABLE:&str="Cannot verify this saved checkout. Restore its original location and settings or review it again.";
+const INVALID: &str = "Cannot open the local workspace profile.";
+
+pub struct Organizer {
+    state: Mutex<State>,
+    // Native stdin is a private single picker conversation. Do not leave an
+    // unread reply for a subsequent user choice after cancellation.
+    picker: Mutex<()>,
+    examples: Option<PathBuf>,
+}
+
+struct State {
+    model: Workspace,
+    pending: Option<Proposal>,
+    active: Option<Arc<AtomicBool>>,
+    generation: u64,
+    checks: HashMap<usize, Result<String, String>>,
+}
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Request {
+    Layout { action: Action },
+    Pick { scan: bool },
+    Rescan { root: usize },
+    More { token: String },
+    Register { token: String, ids: Vec<usize> },
+    Verify {},
+}
+#[derive(Serialize)]
+pub struct Response {
+    workspace: Snapshot,
+    proposal: Option<Review>,
+}
+pub struct ReadGrant {
+    pub source: Source,
+    pub repo: Repository,
+    pub display: String,
+}
+
+fn display_id(id: usize) -> String {
+    format!("checkout-{id}")
+}
+
+impl State {
+    fn snapshot(&self) -> Snapshot {
+        let mut snap = self.model.snapshot();
+        for entry in &mut snap.entries {
+            match self.checks.get(&entry.id) {
+                None => {
+                    entry.available = true;
+                    entry.reason = Some("Saved · verified when opened".into());
+                }
+                Some(Ok(label)) => {
+                    entry.available = true;
+                    entry.reason = None;
+                    entry.branch = label.clone();
+                }
+                Some(Err(_)) => {
+                    entry.available = false;
+                    entry.reason = Some("Unavailable · retry verification".into());
+                }
+            }
+        }
+        snap
+    }
+
+    fn response(&self) -> Response {
+        Response {
+            workspace: self.snapshot(),
+            proposal: self.pending.as_ref().map(|p| p.review(&self.model)),
+        }
+    }
+}
+
+impl Organizer {
+    pub fn open(dir: &Path, practice: bool, check: bool) -> Result<Self, String> {
+        let base = dir.parent().ok_or(INVALID)?;
+        let name = base.file_name().and_then(|s| s.to_str()).ok_or(INVALID)?;
+        let allowed = match (practice, check) {
+            (true, true) => "practice-check",
+            (true, false) => "practice-v1",
+            (false, false) => "local",
+            _ => return Err(INVALID.into()),
+        };
+        if dir.file_name() != Some("profile".as_ref())
+            || !base.parent().is_some_and(|p| p.ends_with("organizer/v1"))
+            || !(name == allowed || name.starts_with(&format!("{allowed}-")))
+        {
+            return Err(INVALID.into());
+        }
+        let model = Workspace::open(dir).map_err(|e| format!("{INVALID} {e}"))?;
+        let examples = practice.then(|| base.join("repos"));
+        let result = Self {
+            picker: Mutex::new(()),
+            examples,
+            state: Mutex::new(State {
+                model,
+                pending: None,
+                active: None,
+                generation: 0,
+                checks: HashMap::new(),
+            }),
+        };
+        {
+            let state = result.lock()?;
+            let snapshot = state.model.snapshot();
+            for row in snapshot.entries {
+                result.allow_checkout(state.model.entry(row.id).ok_or(INVALID)?)?;
+            }
+            for root in snapshot.roots {
+                result.allow_path(Path::new(&root.path))?;
+            }
+        }
+        Ok(result)
+    }
+
+    pub fn practice(&self) -> bool {
+        self.examples.is_some()
+    }
+    fn lock(&self) -> Result<MutexGuard<'_, State>, String> {
+        self.state.lock().map_err(|_| STALE.into())
+    }
+
+    fn allow_path(&self, path: &Path) -> Result<(), String> {
+        if let Some(root) = &self.examples {
+            if !path.starts_with(root) {
+                #[cfg(windows)]
+                {
+                    let mut exact = std::ffi::OsString::from(r"\\?\");
+                    exact.push(root);
+                    if path.starts_with(PathBuf::from(exact)) {
+                        return Ok(());
+                    }
+                }
+                return Err(INVALID.into());
+            }
+        }
+        Ok(())
+    }
+
+    fn allow_checkout(&self, c: &Checkout) -> Result<(), String> {
+        self.allow_path(&c.path)?;
+        self.allow_path(&c.git_dir)?;
+        if let Some(scope) = &c.scope {
+            self.allow_path(&scope.root)?;
+        }
+        Ok(())
+    }
+
+    pub fn snapshot(&self) -> Result<Snapshot, String> {
+        Ok(self.lock()?.snapshot())
+    }
+
+    pub fn tabs(s: &Snapshot) -> Vec<Repository> {
+        s.tabs
+            .iter()
+            .filter_map(|id| s.entries.iter().find(|e| e.id == *id))
+            .map(|row| Repository {
+                id: row.id,
+                name: row.alias.as_ref().unwrap_or(&row.name).clone(),
+                branch: Some(row.branch.clone()),
+                head: None,
+                identity: display_id(row.id),
+                available: true,
+                reason: None,
+            })
+            .collect()
+    }
+
+    pub fn grant(&self, id: usize) -> Result<ReadGrant, String> {
+        let state = self.lock()?;
+        let entry = state.model.entry(id).ok_or(STALE)?;
+        self.allow_checkout(entry)?;
+        Ok(ReadGrant {
+            source: Source::Member {
+                id,
+                checkout: Box::new(entry.clone()),
+            },
+            repo: Repository {
+                id,
+                name: entry.name.clone(),
+                branch: Some(entry.branch.clone()),
+                head: None,
+                identity: entry.identity.clone(),
+                available: true,
+                reason: None,
+            },
+            display: display_id(id),
+        })
+    }
+
+    pub fn remember(&self, id: usize, reading: Reading) -> Result<(), String> {
+        let mut state = self.lock()?;
+        state.model.remember(id, reading)
+    }
+
+    pub fn reset(&self) -> Result<(), String> {
+        let mut state = self.lock()?;
+        if let Some(job) = state.active.take() {
+            job.store(true, Ordering::Release);
+        }
+        state.pending = None;
+        state.generation = 0;
+        Ok(())
+    }
+
+    pub fn cancel(&self, view: &View, key: &str, generation: u64) -> Result<(), String> {
+        let mut state = self.lock()?;
+        view.authorize(key)?;
+        // Dismiss may arrive before open reaches the blocking pool.
+        if generation >= state.generation {
+            if let Some(job) = state.active.take() {
+                job.store(true, Ordering::Release);
+            }
+            state.pending = None;
+            state.generation = generation;
+        }
+        Ok(())
+    }
+
+    pub fn current(&self, id: usize, identity: &str, primary: bool) -> Result<(), String> {
+        let state = self.lock()?;
+        let s = state.model.snapshot();
+        if (primary && s.viewing != Some(id))
+            || !s.tabs.contains(&id)
+            || state.model.entry(id).is_none_or(|c| c.identity != identity)
+        {
+            return Err(STALE.into());
+        }
+        Ok(())
+    }
+
+    pub fn handle(
+        &self,
+        view: &View,
+        key: &str,
+        revision: u64,
+        generation: u64,
+        request: Request,
+    ) -> Result<Response, String> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut pending = {
+            let mut state = self.lock()?;
+            view.authorize(key)?;
+            if generation <= state.generation {
+                return Err(STALE.into());
+            }
+            state.generation = generation;
+            if state.active.is_some() {
+                return Err(BUSY.into());
+            }
+            if state.model.snapshot().revision != revision {
+                return Err(STALE.into());
+            }
+            state.active = Some(cancel.clone());
+            state.pending.take()
+        };
+        // No blocking picker, Git process or filesystem walk holds the catalog lock.
+        let outcome = self.prepare(&request, &mut pending, &cancel);
+        let mut state = self.lock()?;
+        if cancel.load(Ordering::Acquire)
+            || !state
+                .active
+                .as_ref()
+                .is_some_and(|a| Arc::ptr_eq(a, &cancel))
+        {
+            return Err(STALE.into());
+        }
+        state.active = None;
+        view.authorize(key)?;
+        let prepared = outcome?;
+        if state.model.snapshot().revision != revision {
+            return Err(STALE.into());
+        }
+        match prepared {
+            Prepared::Review => state.pending = pending,
+            Prepared::Layout(action, checked) => {
+                let before = state.model.snapshot();
+                state.model.apply(revision, action)?;
+                if let Some((id, label)) = checked {
+                    state.checks.insert(id, Ok(label));
+                }
+                if before.viewing != state.model.snapshot().viewing {
+                    view.invalidate();
+                }
+            }
+            Prepared::Verified(checks) => state.checks = checks,
+            Prepared::Register(entries) => {
+                let proposal = pending.ok_or(STALE)?;
+                let keep = proposal.has_queue(&state.model);
+                let branches = entries.iter().map(|e| e.branch.clone()).collect::<Vec<_>>();
+                let ids = match &proposal.root {
+                    Some((root, root_id)) => state.model.register_scoped(
+                        revision,
+                        entries,
+                        root.clone(),
+                        root_id.clone(),
+                    )?,
+                    None => state.model.register(revision, entries)?,
+                };
+                if state
+                    .model
+                    .snapshot()
+                    .viewing
+                    .is_some_and(|id| ids.contains(&id))
+                {
+                    view.invalidate();
+                }
+                for (id, label) in ids.into_iter().zip(branches) {
+                    state.checks.insert(id, Ok(label));
+                }
+                if keep && proposal.has_remaining(&state.model) {
+                    state.pending = Some(proposal);
+                }
+            }
+        }
+        Ok(state.response())
+    }
+
+    fn check(&self, id: usize, cancel: &AtomicBool) -> Result<String, String> {
+        let grant = self.grant(id)?;
+        let found = worker::catalog(&grant.source, cancel)?;
+        let [repo] = found.as_slice() else {
+            return Err(UNAVAILABLE.into());
+        };
+        if repo.id != id || repo.identity != grant.repo.identity || !repo.available {
+            return Err(UNAVAILABLE.into());
+        }
+        Ok(repo.branch.clone().unwrap_or_else(|| {
+            format!(
+                "Detached · {}",
+                repo.head
+                    .as_deref()
+                    .and_then(|s| s.get(..10))
+                    .unwrap_or("unknown")
+            )
+        }))
+    }
+
+    fn prepare(
+        &self,
+        request: &Request,
+        pending: &mut Option<Proposal>,
+        cancel: &AtomicBool,
+    ) -> Result<Prepared, String> {
+        match request {
+            Request::Layout { action } => {
+                let (before, after) = {
+                    let state = self.lock()?;
+                    (state.model.snapshot(), state.model.preview(action)?)
+                };
+                let id = match action {
+                    Action::Pin { repo } | Action::Open { repo } | Action::Select { repo } => {
+                        Some(*repo)
+                    }
+                    _ if before.viewing != after.viewing => after.viewing,
+                    _ => None,
+                };
+                let checked = if let Some(id) = id {
+                    Some((id, self.check(id, cancel)?))
+                } else {
+                    None
+                };
+                return Ok(Prepared::Layout(action.clone(), checked));
+            }
+            Request::Pick { scan } => {
+                if *scan && !cfg!(target_os = "macos") {
+                    return Err(
+                        "Folder discovery is unavailable. Choose a checkout directly.".into(),
+                    );
+                }
+                let path = {
+                    let _picker = self.picker.try_lock().map_err(|_| BUSY)?;
+                    proposal::choose(*scan)?
+                };
+                *pending = if let Some(path) = path {
+                    self.allow_path(&path)?;
+                    if *scan {
+                        Some(Proposal::scan(worker::scan(path, None, None, cancel)?)?)
+                    } else {
+                        let entries = worker::family(path.clone(), cancel)?;
+                        for entry in &entries {
+                            self.allow_checkout(entry)?;
+                        }
+                        Some(Proposal::family(&path, entries))
+                    }
+                } else {
+                    None
+                };
+            }
+            Request::Rescan { root } => {
+                let (path, expected) = {
+                    let state = self.lock()?;
+                    let (dir, identity) = state.model.root(*root).ok_or(STALE)?;
+                    (dir.to_owned(), identity.to_owned())
+                };
+                self.allow_path(&path)?;
+                *pending = Some(Proposal::scan(worker::scan(
+                    path,
+                    None,
+                    Some(expected),
+                    cancel,
+                )?)?);
+            }
+            Request::More { token } => {
+                let review = pending.as_mut().ok_or(STALE)?;
+                review.check(token)?;
+                let (root, _) = review.root.as_ref().ok_or(STALE)?;
+                self.allow_path(root)?;
+                let batch = worker::scan(
+                    root.clone(),
+                    Some(review.next.take().ok_or(STALE)?),
+                    None,
+                    cancel,
+                )?;
+                review.append(batch)?;
+            }
+            Request::Register { token, ids } => {
+                let review = pending.as_ref().ok_or(STALE)?;
+                review.check(token)?;
+                let selected = review.selected(ids, &self.lock()?.model)?;
+                for entry in &selected {
+                    self.allow_checkout(entry)?;
+                }
+                worker::verify(review.root.as_ref(), &selected, cancel)?;
+                return Ok(Prepared::Register(selected));
+            }
+            Request::Verify {} => {
+                let mut checks = HashMap::new();
+                for row in self.snapshot()?.entries {
+                    if cancel.load(Ordering::Acquire) {
+                        return Err(STALE.into());
+                    }
+                    checks.insert(row.id, self.check(row.id, cancel));
+                }
+                return Ok(Prepared::Verified(checks));
+            }
+        }
+        Ok(Prepared::Review)
+    }
+}
+
+enum Prepared {
+    Review,
+    Layout(Action, Option<(usize, String)>),
+    Register(Vec<Checkout>),
+    Verified(HashMap<usize, Result<String, String>>),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn directory(dir: &Path, mode: &str) -> PathBuf {
+        let path = dir.join("organizer").join("v1").join(mode);
+        std::fs::create_dir_all(&path).unwrap();
+        path.join("profile")
+    }
+
+    #[test]
+    fn profile_modes_and_preemptive_cancel() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().canonicalize().unwrap();
+        let profile = directory(&dir, "practice-v1");
+        assert!(Organizer::open(&profile, true, true).is_err());
+        assert!(Organizer::open(&profile, false, false).is_err());
+        assert!(!profile.exists());
+        let org = Organizer::open(&profile, true, false).unwrap();
+        let view = View::default();
+        let key = view.begin().unwrap();
+        org.cancel(&view, &key, 2).unwrap();
+        assert!(org.handle(&view, &key, 0, 1, Request::Verify {}).is_err());
+        assert!(org.handle(&view, &key, 0, 3, Request::Verify {}).is_ok());
+        assert!(org.handle(&view, &key, 0, 3, Request::Verify {}).is_err());
+        assert!(org.current(0, "unknown", false).is_err());
+        assert!(org.cancel(&view, "old", 5).is_err());
+        assert!(org.allow_path(&dir).is_err());
+        assert!(org
+            .allow_path(&profile.parent().unwrap().join("repos/example"))
+            .is_ok());
+    }
+
+    #[test]
+    fn manager_ipc_does_not_accept_paths_or_approval_overrides() {
+        for raw in [
+            r#"{"kind":"pick","scan":false,"path":"x"}"#,
+            r#"{"kind":"register","ids":[0],"token":"t","allow":true}"#,
+            r#"{"kind":"rescan","root":0,"cursor":{}}"#,
+            r#"{"kind":"verify","path":"x"}"#,
+            r#"{"kind":"layout","action":{"kind":"open","repo":0,"path":"x"}}"#,
+        ] {
+            assert!(serde_json::from_str::<Request>(raw).is_err());
+        }
+    }
+}

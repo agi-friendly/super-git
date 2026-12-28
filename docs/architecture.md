@@ -16,6 +16,15 @@ commit ID and keeps a temporary reading position. It has no write adapter,
 path input or connection to the AppKit session store. See the
 [build and verification guide](../desktop/tauri/README.md).
 
+### Tauri Organizer
+
+[ADR 0029](adr/0029-tauri-workspace.md) adds a primary-window catalog.
+A trusted launcher supplies folder choices to the native host over
+a fixed protocol. The native profile owns exact checkouts and root
+proofs. A proposal can grant only reviewed rows. The web UI can arrange
+saved IDs and switch the viewing scope. A saved position is restored
+only after matching the full SHA in a freshly verified history.
+
 ## Trial entry point
 
 The native [profile chooser](adr/0015-unified-trial.md) runs before session

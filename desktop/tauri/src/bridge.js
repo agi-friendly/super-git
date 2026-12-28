@@ -3,7 +3,7 @@
   // native history. A continuation always spends a ticket from this window.
   const invoke = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);
   const pages = new Map();
-  let session, latest = 0;
+  let session, latest = 0, generation = 0;
   const api = {
     async info() {
       const { key, ...info } = await invoke("catalog");
@@ -19,7 +19,7 @@
         pages.clear();
         action = {kind: "open", repo, scope};
       } else {
-        const kind = mode === "oldest" ? "oldest" : mode === "window"
+        const kind = mode === "restore" ? "restore" : mode === "oldest" ? "oldest" : mode === "window"
           ? (pages.has(offset + 100) ? "previous" : "newest") : "next";
         const anchor = kind === "previous" ? offset + 100 : kind === "next" ? offset - 100 : pages.keys().next().value;
         const ticket = pages.get(anchor);
@@ -33,6 +33,14 @@
     cancel(generation) {
       if (latest === generation) latest = 0;
       return invoke("cancel", {session, generation});
+    },
+    organize: (revision, request) => invoke("organize", {session, revision, request, generation: ++generation}),
+    dismiss: () => invoke("dismiss", {session, generation: ++generation}),
+    remember: (offset, first, pixel) => {
+      const row = offset % 100;
+      const ticket = pages.get(offset - row);
+      if (!ticket) return Promise.reject("This position is no longer current.");
+      return invoke("remember", {session, ticket, row, first, pixel});
     },
     second: () => invoke("second"),
     report: data => invoke("report", {data})

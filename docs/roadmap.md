@@ -9,8 +9,9 @@ extends it to individual file versions.
 
 [The first Tauri slice](adr/0028-tauri-log.md) targets macOS and Windows
 with a shared read-only log. Verify both platform webviews and native
-input independently. Next, validate linked checkout grants and scoped
-catalog persistence before migrating spaces. Revision files can then
+input independently. The [Organizer](adr/0029-tauri-workspace.md) adds linked checkout grants,
+scoped macOS search, tabs, target and space persistence. Automatic
+family tracking and AppKit profile handoff remain separate. Revision files can then
 use a verified selected row. Working changes and write approvals require
 separate platform gates for identity, locks and recovery. AppKit remains
 available throughout the transition.

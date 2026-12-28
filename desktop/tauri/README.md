@@ -73,6 +73,44 @@ require separate verification.
   to 100 rows, offsets below 200,000, 4,096 refs, 256 graph lanes and a
   4 MiB serialized page. Core limits can reject smaller histories.
 
+## Organizer
+
+After building, run `ManagerPractice.command` on macOS or
+`ManagerPractice.cmd` on Windows. Use `Organizer.command` or
+`Organizer.cmd` for a separate empty catalog. These launchers use a new
+profile under the external root in `organizer/v1`. Use `--fresh` to start
+a separate session or `--setup-only` to print the chosen profile directory.
+The original Practice and Workspace launchers keep their existing scope.
+
+1. Choose Add Folder and review the proposed main and linked checkouts.
+   Only checked rows are registered. Open a row to read its Git history.
+   On macOS a separate folder search can find checkouts below a root.
+   Review each batch and use Rescan for an approved root. A family extending
+   outside that root needs a separate direct choice.
+2. Open more tabs, move them and save them as a named space. Create a
+   second space with a shared member and a different order. Editing a space
+   does not apply it to open tabs. Updating from open tabs is explicit.
+3. Pin the Work Target in Open Tabs, then read another history. Closing
+   the target tab preserves the pin. Reopen the same profile to restore
+   the tabs, spaces, pin, scope and selected commit. The saved offset is
+   a bounded hint. A missing ID stays unselected. Saved labels can be
+   stale. Use Refresh to verify them. A changed setup may need an explicit
+   individual review in its original scope.
+4. Forget removes an unused registration from this profile. It does not
+   delete a checkout. Remove references from tabs, favorites, target and
+   spaces first. The profile has one writer. A locked, changed or corrupt
+   profile is never silently regenerated.
+
+Use Python 3.9 or newer, with Tk on Windows for the folder picker.
+On macOS the launcher uses a fixed native picker script. Run
+`python3 -I -B tests/manager_fixture.py` and
+`python3 -I -B tests/verify_organizer.py` from this directory.
+On Windows substitute `py -3 -I -B`. The checks use a separate synthetic
+profile with two linked families and one standalone checkout. The hidden
+run bypasses the OS picker and uses the same proposal and registration
+controls. Test the real picker, IME, accessibility and native dragging
+separately. No AppKit data is required.
+
 ## Choose data
 
 Practice uses a dedicated `demos/tauri-log-v1` directory. Select an external
@@ -89,7 +127,7 @@ You can also pass `--folder` and an exact absolute checkout root to the
 launcher. A canceled picker opens nothing. The renderer cannot change the
 grant. No existing workspace, saved session or command registry is imported.
 
-Only a standalone checkout with a real `.git` directory is eligible.
+For the original Workspace launcher only a standalone checkout with a real `.git` directory is eligible.
 Do not choose a parent, subdirectory, linked family, alias, partial clone,
 shared object store or unsupported configuration. The reader bounds
 metadata traversal to depth 32 and 16,384 entries per objects or refs
