@@ -5,6 +5,9 @@ use std::process::Command;
 use super::{execute, preview, StageInput};
 use crate::git::log::{read_desktop_log, LogRequest};
 
+#[cfg(target_os = "macos")]
+mod attempt;
+
 fn git(repo: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .current_dir(repo)
