@@ -169,6 +169,7 @@ pub fn read(
 // Never borrow the empty history HOME for a working-tree observation.
 #[cfg(target_os = "macos")]
 pub fn workspace(checkout: &Checkout, id: usize, request: Request) -> Result<Reply, String> {
+    let initial = settings::preflight(checkout)?;
     let settings = settings::capture()?;
     let library = Library::checkout_bound(checkout, id, None).map_err(|_| STALE)?;
     let repos = library.catalog();
@@ -178,12 +179,19 @@ pub fn workspace(checkout: &Checkout, id: usize, request: Request) -> Result<Rep
     if pin.id != id || pin.identity != checkout.identity {
         return Err(STALE.into());
     }
-    let index = settings::index(checkout, pin.head.is_none())?;
-    let answer = compare(&library, pin, request, Some(&index))?;
-    if settings::index(checkout, pin.head.is_none())? != index || settings::capture()? != settings {
+    let index = match initial {
+        Some(digest) => digest,
+        None if pin.head.is_none() => Sha256::digest(b"unborn").into(),
+        None => return Err(UNKNOWN.into()),
+    };
+    if settings::preflight(checkout)? != initial || settings::capture()? != settings {
         return Err(STALE.into());
     }
+    let answer = compare(&library, pin, request, Some(&index))?;
     library.location(id).map_err(|_| STALE)?;
+    if settings::preflight(checkout)? != initial || settings::capture()? != settings {
+        return Err(STALE.into());
+    }
     Ok(answer)
 }
 

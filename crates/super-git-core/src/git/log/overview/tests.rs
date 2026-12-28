@@ -309,6 +309,7 @@ fn both_readers_leave_shared_index_timestamps_intact() {
     let repo = init();
     let path = repo.path();
     commit(path, "base");
+    let page = reader(path).unwrap();
     git(path, &["update-index", "--split-index"]);
     let shared = fs::read_dir(path.join(".git"))
         .unwrap()
@@ -320,9 +321,69 @@ fn both_readers_leave_shared_index_timestamps_intact() {
                 .starts_with("sharedindex.")
         })
         .unwrap();
+    let raw = fs::read(&shared).unwrap();
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&shared)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
     let before = fs::metadata(&shared).unwrap().modified().unwrap();
-    unavailable(path, "shared index");
-    assert_eq!(fs::metadata(shared).unwrap().modified().unwrap(), before);
+    let check = |base: &Path| {
+        // Capture only the status preflight. Opening the history still
+        // runs metadata commands and must continue to work independently.
+        let (status, commands) =
+            crate::git::command::trace::capture(|| changes::status(&Git::default(), &page, true));
+        assert!(status.is_err());
+        assert!(commands.is_empty());
+        unavailable(path, "shared index");
+        assert_eq!(fs::metadata(base).unwrap().modified().unwrap(), before);
+        assert_eq!(fs::read(base).unwrap(), raw);
+    };
+    check(&shared);
+    let upper = shared.with_file_name(shared.file_name().unwrap().to_str().unwrap().replacen(
+        "sharedindex.",
+        "SHAREDINDEX.",
+        1,
+    ));
+    let parked = shared.with_file_name("parked");
+    fs::rename(&shared, &parked).unwrap();
+    fs::rename(&parked, &upper).unwrap();
+    check(&upper);
+    fs::rename(&upper, &parked).unwrap();
+    // The link extension alone must refuse the read before Git tries to
+    // resolve a missing base, regardless of filesystem case sensitivity.
+    check(&parked);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_late_split_cannot_redirect_the_private_status_reader() {
+    let repo = init();
+    let path = repo.path();
+    commit(path, "initial");
+    let page = reader(path).unwrap();
+    let view = changes::verified_view(&page, true).unwrap();
+    git(path, &["update-index", "--split-index"]);
+    let shared = fs::read_dir(path.join(".git"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .as_encoded_bytes()
+                .starts_with(b"sharedindex.")
+        })
+        .unwrap();
+    let file = fs::File::options().write(true).open(&shared).unwrap();
+    file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000))
+        .unwrap();
+    let before = file.metadata().unwrap().modified().unwrap();
+    // The copy remains readable, but this result may no longer be returned.
+    changes::status_in(&Git::default(), &page, &view).unwrap();
+    assert!(view.recheck().is_err());
+    assert_eq!(file.metadata().unwrap().modified().unwrap(), before);
 }
 
 #[test]

@@ -50,6 +50,10 @@ fn exact(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn mounted_locally(flags: rustix::io::Result<u32>) -> bool {
+    flags.is_ok_and(|bits| bits & MNT_LOCAL != 0)
+}
+
 // Resolve every component against its original parent. An unreadable,
 // redirected or oversized input is not equivalent to an absent file.
 fn local(path: &Path, directory: bool) -> Result<Option<File>, String> {
@@ -68,7 +72,7 @@ fn local(path: &Path, directory: bool) -> Result<Option<File>, String> {
             Err(Errno::NOENT) => return Ok(None),
             Err(_) => return Err(UNKNOWN.into()),
         };
-        if fstatfs(&file).map_err(|_| UNKNOWN)?.f_flags & MNT_LOCAL == 0 {
+        if !mounted_locally(fstatfs(&file).map(|m| m.f_flags)) {
             return Err(UNKNOWN.into());
         }
     }
@@ -88,58 +92,75 @@ fn contents(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
     if !meta.is_file() || meta.nlink() != 1 || meta.len() > limit {
         return Err(UNKNOWN.into());
     }
+    let stamp = |m: &std::fs::Metadata| {
+        (
+            m.dev(),
+            m.ino(),
+            m.len(),
+            m.nlink(),
+            m.ctime(),
+            m.ctime_nsec(),
+            m.mtime(),
+            m.mtime_nsec(),
+        )
+    };
     let mut bytes = Vec::new();
-    file.take(meta.len() + 1)
+    (&file)
+        .take(meta.len() + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| UNKNOWN)?;
-    if bytes.len() as u64 != meta.len() {
+    if bytes.len() as u64 != meta.len()
+        || stamp(&file.metadata().map_err(|_| UNKNOWN)?) != stamp(&meta)
+        || stamp(
+            &local(path, false)?
+                .ok_or(UNKNOWN)?
+                .metadata()
+                .map_err(|_| UNKNOWN)?,
+        ) != stamp(&meta)
+    {
         return Err(UNKNOWN.into());
     }
     Ok(Some(bytes))
 }
 
-pub(super) fn index(checkout: &Checkout, unborn: bool) -> Result<[u8; 32], String> {
+// No Git invocation (including the settings parser) may precede these
+// checks. Layout inspection can itself query Git for a scoped registration.
+pub(super) fn preflight(checkout: &Checkout) -> Result<Option<[u8; 32]>, String> {
     require_local(&checkout.path)?;
-    let index = checkout.git_dir.join("index");
-    if local(&checkout.git_dir.join("index.lock"), false)?.is_some() {
+    require_local(&checkout.git_dir)?;
+    if super_git_core::git::log::read_member_generation(&checkout.path, &checkout.git_dir)
+        .map_err(|_| UNKNOWN)?
+        != checkout.member_id
+        || local(&checkout.git_dir.join("index.lock"), false)?.is_some()
+    {
         return Err(UNKNOWN.into());
     }
-    match contents(&index, 8 * FILE_LIMIT)? {
-        Some(data) if data.starts_with(b"DIRC") => Ok(Sha256::digest(data).into()),
-        None if unborn => Ok(Sha256::digest(b"unborn").into()),
-        _ => Err(UNKNOWN.into()),
-    }
+    super_git_core::git::desktop_index::fingerprint(&checkout.git_dir).map_err(|_| UNKNOWN.into())
 }
 
 // Git can repeat a long subsection name for every key. Bounding just
 // the input file is insufficient. Drain warnings without exposing them.
-fn query(args: &[&str], input: Option<Vec<u8>>, limit: u64) -> Result<Vec<u8>, String> {
+fn query(args: &[&str], input: Vec<u8>, limit: u64) -> Result<Vec<u8>, String> {
     let dir = env::current_dir().map_err(|_| UNKNOWN)?;
     let mut cmd = Command::new("git");
+    // Parse only the bytes held by this process. Even a config-path
+    // lookup through Git would otherwise open includes before validation.
     cmd.args(args)
         .env("HOME", &dir)
-        .env("XDG_CONFIG_HOME", &dir);
-    if input.is_some() {
-        cmd.env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null");
-    }
+        .env("XDG_CONFIG_HOME", &dir)
+        .env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null");
     let mut child = cmd
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| UNKNOWN)?;
     let mut stderr = child.stderr.take().ok_or(UNKNOWN)?;
     let warnings = std::thread::spawn(move || std::io::copy(&mut stderr, &mut std::io::sink()));
-    let parser = input.is_some();
-    let sender = input.map(|data| {
-        let mut stdin = child.stdin.take().expect("config stdin");
-        std::thread::spawn(move || stdin.write_all(&data))
-    });
+    let mut stdin = child.stdin.take().ok_or(UNKNOWN)?;
+    let sender = std::thread::spawn(move || stdin.write_all(&input));
     let mut data = Vec::new();
     let read = child
         .stdout
@@ -151,35 +172,25 @@ fn query(args: &[&str], input: Option<Vec<u8>>, limit: u64) -> Result<Vec<u8>, S
         let _ = child.kill();
     }
     let status = child.wait().map_err(|_| UNKNOWN)?;
-    if let Some(writer) = sender {
-        writer.join().map_err(|_| UNKNOWN)?.map_err(|_| UNKNOWN)?;
-    }
+    sender.join().map_err(|_| UNKNOWN)?.map_err(|_| UNKNOWN)?;
     let warned = warnings.join().map_err(|_| UNKNOWN)?.map_err(|_| UNKNOWN)? != 0;
-    let no_match = parser && status.code() == Some(1) && data.is_empty();
+    let no_match = status.code() == Some(1) && data.is_empty();
     if warned || read.is_err() || data.len() as u64 > limit || !(status.success() || no_match) {
         return Err(UNKNOWN.into());
     }
     Ok(data)
 }
 
-fn system_config() -> Result<PathBuf, String> {
-    // Ask the selected trusted installation, not a guessed Homebrew prefix.
-    // This lookup itself uses the installation's system settings.
-    let path = query(&["var", "GIT_CONFIG_SYSTEM"], None, 4096)?;
-    let path = std::str::from_utf8(&path)
-        .map_err(|_| UNKNOWN)?
-        .strip_suffix('\n')
-        .ok_or(UNKNOWN)?;
-    // Stock Apple Git reports /etc/gitconfig even when the file is absent.
-    // Resolve only Darwin's fixed administrative alias. Do not canonicalize
-    // arbitrary inputs or follow any subsequent component or config link.
-    if path == "/etc/gitconfig" {
-        if std::fs::read_link("/etc").map_err(|_| UNKNOWN)?.as_os_str() != "private/etc" {
-            return Err(UNKNOWN.into());
-        }
-        return Ok(PathBuf::from("/private/etc/gitconfig"));
+// Do not run Git to discover the system configuration. Even "git var"
+// parses that file. Only this installation's default paths have been
+// checked independently. Do not silently change the selected Git binary.
+fn system_directory(bin: &Path) -> Result<PathBuf, String> {
+    if bin.as_os_str() != "/usr/bin"
+        || std::fs::read_link("/etc").map_err(|_| UNKNOWN)?.as_os_str() != "private/etc"
+    {
+        return Err(UNKNOWN.into());
     }
-    Ok(PathBuf::from(path))
+    Ok(PathBuf::from("/private/etc"))
 }
 
 fn ignore_path(home: &Path, value: &str) -> Result<PathBuf, String> {
@@ -222,7 +233,7 @@ fn config(hash: &mut Sha256, path: &Path, home: &Path) -> Result<(), String> {
             "--get-regexp",
             r"^(include\.path|includeif\..*\.path|core\.(excludesfile|worktree|attributesfile)|attr\.tree|trace2\..*)$",
         ],
-        Some(data),
+        data,
         FILE_LIMIT,
     )?;
     if !records.is_empty() && !records.ends_with(&[0]) {
@@ -259,7 +270,13 @@ pub(super) fn capture() -> Result<[u8; 32], String> {
     let git = xdg.join("git");
     let mut hash = Sha256::new();
     match env::var("SG_CHANGES_MODE").as_deref() {
-        Ok("native") => config(&mut hash, &system_config()?, &home)?,
+        Ok("native") => {
+            let system = system_directory(Path::new(&env::var_os("PATH").ok_or(UNKNOWN)?))?;
+            if local(&system.join("gitattributes"), false)?.is_some() {
+                return Err(UNKNOWN.into());
+            }
+            config(&mut hash, &system.join("gitconfig"), &home)?;
+        }
         Ok("fixture") => (),
         _ => return Err(UNKNOWN.into()),
     }
@@ -278,6 +295,24 @@ pub(super) fn capture() -> Result<[u8; 32], String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn require_positive_local_mount_evidence() {
+        assert!(mounted_locally(Ok(0x1008)));
+        assert!(!mounted_locally(Ok(0x8)));
+        assert!(!mounted_locally(Err(Errno::IO)));
+    }
+
+    #[test]
+    fn never_guess_an_unverified_system_location() {
+        assert_eq!(
+            system_directory(Path::new("/usr/bin")).unwrap(),
+            Path::new("/private/etc")
+        );
+        for bin in ["/usr/local/bin", "/opt/homebrew/bin", "/usr/bin:/bin", "."] {
+            assert!(system_directory(Path::new(bin)).is_err());
+        }
+    }
 
     #[test]
     fn only_exact_private_ignore_locations() {
@@ -315,6 +350,29 @@ mod tests {
         assert_ne!(observe().unwrap(), none);
         std::fs::write(&path, b"[includeIf \"gitdir:~/docs\"]\n path = ~/extra\n").unwrap();
         assert!(observe().is_err());
+        // A deliberately invalid include would make the parser fail if
+        // consulted. Only the declaration itself may reach the check.
+        let other = home.join("other");
+        std::fs::write(&other, b"[invalid").unwrap();
+        let source = format!("[include]\n path = {}\n", other.display());
+        let parsed = query(
+            &[
+                "config",
+                "--no-includes",
+                "--file",
+                "-",
+                "--null",
+                "--get-regexp",
+                "^include\\.path$",
+            ],
+            source.into_bytes(),
+            FILE_LIMIT,
+        )
+        .unwrap();
+        assert_eq!(
+            parsed,
+            format!("include.path\n{}\0", other.display()).as_bytes()
+        );
         std::fs::write(&path, b"[core]\n attributesfile = ~/attrs\n").unwrap();
         assert!(observe().is_err());
     }
@@ -330,9 +388,9 @@ mod tests {
             "--get-regexp",
             "^core\\.excludesfile$",
         ];
-        assert!(query(&args, Some(data.clone()), 4).is_err());
+        assert!(query(&args, data.clone(), 4).is_err());
         assert_eq!(
-            query(&args, Some(data), 1024).unwrap(),
+            query(&args, data, 1024).unwrap(),
             b"core.excludesfile\n~/some-file\0"
         );
     }

@@ -36,15 +36,32 @@ supports working comparisons and disposable review.
 
 For ordinary macOS Organizer Changes the launcher supplies the account
 home and optional XDG directory only to a dedicated local worker.
-The Git installation and its system configuration are trusted, including
-the initial lookup of the system Git config path. Reject unsupported
-shell overrides or missing settings context. Refuse config includes,
-redirected or oversized inputs and global attribute sources. Bind the
+Check the local volume of the selected checkout and its admin directory
+and the recorded member generation before reading its index or starting
+Git. Use the fixed system locations for Apple Git at /usr/bin/git.
+Require the exact Darwin /etc alias. Reject unsupported installations,
+shell overrides and missing settings context. The config parser reads
+bounded bytes from stdin with global and system files disabled and
+includes off. Reject include declarations, redirected or oversized inputs
+and global attribute sources before running Git with standard settings.
+This assumes a trusted Git installation and account. A concurrent change
+restored between observations need not be observable. Bind the
 settings and ignore files before and after inspection. Keep their bytes
 and digests private. Only the core's private Git directory may convert
 working content. Recheck the member, scope, branch, HEAD, file side,
 status records and index independently of Viewing. An index digest binds
 the selected row even when a new staged version has the same status.
+
+Desktop working-index checks refuse possible shared bases before Git
+opens an index. Case-insensitive markers and the DIRC link extension
+are independent denial reasons. Validate v2–v4 entry and extension
+boundaries including optional threaded offsets and the checkout object
+width. This is a framing guard, not a checksum verifier. Status, attribute
+enumeration and the two comparison sides use a private copy with the
+original index modification time. Revalidate before returning. A staged
+preview retains its Git binary classification and forbids external diff
+and text conversion. A split index cannot authorize a plan.
+
 Working content is observed when the diff is read. Neither the observation
 nor the draft grants a preview or execution. Only a verified empty result
 means clean. Keep the standalone log and Windows working status unavailable.

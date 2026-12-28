@@ -240,16 +240,27 @@ New files show raw text. Refresh after saving in another tool. Back to
 Log preserves the previous selection and position. No file choices,
 preview approvals or Git mutations result from inspecting these rows.
 
-Only this explicit read uses the trusted installation's system settings
-and the user's standard HOME and optional XDG locations. Use the launcher
-without custom Git environment overrides. Unknown means inspection failed.
+Ordinary working inspection currently requires Apple Git at /usr/bin/git.
+The host can check this installation's fixed system paths without running
+a Git command that might already follow an include. With another Git
+installation the log stays available but Changes is disabled. To choose
+Apple Git for this launch only, run the following from this directory.
+
+    PATH=/usr/bin:/bin:/usr/sbin:/sbin ./Organizer.command
+
+Only an explicit working inspection uses those system settings and the
+standard HOME and optional XDG locations. Use the launcher without Git
+environment overrides. Unknown means inspection failed.
 A global conversion driver may be installed, but active filter rules,
 external attributes, config includes, unsafe ignore paths, an index lock,
 a shared index or a replaced checkout can prevent inspection. A custom
 global ignore must be an exact private path below HOME or use `~/`.
 The limits include 1 MiB per settings or ignore file, 8 MiB for the
 index, 4,096 changed rows, 4 MiB per response and 1 MiB per patch.
-The comparison is an observation, not a filesystem lock. The standalone
+The reader rejects shared base markers regardless of ASCII case, even
+if a leftover marker accompanies a standalone index. It also checks the
+actual index structure and compares against a private timestamped copy.
+The observation does not lock out concurrent edits. The standalone
 **Workspace** log, secondary windows and Windows have no working status.
 
 In the macOS Manager Practice profile, pin **Map 1k**, open another log

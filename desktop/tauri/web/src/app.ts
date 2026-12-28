@@ -252,7 +252,7 @@ class LogApp {
     const target = this.changes?.pinned;
     if (ui("change-view").hidden) {
       const blocked = this.info.native_signals && !this.info.practice && !this.info.workspace_changes;
-      ui("status-scope").textContent = blocked ? "Changes unavailable · check the launch environment" :
+      ui("status-scope").textContent = blocked ? "Changes requires Apple Git and default Git environment" :
         target ? "Working status not checked" : "Working status unavailable";
     }
     ui("show-changes").hidden = !target || !!this.manager?.visible || !ui("change-view").hidden;

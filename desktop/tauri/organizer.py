@@ -235,7 +235,7 @@ def changes_settings(env, source):
     # than silently showing results under a different effective setup.
     import pwd
     home = source.get("HOME")
-    if not home or home != pwd.getpwuid(os.getuid()).pw_dir:
+    if env.get("PATH") != "/usr/bin" or not home or home != pwd.getpwuid(os.getuid()).pw_dir:
         return
     if any(key.startswith(("GIT_CONFIG", "GIT_ATTR_")) or key in (
             "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",

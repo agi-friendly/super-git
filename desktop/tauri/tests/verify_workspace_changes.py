@@ -303,9 +303,67 @@ def authority(qa, history, checkout):
     replacement = qa.grant("replacement grant", history)
     assert replacement["member_id"] != refreshed["member_id"]
     assert qa.call("replacement verified", member(replacement))["head"] == practice.HEADS["Map 1k"]
+    split_index(qa, history, replacement)
+
+
+def split_index(qa, history, checkout):
+    pin = member(checkout)
+    index = history / ".git/index"
+
+    def standalone(version):
+        qa.git(history, "update-index", f"--index-version={version}", "--force-write-index")
+        assert index.read_bytes()[:8] == b"DIRC" + version.to_bytes(4, "big")
+        page = qa.call(f"standalone v{version}", pin)
+        assert ("A ", "link", None) in rows(page)
+        return page
+
+    # A path named like the split extension is ordinary file data. Git needs
+    # an extended entry (intent-to-add) to actually emit v3 instead of v2.
+    (history / "link").write_bytes(b"Ordinary file\n")
+    qa.git(history, "add", "--", "link")
+    standalone(2)
+    (history / "link-more").write_bytes(b"Shared path prefix\n")
+    qa.git(history, "add", "--intent-to-add", "--", "link-more")
+    assert (" A", "link-more", None) in rows(standalone(3))
+    qa.git(history, "add", "--", "link-more")
+    page = standalone(4)
+    assert ("A ", "link-more", None) in rows(page)
+    plain = index.read_bytes()
+    request = diff(page, "link", "staged")
+    assert "+Ordinary file\n" in qa.patch("standalone diff", checkout, page, "link", "staged")
+
+    def refused(label):
+        # Checks.call compares every file's bytes and raw st_mtime_ns on
+        # both paths: even reading a split base through Git can freshen it.
+        qa.call(label, pin, reject=True)
+        qa.call(label + " diff", pin, request, reject=True)
+
     qa.git(history, "update-index", "--split-index")
-    assert any((history / ".git").glob("sharedindex.*"))
-    qa.call("split index", member(replacement), reject=True)
+    shared, = index.parent.glob("sharedindex.*")
+    oid = shared.name.removeprefix("sharedindex.")
+    split = index.read_bytes()
+    # The link extension's payload starts with the actual shared base ID.
+    payload = split.index(bytes.fromhex(oid))
+    assert split[payload - 8:payload - 4] == b"link"
+    old = 1_600_000_000_000_000_000
+    os.utime(shared, ns=(old, old))
+    refused("split index")
+
+    # Use a different intermediate name even on case-insensitive volumes.
+    upper = shared.with_name("SHAREDINDEX." + oid)
+    with tempfile.TemporaryDirectory(dir=qa.base) as scratch:
+        parked = Path(scratch) / shared.name
+        shared.rename(parked)
+        parked.rename(upper)
+        assert upper.name in os.listdir(index.parent)
+        refused("uppercase split base")
+        upper.rename(parked)
+        refused("missing split base")
+        index.write_bytes(plain)
+        parked.rename(upper)
+        refused("standalone with retained uppercase base")
+        upper.rename(parked)
+        assert qa.call("standalone restored", pin) == page
 
 
 def launcher_settings():
@@ -317,9 +375,13 @@ def launcher_settings():
     home = "/mock/home"
     with patch.object(pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=home)):
         def grant(**overrides):
-            env = {}
+            env = {"PATH": "/usr/bin"}
             organizer.changes_settings(env, {"HOME": home, **overrides})
+            del env["PATH"]
             return env
+        env = {"PATH": "/opt/homebrew/bin"}
+        organizer.changes_settings(env, {"HOME": home})
+        assert "SG_CHANGES_MODE" not in env
         assert grant() == {"SG_CHANGES_MODE": "native", "SG_CHANGES_HOME": home}
         assert grant(XDG_CONFIG_HOME="/mock/config")["SG_CHANGES_XDG"] == "/mock/config"
         for name in ("GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_ATTR_NOSYSTEM",

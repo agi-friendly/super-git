@@ -18,7 +18,7 @@ mod tests;
 
 const MAX_DIFF_BYTES: usize = 1024 * 1024;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct Review {
     pub branch: String,
     pub head: String,
@@ -80,14 +80,23 @@ pub fn inspect(input: &CommitInput) -> Result<Review> {
             "The pinned branch has changed. Reload the work target.",
         ));
     }
+    // Preserve an explicit review blocker without asking Git to open the
+    // split index. Even rev-parse --shared-index-path can freshen its base.
+    if crate::git::desktop_index::shared_marker(&page.git_dir)? {
+        input.verify_member()?;
+        return Ok(Review {
+            branch: input.branch.clone(),
+            head: input.head.clone(),
+            blockers: vec!["Split indexes require a different commit workflow.".into()],
+            ..Review::default()
+        });
+    }
     let changes = page
         .changes
         .ok_or_else(|| invalid("Git status unavailable. Reload the work target."))?;
-    let index = page.git_dir.join("index");
-    if !fs::symlink_metadata(&index)?.is_file() {
-        return Err(invalid("A regular Git index is required."));
-    }
-    let index_hash = file_hash(&index)?;
+    let index = crate::git::desktop_index::Snapshot::capture(&page.git_dir)?;
+    index.verify(input.head.len() / 2, false)?;
+    let index_hash = hash(index.bytes());
     let mut blockers = Vec::new();
     // A forced checkout can put one ref under several worktrees. Moving it
     // here would silently change the other checkout's HEAD against its index.
@@ -99,14 +108,6 @@ pub fn inspect(input: &CommitInput) -> Result<Review> {
         != 1
     {
         blockers.push("This branch is checked out in multiple worktrees.".into());
-    }
-    // Only a self-contained index can later be copied to construct the exact tree.
-    let shared = git.run_bytes_in(
-        &page.path,
-        ["--no-lazy-fetch", "rev-parse", "--shared-index-path"],
-    )?;
-    if !shared.stdout.is_empty() {
-        blockers.push("Split indexes require a different commit workflow.".into());
     }
     for marker in [
         "REBASE_HEAD",
@@ -177,8 +178,9 @@ pub fn inspect(input: &CommitInput) -> Result<Review> {
         if changes.iter().any(|file| file.conflict) {
             (String::new(), String::new(), String::new())
         } else {
-            let (entries, patch) = staged_patch(&git, input, &included, &staged, &mut blockers)?;
             let view = WorktreeGit::new(&page.path, &page.git_dir, page.head.as_deref())?;
+            let (entries, patch) =
+                staged_patch(&git, input, &included, &staged, &mut blockers, &view)?;
             let mut working = diff_command(&git, &page.path);
             view.isolate(&mut working);
             working.arg("--");
@@ -187,7 +189,7 @@ pub fn inspect(input: &CommitInput) -> Result<Review> {
             (entries, patch, patch_text(&bytes)?)
         };
     let worktree_hash = working_files(&page.path, &changes)?;
-    if file_hash(&index)? != index_hash {
+    if crate::git::desktop_index::Snapshot::capture(&page.git_dir)? != index {
         return Err(invalid(
             "The index changed during review. Reload the work target.",
         ));
@@ -302,15 +304,17 @@ fn staged_patch(
     included: &BTreeSet<String>,
     staged: &BTreeSet<String>,
     blockers: &mut Vec<String>,
+    view: &WorktreeGit<'_>,
 ) -> Result<(String, String)> {
     // An empty filter means every path to Git. Never broaden a selection.
     if included.is_empty() && !staged.is_empty() {
         return Ok((String::new(), String::new()));
     }
     // Never let diff reuse a same-size working file as an optimization for
-    // a staged blob. Only the real index and object store supply this patch.
+    // a staged blob. Read the same verified copy as the working diff.
     let empty = tempfile::tempdir()?;
     let mut command = diff_command(git, empty.path());
+    view.cached_index(&mut command);
     command
         .env("GIT_DIR", &input.git_dir)
         .env("GIT_WORK_TREE", empty.path());
@@ -345,7 +349,7 @@ fn staged_patch(
     let digest = hash(metadata);
     if included != staged {
         // Validate omitted entries as well as the paths shown in the patch.
-        subset::index_updates(input, included, staged, &digest)?;
+        subset::index_updates(input, included, staged, &digest, view)?;
     }
     Ok((digest, patch))
 }

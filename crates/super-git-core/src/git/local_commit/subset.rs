@@ -10,6 +10,7 @@ use super::review::{diff_command, read_diff};
 use super::{hash, invalid, CommitInput, CommitScope, Review};
 use crate::git::command::trace::TraceCommand;
 use crate::git::command::Git;
+use crate::git::log::filters::WorktreeGit;
 use crate::Result;
 
 /// Convert the cached raw delta to NUL-delimited update-index records.
@@ -20,11 +21,13 @@ pub(super) fn index_updates(
     included: &BTreeSet<String>,
     staged: &BTreeSet<String>,
     reviewed_hash: &str,
+    view: &WorktreeGit<'_>,
 ) -> Result<Vec<u8>> {
     if input.scope != CommitScope::Selected || included.is_empty() || !included.is_subset(staged) {
         return Err(invalid("Choose staged files for this commit.").into());
     }
     let mut diff = diff_command(&Git::default(), &input.path);
+    view.cached_index(&mut diff);
     diff.args(["--cached", "--raw", "-z", &input.head, "--"]);
     let raw = read_diff(diff)?;
     let records =
@@ -87,7 +90,15 @@ pub(super) fn selected_tree(input: &CommitInput, review: &Review) -> Result<Stri
         .chain(&review.remaining_staged)
         .cloned()
         .collect();
-    let updates = index_updates(input, &included, &staged, &review.staged_entries_hash)?;
+    let view = WorktreeGit::new(&input.path, &input.git_dir, Some(&input.head))?;
+    let updates = index_updates(
+        input,
+        &included,
+        &staged,
+        &review.staged_entries_hash,
+        &view,
+    )?;
+    view.recheck()?;
     let scratch = tempfile::tempdir()?;
     let index = scratch.path().join("index");
     let temporary = || {
