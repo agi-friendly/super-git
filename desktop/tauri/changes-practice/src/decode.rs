@@ -1,6 +1,6 @@
 //! Decode only the sealed practice checkout, without consulting a live
 //! index, resolving filesystem names, or letting Git refresh cached stats.
-use crate::data::Files;
+use super::data::Files;
 use flate2::{Decompress, FlushDecompress, Status};
 use sha1_smol::Sha1;
 use super_git_core::git::desktop_index::practice_sha1;
@@ -15,6 +15,8 @@ const COMMIT_SUFFIX: &str = "\nauthor Practice <practice@example.invalid> 170000
 
 pub(crate) struct Contents {
     pub head: String,
+    #[cfg(feature = "organizer-changes")]
+    pub commit: String,
     pub committed: Files,
     pub staged: Files,
     pub working: Files,
@@ -44,10 +46,9 @@ pub(crate) fn decode(files: &Files) -> Result<Contents, &'static str> {
         .and_then(|value| value.strip_suffix(b"\n"))
         .and_then(|value| std::str::from_utf8(value).ok())
         .ok_or(INVALID)?;
-    let commit = object(files, head, "commit")?;
-    let tree = std::str::from_utf8(&commit)
-        .ok()
-        .and_then(|value| value.strip_prefix("tree "))
+    let commit = String::from_utf8(object(files, head, "commit")?).map_err(|_| INVALID)?;
+    let tree = commit
+        .strip_prefix("tree ")
         .and_then(|value| value.strip_suffix(COMMIT_SUFFIX))
         .ok_or(INVALID)?;
     let committed = tree_files(files, &object(files, tree, "tree")?)?;
@@ -72,6 +73,8 @@ pub(crate) fn decode(files: &Files) -> Result<Contents, &'static str> {
     }
     Ok(Contents {
         head: head.to_owned(),
+        #[cfg(feature = "organizer-changes")]
+        commit,
         committed,
         staged,
         working,

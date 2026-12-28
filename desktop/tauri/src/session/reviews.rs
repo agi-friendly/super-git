@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Panel {
+    #[cfg(feature = "organizer-changes")]
+    Sealed,
     Tracking,
     Preview,
     #[cfg(target_os = "macos")]
@@ -78,6 +80,13 @@ impl View {
     pub fn stop_review(&self, key: &str, generation: u64, panel: Panel) -> Result<(), String> {
         let mut state = self.review_state(key)?;
         match panel {
+            #[cfg(feature = "organizer-changes")]
+            Panel::Sealed => {
+                if generation >= state.changes.generation {
+                    state.changes.cancel(generation);
+                    state.sealed_list = None;
+                }
+            }
             Panel::Tracking => {
                 state.reviews.tracking.cancel(generation);
                 if state

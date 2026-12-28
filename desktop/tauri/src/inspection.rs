@@ -55,6 +55,16 @@ pub async fn inspect_changes(
     generation: u64,
     request: changes::Request,
 ) -> Result<changes::Reply, String> {
+    #[cfg(feature = "organizer-changes")]
+    if crate::SEALED {
+        let manager = host.manager(&window, &session)?;
+        let view = host.views[0].clone();
+        return tauri::async_runtime::spawn_blocking(move || {
+            view.sealed_changes(&manager, &session, generation, request)
+        })
+        .await
+        .map_err(|_| DENIED)?;
+    }
     let scope = match &host.organizer {
         Some(manager) if manager.practice() => changes::Scope::SyntheticLab,
         _ if host.practice() => changes::Scope::Practice,

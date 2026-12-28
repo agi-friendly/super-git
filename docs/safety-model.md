@@ -25,6 +25,13 @@ in IPC. A comparison requires the issued proof, exact row and side.
 Refuse uncertain status or changed membership. The trial adds no working
 status, checkout or write authority to a Windows workspace.
 
+[Work Changes Practice](../desktop/tauri/WORK-CHANGES.md) binds the two
+fixed sample identities before opening a separate profile. Each list
+belongs to one window, layout and target. A diff requires its original row
+and side. Repinning, replacing the list or closing the pane invalidates
+the ticket. Only practice session state can change. No live working-tree
+privilege or Git action is granted.
+
 The [Organizer](adr/0029-tauri-workspace.md) adds explicit local checkout
 and family review. The launcher handles native choices. The application
 revalidates scoped grants, their directory generations and selected

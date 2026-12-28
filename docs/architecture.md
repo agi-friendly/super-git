@@ -27,6 +27,12 @@ validator, Windows path identity and private ACL checks. No worker launches
 Git to compute a displayed change. Only the independent test oracle uses
 a local Git executable.
 
+[Work Changes Practice](../desktop/tauri/WORK-CHANGES.md) is an opt-in
+Organizer role. It uses the sealed sample reader for checkout metadata,
+a verified single-commit history and both sides of a change. It reuses the
+normal workspace store, navigation, pinned drafts and Changes pane.
+Its separate capability set excludes discovery and Git execution.
+
 ### Tauri Organizer
 
 [ADR 0029](adr/0029-tauri-workspace.md) adds a primary-window catalog.

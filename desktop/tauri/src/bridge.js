@@ -149,6 +149,7 @@
     // Read-only diagnostic for the hidden launch check, scoped to this webview.
     statisticsRequests: () => counters.statistics,
     statistics: (request, signal) => query("statistics", "file_statistics", request, signal),
+    closeSealedChanges: () => invoke("stop_review", {session, generation: ++changesGeneration, panel:"sealed"}),
     changes(request, signal) {
       if (signal.aborted) return Promise.reject("Canceled");
       const generation = ++changesGeneration;

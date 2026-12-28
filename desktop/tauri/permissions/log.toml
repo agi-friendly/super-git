@@ -22,3 +22,8 @@ commands.allow = ["fetch_review"]
 identifier = "inspect-selected"
 description = "Inspect selected rows in the primary window of Selected Practice only."
 commands.allow = ["selected_files"]
+
+[[permission]]
+identifier = "sealed-work-changes"
+description = "Review the sealed example pin and its existing Organizer session only."
+commands.allow = ["catalog", "history", "cancel", "report", "cancel_panel", "organize", "dismiss", "remember", "inspect_changes", "save_columns", "draft", "stop_review"]

@@ -2,6 +2,14 @@
 #[cfg(any(
     all(feature = "workspace-write-lab", feature = "fetch-practice"),
     all(
+        feature = "organizer-changes",
+        any(
+            feature = "workspace-write-lab",
+            feature = "fetch-practice",
+            feature = "selected-files-lab"
+        )
+    ),
+    all(
         feature = "selected-files-lab",
         any(feature = "workspace-write-lab", feature = "fetch-practice")
     )
@@ -9,6 +17,19 @@
 compile_error!("Build each isolated trial separately.");
 
 fn main() {
+    #[cfg(feature = "organizer-changes")]
+    {
+        println!("cargo:rerun-if-changed=work-changes-config.json");
+        assert!(matches!(
+            std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
+            Ok("macos" | "windows")
+        ));
+        let supplied = std::env::var("TAURI_CONFIG").unwrap_or_default();
+        assert!(
+            supplied.trim() == include_str!("work-changes-config.json").trim(),
+            "Use the private Work Changes configuration."
+        );
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         build_panel("src/patch_export/picker.m", "patch-save.o");
         if cfg!(feature = "fetch-practice") {

@@ -10,6 +10,10 @@ Fetch Practice app can transfer only its generated examples.
 comparing one generated checkout's HEAD, index and working files.
 The ordinary Windows capability remains unavailable.
 
+[Work Changes Practice](WORK-CHANGES.md) places the same sealed reader
+inside the normal Work and Manager interface for two generated checkouts.
+This role has its own executable, profile and verification steps.
+
 [Writer Lab](WRITER-LAB.md) is an optional macOS build with its own
 disposable workspaces and a separate native confirmation step.
 Its [Work History](WRITER-LAB.md#work-history) browser checks recorded

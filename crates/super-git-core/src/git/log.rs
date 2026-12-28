@@ -182,6 +182,18 @@ pub fn read_member_generation(path: &Path, git_dir: &Path) -> io::Result<String>
     Ok(format!("sha256:{:x}", digest.finalize()))
 }
 
+/// Reuse the local history identities after the sealed sample reader has
+/// proved a fixed primary checkout. No Git command or directory discovery.
+#[cfg(feature = "changes-practice")]
+pub fn sample_coordinates(path: &Path) -> io::Result<(String, String, String)> {
+    let admin = path.join(".git");
+    Ok((
+        repository_id(&admin),
+        repository_instance(&admin)?,
+        read_member_generation(path, &admin)?,
+    ))
+}
+
 /// Windows native metadata access for a trusted, already resolved canonical
 /// local path. No renderer authority and no Git invocation. Missing optional
 /// metadata is distinguished from a redirected, aliased, changing or large file.

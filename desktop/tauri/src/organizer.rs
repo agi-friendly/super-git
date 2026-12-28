@@ -130,6 +130,7 @@ impl State {
 }
 
 impl Organizer {
+    #[cfg(any(not(feature = "organizer-changes"), target_os = "macos", test))]
     pub fn open(dir: &Path, practice: bool, check: bool) -> Result<Self, String> {
         let base = dir.parent().ok_or(INVALID)?;
         let name = base.file_name().and_then(|s| s.to_str()).ok_or(INVALID)?;
@@ -179,11 +180,33 @@ impl Organizer {
         }
         let model = Workspace::open(dir).map_err(|e| format!("{INVALID} {e}"))?;
         let examples = practice.then(|| base.join("repos"));
+        Self::from_model(
+            model,
+            examples,
+            #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+            is_writer.then(|| dir.to_owned()),
+        )
+    }
+
+    #[cfg(feature = "organizer-changes")]
+    pub(crate) fn sealed(root: &Path, entries: [Checkout; 2]) -> Result<(Self, bool), String> {
+        let dir = root.parent().ok_or(INVALID)?.join("profile");
+        let (model, restart) = Workspace::sealed(&dir, entries)?;
+        Ok((Self::from_model(model, Some(root.to_owned()))?, restart))
+    }
+
+    fn from_model(
+        model: Workspace,
+        examples: Option<PathBuf>,
+        #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))] writer_profile: Option<
+            PathBuf,
+        >,
+    ) -> Result<Self, String> {
         let result = Self {
             picker: Mutex::new(()),
             examples,
             #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
-            writer_profile: is_writer.then(|| dir.to_owned()),
+            writer_profile,
             state: Mutex::new(State {
                 model,
                 pending: None,
@@ -429,6 +452,10 @@ impl Organizer {
                 .is_none_or(|checkout| checkout.identity != grant.repo.identity)
         {
             return Err(STALE.into());
+        }
+        #[cfg(feature = "organizer-changes")]
+        if observation.is_err() {
+            return Err(UNAVAILABLE.into());
         }
         let observed = match &observation {
             Ok(rows) => {

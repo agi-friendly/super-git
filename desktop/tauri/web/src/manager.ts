@@ -92,7 +92,7 @@ interface ManagerHost {
   };
   tracking?: TrackingSend;
   action(action: WorkspaceAction): Promise<WorkspaceSnapshot>;
-  readonly fixedExamples?: boolean;
+  readonly fixedExamples?: "fetch" | "changes";
   pick(scan: boolean): Promise<CatalogProposal | null>;
   rescan(root: number): Promise<CatalogProposal>;
   more(): Promise<CatalogProposal>;
@@ -801,7 +801,9 @@ class RepoManager {
           this.drawManager();
         }), managerButton("Discard Edits", () => { this.paused = undefined; this.drawManager(); }));
     } else {
-      if (this.host.fixedExamples) actions.append(managerNode("span", "mgr-muted", "Fetch Practice · Only the four generated worktrees are available."));
+      if (this.host.fixedExamples) actions.append(managerNode("span", "mgr-muted", this.host.fixedExamples === "changes"
+        ? "Work Changes Practice · Only the two generated worktrees are available."
+        : "Fetch Practice · Only the four generated worktrees are available."));
       else actions.append(managerButton("Add Folder…", () => this.pick(false), "", "manager-add"));
       const finder = this.host.finder;
       if (finder) {
@@ -853,7 +855,7 @@ class RepoManager {
     const footer = managerNode("div", "mgr-actions");
     const target = managerNode("span", "mgr-muted", s.tabs.length + "/32 open" + (this.modified ? " · Temporary changes" : ""));
     footer.append(target);
-    if (this.source === "all" && s.entries.length > 1) {
+    if (this.source === "all" && s.entries.length > 1 && this.host.fixedExamples !== "changes") {
       footer.append(managerButton("Forget Multiple…", () => this.chooseForget(), "", "manager-forget-multiple"));
     }
     if (s.reopen !== null) {
@@ -1039,9 +1041,12 @@ class RepoManager {
       const alias = managerButton("Alias…", () => this.rename(entry), "Edit family alias · " + entry.name);
       alias.dataset.alias = String(repo);
       alias.disabled = !entry.available;
-      const forget = managerButton("Forget…", () => this.forget([repo]), "Forget from catalog · " + entry.name);
-      forget.dataset.forget = String(repo);
-      row.append(alias, forget);
+      row.append(alias);
+      if (this.host.fixedExamples !== "changes") {
+        const forget = managerButton("Forget…", () => this.forget([repo]), "Forget from catalog · " + entry.name);
+        forget.dataset.forget = String(repo);
+        row.append(forget);
+      }
     }
     const open = managerButton(!entry.available ? "Retry" : inTabs ? "View" : "Open", () => this.open(repo), "Open log · " + entry.name);
     open.disabled = !inTabs && this.state.tabs.length >= 32;

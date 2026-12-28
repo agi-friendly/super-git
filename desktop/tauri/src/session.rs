@@ -4,6 +4,8 @@ mod inspector;
 #[cfg(target_os = "macos")]
 pub mod patch;
 mod reviews;
+#[cfg(feature = "organizer-changes")]
+mod sealed;
 #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
 pub mod selected;
 pub mod tracking;
@@ -26,6 +28,8 @@ struct Window {
     navigation: Navigation,
     files: Inspector,
     changes: Inspector,
+    #[cfg(feature = "organizer-changes")]
+    sealed_list: Option<sealed::List>,
     viewer: crate::revision::Viewer,
     #[cfg(target_os = "macos")]
     patch: patch::Panel,
@@ -39,6 +43,10 @@ impl Window {
         #[cfg(target_os = "macos")]
         self.patch.reset();
         self.changes.stop();
+        #[cfg(feature = "organizer-changes")]
+        {
+            self.sealed_list = None;
+        }
         self.viewer = Default::default();
     }
 

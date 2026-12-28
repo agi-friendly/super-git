@@ -375,6 +375,13 @@ pub fn preview(
 }
 
 pub fn catalog(source: &Source, cancel: &AtomicBool) -> Result<Vec<Repository>, String> {
+    #[cfg(feature = "organizer-changes")]
+    if crate::SEALED && matches!(source, Source::Member { .. }) {
+        if cancel.load(Ordering::Acquire) {
+            return Err(CANCELLED.into());
+        }
+        return crate::sealed_changes::catalog(source, cancel);
+    }
     invoke(source, Operation::Catalog, cancel)
 }
 
@@ -384,6 +391,10 @@ pub fn read(
     request: ReadRequest,
     cancel: &AtomicBool,
 ) -> Result<Page, String> {
+    #[cfg(feature = "organizer-changes")]
+    if crate::SEALED {
+        return crate::sealed_changes::read(source, identity, request, cancel);
+    }
     invoke(
         source,
         Operation::Read {
@@ -660,6 +671,11 @@ fn invoke_checked<T: DeserializeOwned>(
     let data = serde_json::to_vec(&(source, operation)).map_err(|_| FAILED)?;
     if data.len() > if tracking { FAMILY_INPUT } else { INPUT } {
         return Err(LIMIT.into());
+    }
+    // The fixed Work samples use the in-memory reader, never a child
+    // process, folder broker, or generic Git operation.
+    if crate::SEALED {
+        return Err(FAILED.into());
     }
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]

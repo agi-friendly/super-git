@@ -16,6 +16,8 @@ mod preview;
 mod reader;
 mod research;
 mod revision;
+#[cfg(feature = "organizer-changes")]
+mod sealed_changes;
 mod session;
 mod signals;
 mod tracking;
@@ -44,13 +46,18 @@ use tauri::{
 };
 use worker::Source;
 
+const SEALED: bool = cfg!(feature = "organizer-changes");
 const SELECTION_TRIAL: bool = cfg!(feature = "selected-files-lab");
 const ISOLATED_LAB: bool = cfg!(any(
+    feature = "organizer-changes",
     feature = "fetch-practice",
     feature = "workspace-write-lab"
 ));
 const DENIED: &str = "This request is unavailable.";
-#[cfg(not(all(target_os = "macos", feature = "fetch-practice")))]
+#[cfg(not(any(
+    feature = "organizer-changes",
+    all(target_os = "macos", feature = "fetch-practice")
+)))]
 const START: &str = "Use Practice or launch with --folder and an exact standalone checkout.";
 
 struct Host {
@@ -61,6 +68,7 @@ struct Host {
     views: [Arc<session::View>; 2],
     check: bool,
     selected_example: bool,
+    sealed_restart: bool,
     reports: Mutex<[Option<Value>; 2]>,
     opening: AtomicBool,
     #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
@@ -105,6 +113,8 @@ struct AppInfo {
     scan_available: bool,
     direct_finder: bool,
     sample_changes: bool,
+    sealed_changes: bool,
+    sealed_restart: bool,
     workspace_changes: bool,
     workspace_writer: bool,
     native_signals: bool,
@@ -144,7 +154,10 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
     Ok(AppInfo {
         workspace: if i == 0 { workspace } else { None },
         scan_available: !ISOLATED_LAB && cfg!(target_os = "macos"),
-        fetch_review: cfg!(target_os = "macos")
+        sealed_changes: SEALED && i == 0 && host.practice(),
+        sealed_restart: host.sealed_restart,
+        fetch_review: !SEALED
+            && cfg!(target_os = "macos")
             && !cfg!(feature = "workspace-write-lab")
             && !example
             && i == 0
@@ -152,7 +165,8 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
         fetch_example: cfg!(feature = "fetch-practice") && i == 0,
         workspace_writer: cfg!(feature = "workspace-write-lab") && i == 0,
         direct_finder: example && cfg!(windows),
-        native_signals: !cfg!(feature = "fetch-practice")
+        native_signals: !SEALED
+            && !cfg!(feature = "fetch-practice")
             && i == 0
             && host.organizer.is_some()
             && cfg!(target_os = "macos"),
@@ -258,6 +272,18 @@ async fn organize(
     generation: u64,
     request: organizer::Request,
 ) -> Result<organizer::Response, String> {
+    #[cfg(feature = "organizer-changes")]
+    if !matches!(
+        &request,
+        organizer::Request::Layout { .. } | organizer::Request::Verify {}
+    ) || matches!(
+        &request,
+        organizer::Request::Layout {
+            action: workspace::Action::Forget { .. }
+        }
+    ) {
+        return Err(DENIED.into());
+    }
     #[cfg(all(target_os = "macos", feature = "fetch-practice"))]
     if !matches!(
         &request,
@@ -351,7 +377,9 @@ fn internal_url(url: &tauri::Url) -> bool {
 fn create_view(app: &AppHandle, secondary: bool) -> tauri::Result<()> {
     let host = app.state::<Host>();
     let label = if secondary { "secondary" } else { "primary" };
-    let title = if cfg!(all(target_os = "macos", feature = "fetch-practice")) {
+    let title = if SEALED {
+        "Super Git · Work Changes Practice · Read only"
+    } else if cfg!(all(target_os = "macos", feature = "fetch-practice")) {
         "Super Git · Fetch Practice · Isolated examples"
     } else if !secondary && cfg!(feature = "workspace-write-lab") {
         "Super Git · Writer Lab · Local examples only"
@@ -492,7 +520,14 @@ fn probe(source: &Source) -> Result<Value, String> {
 // Validate the launcher before opening any profile, including the copy tools.
 // Each lab owns a different stdin protocol and cannot use the other broker.
 fn allowed_entry(mode: Option<&str>) -> bool {
+    if SEALED {
+        return matches!(
+            mode,
+            Some("--work-changes" | "--issue-changes" | "--capture-changes")
+        );
+    }
     match mode {
+        Some("--work-changes" | "--issue-changes" | "--capture-changes") => false,
         Some("--worker") => true,
         Some("--selected-practice") => SELECTION_TRIAL,
         Some("--family-observer" | "--manager-practice") => !ISOLATED_LAB,
@@ -560,7 +595,22 @@ fn run() -> Result<(), String> {
     };
     #[cfg(all(target_os = "macos", feature = "fetch-practice"))]
     let (source, organizer) = (None::<Source>, Some(Arc::new(trial_manager)));
-    #[cfg(not(all(target_os = "macos", feature = "fetch-practice")))]
+    #[cfg(feature = "organizer-changes")]
+    let (source, organizer, sealed_restart) = {
+        if test || args.next().is_some() {
+            return Err(DENIED.into());
+        }
+        let Some((manager, restart)) = sealed_changes::launch(mode, check)? else {
+            return Ok(());
+        };
+        (None::<Source>, Some(Arc::new(manager)), restart)
+    };
+    #[cfg(not(feature = "organizer-changes"))]
+    let sealed_restart = false;
+    #[cfg(not(any(
+        feature = "organizer-changes",
+        all(target_os = "macos", feature = "fetch-practice")
+    )))]
     let (source, organizer) = match (mode, args.next(), args.next()) {
         #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
         (Some("--selected-practice"), Some(path), None) if !test => {
@@ -635,6 +685,7 @@ fn run() -> Result<(), String> {
             views: Default::default(),
             check,
             selected_example,
+            sealed_restart,
             reports: Default::default(),
             opening: AtomicBool::new(false),
             #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
@@ -712,7 +763,7 @@ fn run() -> Result<(), String> {
 fn main() {
     if let Err(reason) = run() {
         eprintln!("{reason}");
-        std::process::exit(1);
+        std::process::exit(if SEALED { 2 } else { 1 });
     }
 }
 
@@ -722,6 +773,9 @@ mod tests {
 
     #[test]
     fn build_owns_only_its_launch_and_broker_protocols() {
+        for mode in ["--work-changes", "--issue-changes", "--capture-changes"] {
+            assert_eq!(allowed_entry(Some(mode)), SEALED);
+        }
         for mode in [
             "--organizer",
             "--folder",
@@ -739,10 +793,10 @@ mod tests {
         for mode in ["--manager-practice", "--family-observer"] {
             assert_eq!(allowed_entry(Some(mode)), !ISOLATED_LAB, "{mode}");
         }
-        assert!(allowed_entry(Some("--worker")));
+        assert_eq!(allowed_entry(Some("--worker")), !SEALED);
         assert_eq!(
             allowed_entry(Some("--worktree-reader")),
-            !SELECTION_TRIAL && !cfg!(feature = "fetch-practice")
+            !SEALED && !SELECTION_TRIAL && !cfg!(feature = "fetch-practice")
         );
         assert_eq!(
             allowed_entry(Some("--fetch-practice")),

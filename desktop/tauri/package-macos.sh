@@ -19,6 +19,14 @@ case "${1-}" in
     release=target/release
     cargo build --release --locked --target-dir target
     ;;
+  --organizer-changes)
+    product="Super Git Work Changes"
+    identifier="com.agi-friendly.super-git.work-changes"
+    export TAURI_CONFIG="$(cat work-changes-config.json)"
+    out=../../target/organizer-changes-build
+    release="$out/release"
+    cargo build --release --locked --features organizer-changes --target-dir "$out"
+    ;;
   --selected-files-lab)
     product="Super Git Selected Practice"
     identifier="com.agi-friendly.super-git.selected-practice"
@@ -43,7 +51,7 @@ case "${1-}" in
     release="$out/release"
     cargo build --release --locked --features workspace-write-lab --target-dir "$out"
     ;;
-  *) echo 'Expected no argument, --selected-files-lab, --fetch-practice or --workspace-write-lab.' >&2; exit 2 ;;
+  *) echo 'Expected no argument, --organizer-changes, --selected-files-lab, --fetch-practice or --workspace-write-lab.' >&2; exit 2 ;;
 esac
 bundle="$release/bundle/macos/$product.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"

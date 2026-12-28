@@ -8,6 +8,11 @@ publish = false
 # Never enable this sample reader in the ordinary app or CLI.
 [workspace]
 
+# The parent Organizer build also compiles the sealed reader modules.
+# The standalone app has no Organizer role or log surface to enable.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("organizer-changes"))'] }
+
 [build-dependencies]
 tauri-build = "=2.8.1"
 

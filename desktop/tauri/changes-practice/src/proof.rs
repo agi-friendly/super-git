@@ -1,8 +1,8 @@
 //! A checkout cannot grant new paths by editing its index, trees or config.
 //! Only compiled example names are opened, and all Git decoding is in memory.
-use crate::data::{self, Change, Files};
-use crate::decode;
-use crate::platform::{require, Entry};
+use super::data::{self, Change, Files};
+use super::decode;
+use super::platform::{require, Entry};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 pub struct Observation {
     pub id: [u8; 32],
     pub head: String,
+    #[cfg(feature = "organizer-changes")]
+    pub commit: String,
     pub changes: Vec<Change>,
     _held: Vec<Entry>,
 }
@@ -88,6 +90,8 @@ pub fn read(root: &Path) -> io::Result<Observation> {
     Ok(Observation {
         id: stamp.finalize().into(),
         head: contents.head,
+        #[cfg(feature = "organizer-changes")]
+        commit: contents.commit,
         changes,
         _held: held,
     })

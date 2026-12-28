@@ -16,15 +16,23 @@ pub fn location() -> io::Result<PathBuf> {
     let base = cwd
         .parent()
         .ok_or_else(|| io::Error::other("Missing sample root."))?;
+    #[cfg(feature = "organizer-changes")]
+    let prefix = "work-changes-";
+    #[cfg(not(feature = "organizer-changes"))]
+    let prefix = "changes-sample-";
     require(
         base.file_name()
             .and_then(|s| s.to_str())
-            .is_some_and(|s| s.starts_with("changes-sample-")),
+            .is_some_and(|s| s.starts_with(prefix)),
     )?;
     let path = native::exact(base)?;
     let _parent = Entry::open(&path, true)?;
     let _home = Entry::open(&path.join("home"), true)?;
-    Ok(path.join("checkout"))
+    #[cfg(feature = "organizer-changes")]
+    let folder = "checkout-root";
+    #[cfg(not(feature = "organizer-changes"))]
+    let folder = "checkout";
+    Ok(path.join(folder))
 }
 
 pub use native::Entry;

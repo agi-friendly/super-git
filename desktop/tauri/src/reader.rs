@@ -355,7 +355,7 @@ impl ReadRequest {
     }
 }
 
-fn make_page(
+pub(crate) fn make_page(
     request: ReadRequest,
     repo: &Repository,
     result: refs::RefPage,

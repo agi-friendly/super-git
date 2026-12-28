@@ -58,7 +58,7 @@ class LogApp {
   readonly draft: DraftEditor | null;
   private columnError = "";
   readonly revision = new RevisionPanel(this.history, (event, message) => this.columns.copyMessage(event, message),
-    this.info.patch_export, this.info.file_statistics, this.info.selected_files);
+    this.info.patch_export, this.info.file_statistics, this.info.selected_files, !this.info.sealed_changes);
   readonly selectedFiles = this.info.selected_files ? new SelectedFiles(this.history) : null;
   readonly quickLook: LogPreview | null;
   readonly following: FollowChanges | null;
@@ -75,12 +75,13 @@ class LogApp {
 
   constructor(readonly info: AppInfo) {
     this.composing = bindSearch(this.search, this.grid, () => this.findLocal());
-    ui("mode").textContent = info.workspace_writer ? "Writer Lab" : info.fetch_example ? "Fetch Practice"
+    ui("mode").textContent = info.sealed_changes ? "Work Changes Practice"
+      : info.workspace_writer ? "Writer Lab" : info.fetch_example ? "Fetch Practice"
       : info.selected_files ? "Selected Practice" : info.practice ? "Practice" : "Local";
     // The two labs can update their generated fixtures after a native decision.
     if (info.workspace_writer || info.fetch_example) ui("access").textContent = "Examples only";
-    ui("second").hidden = info.secondary;
-    ui("second").onclick = () => this.run(window.sg.second());
+    ui("second").hidden = info.secondary || info.sealed_changes === true;
+    if (!info.sealed_changes) ui("second").onclick = () => this.run(window.sg.second());
     this.workspace = info.workspace;
     this.workHistory = info.workspace_writer && !info.secondary && this.workspace ?
       new WorkHistory(window.sg.workHistory, () => {void window.sg.closeWorkHistory().catch(() => {});}) : null;
@@ -102,7 +103,7 @@ class LogApp {
       composing: () => this.composing(),
       repaint: () => { this.visible.clear(); this.space.replaceChildren(); this.paint(); },
       save: layout => this.saveColumns(layout),
-      details: action => this.revision.openDetails(action === "message"),
+      details: info.sealed_changes ? undefined : action => this.revision.openDetails(action === "message"),
       pinChangedFiles: this.quickLook ? () => this.quickLook?.pin() : undefined,
       check: info.check,
     }, this.workspace?.columns);
@@ -129,15 +130,15 @@ class LogApp {
     }
     this.overview = new OverviewPane(() => this.workspace, window.sg.overview, info.native_signals);
     ui("show-overview").onclick = () => {
-      if (!this.workspace || this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled) return;
+      if (info.sealed_changes || !this.workspace || this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled) return;
       this.overview.open();
     };
-    this.combined = this.workspace ? new CombinedPane(() => this.workspace, window.sg.combined) : null;
+    this.combined = this.workspace && !info.sealed_changes ? new CombinedPane(() => this.workspace, window.sg.combined) : null;
     ui("show-combined").onclick = () => {
       if (this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled || this.history.busy) return;
       void this.combined?.open();
     };
-    this.links = this.workspace ? new LinkedWork(this.history, async (request, signal) => {
+    this.links = this.workspace && !info.sealed_changes ? new LinkedWork(this.history, async (request, signal) => {
       if (request.kind === "open") {
         this.record();
         await this.saving;
@@ -168,7 +169,8 @@ class LogApp {
     this.changes = mode ? new ChangesPane(ui("change-view"), window.sg.changes,
       () => this.leaveChanges(), () => this.workspace, mode,
       info.workspace_writer && mode === "workspace" && !info.secondary && !info.practice ? window.sg.writer : undefined) : null;
-    ui("show-changes").setAttribute("aria-keyshortcuts", "Meta+Shift+D");
+    ui("show-changes").setAttribute("aria-keyshortcuts",
+      info.sealed_changes ? "Meta+Shift+D Control+Shift+D" : "Meta+Shift+D");
     ui("show-changes").onclick = () => {
       if (!this.changes?.pinned || this.history.busy || this.manager?.visible ||
           ui<HTMLButtonElement>("manager-toggle").disabled || !ui("change-view").hidden) return;
@@ -239,7 +241,7 @@ class LogApp {
     });
     this.grid.addEventListener("dblclick", event => {
       const item = (event.target as Element).closest<HTMLElement>(".commit");
-      if (!item || this.composing() || this.history.selected.size !== 1 ||
+      if (info.sealed_changes || !item || this.composing() || this.history.selected.size !== 1 ||
           this.history.rows[this.history.active]?.sha !== item.dataset.sha) return;
       ui("revision-details").click();
     });
@@ -284,14 +286,15 @@ class LogApp {
   }
 
   private updateChanges() {
-    ui("show-overview").hidden = !this.workspace?.tabs.length || !!this.manager?.visible || !ui("change-view").hidden;
+    ui("show-overview").hidden = this.info.sealed_changes || !this.workspace?.tabs.length ||
+      !!this.manager?.visible || !ui("change-view").hidden;
     if (this.fetchReview) {
       this.fetchReview.button.hidden = ui("show-overview").hidden;
       this.fetchReview.button.disabled = this.history.busy;
     }
     const pair = this.workspace && this.workspace.viewing !== null && this.workspace.target !== null &&
       this.workspace.viewing !== this.workspace.target;
-    ui("show-combined").hidden = !pair || !!this.manager?.visible || !ui("change-view").hidden;
+    ui("show-combined").hidden = !this.combined || !pair || !!this.manager?.visible || !ui("change-view").hidden;
     ui<HTMLButtonElement>("show-combined").disabled = this.history.busy;
     ui("show-draft").hidden = !this.draft || this.workspace?.target == null || !!this.manager?.visible || !ui("change-view").hidden;
     ui<HTMLButtonElement>("show-draft").disabled = this.history.busy;
@@ -309,6 +312,10 @@ class LogApp {
   private managerHost(): ManagerHost {
     const update = async (request: OrganizerRequest) => {
       if (!this.workspace) throw new ManagerNotice("This window cannot edit the workspace.");
+      if (this.info.sealed_changes && request.kind !== "verify" &&
+          (request.kind !== "layout" || request.action.kind === "forget")) {
+        throw new ManagerNotice("Work Changes Practice uses a fixed pair of example checkouts.");
+      }
       if (!ui("change-view").hidden) {
         this.changes?.close();
         this.leaveChanges();
@@ -353,7 +360,7 @@ class LogApp {
       rescan: root => review({kind: "rescan", root}),
       register: ids => update({kind: "register", ids, token: this.proposal?.token ?? ""}),
       remaining: () => this.proposal,
-      finder: this.info.direct_finder ? {
+      finder: this.info.direct_finder && !this.info.sealed_changes ? {
         search: async () => { await update({kind: "find"}); return this.finder; },
         more: async token => { await update({kind: "findMore", token}); return this.finder; },
         review: async (token, id) => { await update({kind: "reviewDirect", token, id}); return this.proposal; },
@@ -365,8 +372,8 @@ class LogApp {
         this.finder = null;
         return window.sg.dismiss();
       },
-      scanAvailable: this.info.scan_available,
-      fixedExamples: this.info.fetch_example,
+      scanAvailable: this.info.scan_available && !this.info.sealed_changes,
+      fixedExamples: this.info.sealed_changes ? "changes" : this.info.fetch_example ? "fetch" : undefined,
       work: visible => {
         if (!visible) { if (this.fetchReview) this.fetchReview.button.hidden = true; ui("show-overview").hidden = true; ui("show-combined").hidden = true; ui("show-changes").hidden = true; ui("show-draft").hidden = true; }
         else this.updateChanges();
@@ -525,7 +532,10 @@ class LogApp {
     if (event.defaultPrevented || event.isComposing || this.composing() || event.keyCode === 229 || event.altKey) return;
     const h = this.history;
     const shortcut = event.metaKey || event.ctrlKey;
-    if (event.metaKey && !event.ctrlKey && event.shiftKey && event.code === "KeyD" &&
+    const changesShortcut = this.info.sealed_changes
+      ? event.metaKey !== event.ctrlKey && event.target === this.grid && event.key !== "Process"
+      : event.metaKey && !event.ctrlKey;
+    if (changesShortcut && event.shiftKey && event.code === "KeyD" &&
         !event.repeat && !ui("show-changes").hidden) {
       event.preventDefault();
       ui("show-changes").click();
@@ -552,7 +562,7 @@ class LogApp {
       }
       return;
     }
-    if (event.key === "Enter" && !shortcut && !event.shiftKey && h.selected.size === 1) {
+    if (!this.info.sealed_changes && event.key === "Enter" && !shortcut && !event.shiftKey && h.selected.size === 1) {
       event.preventDefault();
       ui("revision-details").click();
       return;
