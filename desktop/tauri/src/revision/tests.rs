@@ -216,3 +216,167 @@ fn worker_cannot_substitute_the_same_sha_in_another_member_or_another_read() {
     mismatch.action = Action::History(token);
     assert!(viewer.publish(plan, mismatch).is_err());
 }
+
+fn show_blob(viewer: &mut Viewer, kind: &str, available: bool) -> String {
+    let mut root = directory();
+    root["entries"][0]["kind"] = kind.into();
+    let plan = viewer.plan(&open(Mode::Files), Some(source())).unwrap();
+    let tree = respond(viewer, plan, root).unwrap();
+    let ticket = serde_json::to_value(tree).unwrap()["ticket"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(viewer
+        .plan(
+            &Request::Blame {
+                ticket: ticket.clone(),
+                range: None
+            },
+            None
+        )
+        .is_err());
+    let plan = viewer
+        .plan(&Request::Browse { ticket, index: 0 }, None)
+        .unwrap();
+    let blob = json!({"selection":source().selection,"token":plan.action.token(),"label":"file","blame_available":available,
+        "entries":[],"history":[],"text":"First\nsecond\n","notice":null,"size":13,"partial":false});
+    let reply = respond(viewer, plan, blob).unwrap();
+    serde_json::to_value(reply).unwrap()["ticket"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn blame_accepts_only_the_current_regular_blob_and_explicit_bounds() {
+    let mut viewer = Viewer::default();
+    let linked = show_blob(&mut viewer, "blob", false);
+    assert!(viewer
+        .plan(
+            &Request::Blame {
+                ticket: linked,
+                range: None
+            },
+            None
+        )
+        .is_err());
+    let symlink = show_blob(&mut viewer, "symlink", true);
+    assert!(viewer
+        .plan(
+            &Request::Blame {
+                ticket: symlink,
+                range: None
+            },
+            None
+        )
+        .is_err());
+    let ticket = show_blob(&mut viewer, "blob", true);
+    for bad in [
+        json!({"kind":"blame","ticket":ticket,"token":"61","range":null}),
+        json!({"kind":"blame","ticket":ticket,"path":"README","range":null}),
+        json!({"kind":"blame","ticket":ticket,"selection":source().selection,"range":null}),
+        json!({"kind":"blame","ticket":ticket,"range":{"first":1,"last":2,"parent":0}}),
+        json!({"kind":"blame","ticket":ticket}),
+    ] {
+        assert!(serde_json::from_value::<Request>(bad).is_err());
+    }
+    for (first, last) in [(0, 1), (1, 3), (2, 1)] {
+        assert!(viewer
+            .plan(
+                &Request::Blame {
+                    ticket: ticket.clone(),
+                    range: Some(LineRange { first, last })
+                },
+                None
+            )
+            .is_err());
+    }
+    assert!(Viewer::default()
+        .plan(
+            &Request::Blame {
+                ticket,
+                range: None
+            },
+            None
+        )
+        .is_err());
+}
+
+#[test]
+fn blame_rechecks_visible_text_source_and_range_then_rotates_the_ticket() {
+    let mut viewer = Viewer::default();
+    let ticket = show_blob(&mut viewer, "blob", true);
+    let range = LineRange { first: 2, last: 2 };
+    let request = Request::Blame {
+        ticket: ticket.clone(),
+        range: Some(range),
+    };
+    let make = |viewer: &Viewer| {
+        let plan = viewer.plan(&request, None).unwrap();
+        let body = blame::WorkerOutput {
+            anchor: source(),
+            result: files::blame::Blame {
+                selection: source().selection,
+                token: plan.action.token().into(),
+                label: "file".into(),
+                total_lines: Some(2),
+                range: Some(range),
+                notice: None,
+                lines: vec![files::blame::Attribution {
+                    line: 2,
+                    origin_line: 7,
+                    revision: "d".repeat(40),
+                    origin_token: "deadbeef".into(),
+                    origin_label: "before".into(),
+                    author: "Writer".into(),
+                    authored_at: 5,
+                    text: "second".into(),
+                }],
+            },
+        };
+        let out = Output {
+            anchor: source(),
+            action: plan.action.clone(),
+            source: "Example".into(),
+            snapshot: source().snapshot,
+            body: Body::Blame(Box::new(body)),
+        };
+        (plan, out)
+    };
+    for bad in 0..6 {
+        let (plan, mut out) = make(&viewer);
+        let Body::Blame(ref mut reply) = out.body else {
+            unreachable!()
+        };
+        match bad {
+            0 => reply.anchor.identity = "foreign".into(),
+            1 => reply.result.token = "some other file".into(),
+            2 => reply.result.range = None,
+            3 => reply.result.lines[0].text = "working edit".into(),
+            4 => reply.result.total_lines = Some(3),
+            _ => reply.result.lines[0].revision = "0".repeat(40),
+        }
+        assert!(viewer.publish(plan, out).is_err());
+    }
+    let (late, old) = make(&viewer);
+    let (plan, out) = make(&viewer);
+    let wire = serde_json::to_value(viewer.publish(plan, out).unwrap()).unwrap();
+    assert_eq!(wire["kind"], "blame");
+    assert_eq!(wire["blame"]["lines"][0]["origin_line"], 7);
+    for private in [
+        "3c7363726970743e",
+        "private identity",
+        "deadbeef",
+        "origin_token",
+        "member_id",
+    ] {
+        assert!(!wire.to_string().contains(private));
+    }
+    assert!(viewer.publish(late, old).is_err());
+    assert!(viewer.plan(&request, None).is_err());
+    let repeat = Request::Blame {
+        ticket: wire["ticket"].as_str().unwrap().to_owned(),
+        range: None,
+    };
+    assert!(viewer.plan(&repeat, None).is_ok());
+}

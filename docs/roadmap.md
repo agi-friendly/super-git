@@ -21,7 +21,9 @@ input independently. The [Organizer](adr/0029-tauri-workspace.md) adds linked ch
 scoped macOS search, tabs, target and space persistence. The primary Organizer now saves column layouts and per-checkout messages.
 The macOS Organizer can compare a small set of staged versions with a
 saved draft. A proposed new index remains confined to the sealed sample.
-Git execution in Tauri, automatic family tracking and AppKit profile handoff remain separate. Committed Files and Details now use verified rows. Write approvals require
+Git execution in Tauri, automatic family tracking and AppKit profile handoff remain separate. Committed Files and Details now use verified rows. Blame covers the
+last change of lines in a committed text snapshot. Following the full edit
+history of a range remains separate. Write approvals require
 separate platform gates for identity, locks and recovery. AppKit remains
 available throughout the transition.
 

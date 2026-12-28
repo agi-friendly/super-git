@@ -2,11 +2,13 @@
 //! snapshot, raw Git path tokens and parent comparisons between reads.
 use crate::reader::{Library, ReadRequest};
 use serde::{Deserialize, Serialize};
+use super_git_core::git::log::files::blame::LineRange;
 use super_git_core::git::{
     local_commit::history,
     log::{files, refs},
 };
 
+mod blame;
 #[cfg(test)]
 mod tests;
 mod viewer;
@@ -38,6 +40,11 @@ pub enum Request {
     History {
         ticket: String,
         index: Option<usize>,
+    },
+    Blame {
+        ticket: String,
+        #[serde(deserialize_with = "Option::deserialize")]
+        range: Option<LineRange>,
     },
     Compare {
         ticket: String,
@@ -73,6 +80,10 @@ pub enum Action {
     Head,
     Tree(String),
     Blob(String),
+    Blame {
+        token: String,
+        range: Option<LineRange>,
+    },
     History(String),
     Diff {
         token: String,
@@ -87,6 +98,7 @@ impl Action {
             Self::Details | Self::Head => "",
             Self::Tree(token)
             | Self::Blob(token)
+            | Self::Blame { token, .. }
             | Self::History(token)
             | Self::Diff { token, .. } => token,
         }
@@ -112,6 +124,7 @@ pub struct Output {
 enum Body {
     Details(Details),
     Files(Files),
+    Blame(Box<blame::WorkerOutput>),
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -160,6 +173,8 @@ struct Entry {
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 struct Preview {
+    #[serde(default)]
+    blame_available: bool,
     label: String,
     history: Vec<Change>,
     text: Option<String>,
@@ -214,7 +229,10 @@ pub fn inspect(
     };
 
     let mut snapshot = anchor.snapshot.clone();
-    let body = if matches!(action, Action::Details) {
+    let body = if let Action::Blame { token, range } = &action {
+        let checked = blame::inspect(library, identity, anchor.clone(), token.clone(), *range)?;
+        Body::Blame(Box::new(checked))
+    } else if matches!(action, Action::Details) {
         Body::Details(details(query)?)
     } else {
         if matches!(action, Action::Head) {
@@ -237,7 +255,11 @@ pub fn inspect(
             query.scope.snapshot = Some(snapshot.clone());
             query.selection = Some(head.clone());
         }
-        Body::Files(files_at(query, &checkout.member_id, &action)?)
+        let mut files = files_at(query, &checkout.member_id, &action)?;
+        // A linked worktree can display its own committed text. The blame
+        // engine currently requires the primary object directory.
+        files.preview.blame_available = checkout.main && matches!(action, Action::Blob(_));
+        Body::Files(files)
     };
     let after = library.location(anchor.repo)?;
     if after.identity != identity || after.member_id != checkout.member_id {
@@ -291,7 +313,7 @@ fn details(query: refs::RefRequest) -> Result<Details, String> {
 
 fn files_at(query: refs::RefRequest, member: &str, action: &Action) -> Result<Files, String> {
     let kind = match action {
-        Action::Details => return Err(INVALID.into()),
+        Action::Details | Action::Blame { .. } => return Err(INVALID.into()),
         Action::Head | Action::Tree(_) => "tree",
         Action::Blob(_) => "blob",
         Action::History(_) => "history",

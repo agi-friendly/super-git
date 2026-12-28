@@ -34,6 +34,13 @@ family approval and subsequent linked metadata to its example root before
 following a pointer. Only the fixed Map checkout in that example profile
 supports working comparisons and disposable review.
 
+[Line attribution](../desktop/tauri/BLAME-INTEGRATION.md) requires a
+current regular text blob in Files. The webview can supply only the
+viewer ticket and optional bounds. The host holds the original path
+token and validates the anchor, scope, range and committed text again
+before rotating the ticket. A displayed origin ID never grants permission
+to browse a different object or change a checkout.
+
 For ordinary macOS Organizer Changes the launcher supplies the account
 home and optional XDG directory only to a dedicated local worker.
 Check the local volume of the selected checkout and its admin directory

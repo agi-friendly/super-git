@@ -146,3 +146,187 @@ pub(super) fn display(
         notice: result.notice,
     })
 }
+
+#[cfg(test)]
+mod native_tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::{fs, path::Path, process::Command};
+    fn git(path: &Path, args: &[&str]) -> String {
+        let result = Command::new("git")
+            .current_dir(path)
+            .args([
+                "-c",
+                "user.name=Native Blame Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
+            .env("GIT_TEMPLATE_DIR", "")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{args:?}: {:?}", result.stderr);
+        String::from_utf8(result.stdout).unwrap().trim().to_owned()
+    }
+    fn fixture() -> (tempfile::TempDir, std::path::PathBuf, String, String) {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        git(&root, &["init", "-q", "-b", "main", "--template="]);
+        fs::write(root.join("guide.txt"), "first\nsecond\nthird\n").unwrap();
+        git(&root, &["add", "guide.txt"]);
+        git(&root, &["commit", "-qm", "first"]);
+        let old = git(&root, &["rev-parse", "HEAD"]);
+        fs::write(root.join("guide.txt"), "first\nchanged\nthird\n").unwrap();
+        git(&root, &["add", "guide.txt"]);
+        git(&root, &["commit", "-qm", "second"]);
+        let head = git(&root, &["rev-parse", "HEAD"]);
+        fs::write(root.join("guide.txt"), "uncommitted\n").unwrap();
+        (temp, root, old, head)
+    }
+    fn fingerprint(path: &Path) -> [u8; 32] {
+        fn visit(path: &Path, hash: &mut Sha256) {
+            let mut items = fs::read_dir(path)
+                .unwrap()
+                .map(|x| x.unwrap().path())
+                .collect::<Vec<_>>();
+            items.sort();
+            for item in items {
+                hash.update(item.as_os_str().as_encoded_bytes());
+                if item.is_dir() {
+                    visit(&item, hash)
+                } else {
+                    hash.update(fs::read(item).unwrap());
+                }
+            }
+        }
+        let mut hash = Sha256::new();
+        visit(path, &mut hash);
+        hash.finalize().into()
+    }
+    fn anchor(library: &Library, revision: &str) -> Anchor {
+        let page = library
+            .read(ReadRequest {
+                repo: 0,
+                scope: "HEAD".into(),
+                snapshot: None,
+                offset: 0,
+                mode: "page".into(),
+            })
+            .unwrap();
+        assert!(page.commits.iter().any(|row| row.sha == revision));
+        Anchor {
+            repo: 0,
+            identity: page.identity,
+            scope: page.scope,
+            snapshot: page.snapshot,
+            offset: 0,
+            selection: revision.into(),
+            branch: page.branch,
+            head: page.head,
+        }
+    }
+    #[test]
+    fn actual_native_old_snapshot_range_and_private_tokens() {
+        let (_temp, root, old, head) = fixture();
+        let library = Library::folder(&root).unwrap();
+        let anchor = anchor(&library, &old);
+        assert_eq!(anchor.head.as_deref(), Some(head.as_str()));
+        let before = fingerprint(&root);
+        let token = "67756964652e747874"; // guide.txt
+        let range = Some(LineRange { first: 2, last: 3 });
+        let result = inspect(
+            &library,
+            &anchor.identity,
+            anchor.clone(),
+            token.into(),
+            range,
+        )
+        .unwrap();
+        assert_eq!(result.result.lines[0].text, "second");
+        assert_eq!(result.result.lines[0].revision, old);
+        let serialized =
+            serde_json::to_value(display(result, &anchor, token, range).unwrap()).unwrap();
+        assert_eq!(serialized["lines"][0]["line"], 2);
+        assert_eq!(serialized["lines"][1]["text"], "third");
+        assert!(!serialized.to_string().contains(token));
+        assert!(!serialized.to_string().contains(&anchor.identity));
+        assert!(!serialized.to_string().contains(root.to_str().unwrap()));
+        assert_eq!(before, fingerprint(&root));
+        assert!(inspect(
+            &library,
+            &anchor.identity,
+            anchor.clone(),
+            token.into(),
+            Some(LineRange { first: 0, last: 1 })
+        )
+        .is_err());
+    }
+    #[test]
+    fn actual_native_stale_anchor_scope_range_and_replacement_denials() {
+        let (_temp, root, old, _head) = fixture();
+        let library = Library::folder(&root).unwrap();
+        let anchor = anchor(&library, &old);
+        let token = "67756964652e747874";
+        let range = Some(LineRange { first: 1, last: 2 });
+        let result = inspect(
+            &library,
+            &anchor.identity,
+            anchor.clone(),
+            token.into(),
+            range,
+        )
+        .unwrap();
+        assert!(display(
+            result.clone(),
+            &anchor,
+            token,
+            Some(LineRange { first: 2, last: 3 })
+        )
+        .is_err());
+        assert!(display(result.clone(), &anchor, "626164", range).is_err());
+        let mut bad = anchor.clone();
+        bad.snapshot = "a".repeat(64);
+        assert!(display(result, &bad, token, range).is_err());
+        assert!(inspect(&library, &anchor.identity, bad, token.into(), range).is_err());
+        let mut bad = anchor.clone();
+        bad.scope = "HEAD~1".into();
+        assert!(inspect(&library, &anchor.identity, bad, token.into(), range).is_err());
+        let mut bad = anchor.clone();
+        bad.selection = "a".repeat(40);
+        assert!(inspect(&library, &anchor.identity, bad, token.into(), range).is_err());
+        assert!(inspect(
+            &library,
+            "other window",
+            anchor.clone(),
+            token.into(),
+            range
+        )
+        .is_err());
+        assert!(inspect(
+            &library,
+            &anchor.identity,
+            anchor.clone(),
+            "2e2e2f6f7574".into(),
+            range
+        )
+        .is_err());
+        fs::write(
+            root.join(".git/config"),
+            "[core]\n repositoryformatversion=0\n bare=false\n[include]\n path=missing\n",
+        )
+        .unwrap();
+        assert!(inspect(
+            &library,
+            &anchor.identity,
+            anchor.clone(),
+            token.into(),
+            range
+        )
+        .is_err());
+    }
+}

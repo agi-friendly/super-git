@@ -5,6 +5,7 @@ type RevisionRequest =
   | { kind: "open"; offset: number; row: number; mode: RevisionMode }
   | { kind: "browse" | "compare"; ticket: string; index: number }
   | { kind: "ancestor"; ticket: string; depth: number }
+  | { kind: "blame"; ticket: string; range: BlameRange | null }
   | { kind: "history"; ticket: string; index: number | null };
 
 interface RevisionDetails {
@@ -39,6 +40,7 @@ interface RevisionEdge {
 }
 
 interface RevisionFiles {
+  blame_available: boolean;
   kind: "files";
   action: "tree" | "blob" | "history" | "diff";
   entries: RevisionEntry[];
@@ -56,7 +58,15 @@ type RevisionReply = {
   source: string;
   scope: string;
   selection: string;
-} & (RevisionFiles | { kind: "details"; details: RevisionDetails });
+} & (RevisionFiles | { kind: "details"; details: RevisionDetails } | { kind: "blame"; blame: BlameView });
+
+function blameLineCount(item: RevisionEntry | undefined, files: RevisionFiles): number | null {
+  if (!files.blame_available || item?.kind !== "blob" || !["100644", "100755"].includes(item.mode) ||
+      files.action !== "blob" || files.partial || files.notice !== null || files.text === null) return null;
+  // Git counts LF terminators. A trailing LF does not add an empty final line.
+  if (!files.text) return 0;
+  return files.text.split("\n").length - (files.text.endsWith("\n") ? 1 : 0);
+}
 
 function revisionNode<T extends keyof HTMLElementTagNameMap>(tag: T, text = "", id = "") {
   const node = document.createElement(tag);
@@ -158,11 +168,11 @@ class RevisionPanel {
     this.dialog.append(bar, this.alert, this.status, this.path, this.area);
     document.body.append(this.dialog);
 
-    // Esc in a filter belongs to the editor/IME. Never forward an active
+    // Esc in an input belongs to the editor/IME. Never forward an active
     // composition to a folder or history action.
     this.dialog.oncancel = event => {
       event.preventDefault();
-      if (document.activeElement !== this.filter) this.close();
+      if (!(document.activeElement instanceof HTMLInputElement)) this.close();
     };
     this.dialog.addEventListener("keydown", event => {
       if (event.isComposing || event.keyCode === 229 || event.key === "Process") return;
@@ -287,11 +297,16 @@ class RevisionPanel {
   }
 
   private async read(generation: number, request: RevisionRequest) {
+    const selected = this.selected;
     try {
       const result = await window.sg.revision(generation, request);
       if (generation !== this.generation || !this.dialog.open) return;
       if (!this.anchor || result.repo !== this.anchor.repo || result.scope !== this.anchor.scope ||
           result.selection !== this.anchor.sha || !result.ticket) throw Error();
+      if (request.kind === "blame" || result.kind === "blame") {
+        if (request.kind !== "blame" || result.kind !== "blame" || selected !== this.selected ||
+            request.ticket !== this.ticket || !blameMatches(result.blame, result.selection, request.range)) throw Error();
+      }
       this.ticket = result.ticket;
       this.status.textContent = "";
       this.area.inert = this.path.inert = false;
@@ -304,10 +319,18 @@ class RevisionPanel {
         if (!selection || result.details.sha !== result.selection || result.details.verified ||
             !sameLogSelection(selection, logSelection(this.log))) throw Error();
         this.showDetails(result.details, selection, forCopy);
+      } else if (result.kind === "blame") {
+        const container = revisionNode("div", "", "revision-attribution");
+        renderBlame(container, result.blame, this.chooseBlame());
+        this.body.replaceChildren(container);
+        this.focusPreview();
       } else {
         switch (result.action) {
           case "tree": this.showFolder(result); break;
-          case "blob": this.showBlob(result); break;
+          case "blob":
+            if (request.kind !== "browse" || this.selected !== request.index) throw Error();
+            this.showBlob(result);
+            break;
           case "history": this.showEdges(result); break;
           case "diff":
             if (request.kind !== "compare" || !this.edges[request.index]) throw Error();
@@ -320,9 +343,14 @@ class RevisionPanel {
       // A previous patch cannot stand in for a comparison that failed.
       this.reset();
       this.source.textContent = "Read unavailable";
-      this.alert.textContent = request.kind === "open" && request.mode === "details"
-        ? "Check the original parents and UTF-8 patch (1 MiB limit). Reload the log and try again."
-        : "The checkout, history or local objects could not be verified within the preview limits. Reload the log and reopen Files.";
+      if (request.kind === "blame") {
+        this.alert.textContent = "Blame requires a standalone checkout and verifiable line origins. " +
+          "Linked worktrees are unsupported. For a large file, reopen Files and try a smaller range.";
+      } else {
+        this.alert.textContent = request.kind === "open" && request.mode === "details"
+          ? "Check the original parents and UTF-8 patch (1 MiB limit). Reload the log and try again."
+          : "The checkout, history or local objects could not be verified within the preview limits. Reload the log and reopen Files.";
+      }
     }
   }
 
@@ -485,8 +513,34 @@ class RevisionPanel {
     this.edges = [];
     const size = files.size === null ? "" : " · " + files.size + " bytes";
     const heading = revisionNode("strong", files.label + size);
-    this.body.replaceChildren(heading, revisionNode("p", files.notice ?? ""), revisionNode("pre", files.text ?? ""));
-    this.preview.focus();
+    this.body.replaceChildren(heading);
+    const total = blameLineCount(this.items[this.selected], files);
+    if (!files.blame_available && this.items[this.selected]?.kind === "blob" && files.text !== null) {
+      this.body.append(revisionNode("p", "Blame is unavailable for linked worktrees."));
+    } else if (total !== null && total > 0 && total <= 2000) {
+      this.body.append(blameControls(total, null, this.chooseBlame()));
+    } else if (total !== null) {
+      this.body.append(revisionNode("p", total ? "Blame supports up to 2,000 lines." : "Empty file."));
+    }
+    if (files.notice) this.body.append(revisionNode("p", files.notice));
+    this.body.append(revisionNode("pre", files.text ?? ""));
+    this.focusPreview();
+  }
+
+  private focusPreview() {
+    this.body.scrollTop = this.body.scrollLeft = 0;
+    this.body.focus({ preventScroll: true });
+  }
+
+  private chooseBlame() {
+    // A row change may keep the same directory ticket. Never attach the
+    // previous preview's action to a newly highlighted file.
+    const ticket = this.ticket, selected = this.selected, generation = this.generation;
+    return (range: BlameRange | null) => {
+      if (!this.dialog.open || this.area.inert || generation !== this.generation ||
+          selected !== this.selected || ticket !== this.ticket) return;
+      this.request({ kind: "blame", ticket, range });
+    };
   }
 
   private showEdges(files: RevisionFiles) {

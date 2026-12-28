@@ -230,6 +230,22 @@ comparison. A partial history is labeled. A binary, unsupported or oversized
 blob has no invented preview. Close the dialog to return to the original
 log. Use the second log window for independent navigation.
 
+### See who last changed each committed line
+
+Choose **Files** on one selected commit, or **HEAD Files** for the actual
+checkout tip. Preview a regular text file and choose **Blame**. For part
+of the file, enter inclusive line numbers and choose **Blame range**.
+Use **Show all lines** to expand a result and **Preview** to return.
+Hover over a revision for its full ID. A line shows its origin file and
+line number at the last change. This does not list all prior edits.
+
+The reader accepts up to 256 KiB and 2,000 lines. Linked checkouts,
+shallow histories, binary files and symlinks can have no attribution.
+Large object stores or uncertain boundaries stop the read. Attribution
+uses local Git objects without checking out the revision or opening a
+working file.
+See the [native verification contract](BLAME-INTEGRATION.md).
+
 ### Inspect a pinned checkout on macOS
 
 Start **Organizer.command** and register an exact main or linked checkout.
@@ -362,6 +378,7 @@ root for all commands and write the report outside a checkout.
 python3 -I -B tests/verify_ui.py --report "$SUPER_GIT_DOGFOOD_ROOT/check.json"
 ./Workspace.command --check
 python3 -I -B tests/verify_reader.py
+python3 -I -B tests/verify_blame.py
 ./Organizer.command --check-changes
 python3 -I -B tests/verify_workspace_changes.py
 ```
@@ -374,6 +391,7 @@ cmd /d /c '.\Practice.cmd --check > "%SUPER_GIT_DOGFOOD_ROOT%\check.json"'
 py -3 -I -B tests/verify_ui.py --report "$env:SUPER_GIT_DOGFOOD_ROOT\check.json"
 .\Workspace.cmd --check
 py -3 -I -B tests/verify_reader.py
+py -3 -I -B tests/verify_blame.py
 ```
 
 Practice runs the real release webviews hidden, with the same catalog and

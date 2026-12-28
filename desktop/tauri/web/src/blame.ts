@@ -28,9 +28,9 @@ function blameRange(first: number, last: number, total: number): BlameRange | nu
 
 function blameMatches(view: BlameView, selection: string, requested: BlameRange | null): boolean {
   if (view.selection !== selection) return false;
-  if (!view.range) return view.lines.length === 0 && typeof view.notice === "string";
+  if (!view.range) return view.lines.length === 0 && !!view.notice;
   const total = view.total_lines;
-  if (total === null || view.notice !== null ||
+  if (total === null || total > 2000 || view.notice !== null ||
       !blameRange(view.range.first, view.range.last, total)) return false;
   const range = requested ?? { first: 1, last: total };
   return view.range.first === range.first && view.range.last === range.last &&
@@ -39,6 +39,37 @@ function blameMatches(view: BlameView, selection: string, requested: BlameRange 
       Number.isSafeInteger(line.origin_line) && line.origin_line > 0 &&
       line.revision.length === selection.length && /^[a-f0-9]+$/.test(line.revision) &&
       !/^0+$/.test(line.revision) && Number.isSafeInteger(line.authored_at));
+}
+
+// Offer a small range before the first read too. A whole file may exceed
+// the attribution output budget even when its plain text fits in Preview.
+function blameControls(total: number, current: BlameRange | null,
+    chooseRange: (range: BlameRange | null) => void): HTMLElement {
+  const controls = revisionNode("div", "", "blame-controls");
+  const first = revisionNode("input", "", "blame-first");
+  const last = revisionNode("input", "", "blame-last");
+  for (const [input, title, value] of [
+    [first, "First line", current?.first ?? 1],
+    [last, "Last line", current?.last ?? total],
+  ] as const) {
+    input.type = "number"; input.min = "1"; input.max = String(total);
+    input.step = "1"; input.value = String(value); input.setAttribute("aria-label", title);
+  }
+  const error = revisionNode("span", "", "blame-error");
+  error.setAttribute("role", "alert");
+  const show = revisionButton(current ? "Show line range" : "Blame range", () => {
+    const bounds = blameRange(first.valueAsNumber, last.valueAsNumber, total);
+    if (!bounds) {
+      error.textContent = `Choose lines from 1 to ${total}, first through last.`;
+      return;
+    }
+    chooseRange(bounds);
+  }, "blame-range");
+  const all = revisionButton(current ? "Show all lines" : "Blame", () => chooseRange(null),
+    current ? "blame-all" : "revision-blame");
+  all.title = "Show the last change for each committed line";
+  controls.append(all, revisionNode("span", "Lines"), first, revisionNode("span", "to"), last, show, error);
+  return controls;
 }
 
 // Text-only, no HTML interpolation. The SHA is deliberately a label, not a
@@ -51,29 +82,11 @@ function renderBlame(container: HTMLElement, view: BlameView,
     return element;
   };
   const header = node("p", `Blame · ${view.label} · ${view.selection.slice(0, 12)}`);
-  const help = node("p", "Last-change attribution for committed lines. Not the full edit history of a range.");
+  const help = node("p", "Each line shows its last change at this revision. Use Preview to return to the file.");
   container.replaceChildren(header, help);
   if (view.notice) container.append(node("p", view.notice));
-  if (view.total_lines && view.total_lines <= 2000) {
-    const first = node("input");
-    const last = node("input");
-    for (const [input, title, value] of [
-      [first, "First line", view.range?.first ?? 1],
-      [last, "Last line", view.range?.last ?? view.total_lines],
-    ] as const) {
-      input.type = "number"; input.min = "1"; input.max = String(view.total_lines);
-      input.step = "1"; input.value = String(value); input.setAttribute("aria-label", title);
-    }
-    const range = node("button", "Show line range");
-    range.type = "button";
-    range.onclick = () => {
-      const bounds = blameRange(first.valueAsNumber, last.valueAsNumber, view.total_lines!);
-      if (bounds) chooseRange(bounds);
-    };
-    const all = node("button", "Show all lines");
-    all.type = "button"; all.onclick = () => chooseRange(null);
-    container.append(first, last, range, all);
-  }
+  if (!view.range || !view.total_lines) return;
+  container.append(blameControls(view.total_lines, view.range, chooseRange));
   const table = node("table");
   const headerRow = node("tr");
   for (const title of ["Line", "Revision", "Author", "Origin", "Code"]) headerRow.append(node("th", title));
@@ -88,7 +101,7 @@ function renderBlame(container: HTMLElement, view: BlameView,
     const origin = node("td", `${line.origin_label}:${line.origin_line}`);
     const code = node("td");
     const text = node("code", line.text);
-    text.style.whiteSpace = "pre"; code.append(text);
+    code.append(text);
     row.append(node("td", String(line.line)), revision, author, origin, code);
     table.append(row);
   }

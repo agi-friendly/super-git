@@ -64,3 +64,19 @@
   font: inherit; padding-block: 12px; margin-block: 12px; border-block: 1px solid var(--line);
 }
 #revision-patch span { scroll-margin-top: 8px; }
+#blame-controls {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 10px;
+}
+#blame-controls input { width: 8ch; padding-inline: 4px; }
+#blame-error { color: var(--alert); }
+#revision-attribution table {
+  border-collapse: collapse; font-size: 12px; text-align: left;
+}
+#revision-attribution th, #revision-attribution td {
+  padding: 3px 8px; border-bottom: 1px solid var(--line); vertical-align: top;
+}
+#revision-attribution th { background: var(--toolbar); position: sticky; top: 0; }
+#revision-attribution td { unicode-bidi: isolate; white-space: nowrap; }
+#revision-attribution td:nth-child(-n+2), #revision-attribution code {
+  font: 12px/1.5 var(--mono); white-space: pre; tab-size: 4;
+}

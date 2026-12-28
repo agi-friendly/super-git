@@ -1,4 +1,6 @@
-use super::{Action, Anchor, Body, Details, Entry, Mode, Output, Plan, Preview, Request, INVALID};
+use super::{
+    blame, Action, Anchor, Body, Details, Entry, Mode, Output, Plan, Preview, Request, INVALID,
+};
 use serde::Serialize;
 
 #[derive(Default)]
@@ -6,8 +8,21 @@ pub struct Viewer {
     ticket: String,
     anchor: Option<Anchor>,
     directory: String,
-    children: Vec<(String, bool)>,
+    children: Vec<Child>,
+    blob: Option<Blob>,
     comparisons: Option<Comparisons>,
+}
+
+struct Child {
+    token: String,
+    kind: String,
+}
+
+struct Blob {
+    token: String,
+    label: String,
+    lines: usize,
+    text: String,
 }
 
 struct Comparisons {
@@ -30,6 +45,9 @@ pub struct Reply {
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum View {
+    Blame {
+        blame: blame::Display,
+    },
     Details {
         details: Details,
     },
@@ -69,11 +87,11 @@ impl Viewer {
         let anchor = self.anchor.clone().ok_or(INVALID)?;
         let action = match request {
             Request::Browse { ticket, index } if ticket == &self.ticket => {
-                let (token, folder) = self.children.get(*index).ok_or(INVALID)?;
-                if *folder {
-                    Action::Tree(token.clone())
+                let node = self.children.get(*index).ok_or(INVALID)?;
+                if node.kind == "tree" {
+                    Action::Tree(node.token.clone())
                 } else {
-                    Action::Blob(token.clone())
+                    Action::Blob(node.token.clone())
                 }
             }
             Request::Ancestor { ticket, depth } if ticket == &self.ticket => {
@@ -81,10 +99,20 @@ impl Viewer {
             }
             Request::History { ticket, index } if ticket == &self.ticket => {
                 let token = match index {
-                    Some(i) => &self.children.get(*i).ok_or(INVALID)?.0,
+                    Some(i) => &self.children.get(*i).ok_or(INVALID)?.token,
                     None => &self.directory,
                 };
                 Action::History(token.clone())
+            }
+            Request::Blame { ticket, range } if ticket == &self.ticket => {
+                let blob = self.blob.as_ref().ok_or(INVALID)?;
+                if range.is_some_and(|r| r.first == 0 || r.last < r.first || r.last > blob.lines) {
+                    return Err(INVALID.into());
+                }
+                Action::Blame {
+                    token: blob.token.clone(),
+                    range: *range,
+                }
             }
             Request::Compare { ticket, index } if ticket == &self.ticket => {
                 let comparisons = self.comparisons.as_ref().ok_or(INVALID)?;
@@ -125,6 +153,37 @@ impl Viewer {
         }
 
         let view = match output.body {
+            Body::Blame(result) => {
+                let Action::Blame { token, range } = &plan.action else {
+                    return Err(INVALID.into());
+                };
+                let blob = self.blob.as_ref().ok_or(INVALID)?;
+                if &blob.token != token
+                    || blob.label != result.result.label
+                    || result
+                        .result
+                        .total_lines
+                        .is_some_and(|count| count != blob.lines)
+                {
+                    return Err(INVALID.into());
+                }
+                if let Some(returned) = result.result.range {
+                    let skip = returned.first.checked_sub(1).ok_or(INVALID)?;
+                    if !blob
+                        .text
+                        .split_terminator('\n')
+                        .skip(skip)
+                        .take(result.result.lines.len())
+                        .eq(result.result.lines.iter().map(|line| line.text.as_str()))
+                    {
+                        return Err(INVALID.into());
+                    }
+                }
+                // An origin revision is display data. Only this same blob
+                // remains eligible for another range after ticket rotation.
+                let blame = blame::display(*result, &anchor, token, *range)?;
+                View::Blame { blame }
+            }
             Body::Details(details) => {
                 // The log grants object inspection only. A work receipt has
                 // a separate source of authority and is never implied here.
@@ -144,6 +203,7 @@ impl Viewer {
                 let mut entries = Vec::new();
                 let action = match plan.action {
                     Action::Tree(_) | Action::Head => {
+                        self.blob = None;
                         self.directory = files.token;
                         self.anchor = Some(anchor.clone());
                         self.comparisons = None;
@@ -151,14 +211,18 @@ impl Viewer {
                             .entries
                             .into_iter()
                             .map(|node| {
-                                let folder = node.display.kind == "tree";
+                                let kind = node.display.kind.clone();
                                 entries.push(node.display);
-                                (node.token, folder)
+                                Child {
+                                    token: node.token,
+                                    kind,
+                                }
                             })
                             .collect();
                         "tree"
                     }
                     Action::History(_) => {
+                        self.blob = None;
                         self.comparisons = Some(Comparisons {
                             token: files.token,
                             edges: files
@@ -170,12 +234,34 @@ impl Viewer {
                         });
                         "history"
                     }
-                    Action::Blob(_) => {
+                    Action::Blob(token) => {
                         self.comparisons = None;
+                        // A symlink preview may also be UTF-8. Require the
+                        // regular blob kind from the verified tree itself.
+                        self.blob = files
+                            .preview
+                            .text
+                            .as_deref()
+                            .filter(|_| {
+                                files.preview.blame_available
+                                    && files.preview.notice.is_none()
+                                    && !files.preview.partial
+                            })
+                            .filter(|_| {
+                                self.children
+                                    .iter()
+                                    .any(|c| c.token == token && c.kind == "blob")
+                            })
+                            .map(|text| Blob {
+                                token,
+                                label: files.preview.label.clone(),
+                                text: text.into(),
+                                lines: text.split_terminator('\n').count(),
+                            });
                         "blob"
                     }
                     Action::Diff { .. } => "diff",
-                    Action::Details => return Err(INVALID.into()),
+                    Action::Details | Action::Blame { .. } => return Err(INVALID.into()),
                 };
                 View::Files {
                     action,

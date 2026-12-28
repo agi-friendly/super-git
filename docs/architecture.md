@@ -43,7 +43,9 @@ separate transaction and authorization requirements. It accepts a registered mem
 from the host, never a folder request, plan or preview. It shares the
 [conversion guard](adr/0021-desktop-filter-safety.md) and
 [per-side diff reader](adr/0026-changes.md) with AppKit.
-The native window has independent cancellation generations for the log,
+For [committed Blame](../desktop/tauri/BLAME-INTEGRATION.md), the same
+revision worker resolves the current blob and optional line bounds.
+Origin labels are display data only. The native window has independent cancellation generations for the log,
 revision inspection and working comparisons. A staged set uses one
 cancellable worktree reader for its ordered patches. The host resolves
 the saved draft after checking the original revision. The worker never

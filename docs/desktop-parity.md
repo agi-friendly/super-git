@@ -324,3 +324,11 @@ Commit or Stage operation. AppKit retains the reviewed execution flow.
 Check the packaged Organizer with a main checkout and a linked checkout,
 a hidden selection under a path filter, cancellation, two staged files
 and a draft pinned outside the viewed history.
+
+## Committed line attribution
+
+From Files or HEAD Files, preview a regular text blob, then request
+Blame or an inclusive subset of its lines. This reuses the current viewer
+ticket and never grants free-form revision or path access. Check the
+[reader limits](../desktop/tauri/BLAME-INTEGRATION.md) separately from
+working changes, executable Git actions and full range history.

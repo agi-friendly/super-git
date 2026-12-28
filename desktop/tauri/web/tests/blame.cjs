@@ -8,15 +8,17 @@ function node(tag) {
   return { tag, children: [], textContent: "", style: {},
     append(...a) { this.children.push(...a); },
     replaceChildren(...a) { this.children = a; },
-    setAttribute() {} };
+    setAttribute() {}, focus() {} };
 }
-const source = fs.readFileSync(path.join(__dirname, "../src/blame.ts"), "utf8");
+const sg = {};
+const source = ["blame", "revision"].map(name =>
+  fs.readFileSync(path.join(__dirname, "../src/" + name + ".ts"), "utf8")).join("\n");
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.None },
 });
-const { blameMatches, blameRange, renderBlame } = new vm.Script(
-  outputText + "\n({blameMatches, blameRange, renderBlame})"
-).runInNewContext({ document: { createElement: node } });
+const { blameMatches, blameRange, renderBlame, blameControls, blameLineCount, RevisionPanel } = new vm.Script(
+  outputText + "\n({blameMatches, blameRange, renderBlame, blameControls, blameLineCount, RevisionPanel})"
+).runInNewContext({ document: { createElement: node }, window: { sg } });
 const sha = "a".repeat(40);
 const payload = {
   selection: sha, label: "<script>", range: { first: 1, last: 1 },
@@ -30,6 +32,8 @@ test("range is inclusive and stale or malformed replies are refused", () => {
   assert(!blameMatches(payload, "c".repeat(40), null));
   assert(!blameMatches({ ...payload, lines: [{ ...payload.lines[0], line: 2 }] }, sha, null));
   assert(!blameMatches(payload, sha, { first: 2, last: 2 }));
+  assert(!blameMatches({ ...payload, total_lines: 2001 }, sha, { first: 1, last: 1 }));
+  assert(!blameMatches({ ...payload, lines: [{ ...payload.lines[0], revision: "0".repeat(40) }] }, sha, null));
   assert(!blameRange(0, 1, 1));
   assert(!blameRange(1, 2, 1));
   assert(blameRange(1, 1, 1));
@@ -44,4 +48,94 @@ test("untrusted commit labels, authors and code remain text; no origin grant", (
   assert(!output.includes('"tag":"script"'));
   assert(!output.includes('"tag":"img"'));
   assert(!output.includes('"tag":"a"'));
+});
+test("only committed regular text previews have LF-based line bounds", () => {
+  const regular = { kind: "blob", mode: "100644" };
+  const file = { blame_available: true, action: "blob", partial: false, notice: null, text: "첫 줄\r\n\n끝\n" };
+  assert.equal(blameLineCount(regular, file), 3);
+  assert.equal(blameLineCount({ ...regular, mode: "100755" }, { ...file, text: "a\u2028b" }), 1);
+  assert.equal(blameLineCount(regular, { ...file, text: "" }), 0);
+  assert.equal(blameLineCount(regular, { ...file, text: "\n" }), 1);
+  for (const item of [undefined, { ...regular, mode: "120000" }, { ...regular, kind: "symlink" }]) {
+    assert.equal(blameLineCount(item, file), null);
+  }
+  for (const change of [{ blame_available: false }, { notice: "Unavailable" }, { partial: true }, { action: "diff" }, { text: null }]) {
+    assert.equal(blameLineCount(regular, { ...file, ...change }), null);
+  }
+});
+test("initial range can bypass full attribution, invalid bounds keep the preview", () => {
+  const requests = [];
+  const controls = blameControls(4, null, bounds => requests.push(bounds));
+  const field = id => controls.children.find(item => item.id === id);
+  const send = (first, last) => {
+    field("blame-first").valueAsNumber = first;
+    field("blame-last").valueAsNumber = last;
+    field("blame-range").onclick();
+  };
+  for (const bounds of [[0, 1], [2, 1], [2.5, 4], [1, 5], [NaN, 1]]) send(...bounds);
+  assert.equal(requests.length, 0);
+  assert.match(field("blame-error").textContent, /1 to 4/);
+  send(2, 4);
+  field("revision-blame").onclick();
+  assert.deepEqual(JSON.parse(JSON.stringify(requests)), [{ first: 2, last: 4 }, null]);
+});
+
+// Exercise the same request/response and close handlers as the modal,
+// without installing browser, clipboard or native command capabilities.
+function viewer() {
+  return Object.assign(Object.create(RevisionPanel.prototype), {
+    dialog: { open: true, close() { this.open = false; } },
+    source: node("div"), status: node("div"), alert: node("div"), body: node("div"),
+    path: node("div"), area: node("div"), filter: node("input"), list: node("div"),
+    ticket: "blob-ticket", generation: 12, selected: 1,
+    anchor: { repo: 1, scope: "HEAD", sha },
+  });
+}
+const reply = { kind: "blame", repo: 1, scope: "HEAD", selection: sha, source: "demo",
+  ticket: "new-ticket", blame: payload };
+test("only the current ticket and requested bounds cross the bridge, prior callbacks expire", async () => {
+  const panel = viewer(), calls = [];
+  sg.revision = async (generation, request) => { calls.push([generation, request]); return reply; };
+  const choose = panel.chooseBlame();
+  panel.selected = 2;
+  choose(null);
+  panel.selected = 1;
+  choose({ first: 1, last: 1 });
+  choose(null);
+  await panel.settled();
+  choose(null);
+  assert.equal(panel.ticket, "new-ticket");
+  assert.equal(panel.body.children[0].id, "revision-attribution");
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)),
+    [[13, { kind: "blame", ticket: "blob-ticket", range: { first: 1, last: 1 } }]]);
+});
+test("closing the viewer cancels the in-flight generation and discards late replies", async () => {
+  const panel = viewer(), cancelled = [];
+  sg.revision = async () => reply;
+  sg.cancelRevision = async generation => cancelled.push(generation);
+  panel.chooseBlame()(null);
+  assert(panel.area.inert);
+  panel.close();
+  await panel.settled();
+  assert.deepEqual(cancelled, [13]);
+  assert.equal(panel.ticket, "");
+  assert.equal(panel.body.children.length, 0);
+  assert.equal(panel.alert.textContent, "");
+});
+test("verification failure or wrong checkout cannot keep prior attribution on screen", async () => {
+  for (const invalid of [null, { ...reply, repo: 2 }, { ...reply, kind: "files" },
+    { ...reply, blame: { ...payload, selection: "c".repeat(40) } }]) {
+    const panel = viewer();
+    panel.body.append(node("table"));
+    sg.revision = async () => {
+      if (!invalid) throw Error("private diagnostics");
+      return invalid;
+    };
+    panel.chooseBlame()(null);
+    await panel.settled();
+    assert.equal(panel.ticket, "");
+    assert.equal(panel.body.children.length, 0);
+    assert.match(panel.alert.textContent, /Linked worktrees/);
+    assert.doesNotMatch(panel.alert.textContent, /private diagnostics/);
+  }
 });
