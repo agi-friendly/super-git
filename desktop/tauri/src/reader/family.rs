@@ -69,9 +69,14 @@ impl Checkout {
     }
 
     // Never run even a metadata-only Git command in a replacement checkout.
-    fn bound_layout(&self) -> Result<guard::Layout, String> {
-        let layout =
-            guard::Layout::inspect(&self.path, Some(&self.git_dir), self.scope.as_ref(), true)?;
+    fn bound_layout(&self, boundary: Option<&Path>) -> Result<guard::Layout, String> {
+        let layout = guard::Layout::inspect(
+            &self.path,
+            Some(&self.git_dir),
+            self.scope.as_ref(),
+            true,
+            boundary,
+        )?;
         if self.main != (self.git_dir == layout.common)
             || self.identity != layout.identity(&self.path, &self.git_dir, &self.member_id)?
         {
@@ -86,13 +91,13 @@ impl Checkout {
         Ok(layout)
     }
 
-    pub(super) fn verify(&self) -> Result<(), String> {
-        self.bound_layout()?.validate_endpoints()?;
+    pub(super) fn verify(&self, boundary: Option<&Path>) -> Result<(), String> {
+        self.bound_layout(boundary)?.validate_endpoints()?;
         Ok(())
     }
 
-    pub(super) fn preflight(&self) -> Result<(), String> {
-        preflight(&self.bound_layout()?)
+    pub(super) fn preflight(&self, boundary: Option<&Path>) -> Result<(), String> {
+        preflight(&self.bound_layout(boundary)?)
     }
 }
 
@@ -159,9 +164,10 @@ fn scoped_entry(_: &Path, _: &Path, _: Option<&str>) -> Result<(catalog::Entry, 
 }
 
 impl Library {
-    pub fn preview_family(path: &Path) -> Result<Vec<Checkout>, String> {
-        let path = guard::exact_path(path).map_err(|_| BLOCKED)?;
-        let layout = guard::Layout::inspect(&path, None, None, true)?;
+    pub fn preview_family(path: &Path, boundary: Option<&Path>) -> Result<Vec<Checkout>, String> {
+        let root = boundary.map(guard::exact_path).transpose()?;
+        let path = guard::bounded_path(path, root.as_deref())?;
+        let layout = guard::Layout::inspect(&path, None, None, true, root.as_deref())?;
         preflight(&layout)?;
         let registered = catalog::register(catalog::CatalogRequest { path: path.clone() })
             .map_err(|_| BLOCKED)?;
@@ -174,7 +180,13 @@ impl Library {
         {
             return Err(CHANGED.into());
         }
-        let after = guard::Layout::inspect(&path, Some(&layout.selected_admin), None, true)?;
+        let after = guard::Layout::inspect(
+            &path,
+            Some(&layout.selected_admin),
+            None,
+            true,
+            root.as_deref(),
+        )?;
         let mut proposals = Vec::with_capacity(registered.entries.len());
         for entry in registered.entries {
             let proposal = Checkout::checked(&entry, &layout, None)?;
@@ -195,18 +207,21 @@ impl Library {
         // The discovery helper confines its query to this one candidate.
         // Never use the direct family reader to bypass this root or review.
         let (entry, scope) = scoped_entry(root, path, proof)?;
-        let layout = guard::Layout::inspect(path, Some(&entry.git_dir), Some(&scope), false)?;
+        let layout = guard::Layout::inspect(path, Some(&entry.git_dir), Some(&scope), false, None)?;
         Checkout::checked(&entry, &layout, Some(scope))
     }
 
     /// Confirm a direct proposal once per family. The host still matches
     /// every checked row against this result before saving the batch.
-    pub fn review_family(checkout: &Checkout) -> Result<Vec<Checkout>, String> {
+    pub fn review_family(
+        checkout: &Checkout,
+        boundary: Option<&Path>,
+    ) -> Result<Vec<Checkout>, String> {
         if checkout.scope.is_some() {
             return Err(BLOCKED.into());
         }
-        checkout.verify()?;
-        let current = Self::preview_family(&checkout.path)?;
+        checkout.verify(boundary)?;
+        let current = Self::preview_family(&checkout.path, boundary)?;
         if !current.contains(checkout) {
             return Err(CHANGED.into());
         }
@@ -217,17 +232,22 @@ impl Library {
     /// scoped candidate, refuse any outside endpoint without following it.
     /// Only the chosen checkout can be registered.
     pub fn verify_registration(checkout: &Checkout) -> Result<(), String> {
-        if checkout.scope.is_some() {
-            checkout.preflight()?;
-        } else {
-            Self::review_family(checkout)?;
+        if checkout.scope.is_none() {
+            return Err(BLOCKED.into());
         }
-        Ok(())
+        checkout.preflight(None)
     }
 
-    pub fn checkout_bound(checkout: &Checkout, id: usize) -> Result<Self, String> {
-        checkout.preflight()?;
-        let slot = Slot::metadata(id, checkout.clone(), Grant::Workspace)?;
+    pub fn checkout_bound(
+        checkout: &Checkout,
+        id: usize,
+        boundary: Option<&Path>,
+    ) -> Result<Self, String> {
+        checkout.preflight(boundary)?;
+        let grant = Grant::Workspace {
+            boundary: boundary.map(Path::to_owned),
+        };
+        let slot = Slot::metadata(id, checkout.clone(), grant)?;
         Ok(Self(vec![slot]))
     }
 }

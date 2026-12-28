@@ -1,0 +1,167 @@
+//! Read-only inspectors share a worker budget with their window. Cancellation
+//! of one inspector must never be treated as a change of Git authority.
+use super::*;
+use crate::{changes, revision};
+
+#[derive(Default)]
+pub(super) struct Inspector {
+    generation: u64,
+    request: Option<Arc<AtomicBool>>,
+}
+
+impl Inspector {
+    pub(super) fn stop(&mut self) {
+        if let Some(c) = self.request.take() {
+            c.store(true, Ordering::Release);
+        }
+    }
+    fn cancel(&mut self, generation: u64) {
+        if generation >= self.generation {
+            self.generation = generation;
+            self.stop();
+        }
+    }
+    fn reserve(&mut self, generation: u64, pending: &Arc<AtomicUsize>) -> Result<Job, String> {
+        if generation <= self.generation || generation > 9_007_199_254_740_991 {
+            return Err(CANCELED.into());
+        }
+        if pending.fetch_add(1, Ordering::AcqRel) >= 8 {
+            pending.fetch_sub(1, Ordering::AcqRel);
+            return Err("Too many outstanding reads.".into());
+        }
+        self.cancel(generation);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.request = Some(cancel.clone());
+        Ok(Job {
+            cancel,
+            pending: pending.clone(),
+        })
+    }
+    fn complete(&mut self, job: &Job) -> Result<(), String> {
+        if self
+            .request
+            .as_ref()
+            .is_none_or(|c| !Arc::ptr_eq(c, &job.cancel))
+        {
+            return Err(CANCELED.into());
+        }
+        self.request = None;
+        Ok(())
+    }
+}
+
+struct Job {
+    cancel: Arc<AtomicBool>,
+    pending: Arc<AtomicUsize>,
+}
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.pending.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+pub struct Inspection {
+    job: Job,
+    plan: revision::Plan,
+}
+impl Inspection {
+    pub fn anchor(&self) -> &revision::Anchor {
+        &self.plan.anchor
+    }
+    pub fn run(self, view: &View, source: &Source) -> Result<revision::Reply, String> {
+        let _guard = view.worker.lock().map_err(|_| CANCELED)?;
+        let data = worker::revision(source, &self.plan, &self.job.cancel)?;
+        let mut state = view.window.lock().map_err(|_| CANCELED)?;
+        state.files.complete(&self.job)?;
+        state.viewer.publish(self.plan, data)
+    }
+}
+
+impl View {
+    pub fn inspect(
+        &self,
+        key: &str,
+        generation: u64,
+        request: revision::Request,
+    ) -> Result<Inspection, String> {
+        let mut state = self.window.lock().map_err(|_| CANCELED)?;
+        if key.is_empty() || state.key != key {
+            return Err(CANCELED.into());
+        }
+        let opening = if let revision::Request::Open { ticket, row, .. } = &request {
+            Some(state.navigation.anchor(ticket, *row)?)
+        } else {
+            None
+        };
+        let plan = state.viewer.plan(&request, opening)?;
+        let job = state.files.reserve(generation, &self.pending)?;
+        Ok(Inspection { job, plan })
+    }
+
+    pub fn read_changes(
+        &self,
+        key: &str,
+        generation: u64,
+        source: &Source,
+        request: changes::Request,
+    ) -> Result<changes::Reply, String> {
+        let job = {
+            let mut state = self.window.lock().map_err(|_| CANCELED)?;
+            if key.is_empty() || state.key != key {
+                return Err(CANCELED.into());
+            }
+            state.changes.reserve(generation, &self.pending)?
+        };
+        let _guard = self.worker.lock().map_err(|_| CANCELED)?;
+        let data = worker::changes(source, request, &job.cancel)?;
+        self.window
+            .lock()
+            .map_err(|_| CANCELED)?
+            .changes
+            .complete(&job)?;
+        Ok(data)
+    }
+    pub fn cancel_panel(&self, key: &str, generation: u64, changes: bool) -> Result<(), String> {
+        let mut state = self.window.lock().map_err(|_| CANCELED)?;
+        if key.is_empty() || state.key != key {
+            return Err(CANCELED.into());
+        }
+        if changes {
+            state.changes.cancel(generation);
+        } else {
+            if generation >= state.files.generation {
+                state.viewer = revision::Viewer::default();
+            }
+            state.files.cancel(generation);
+        }
+        Ok(())
+    }
+    pub fn unpin(&self) {
+        if let Ok(mut state) = self.window.lock() {
+            state.changes.stop();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cancellation_and_late_inspectors_are_window_bound() {
+        let queue = Arc::new(AtomicUsize::new(0));
+        let mut first = Inspector::default();
+        let mut second = Inspector::default();
+        first.cancel(2);
+        assert!(first.reserve(2, &queue).is_err());
+        let slow = first.reserve(3, &queue).unwrap();
+        let active = first.reserve(4, &queue).unwrap();
+        let independent = second.reserve(1, &queue).unwrap();
+        assert!(slow.cancel.load(Ordering::Acquire));
+        assert!(first.complete(&slow).is_err());
+        first.cancel(3);
+        assert!(first.complete(&active).is_ok());
+        assert!(second.complete(&independent).is_ok());
+        drop((active, slow, independent));
+        assert_eq!(queue.load(Ordering::Acquire), 0);
+    }
+}

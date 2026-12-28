@@ -4,7 +4,26 @@
   const invoke = (name, args) => window.__TAURI_INTERNALS__.invoke(name, args);
   const pages = new Map();
   let session, latest = 0, generation = 0;
+  let changesGeneration = 0;
   const api = {
+    revision(generation, request) {
+      if (request.kind === "open") {
+        const {offset, ...rest} = request;
+        const ticket = pages.get(offset);
+        if (!ticket) return Promise.reject("Reopen the selected row.");
+        request = {...rest, ticket};
+      }
+      return invoke("inspect_revision", {session, generation, request});
+    },
+    cancelRevision: generation => invoke("cancel_panel", {session, generation, changes:false}),
+    changes(request, signal) {
+      if (signal.aborted) return Promise.reject("Canceled");
+      const generation = ++changesGeneration;
+      const cancel = () => void invoke("cancel_panel", {session, generation, changes:true}).catch(() => {});
+      signal.addEventListener("abort", cancel, {once:true});
+      return invoke("sample_changes", {session, generation, request})
+        .finally(() => signal.removeEventListener("abort", cancel));
+    },
     async info() {
       const { key, ...info } = await invoke("catalog");
       session = key;

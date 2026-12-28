@@ -47,6 +47,8 @@ class LogApp {
   private auxiliaryError = "";
   action: Promise<void> = Promise.resolve();
   readonly manager: RepoManager | null;
+  readonly revision = new RevisionPanel(this.history);
+  readonly changes: ChangesPane | null;
   workspace: WorkspaceSnapshot | null;
   private proposal: CatalogProposal | null = null;
   private managerJob = 0;
@@ -61,6 +63,19 @@ class LogApp {
     ui("second").hidden = info.secondary;
     ui("second").onclick = () => this.run(window.sg.second());
     this.workspace = info.workspace;
+    this.changes = info.sample_changes ?
+      new ChangesPane(ui("change-view"), window.sg.changes, () => this.leaveChanges()) : null;
+    ui("show-changes").onclick = () => {
+      if (!this.changes || this.history.busy || this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled) return;
+      this.record();
+      document.querySelector("main")!.inert = true;
+      ui("repos").inert = true;
+      ui<HTMLButtonElement>("manager-toggle").disabled = true;
+      ui("status-scope").textContent = "Sample only · pinned target";
+      ui("show-changes").hidden = true;
+      void this.changes.open();
+      ui("hide-changes").focus();
+    };
     this.manager = this.workspace ? new RepoManager(this.workspace, this.managerHost()) : null;
     if (!this.manager) for (const repo of info.repos) {
       const tab = document.createElement("button");
@@ -109,9 +124,30 @@ class LogApp {
     window.addEventListener("resize", () => this.paint());
   }
 
+  private leaveChanges() {
+    ui("status-scope").textContent = "Working status unavailable";
+    document.querySelector("main")!.inert = false;
+    ui("repos").inert = false;
+    ui<HTMLButtonElement>("manager-toggle").disabled = false;
+    this.updateChanges();
+    this.grid.focus({ preventScroll: true });
+    this.paint();
+  }
+
+  private updateChanges() {
+    const target = this.workspace?.entries.find(entry => entry.id === this.workspace?.target);
+    ui("show-changes").hidden = !this.changes || target?.name !== "Map 1k" || !target.main ||
+      !!this.manager?.visible || !ui("change-view").hidden;
+    ui<HTMLButtonElement>("show-changes").disabled = this.history.busy;
+  }
+
   private managerHost(): ManagerHost {
     const update = async (request: OrganizerRequest) => {
       if (!this.workspace) throw new ManagerNotice("This window cannot edit the workspace.");
+      if (!ui("change-view").hidden) {
+        this.changes?.close();
+        this.leaveChanges();
+      }
       const job = ++this.managerJob;
       this.record();
       await this.saving;
@@ -125,6 +161,7 @@ class LogApp {
         request.ids.includes(item.id) && item.reason && item.path === this.workspace?.entries.find(e => e.id === before)?.path);
       this.proposal = reply.proposal;
       this.workspace = reply.workspace;
+      this.updateChanges();
       // A layout edit must not reset the current selection, scroll, or search.
       if (renew || before !== this.workspace.viewing || (request.kind === "layout" &&
           (request.action.kind === "open" || request.action.kind === "select") && this.history.error)) {
@@ -152,6 +189,8 @@ class LogApp {
       },
       scanAvailable: this.info.scan_available,
       work: visible => {
+        if (!visible) ui("show-changes").hidden = true;
+        else this.updateChanges();
         if (!visible) this.record();
         else {
           this.grid.focus({ preventScroll: true });
@@ -183,7 +222,7 @@ class LogApp {
     if (this.scrollSave !== undefined) window.clearTimeout(this.scrollSave);
     this.scrollSave = undefined;
     const h = this.history;
-    if (!this.workspace || h.busy || h.error || !h.repo || !h.snapshot ||
+    if (!this.workspace || !ui("change-view").hidden || h.busy || h.error || !h.repo || !h.snapshot || h.selected.size !== 1 ||
         h.repo.id !== this.workspace.viewing || !h.rows[h.active]) return;
     const offset = h.offset + h.active;
     const {first, pixel} = this.evidence();
@@ -462,6 +501,8 @@ class LogApp {
     }
     this.paint();
     this.detail(h.rows[h.active]);
+    this.revision.refresh();
+    this.updateChanges();
     if (this.workspace && !h.busy) this.record();
   }
 

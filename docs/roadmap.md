@@ -11,8 +11,8 @@ extends it to individual file versions.
 with a shared read-only log. Verify both platform webviews and native
 input independently. The [Organizer](adr/0029-tauri-workspace.md) adds linked checkout grants,
 scoped macOS search, tabs, target and space persistence. Automatic
-family tracking and AppKit profile handoff remain separate. Revision files can then
-use a verified selected row. Working changes and write approvals require
+family tracking and AppKit profile handoff remain separate. Committed Files and Details now use verified rows. Working comparisons
+are limited to a macOS synthetic sample. Working changes and write approvals require
 separate platform gates for identity, locks and recovery. AppKit remains
 available throughout the transition.
 

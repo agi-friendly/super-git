@@ -197,6 +197,7 @@ impl Organizer {
             source: Source::Member {
                 id,
                 checkout: Box::new(entry.clone()),
+                boundary: self.examples.clone(),
             },
             repo: Repository {
                 id,
@@ -209,6 +210,21 @@ impl Organizer {
             },
             display: display_id(id),
         })
+    }
+
+    // A pin can outlive its tab. Verify it separately from viewing. The
+    // empty worker HOME does not represent ordinary users' conversion rules.
+    pub fn sample(&self) -> Result<ReadGrant, String> {
+        let root = self.examples.as_ref().ok_or(UNAVAILABLE)?;
+        let id = self.snapshot()?.target.ok_or(UNAVAILABLE)?;
+        let grant = self.grant(id)?;
+        let Source::Member { checkout, .. } = &grant.source else {
+            return Err(UNAVAILABLE.into());
+        };
+        if !checkout.main || checkout.path.as_os_str() != root.join("Map 1k").as_os_str() {
+            return Err(UNAVAILABLE.into());
+        }
+        Ok(grant)
     }
 
     pub fn remember(&self, id: usize, reading: Reading) -> Result<(), String> {
@@ -302,7 +318,11 @@ impl Organizer {
                 if let Some((id, label)) = checked {
                     state.checks.insert(id, Ok(label));
                 }
-                if before.viewing != state.model.snapshot().viewing {
+                let after = state.model.snapshot();
+                if before.target != after.target {
+                    view.unpin();
+                }
+                if before.viewing != after.viewing {
                     view.invalidate();
                 }
             }
@@ -400,7 +420,7 @@ impl Organizer {
                     if *scan {
                         Some(Proposal::scan(worker::scan(path, None, None, cancel)?)?)
                     } else {
-                        let entries = worker::family(path.clone(), cancel)?;
+                        let entries = worker::family(path.clone(), self.examples.clone(), cancel)?;
                         for entry in &entries {
                             self.allow_checkout(entry)?;
                         }
@@ -444,7 +464,12 @@ impl Organizer {
                 for entry in &selected {
                     self.allow_checkout(entry)?;
                 }
-                worker::verify(review.root.as_ref(), &selected, cancel)?;
+                worker::verify(
+                    review.root.as_ref(),
+                    &selected,
+                    self.examples.as_deref(),
+                    cancel,
+                )?;
                 return Ok(Prepared::Register(selected));
             }
             Request::Verify {} => {

@@ -65,6 +65,7 @@ interface AppInfo {
   check: boolean;
   workspace: WorkspaceSnapshot | null;
   scan_available: boolean;
+  sample_changes: boolean;
 }
 
 interface Window {
@@ -75,6 +76,9 @@ interface Window {
     organize(revision: number, request: OrganizerRequest): Promise<{ workspace: WorkspaceSnapshot; proposal: CatalogProposal | null }>;
     dismiss(): Promise<void>;
     remember(offset: number, first: number, pixel: number): Promise<void>;
+    revision(generation: number, request: RevisionRequest): Promise<RevisionReply>;
+    cancelRevision(generation: number): Promise<void>;
+    changes(request: ChangesRequest, signal: AbortSignal): Promise<ChangesReply>;
     second(): Promise<void>;
     report(data: string): Promise<void>;
   };

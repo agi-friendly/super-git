@@ -1,0 +1,56 @@
+#change-view { grid-area: 2 / 1; background: var(--surface); }
+.changes-pane {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  color: var(--text); background: var(--surface);
+}
+.changes-heading, .changes-tools, .changes-versions {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  padding: 9px 12px; background: var(--toolbar);
+}
+.changes-heading, .changes-tools { border-bottom: 1px solid var(--line); }
+.changes-target, .changes-name {
+  min-width: 0; flex: 1; text-overflow: ellipsis; overflow: hidden; white-space: nowrap;
+}
+.changes-target, .changes-path, .changes-patch {
+  -webkit-user-select: text; user-select: text;
+}
+.changes-body {
+  flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(300px, 34%, 480px) minmax(0, 1fr);
+}
+.changes-sidebar, .changes-viewer {
+  display: flex; flex-direction: column; min-height: 0; min-width: 0;
+}
+.changes-sidebar { border-right: 1px solid var(--line); }
+.changes-tools { flex-wrap: wrap; gap: 6px; }
+.changes-tools input { flex: 1 0 94px; min-width: 0; }
+.changes-count, .changes-notice { font-size: 12px; color: var(--muted); }
+.changes-count { font-variant-numeric: tabular-nums; }
+.changes-files {
+  flex: 1; min-height: 0; overflow: auto; padding: 6px 8px;
+}
+.changes-files summary { padding: 5px 4px; font-weight: 550; cursor: pointer; overflow-wrap: anywhere; }
+.changes-files details > :is(details, button) { margin-left: 12px; }
+.changes-file {
+  display: flex; gap: 6px; align-items: center; width: 100%; text-align: left;
+  border: 0; border-radius: 4px; padding: 0 6px;
+}
+.changes-files details > button { width: calc(100% - 12px); }
+.changes-file[aria-current="true"], .changes-versions button[aria-pressed="true"] {
+  background: var(--selected); color: var(--blue);
+}
+.changes-state {
+  background: var(--ref); color: var(--ref-text); padding: 1px 5px; border-radius: 4px; font-size: 11px;
+}
+.changes-file:disabled .changes-state { background: var(--warning); color: var(--alert); }
+.changes-path {
+  padding: 10px 12px 0; font-weight: 600; overflow-wrap: anywhere;
+  max-height: 20%; overflow-y: auto; white-space: pre-wrap;
+}
+.changes-versions { background: var(--surface); flex-wrap: wrap; }
+.changes-notice { padding: 0 12px 9px; }
+.changes-notice.warning { color: var(--alert); }
+.changes-patch {
+  flex: 1; min-height: 0; margin: 0; overflow: auto; padding: 12px;
+  border-top: 1px solid var(--line); font: 12px/1.5 var(--mono); tab-size: 4;
+  white-space: pre; cursor: text; outline-offset: -2px;
+}

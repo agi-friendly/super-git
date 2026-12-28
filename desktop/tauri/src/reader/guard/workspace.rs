@@ -19,7 +19,7 @@ fn file(path: &Path, dir: &Metadata) -> Check<Vec<u8>> {
 
 // Resolve only standard absolute pointers and relative ascents followed by
 // a descent. Never collapse a detour through an unchecked component.
-fn pointer(base: &Path, bytes: &[u8], prefix: &str) -> Check<PathBuf> {
+fn pointer(base: &Path, bytes: &[u8], prefix: &str, boundary: Option<&Path>) -> Check<PathBuf> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| BLOCKED)?
         .strip_prefix(prefix)
@@ -52,13 +52,18 @@ fn pointer(base: &Path, bytes: &[u8], prefix: &str) -> Check<PathBuf> {
                 }
             }
             Component::Normal(name) => {
+                #[cfg(windows)]
+                if name.to_str().is_none_or(|s| s.contains([':', '/', '\\'])) {
+                    return Err(BLOCKED);
+                }
                 descended = true;
                 target.push(name);
             }
-            Component::ParentDir if !descended && target.pop() => {}
+            Component::ParentDir if !descended && target.pop() => within(&target, boundary)?,
             _ => return Err(BLOCKED),
         }
     }
+    within(&target, boundary)?;
     Ok(target)
 }
 
@@ -85,13 +90,13 @@ fn exact(path: &Path, scope: Option<&Scope>) -> Check<()> {
     Ok(())
 }
 
-fn admin_at(path: &Path, folder: &Metadata) -> Check<PathBuf> {
+fn admin_at(path: &Path, folder: &Metadata, boundary: Option<&Path>) -> Check<PathBuf> {
     let marker = path.join(".git");
     let info = fs::symlink_metadata(&marker).map_err(|_| BLOCKED)?;
     if info.is_dir() && ordinary(&info) && same_volume(folder, &info) {
         return Ok(marker);
     }
-    let admin = pointer(path, &file(&marker, folder)?, "gitdir: ")?;
+    let admin = pointer(path, &file(&marker, folder)?, "gitdir: ", boundary)?;
     if !parent(&admin)?.ends_with(".git/worktrees") || admin.file_name().is_none() {
         return Err(BLOCKED);
     }
@@ -105,6 +110,7 @@ pub(in super::super) struct Layout {
     // a log we also need the exact, in-scope sibling inventory.
     pub(in super::super) paths: BTreeMap<PathBuf, PathBuf>,
     shared: Sha256,
+    boundary: Option<PathBuf>,
 }
 
 impl Layout {
@@ -113,10 +119,27 @@ impl Layout {
         expected_admin: Option<&Path>,
         scope: Option<&Scope>,
         full: bool,
+        boundary: Option<&Path>,
     ) -> Check<Self> {
+        // Practice is a restriction from the host, independent of the saved
+        // profile and discovery proof. Never derive it from the checkout.
+        let boundary = boundary.map(exact_path).transpose()?;
+        let limit = boundary.as_deref();
+        within(path, limit)?;
+        if let Some(admin) = expected_admin {
+            within(admin, limit)?;
+        }
+        if let Some(scope) = scope {
+            within(&scope.root, limit)?;
+        }
         exact(path, scope)?;
         let folder = directory(path)?;
-        let selected_admin = admin_at(path, &folder)?;
+        if let Some(root) = limit {
+            if path == root || !same_volume(&directory(root)?, &folder) {
+                return Err(OUTSIDE_PRACTICE);
+            }
+        }
+        let selected_admin = admin_at(path, &folder, limit)?;
         if expected_admin.is_some_and(|dir| dir.as_os_str() != selected_admin.as_os_str()) {
             return Err(CHANGED);
         }
@@ -126,6 +149,7 @@ impl Layout {
             parent(parent(&selected_admin)?)?.to_owned()
         };
         let main = parent(&common)?;
+        within(main, limit)?;
         exact(main, scope)?;
         let info = local_directory(&common, &folder)?;
         let owner = read_member_generation(main, &common).map_err(|_| BLOCKED)?;
@@ -176,11 +200,12 @@ impl Layout {
             }
             let back = file(&admin.join("gitdir"), &dir)?;
             let common_dir = file(&admin.join("commondir"), &dir)?;
-            let marker = pointer(&admin, &back, "")?;
-            if !marker.ends_with(".git") || pointer(&admin, &common_dir, "")? != common {
+            let marker = pointer(&admin, &back, "", limit)?;
+            if !marker.ends_with(".git") || pointer(&admin, &common_dir, "", limit)? != common {
                 return Err(BLOCKED);
             }
             let target = parent(&marker)?;
+            within(target, limit)?;
             if scope.is_some_and(|s| !target.starts_with(&s.root)) {
                 return Err(OUTSIDE);
             }
@@ -214,6 +239,7 @@ impl Layout {
             selected_admin,
             paths,
             shared,
+            boundary,
         })
     }
 
@@ -232,7 +258,7 @@ impl Layout {
         }
         exact(path, None)?;
         let folder = directory(path)?;
-        if admin_at(path, &folder)?.as_os_str() != admin.as_os_str()
+        if admin_at(path, &folder, self.boundary.as_deref())?.as_os_str() != admin.as_os_str()
             || read_member_generation(path, admin).map_err(|_| CHANGED)? != member_id
         {
             return Err(CHANGED);
@@ -258,7 +284,7 @@ impl Layout {
             }
             exact(path, None)?;
             let folder = local_directory(path, &common)?;
-            if admin_at(path, &folder)?.as_os_str() != admin.as_os_str() {
+            if admin_at(path, &folder, self.boundary.as_deref())?.as_os_str() != admin.as_os_str() {
                 return Err(BLOCKED);
             }
         }
@@ -309,14 +335,14 @@ mod tests {
             root: main.parent().unwrap().to_owned(),
             proof: "test".into(),
         };
-        let preview = Layout::inspect(&main, None, Some(&scope), false).unwrap();
+        let preview = Layout::inspect(&main, None, Some(&scope), false, None).unwrap();
         assert_eq!(preview.paths.len(), 1);
         assert!(matches!(
-            Layout::inspect(&main, None, Some(&scope), true),
+            Layout::inspect(&main, None, Some(&scope), true, None),
             Err(OUTSIDE)
         ));
         assert!(matches!(
-            Layout::inspect(&linked, None, Some(&scope), false),
+            Layout::inspect(&linked, None, Some(&scope), false, None),
             Err(OUTSIDE)
         ));
         let member_id = read_member_generation(&main, &preview.common).unwrap();
@@ -338,12 +364,78 @@ mod tests {
             Library::verify_registration(&candidate),
             Err(OUTSIDE.into())
         );
-        assert!(Library::review_family(&candidate).is_err());
-        let direct = Layout::inspect(&linked, Some(&admin), None, true).unwrap();
+        assert!(Library::review_family(&candidate, None).is_err());
+        let direct = Layout::inspect(&linked, Some(&admin), None, true, None).unwrap();
         assert_eq!(direct.paths.len(), 2);
         direct.validate_endpoints().unwrap();
         fs::write(admin.join("gitdir"), "../other/.git\n").unwrap();
-        assert!(Layout::inspect(&linked, Some(&admin), None, true).is_err());
+        assert!(Layout::inspect(&linked, Some(&admin), None, true, None).is_err());
+    }
+
+    #[test]
+    fn practice_refuses_external_links_before_resolving_the_destination() {
+        use crate::reader::{Checkout, Library};
+
+        let (_scratch, main, linked, admin) = fixture();
+        let north = main.parent().unwrap();
+        let south = linked.parent().unwrap();
+        let root = north.parent().unwrap();
+        let preview = Layout::inspect(&main, None, None, true, Some(root)).unwrap();
+        preview.validate_endpoints().unwrap();
+        let linked_inside = Layout::inspect(&linked, Some(&admin), None, true, Some(root)).unwrap();
+        linked_inside.validate_endpoints().unwrap();
+        for (selected, boundary) in [(&main, north), (&linked, south)] {
+            assert!(matches!(
+                Layout::inspect(selected, None, None, true, Some(boundary)),
+                Err(OUTSIDE_PRACTICE)
+            ));
+        }
+        let member_id = read_member_generation(&main, &preview.common).unwrap();
+        let stored = Checkout {
+            identity: preview
+                .identity(&main, &preview.common, &member_id)
+                .unwrap(),
+            member_id,
+            path: main.clone(),
+            git_dir: preview.common,
+            family: "test".into(),
+            instance: "test".into(),
+            name: "repo".into(),
+            branch: "main".into(),
+            main: true,
+            scope: None,
+        };
+        // Neither fixture has HEAD. Reaching Git would produce an ordinary
+        // invalid-repository error rather than the Practice boundary error.
+        let outside = |result: Result<Vec<Checkout>, String>| {
+            assert_eq!(result, Err(OUTSIDE_PRACTICE.into()));
+        };
+        outside(Library::preview_family(&main, Some(north)));
+        outside(Library::preview_family(&linked, Some(south)));
+        outside(Library::review_family(&stored, Some(north)));
+        assert_eq!(
+            Library::checkout_bound(&stored, 0, Some(north)).err(),
+            Some(OUTSIDE_PRACTICE.into())
+        );
+        // A broken pointer to an absent endpoint must fail at the same
+        // lexical check, without turning absence into an existence oracle.
+        let missing = root.join("not present");
+        outside(Library::preview_family(&missing, Some(north)));
+        fs::write(
+            admin.join("gitdir"),
+            format!("{}\n", missing.join(".git").display()),
+        )
+        .unwrap();
+        outside(Library::preview_family(&main, Some(north)));
+        fs::write(
+            linked.join(".git"),
+            format!(
+                "gitdir: {}\n",
+                missing.join(".git/worktrees/data").display()
+            ),
+        )
+        .unwrap();
+        outside(Library::preview_family(&linked, Some(south)));
     }
 
     #[test]
@@ -351,7 +443,7 @@ mod tests {
         let (_scratch, main, linked, admin) = fixture();
         let member = read_member_generation(&linked, &admin).unwrap();
         let read = || {
-            Layout::inspect(&linked, Some(&admin), None, true)
+            Layout::inspect(&linked, Some(&admin), None, true, None)
                 .and_then(|layout| layout.identity(&linked, &admin, &member))
         };
         let initial = read().unwrap();
@@ -375,9 +467,9 @@ mod tests {
     #[test]
     fn reject_pointer_detours_and_private_ref_aliases() {
         let (_scratch, main, linked, admin) = fixture();
-        assert!(pointer(&linked, b"dir/../.git", "").is_err());
-        assert!(pointer(&linked, b"/tmp/invalid\nsecond", "").is_err());
+        assert!(pointer(&linked, b"dir/../.git", "", None).is_err());
+        assert!(pointer(&linked, b"/tmp/invalid\nsecond", "", None).is_err());
         std::os::unix::fs::symlink(main.join(".git/refs"), admin.join("refs")).unwrap();
-        assert!(Layout::inspect(&linked, Some(&admin), None, true).is_err());
+        assert!(Layout::inspect(&linked, Some(&admin), None, true, None).is_err());
     }
 }

@@ -26,7 +26,11 @@ const CANCELLED: &str = "History request cancelled.";
 pub enum Source {
     Practice(PathBuf),
     Folder(PathBuf),
-    Member { id: usize, checkout: Box<Checkout> },
+    Member {
+        id: usize,
+        checkout: Box<Checkout>,
+        boundary: Option<PathBuf>,
+    },
 }
 
 impl Source {
@@ -39,8 +43,17 @@ impl Source {
 #[serde(deny_unknown_fields)]
 enum Operation {
     Catalog,
-    Family,
+    Family {
+        boundary: Option<PathBuf>,
+    },
     ReviewFamily,
+    Revision {
+        anchor: Box<crate::revision::Anchor>,
+        action: crate::revision::Action,
+    },
+    Changes {
+        request: crate::changes::Request,
+    },
     Scan {
         prior: Option<Cursor>,
         expected: Option<String>,
@@ -53,6 +66,79 @@ enum Operation {
         identity: String,
         request: ReadRequest,
     },
+}
+
+pub fn revision(
+    source: &Source,
+    plan: &crate::revision::Plan,
+    cancel: &AtomicBool,
+) -> Result<crate::revision::Output, String> {
+    invoke(
+        source,
+        Operation::Revision {
+            anchor: Box::new(plan.anchor.clone()),
+            action: plan.action.clone(),
+        },
+        cancel,
+    )
+}
+
+// Only the primary host can construct this operation for the sealed
+// sample pin. There is no command-line probe that requests status.
+pub fn changes(
+    source: &Source,
+    request: crate::changes::Request,
+    cancel: &AtomicBool,
+) -> Result<crate::changes::Reply, String> {
+    invoke(source, Operation::Changes { request }, cancel)
+}
+
+fn compare_sample(
+    source: &Source,
+    request: crate::changes::Request,
+) -> Result<crate::changes::Reply, String> {
+    let Source::Member {
+        id,
+        checkout,
+        boundary: Some(root),
+    } = source
+    else {
+        return Err(FAILED.into());
+    };
+    // Even a private pipe request may not turn an ordinary folder into
+    // this fixed comparison fixture. Require the synthetic layout and tip.
+    let base = root.parent().ok_or(FAILED)?;
+    if !cfg!(target_os = "macos")
+        || root.file_name() != Some("repos".as_ref())
+        || !base.parent().is_some_and(|p| p.ends_with("organizer/v1"))
+        || !base
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|name| {
+                ["practice-v1", "practice-check"]
+                    .iter()
+                    .any(|p| name == *p || name.starts_with(&format!("{p}-")))
+            })
+        || !checkout.main
+        || checkout.path.as_os_str() != root.join("Map 1k").as_os_str()
+        || checkout.git_dir.as_os_str() != checkout.path.join(".git").as_os_str()
+    {
+        return Err(FAILED.into());
+    }
+    let library = Library::checkout_bound(checkout, *id, Some(root))?;
+    let repos = library.catalog();
+    let [pin] = repos.as_slice() else {
+        return Err(FAILED.into());
+    };
+    if pin.id != *id
+        || pin.identity != checkout.identity
+        || pin.head.as_deref() != Some("f47942f0d2e597549611eefa2accb3b69471cf6c")
+    {
+        return Err(FAILED.into());
+    }
+    let data = crate::changes::read(crate::changes::Scope::SyntheticLab, &library, pin, request)?;
+    library.location(*id)?;
+    Ok(data)
 }
 
 pub fn catalog(source: &Source, cancel: &AtomicBool) -> Result<Vec<Repository>, String> {
@@ -75,8 +161,16 @@ pub fn read(
     )
 }
 
-pub fn family(path: PathBuf, cancel: &AtomicBool) -> Result<Vec<Checkout>, String> {
-    invoke(&Source::Folder(path), Operation::Family, cancel)
+pub fn family(
+    path: PathBuf,
+    boundary: Option<PathBuf>,
+    cancel: &AtomicBool,
+) -> Result<Vec<Checkout>, String> {
+    invoke(
+        &Source::Folder(path),
+        Operation::Family { boundary },
+        cancel,
+    )
 }
 pub fn scan(
     root: PathBuf,
@@ -94,6 +188,7 @@ pub fn scan(
 pub fn verify(
     root: Option<&(PathBuf, String)>,
     entries: &[Checkout],
+    boundary: Option<&Path>,
     cancel: &AtomicBool,
 ) -> Result<(), String> {
     if entries.is_empty() || entries.len() > 100 {
@@ -115,6 +210,7 @@ pub fn verify(
         let source = Source::Member {
             id: 0,
             checkout: Box::new(entries[0].clone()),
+            boundary: boundary.map(Path::to_owned),
         };
         let fresh: Vec<Checkout> = invoke(&source, Operation::ReviewFamily, cancel)?;
         if !entries.iter().all(|entry| fresh.contains(entry)) {
@@ -403,18 +499,30 @@ pub fn serve() -> Result<(), String> {
     let (source, operation): (Source, Operation) =
         serde_json::from_slice(&input).map_err(|_| FAILED)?;
     match operation {
+        Operation::Revision { anchor, action } => reply(
+            bound(&source, anchor.repo, &anchor.identity).and_then(|lib| {
+                let identity = anchor.identity.clone();
+                let id = anchor.repo;
+                let output = crate::revision::inspect(&lib, &identity, *anchor, action)?;
+                lib.location(id)?;
+                Ok(output)
+            }),
+        ),
+        Operation::Changes { request } => reply(compare_sample(&source, request)),
         Operation::Catalog => reply(
             match source {
                 Source::Practice(root) => Library::practice(&root),
                 Source::Folder(path) => Library::folder(&path),
-                Source::Member { id, checkout } => {
-                    Library::checkout_bound(&checkout, id).and_then(|lib| {
-                        if lib.location(id)?.identity != checkout.identity {
-                            return Err(FAILED.into());
-                        }
-                        Ok(lib)
-                    })
-                }
+                Source::Member {
+                    id,
+                    checkout,
+                    boundary,
+                } => Library::checkout_bound(&checkout, id, boundary.as_deref()).and_then(|lib| {
+                    if lib.location(id)?.identity != checkout.identity {
+                        return Err(FAILED.into());
+                    }
+                    Ok(lib)
+                }),
             }
             .map(|lib| lib.catalog()),
         ),
@@ -423,10 +531,15 @@ pub fn serve() -> Result<(), String> {
                 .and_then(|lib| lib.read_bound(request, &identity)),
         ),
         Operation::ReviewFamily => match source {
-            Source::Member { checkout, .. } => reply(Library::review_family(&checkout)),
+            Source::Member {
+                checkout, boundary, ..
+            } => reply(Library::review_family(&checkout, boundary.as_deref())),
             _ => Err(FAILED.into()),
         },
-        Operation::Family => reply(Library::preview_family(selected_path(&source)?)),
+        Operation::Family { boundary } => reply(Library::preview_family(
+            selected_path(&source)?,
+            boundary.as_deref(),
+        )),
         Operation::Scan { prior, expected } => {
             let root = selected_path(&source)?;
             reply(match expected {
@@ -455,8 +568,12 @@ fn bound(source: &Source, repo: usize, identity: &str) -> Result<Library, String
     match source {
         Source::Practice(root) => Library::practice_member(root, repo, identity),
         Source::Folder(path) if repo == 0 => Library::folder_bound(path, identity),
-        Source::Member { id, checkout } if *id == repo && identity == checkout.identity => {
-            Library::checkout_bound(checkout, repo)
+        Source::Member {
+            id,
+            checkout,
+            boundary,
+        } if *id == repo && identity == checkout.identity => {
+            Library::checkout_bound(checkout, repo, boundary.as_deref())
         }
         _ => Err(FAILED.into()),
     }

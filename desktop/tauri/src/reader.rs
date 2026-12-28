@@ -35,7 +35,7 @@ struct Target {
 
 enum Grant {
     Standalone { practice: Option<PathBuf> },
-    Workspace,
+    Workspace { boundary: Option<PathBuf> },
 }
 
 impl Library {
@@ -155,11 +155,11 @@ impl Library {
 
 impl Target {
     fn preflight(&self, expected: &str) -> Result<(), String> {
-        if matches!(self.grant, Grant::Workspace) {
+        if let Grant::Workspace { boundary } = &self.grant {
             if expected != self.checkout.identity {
                 return Err(CHANGED.into());
             }
-            return self.checkout.preflight();
+            return self.checkout.preflight(boundary.as_deref());
         }
         self.verify(expected)?;
         // A caller may hold a Library while local metadata changes. Reapply
@@ -187,7 +187,7 @@ impl Target {
                 }
                 Ok(())
             }
-            Grant::Workspace => checkout.verify(),
+            Grant::Workspace { boundary } => checkout.verify(boundary.as_deref()),
         }
     }
 }
@@ -275,7 +275,7 @@ impl Slot {
         }
         // A direct registration follows its checkout across branch changes.
         // A discovery proof also binds HEAD text and needs a new review.
-        if matches!(grant, Grant::Workspace) && checkout.scope.is_none() {
+        if matches!(grant, Grant::Workspace { .. }) && checkout.scope.is_none() {
             checkout.branch = label;
         } else if label != checkout.branch {
             return Err(CHANGED.into());

@@ -404,6 +404,7 @@ class RepoManager {
   }
 
   private key(event: KeyboardEvent) {
+    if (document.getElementById?.("change-view")?.hidden === false) return;
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.key === "Process" ||
         event.altKey || document.querySelector("dialog[open]")) return;
     const mod = event.metaKey || event.ctrlKey;

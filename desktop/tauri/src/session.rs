@@ -1,5 +1,7 @@
 //! The two webviews share only the approved catalog. Selection, anchors and
 //! cancellation stay window-local, including when a closed window is reopened.
+mod inspector;
+use inspector::Inspector;
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Mutex,
@@ -15,8 +17,18 @@ struct Window {
     generation: u64,
     running: Option<Arc<AtomicBool>>,
     navigation: Navigation,
+    files: Inspector,
+    changes: Inspector,
+    viewer: crate::revision::Viewer,
 }
 impl Window {
+    fn revoke(&mut self) {
+        self.stop();
+        self.files.stop();
+        self.changes.stop();
+        self.viewer = Default::default();
+    }
+
     fn stop(&mut self) {
         if let Some(token) = self.running.take() {
             token.store(true, Ordering::Release);
@@ -35,7 +47,7 @@ pub struct View {
 impl View {
     pub fn begin(&self) -> Result<String, String> {
         let mut window = self.window.lock().map_err(|_| CANCELED)?;
-        window.stop();
+        window.revoke();
         *window = Window {
             key: uuid::Uuid::new_v4().to_string(),
             ..Window::default()
@@ -44,7 +56,7 @@ impl View {
     }
     pub fn close(&self) {
         if let Ok(mut window) = self.window.lock() {
-            window.stop();
+            window.revoke();
             *window = Window::default();
         }
     }
@@ -57,7 +69,7 @@ impl View {
     }
     pub fn invalidate(&self) {
         if let Ok(mut window) = self.window.lock() {
-            window.stop();
+            window.revoke();
             window.navigation = Navigation::default();
         }
     }
@@ -112,6 +124,10 @@ impl View {
             return Err(CANCELED.into());
         }
         window.navigation.saved = saved;
+        if matches!(action, Action::Open { .. }) {
+            window.files.stop();
+            window.viewer = Default::default();
+        }
         let request = window.navigation.plan(action, repos)?;
         // Bound the number of blocked jobs too, even if a renderer floods IPC.
         if self.pending.fetch_add(1, Ordering::AcqRel) >= 8 {

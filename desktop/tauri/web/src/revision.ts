@@ -1,0 +1,499 @@
+// A row is identified by its granted page and position. Only native code
+// maps an entry index back to a raw Git path or an ordered parent edge.
+type RevisionMode = "details" | "files" | "head";
+type RevisionRequest =
+  | { kind: "open"; offset: number; row: number; mode: RevisionMode }
+  | { kind: "browse" | "compare"; ticket: string; index: number }
+  | { kind: "ancestor"; ticket: string; depth: number }
+  | { kind: "history"; ticket: string; index: number | null };
+
+interface RevisionDetails {
+  sha: string;
+  tree: string;
+  parents: string[];
+  author: string;
+  date: string;
+  subject: string;
+  message: string;
+  files: { status: string; path: string }[];
+  patch: string;
+  verified: boolean;
+}
+
+interface RevisionEntry {
+  name: string;
+  kind: "blob" | "tree" | "symlink" | "gitlink";
+  mode: string;
+  oid: string;
+}
+
+interface RevisionEdge {
+  revision: string;
+  parent: string | null;
+  parent_number: number | null;
+  parent_count: number;
+  status: string;
+  subject: string;
+  label: string;
+  previous_label: string | null;
+}
+
+interface RevisionFiles {
+  kind: "files";
+  action: "tree" | "blob" | "history" | "diff";
+  entries: RevisionEntry[];
+  history: RevisionEdge[];
+  label: string;
+  text: string | null;
+  size: number | null;
+  notice: string | null;
+  partial: boolean;
+}
+
+type RevisionReply = {
+  ticket: string;
+  repo: number;
+  source: string;
+  scope: string;
+  selection: string;
+} & (RevisionFiles | { kind: "details"; details: RevisionDetails });
+
+function revisionNode<T extends keyof HTMLElementTagNameMap>(tag: T, text = "", id = "") {
+  const node = document.createElement(tag);
+  if (id) node.id = id;
+  node.textContent = text;
+  return node;
+}
+
+function revisionButton(label: string, action: () => void, id = "") {
+  const button = revisionNode("button", label, id);
+  button.type = "button";
+  button.onclick = action;
+  return button;
+}
+
+function revisionType(item: RevisionEntry) {
+  switch (item.kind) {
+    case "tree": return "Folder";
+    case "symlink": return "Symlink";
+    case "gitlink": return "Submodule";
+    case "blob": return item.mode === "100755" ? "Executable" : "File";
+  }
+}
+
+// The core emits a single first-parent patch. A type change can have two
+// sections. If section counts disagree, keep the full patch without jumps.
+// Split on LF only. A Unicode line separator can be part of a file's content.
+function revisionSections(details: RevisionDetails): number[] {
+  const offsets: number[] = [];
+  if (details.patch.startsWith("diff --git ")) offsets.push(0);
+  let line = details.patch.indexOf("\ndiff --git ");
+  while (line >= 0) {
+    offsets.push(++line);
+    line = details.patch.indexOf("\ndiff --git ", line);
+  }
+  const starts: number[] = [];
+  let section = 0;
+  for (const file of details.files) {
+    starts.push(offsets[section]);
+    section += file.status === "T" ? 2 : 1;
+  }
+  return section === offsets.length ? starts : [];
+}
+
+class RevisionPanel {
+  private readonly dialog = revisionNode("dialog", "", "revision-view");
+  private readonly source = revisionNode("div", "", "revision-source");
+  private readonly alert = revisionNode("div", "", "revision-alert");
+  private readonly status = revisionNode("div", "", "revision-status");
+  private readonly area = revisionNode("div", "", "revision-area");
+  private readonly filter = revisionNode("input", "", "revision-filter");
+  private readonly list = revisionNode("div", "", "revision-list");
+  private readonly count = revisionNode("span", "", "revision-count");
+  private readonly body = revisionNode("div", "", "revision-body");
+  private readonly path = revisionNode("div", "", "revision-path");
+  private readonly preview = revisionButton("Open", () => this.browse(), "revision-preview");
+  private readonly history = revisionButton("History", () => this.showHistory(), "revision-history");
+  private readonly up = revisionButton("Up", () => this.ascend(this.depth - 1), "revision-up");
+  private readonly details = revisionButton("Details", () => this.open("details"), "revision-details");
+  private readonly files = revisionButton("Files", () => this.open("files"), "revision-files");
+  private readonly head = revisionButton("HEAD Files", () => this.open("head"), "revision-head");
+  private ticket = "";
+  private generation = 0;
+  private pending = Promise.resolve();
+  private anchor?: { repo: number; scope: string; sha: string };
+  private depth = 0;
+  private selected = -1;
+  private items: RevisionEntry[] = [];
+  private commit?: RevisionDetails;
+  private sections: HTMLElement[] = [];
+  private edges: RevisionEdge[] = [];
+
+  constructor(private readonly log: LogHistory) {
+    const controls = revisionNode("div", "", "revision-controls");
+    this.details.title = "Read the full message and first-parent patch for one selected commit";
+    this.files.title = "Browse files at one selected commit";
+    this.head.title = "Browse files at the viewed checkout HEAD, independent of the selected ref";
+    controls.append(this.details, this.files, this.head);
+    ui("details").prepend(controls);
+
+    const close = revisionButton("Close", () => this.close(), "revision-close");
+    const bar = revisionNode("div", "", "revision-bar");
+    bar.append(this.source, close);
+    this.dialog.setAttribute("aria-labelledby", this.source.id);
+    this.status.setAttribute("role", "status");
+    this.body.tabIndex = 0;
+    this.alert.setAttribute("role", "alert");
+    this.filter.type = "search";
+    this.filter.maxLength = 256;
+    this.filter.spellcheck = false;
+    this.filter.autocomplete = "off";
+    this.bindFilter();
+    const sidebar = revisionNode("div", "", "revision-sidebar");
+    const actions = revisionNode("div", "", "revision-actions");
+    actions.append(this.up, this.preview, this.history);
+    sidebar.append(this.filter, this.count, this.list, actions);
+    this.area.append(sidebar, this.body);
+    this.dialog.append(bar, this.alert, this.status, this.path, this.area);
+    document.body.append(this.dialog);
+
+    // Esc in a filter belongs to the editor/IME. Never forward an active
+    // composition to a folder or history action.
+    this.dialog.oncancel = event => {
+      event.preventDefault();
+      if (document.activeElement !== this.filter) this.close();
+    };
+    this.dialog.addEventListener("keydown", event => {
+      if (event.isComposing || event.keyCode === 229 || event.key === "Process") return;
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey &&
+          (event.code === "KeyF" || event.key.toLowerCase() === "f")) {
+        event.preventDefault();
+        this.filter.focus();
+      }
+    });
+    this.refresh();
+  }
+
+  private bindFilter() {
+    // The first terminal key may commit preedit text even if WebView2
+    // reported only Process events. Keep it inside this local filter.
+    const ime = new SearchImeGuard();
+    let composing = false;
+    this.filter.addEventListener("compositionstart", () => {
+      composing = true;
+      ime.start();
+    });
+    this.filter.addEventListener("compositionend", () => {
+      composing = false;
+      this.renderList();
+    });
+    this.filter.oninput = event => {
+      ime.input();
+      if (!composing && !(event as InputEvent).isComposing) this.renderList();
+    };
+    const reset = () => {
+      if (composing) this.renderList();
+      composing = false;
+      ime.reset();
+    };
+    this.filter.addEventListener("blur", reset);
+    window.addEventListener("blur", reset);
+    this.filter.onkeyup = event => ime.keyUp(event, composing);
+    this.filter.onkeydown = event => {
+      if (event.defaultPrevented) return;
+      const action = ime.keyDown(event, composing);
+      if (action === "native") return;
+      if (action === "consume") {
+        event.preventDefault();
+      } else if (event.key === "Enter" || event.key === "ArrowDown") {
+        event.preventDefault();
+        this.list.querySelector<HTMLButtonElement>('button[tabindex="0"]')?.focus();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        if (!this.filter.value) this.close();
+        else {
+          this.filter.value = "";
+          this.renderList();
+        }
+      }
+    };
+  }
+
+  refresh() {
+    const h = this.log;
+    const active = h.rows[h.active];
+    this.details.disabled = this.files.disabled = h.busy || !active ||
+      h.selected.size !== 1 || !h.selected.has(active.sha);
+    this.head.disabled = h.busy || !h.head || !h.rows.length;
+  }
+
+  async settled() {
+    await this.pending;
+  }
+
+  close() {
+    if (!this.dialog.open) return;
+    const previous = this.generation++;
+    this.dialog.close();
+    this.reset();
+    void window.sg.cancelRevision(previous).catch(() => {});
+  }
+
+  private reset() {
+    this.anchor = undefined;
+    this.ticket = "";
+    this.source.textContent = this.status.textContent = this.alert.textContent = "";
+    this.filter.value = "";
+    this.commit = undefined;
+    this.items = [];
+    this.selected = -1;
+    this.sections = [];
+    this.edges = [];
+    this.list.replaceChildren();
+    this.body.replaceChildren();
+    this.path.replaceChildren();
+    this.area.hidden = true;
+  }
+
+  private open(mode: RevisionMode) {
+    const h = this.log;
+    if (h.busy || !h.repo || this.dialog.open) return;
+    const atHead = mode === "head";
+    const index = atHead ? 0 : h.active;
+    const sha = atHead ? h.head : h.rows[index]?.sha;
+    if (!sha || !h.rows[index] || (!atHead && (h.selected.size !== 1 || !h.selected.has(sha)))) return;
+    this.reset();
+    this.anchor = { repo: h.repo.id, scope: atHead ? "HEAD" : h.scope, sha };
+    this.source.textContent = h.repo.name + " · " + sha;
+    this.dialog.showModal();
+    const absolute = h.offset + index;
+    this.request({ kind: "open", mode, offset: absolute - absolute % 100, row: absolute % 100 });
+  }
+
+  private request(request: RevisionRequest) {
+    const generation = ++this.generation;
+    this.alert.textContent = "";
+    this.status.textContent = "Checking the source and reading local Git objects…";
+    this.area.inert = this.path.inert = true;
+    this.pending = this.read(generation, request);
+  }
+
+  private async read(generation: number, request: RevisionRequest) {
+    try {
+      const result = await window.sg.revision(generation, request);
+      if (generation !== this.generation || !this.dialog.open) return;
+      if (!this.anchor || result.repo !== this.anchor.repo || result.scope !== this.anchor.scope ||
+          result.selection !== this.anchor.sha || !result.ticket) throw Error();
+      this.ticket = result.ticket;
+      this.status.textContent = "";
+      this.area.inert = this.path.inert = false;
+      this.area.hidden = false;
+      const mode = result.kind === "details" ? "Commit details" : "Files";
+      this.source.textContent = mode + " · " + result.source + " (#" + result.repo +
+        ") · " + result.scope + " · " + result.selection;
+      if (result.kind === "details") {
+        if (result.details.sha !== result.selection || result.details.verified) throw Error();
+        this.showDetails(result.details);
+      } else {
+        switch (result.action) {
+          case "tree": this.showFolder(result); break;
+          case "blob": this.showBlob(result); break;
+          case "history": this.showEdges(result); break;
+          case "diff":
+            if (request.kind !== "compare" || !this.edges[request.index]) throw Error();
+            this.showDiff(result, request.index);
+            break;
+        }
+      }
+    } catch {
+      if (generation !== this.generation || !this.dialog.open) return;
+      // A previous patch cannot stand in for a comparison that failed.
+      this.reset();
+      this.source.textContent = "Read unavailable";
+      this.alert.textContent = request.kind === "open" && request.mode === "details"
+        ? "Check the original parents and UTF-8 patch (1 MiB limit). Reload the log and try again."
+        : "The checkout, history or local objects could not be verified within the preview limits. Reload the log and reopen Files.";
+    }
+  }
+
+  private showDetails(details: RevisionDetails) {
+    this.commit = details;
+    const comparison = details.parents.length > 1 ? "Merge · First parent → commit"
+      : details.parents.length ? "Parent → commit" : "Empty tree → root commit";
+    this.path.textContent = comparison + " · Git object only";
+    const meta = revisionNode("pre", "Author   " + details.author + " · " + details.date +
+      "\nTree     " + details.tree + "\nParents  " + (details.parents.join("  ") || "None"));
+    const message = revisionNode("pre", details.message, "revision-message");
+    const patch = revisionNode("pre", "", "revision-patch");
+    const starts = revisionSections(details);
+    this.sections = starts.map((start, i) =>
+      revisionNode("span", details.patch.slice(start, starts[i + 1])));
+    if (!this.sections.length) patch.textContent = details.patch || "No changed files in this comparison.";
+    else patch.append(...this.sections);
+    this.body.replaceChildren(meta, message, patch);
+    this.listSetup("Filter changed files");
+  }
+
+  private showFolder(files: RevisionFiles) {
+    this.items = files.entries;
+    this.selected = -1;
+    this.edges = [];
+    this.path.replaceChildren();
+    const parts = ["Root", ...(files.label ? files.label.split("/") : [])];
+    this.depth = parts.length - 1;
+    parts.forEach((name, i) => {
+      const crumb = revisionButton(name, () => this.ascend(i));
+      crumb.title = name;
+      crumb.disabled = i === this.depth;
+      this.path.append(crumb);
+    });
+    this.up.disabled = !this.depth;
+    this.status.textContent = files.notice ?? "";
+    this.body.textContent = "Select a file or folder. Press Return to open it, or inspect its history at this revision.";
+    this.listSetup("Filter this folder");
+  }
+
+  private listSetup(label: string) {
+    this.filter.value = "";
+    this.filter.placeholder = label;
+    this.filter.setAttribute("aria-label", label);
+    this.up.hidden = this.preview.hidden = this.history.hidden = !!this.commit;
+    this.renderList();
+    this.filter.focus();
+  }
+
+  private renderList() {
+    const key = logSearchKey(this.filter.value);
+    const names = this.commit
+      ? this.commit.files.map(item => [item.status, item.path])
+      : this.items.map(item => [revisionType(item), item.name]);
+    const visible: HTMLButtonElement[] = [];
+    names.forEach(([type, name], i) => {
+      if (key && !logSearchKey(name).includes(key)) return;
+      const row = revisionButton("", () => this.select(i));
+      row.dataset.revisionEntry = String(i);
+      // Tree names are already escaped by the core. The details list
+      // instead carries raw UTF-8 paths, including tabs and newlines.
+      const label = this.commit ? name.replace(/[\\\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu,
+        ch => ch === "\\" ? "\\\\" : "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0")) : name;
+      row.title = type + " · " + label;
+      row.append(revisionNode("span", type), revisionNode("bdi", label));
+      row.ondblclick = () => this.browse();
+      row.onkeydown = event => {
+        if (event.isComposing || event.keyCode === 229 || event.key === "Process") return;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          this.select(i);
+          this.browse();
+        }
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          const next = event.key === "ArrowDown" ? row.nextElementSibling : row.previousElementSibling;
+          if (next instanceof HTMLButtonElement) {
+            next.focus();
+            this.select(Number(next.dataset.revisionEntry));
+          }
+        }
+      };
+      visible.push(row);
+    });
+    this.list.replaceChildren(...visible);
+    this.count.textContent = visible.length + " of " + names.length +
+      (this.commit ? " changed files" : " entries");
+    if (this.selected >= 0 && !visible.some(b => Number(b.dataset.revisionEntry) === this.selected)) {
+      this.selected = -1;
+      if (!this.commit) {
+        this.edges = [];
+        this.body.textContent = "Select a file or folder to inspect its committed version.";
+      }
+    }
+    this.refreshList();
+  }
+
+  private refreshList() {
+    const selected = this.items[this.selected];
+    this.history.textContent = selected && selected.kind !== "tree" ? "File History" : "Folder History";
+    this.history.title = selected ? selected.name : "Current folder";
+    this.preview.disabled = !selected;
+    this.preview.textContent = selected?.kind === "tree" ? "Open" : "Preview";
+    const buttons = this.list.querySelectorAll<HTMLButtonElement>("button");
+    for (const [i, row] of buttons.entries()) {
+      const current = Number(row.dataset.revisionEntry) === this.selected;
+      if (row.getAttribute("aria-pressed") !== String(current)) row.setAttribute("aria-pressed", String(current));
+      const tab = current || (this.selected < 0 && !i) ? 0 : -1;
+      if (!row.hasAttribute("tabindex") || row.tabIndex !== tab) row.tabIndex = tab;
+    }
+  }
+
+  private select(index: number) {
+    if (this.commit) {
+      this.selected = index;
+      this.sections[index]?.scrollIntoView({ block: "start" });
+    } else if (this.selected !== index) {
+      this.selected = index;
+      this.edges = [];
+      const item = this.items[index];
+      this.body.replaceChildren(revisionNode("pre", item.name + "\n" +
+        revisionType(item) + " · " + item.mode + "\n" + item.oid));
+    }
+    this.refreshList();
+  }
+
+  private browse() {
+    if (!this.commit && this.items[this.selected]) {
+      this.request({ kind: "browse", ticket: this.ticket, index: this.selected });
+    }
+  }
+
+  private ascend(depth: number) {
+    this.request({ kind: "ancestor", ticket: this.ticket, depth });
+  }
+
+  private showHistory() {
+    this.request({ kind: "history", ticket: this.ticket, index: this.selected < 0 ? null : this.selected });
+  }
+
+  private showBlob(files: RevisionFiles) {
+    this.edges = [];
+    const size = files.size === null ? "" : " · " + files.size + " bytes";
+    const heading = revisionNode("strong", files.label + size);
+    this.body.replaceChildren(heading, revisionNode("p", files.notice ?? ""), revisionNode("pre", files.text ?? ""));
+    this.preview.focus();
+  }
+
+  private showEdges(files: RevisionFiles) {
+    this.edges = files.history;
+    const edges = revisionNode("div", "", "revision-edges");
+    for (const [index, edge] of this.edges.entries()) {
+      const path = edge.previous_label ? edge.previous_label + " → " + edge.label : edge.label;
+      const parent = edge.parent ? "Parent " + edge.parent_number + "/" + edge.parent_count : "Empty tree";
+      const row = revisionButton("", () => {
+        this.request({ kind: "compare", ticket: this.ticket, index });
+      });
+      row.dataset.revisionEdge = String(index);
+      row.append(revisionNode("strong", edge.revision.slice(0, 10) + " · " + parent + " · " + edge.status),
+        revisionNode("span", edge.subject), revisionNode("bdi", path || "Root"));
+      row.title = (edge.parent ?? "Empty tree") + " → " + edge.revision;
+      edges.append(row);
+    }
+    const note = files.notice ?? (files.partial ? "Earlier history may be missing." : "");
+    const heading = revisionNode("strong", "History · " + (files.label || "Root"));
+    this.body.replaceChildren(heading, revisionNode("p", note), edges, revisionNode("pre",
+      this.edges.length ? "Choose a parent comparison to see its patch." : "No changes in the examined history.",
+      "revision-diff"));
+    if (this.edges.length) (edges.firstElementChild as HTMLElement).focus();
+    else this.history.focus();
+  }
+
+  private showDiff(files: RevisionFiles, index: number) {
+    const edge = this.edges[index];
+    const target = ui("revision-diff");
+    target.textContent = (edge.parent ?? "Empty tree") + " → " + edge.revision + "\n" +
+      (files.notice ? files.notice + "\n" : "") + (files.text ?? "");
+    for (const row of this.body.querySelectorAll<HTMLButtonElement>("button[data-revision-edge]")) {
+      row.setAttribute("aria-pressed", String(Number(row.dataset.revisionEdge) === index));
+      if (Number(row.dataset.revisionEdge) === index) row.focus({ preventScroll: true });
+    }
+    target.scrollIntoView({ block: "nearest" });
+  }
+}

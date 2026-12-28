@@ -111,6 +111,27 @@ run bypasses the OS picker and uses the same proposal and registration
 controls. Test the real picker, IME, accessibility and native dragging
 separately. No AppKit data is required.
 
+## Inspect a committed revision
+
+Choose a single row and use **Details** for the verified message, parents,
+changed paths and patch. **Files** opens that committed tree. **HEAD Files**
+uses the actual checkout tip even when viewing a cached remote ref. Browse
+a folder or preview a blob. Open file or folder history and choose a parent
+comparison. A partial history is labeled. A binary, unsupported or oversized
+blob has no invented preview. Close the dialog to return to the original
+log. Use the second log window for independent navigation.
+
+In the macOS Manager Practice profile, pin **Map 1k**, open another log
+and choose **Changes**. Compare the staged version of `map.txt` with
+its working version. The two patches use different starting points.
+View the staged addition or the untracked Korean path and use **Refresh
+Changes** for a new observation. The profile remains a read-only Git
+example. There are no stage or commit actions.
+
+Outside this dedicated sample, working status remains unavailable. An
+isolated history reader cannot infer which global settings affect real
+files. The general Workspace and Windows capabilities stay closed.
+
 ## Choose data
 
 Practice uses a dedicated `demos/tauri-log-v1` directory. Select an external
@@ -132,7 +153,7 @@ Do not choose a parent, subdirectory, linked family, alias, partial clone,
 shared object store or unsupported configuration. The reader bounds
 metadata traversal to depth 32 and 16,384 entries per objects or refs
 tree, and rejects hard-linked files there. Many loose objects can exceed
-these limits. Working status is unavailable on both hosts. A launch reads
+these limits. In standalone mode working status is unavailable on both hosts. A launch reads
 neither draft state nor status to infer a clean working tree.
 
 ## Verify

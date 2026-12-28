@@ -55,7 +55,7 @@ function bindSearch(input: HTMLInputElement, history: HTMLElement, onFilter: () 
     window.addEventListener("blur", reconcileFocusLoss);
     input.addEventListener("keyup", event => imeKeys.keyUp(event, composing));
     document.addEventListener("keydown", event => {
-      if (document.getElementById?.("manager")?.hidden === false) return;
+      if (document.querySelector?.("dialog[open], main[inert]")) return;
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey ||
           !(event.code === "KeyF" || event.key.toLowerCase() === "f")) return;
       // Keep browser find from taking focus out of the app or preedit.

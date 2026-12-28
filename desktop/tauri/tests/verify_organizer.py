@@ -55,6 +55,7 @@ def check_report(proc, restart, expected):
     assert proc.returncode == 0 and data["ok"] is True and report["ok"] is True, report.get("reason")
     assert data["secondary"] is None and report["restart"] is restart
     assert report["roots"] == (0 if practice.WINDOWS else 1)
+    assert report["revision"] is True and report["changes"] is (sys.platform == "darwin")
     ids = report["ids"]
     assert len(ids) == len(set(ids)) == 6
     atlas, north, south, one, two, three = ids

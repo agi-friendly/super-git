@@ -1,0 +1,344 @@
+type ChangeSide = "staged" | "unstaged";
+interface ChangedPath {
+  path: string;
+  original: string | null;
+  index: string;
+  worktree: string;
+  conflict: boolean;
+}
+interface ChangeList {
+  kind: "list";
+  name: string;
+  branch: string | null;
+  head: string | null;
+  snapshot: string;
+  rows: ChangedPath[];
+}
+interface ChangeComparison {
+  kind: "diff";
+  snapshot: string;
+  row: number;
+  side: ChangeSide;
+}
+type ChangesRequest = { kind: "list" } | ChangeComparison;
+type ChangesReply = ChangeList | (ChangeComparison & { patch: string });
+
+function changeNode<K extends keyof HTMLElementTagNameMap>(tag: K, style = "", text = "") {
+  const node = document.createElement(tag);
+  if (style) node.className = style;
+  node.textContent = text;
+  return node;
+}
+
+function changeButton(label: string, press: () => void) {
+  const button = changeNode("button", "", label);
+  button.type = "button";
+  button.onclick = press;
+  return button;
+}
+
+// Escape formatting characters only for display. Matching uses the original
+// path and requests use a verified row number, never the displayed string.
+function changeLabel(value: string): string {
+  return value.replace(/[\\\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu,
+    ch => ch === "\\" ? "\\\\" : "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"));
+}
+
+function changeVersion(file: ChangedPath, side: ChangeSide): boolean {
+  return side === "staged" ? ![" ", "?"].includes(file.index) : file.worktree !== " ";
+}
+
+function changeTitle(file: ChangedPath): string {
+  const origin = file.original ? changeLabel(file.original) + " → " : "";
+  return origin + changeLabel(file.path);
+}
+
+class ChangesPane {
+  private readonly target = changeNode("strong", "changes-target");
+  private readonly search = changeNode("input");
+  private readonly filter = changeNode("select");
+  private readonly files = changeNode("div", "changes-files");
+  private readonly count = changeNode("span", "changes-count");
+  private readonly path = changeNode("div", "changes-path");
+  private readonly status = changeNode("span", "changes-notice");
+  private readonly patch = changeNode("pre", "changes-patch");
+  private readonly cancel = changeButton("Cancel", () => {
+    this.stop();
+    this.notice(this.list ? "Comparison cancelled." : "Read cancelled. Status unknown.");
+  });
+  private readonly staged = changeButton("HEAD → Index", () => void this.track(this.compare("staged")));
+  private readonly working = changeButton("Index → Working tree", () => void this.track(this.compare("unstaged")));
+  private readonly layout = changeButton("Flat list", () => {
+    this.tree = !this.tree;
+    this.layout.textContent = this.tree ? "Flat list" : "File tree";
+    this.renderFiles();
+  });
+  private tree = true;
+  private list?: ChangeList;
+  private pending?: AbortController;
+  private readonly jobs = new Set<Promise<void>>();
+  private selected?: ChangeComparison;
+  private readonly duplicates = new Set<string>();
+
+  constructor(
+    private readonly root: HTMLElement,
+    private readonly read: (request: ChangesRequest, signal: AbortSignal) => Promise<ChangesReply>,
+    back: () => void,
+  ) {
+    root.classList.add("changes-pane");
+    root.setAttribute("aria-label", "Work target changes");
+    const heading = changeNode("div", "changes-heading");
+    const leave = changeButton("Back to Log", () => { this.close(); back(); });
+    const refresh = changeButton("Refresh Changes", () => void this.refresh());
+    leave.id = "hide-changes";
+    refresh.id = "refresh-changes";
+    this.cancel.id = "cancel-changes";
+    this.staged.id = "changes-staged";
+    this.working.id = "changes-unstaged";
+    this.filter.id = "changes-filter";
+    this.layout.id = "changes-layout";
+    this.search.id = "changes-search";
+    heading.append(leave, this.target, refresh, this.cancel);
+    this.search.type = "search";
+    this.search.placeholder = "Filter paths";
+    this.search.setAttribute("aria-label", "Filter changed paths");
+    this.search.autocomplete = "off";
+    this.search.spellcheck = false;
+    this.search.maxLength = 256;
+    // Searching never opens a file or leaves the input during IME composition.
+    this.search.addEventListener("keydown", event => event.stopPropagation());
+    this.search.oninput = () => this.renderFiles();
+    this.filter.setAttribute("aria-label", "Changes to show");
+    for (const name of ["All", "Staged", "Unstaged"]) {
+      this.filter.append(new Option(name, name.toLowerCase()));
+    }
+    this.filter.onchange = () => {
+      this.clearSelection();
+      this.renderFiles();
+    };
+    const tools = changeNode("div", "changes-tools");
+    tools.append(this.filter, this.search, this.layout, this.count);
+    const sidebar = changeNode("div", "changes-sidebar");
+    sidebar.append(tools, this.files);
+    this.status.setAttribute("role", "status");
+    this.patch.setAttribute("aria-label", "Read-only comparison");
+    this.patch.tabIndex = 0;
+    const versions = changeNode("div", "changes-versions");
+    versions.append(this.staged, this.working);
+    const viewer = changeNode("div", "changes-viewer");
+    viewer.append(this.path, versions, this.status, this.patch);
+    const body = changeNode("div", "changes-body");
+    body.append(sidebar, viewer);
+    root.replaceChildren(heading, body);
+    this.close();
+  }
+
+  open() {
+    this.close();
+    this.root.hidden = false;
+    return this.refresh();
+  }
+
+  close() {
+    this.root.hidden = true;
+    this.search.value = "";
+    this.filter.value = "all";
+    this.clearList();
+  }
+
+  // A superseded request may still be crossing the native cancellation
+  // boundary. Waiting for only the newest task would miss a late repaint.
+  private async track(job: Promise<void>) {
+    this.jobs.add(job);
+    try { await job; }
+    finally { this.jobs.delete(job); }
+  }
+
+  async settled() {
+    while (this.jobs.size) await Promise.all(this.jobs);
+  }
+
+  private stop() {
+    this.pending?.abort();
+    this.pending = undefined;
+    this.cancel.hidden = true;
+  }
+
+  private begin() {
+    this.stop();
+    this.pending = new AbortController();
+    this.cancel.hidden = false;
+    return this.pending;
+  }
+
+  private notice(message: string, warning = false) {
+    this.status.textContent = message;
+    this.status.classList.toggle("warning", warning);
+  }
+
+  private clearSelection() {
+    this.stop();
+    this.selected = undefined;
+    this.path.textContent = "";
+    this.patch.textContent = "";
+    for (const button of [this.staged, this.working]) {
+      button.disabled = true;
+      button.setAttribute("aria-pressed", "false");
+    }
+    this.working.textContent = "Index → Working tree";
+    this.notice("");
+  }
+
+  private clearList() {
+    this.clearSelection();
+    this.list = undefined;
+    this.duplicates.clear();
+    this.target.textContent = "";
+    this.target.title = "";
+    this.files.replaceChildren();
+    this.count.textContent = "";
+    this.search.disabled = this.filter.disabled = this.layout.disabled = true;
+  }
+
+  refresh() {
+    return this.track(this.readList());
+  }
+
+  private async readList() {
+    if (this.root.hidden) return;
+    const previous = this.selected;
+    this.clearList();
+    const current = this.begin();
+    this.notice("Checking the pinned work target…");
+    try {
+      const list = await this.read({ kind: "list" }, current.signal);
+      if (this.pending !== current) return;
+      if (list.kind !== "list" || !/^[a-f0-9]{64}$/.test(list.snapshot)) throw Error();
+      this.pending = undefined;
+      this.cancel.hidden = true;
+      this.list = list;
+      this.target.textContent = ["Work Target", changeLabel(list.name),
+        changeLabel(list.branch ?? "Detached HEAD"), list.head ?? "Unborn"].join(" · ");
+      this.target.title = this.target.textContent;
+      this.staged.textContent = list.head ? "HEAD → Index" : "Empty tree → Index";
+      const seen = new Set<string>();
+      for (const row of list.rows) {
+        if (seen.has(row.path)) this.duplicates.add(row.path);
+        seen.add(row.path);
+      }
+      this.search.disabled = this.filter.disabled = this.layout.disabled = false;
+      this.renderFiles();
+      if (previous?.snapshot === list.snapshot) await this.select(previous.row, previous.side);
+    } catch {
+      if (this.pending !== current) return;
+      this.clearList();
+      this.notice("Working status unknown. Check the pinned target and refresh Changes.", true);
+    }
+  }
+
+  private renderFiles() {
+    const list = this.list;
+    if (!list) return;
+    const query = this.search.value.normalize("NFC").toLowerCase();
+    const filter = this.filter.value;
+    const folders = new Map<string, HTMLDetailsElement>();
+    const fragment = document.createDocumentFragment();
+    let shown = 0;
+    let hasSelection = false;
+    list.rows.forEach((file, row) => {
+      if (filter === "staged" && !changeVersion(file, "staged")) return;
+      if (filter === "unstaged" && !changeVersion(file, "unstaged")) return;
+      if (query && ![file.path, file.original ?? ""].some(p => p.normalize("NFC").toLowerCase().includes(query))) return;
+      shown++;
+      const parts = file.path.split("/");
+      let parent: HTMLElement | DocumentFragment = fragment;
+      // Avoid arbitrary DOM depth when a checkout has deeply nested paths.
+      if (this.tree && parts.length <= 16) {
+        let prefix = "";
+        while (parts.length > 1) {
+          const name = parts.shift()!;
+          prefix += name + "/";
+          let folder = folders.get(prefix);
+          if (!folder) {
+            folder = changeNode("details");
+            folder.open = true;
+            folder.append(changeNode("summary", "", changeLabel(name) + "/"));
+            folders.set(prefix, folder);
+            parent.append(folder);
+          }
+          parent = folder;
+        }
+      }
+      const button = changeButton("", () => void this.track(this.select(row)));
+      button.className = "changes-file";
+      button.dataset.row = String(row);
+      const selected = row === this.selected?.row;
+      hasSelection ||= selected;
+      button.setAttribute("aria-current", String(selected));
+      const mixed = changeVersion(file, "staged") && changeVersion(file, "unstaged");
+      let state = file.index === "?" ? "Untracked" : mixed ? "Both" :
+        changeVersion(file, "staged") ? "Staged" : "Unstaged";
+      if (file.conflict) state = "Conflict";
+      else if (this.duplicates.has(file.path)) state = "Ambiguous";
+      button.disabled = file.conflict || this.duplicates.has(file.path);
+      button.title = changeTitle(file) + " · " + state + " · Git [" + file.index + file.worktree + "]";
+      button.setAttribute("aria-label", button.title);
+      button.append(changeNode("span", "changes-name", changeLabel(parts.join("/"))),
+        changeNode("span", "changes-state", state));
+      parent.append(button);
+    });
+    this.files.replaceChildren(fragment);
+    this.count.textContent = shown + " / " + list.rows.length;
+    if (this.selected && !hasSelection) this.clearSelection();
+    if (!this.selected) {
+      this.notice(!list.rows.length ? "No changes in the verified work target." :
+        shown ? "Select a file. Conflicts and ambiguous paths cannot be compared." : "No matching changes.");
+    }
+  }
+
+  private async select(row: number, preferred?: ChangeSide) {
+    const list = this.list;
+    const file = list?.rows[row];
+    if (!list || !file || file.conflict || this.duplicates.has(file.path)) return;
+    const side = preferred ?? (this.filter.value === "unstaged" || !changeVersion(file, "staged")
+      ? "unstaged" : "staged");
+    this.selected = { kind: "diff", snapshot: list.snapshot, row, side };
+    this.path.textContent = changeTitle(file);
+    this.staged.disabled = !changeVersion(file, "staged");
+    this.working.disabled = !changeVersion(file, "unstaged");
+    this.working.textContent = file.index === "?" ? "Untracked · Raw file" : "Index → Working tree";
+    for (const button of this.files.querySelectorAll<HTMLElement>(".changes-file")) {
+      button.setAttribute("aria-current", String(button.dataset.row === String(row)));
+    }
+    await this.compare(side);
+  }
+
+  private async compare(side: ChangeSide) {
+    const selected = this.selected;
+    const file = selected && this.list?.rows[selected.row];
+    if (!selected || !file || !changeVersion(file, side)) return;
+    const current = this.begin();
+    const request = this.selected = { ...selected, side };
+    this.staged.setAttribute("aria-pressed", String(side === "staged"));
+    this.working.setAttribute("aria-pressed", String(side === "unstaged"));
+    this.patch.textContent = "";
+    this.notice("Reading the selected version…");
+    try {
+      const reply = await this.read(request, current.signal);
+      if (this.pending !== current) return;
+      if (reply.kind !== "diff" || reply.snapshot !== request.snapshot ||
+          reply.row !== request.row || reply.side !== request.side) throw Error();
+      this.patch.textContent = reply.patch;
+      this.patch.scrollTop = this.patch.scrollLeft = 0;
+      this.notice("Read-only comparison. Refresh after external edits.");
+    } catch {
+      if (this.pending !== current) return;
+      this.notice("Cannot verify this version. Refresh Changes or inspect the file in Git.", true);
+    } finally {
+      if (this.pending === current) {
+        this.pending = undefined;
+        this.cancel.hidden = true;
+      }
+    }
+  }
+}

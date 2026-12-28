@@ -25,6 +25,16 @@ proofs. A proposal can grant only reviewed rows. The web UI can arrange
 saved IDs and switch the viewing scope. A saved position is restored
 only after matching the full SHA in a freshly verified history.
 
+### Tauri inspection
+
+The revision dialog obtains a grant from a verified log page, then uses
+short-lived native handles for tree entries and parent comparisons. The
+committed snapshot never falls back to the working filesystem. A separate
+worker operation checks the pinned synthetic sample for the Changes pane.
+The native window has independent cancellation generations for the log,
+revision inspection and working comparisons. Verify the current authority
+again before publishing results. These operations do not invoke a writer.
+
 ## Trial entry point
 
 The native [profile chooser](adr/0015-unified-trial.md) runs before session

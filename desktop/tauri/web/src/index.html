@@ -17,6 +17,7 @@
     </div>
     <button type="button" id="manager-toggle" hidden>Manager</button>
     <nav id="repos" aria-label="Repositories"></nav>
+    <button id="show-changes" type="button" hidden>Changes</button>
     <span id="mode"></span>
     <button id="second" type="button" hidden title="Open another independent log window">New Window</button>
   </header>
@@ -76,12 +77,13 @@
       </dl>
     </section>
   </main>
+  <section id="change-view" hidden></section>
   <section id="manager" aria-label="Repo Manager" hidden></section>
 
   <footer>
     <span>Read-only</span>
     <span>Local refs at load</span>
-    <span>Working status unavailable</span>
+    <span id="status-scope">Working status unavailable</span>
     <span id="pinned">No work target or draft</span>
   </footer>
   <span id="hint">Find highlights matching loaded commits. Find Next scans forward up to 1,000 more at a time. Use arrows to navigate, Shift for ranges, Control or Command to add individual rows.</span>

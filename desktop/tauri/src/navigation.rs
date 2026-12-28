@@ -33,6 +33,7 @@ pub struct Navigation {
 }
 struct History {
     repo: usize,
+    identity: String,
     scope: String,
     snapshot: String,
     head: Option<String>,
@@ -105,6 +106,26 @@ fn validate_page(page: &Page) -> Result<Grant, String> {
 }
 
 impl Navigation {
+    pub fn anchor(&self, ticket: &str, row: usize) -> Result<crate::revision::Anchor, String> {
+        let history = self.current.as_ref().ok_or(INVALID)?;
+        let (&offset, grant) = history
+            .grants
+            .iter()
+            .find(|(_, g)| g.ticket == ticket)
+            .ok_or(INVALID)?;
+        let selection = grant.rows.get(row).ok_or(INVALID)?.clone();
+        Ok(crate::revision::Anchor {
+            repo: history.repo,
+            identity: history.identity.clone(),
+            scope: history.scope.clone(),
+            snapshot: history.snapshot.clone(),
+            head: history.head.clone(),
+            branch: history.branch.clone(),
+            offset,
+            selection,
+        })
+    }
+
     // Persist the native row, not a SHA or offset supplied by the webview.
     pub fn reading(
         &self,
@@ -229,7 +250,8 @@ impl Navigation {
             let at = page.offset;
             // Check either seam, including backwards jumps and refetches of
             // pages evicted by the renderer's bounded viewport.
-            if &page.snapshot != snapshot
+            if live.identity != page.identity
+                || &page.snapshot != snapshot
                 || live.snapshot != page.snapshot
                 || page.repo != live.repo
                 || page.scope != live.scope
@@ -263,6 +285,7 @@ impl Navigation {
                     .collect(),
             );
             self.current = Some(History {
+                identity: page.identity.clone(),
                 repo: page.repo,
                 scope: page.scope.clone(),
                 snapshot: page.snapshot.clone(),

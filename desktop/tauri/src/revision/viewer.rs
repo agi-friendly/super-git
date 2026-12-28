@@ -1,0 +1,218 @@
+use super::{Action, Anchor, Body, Details, Entry, Mode, Output, Plan, Preview, Request, INVALID};
+use serde::Serialize;
+
+#[derive(Default)]
+pub struct Viewer {
+    ticket: String,
+    anchor: Option<Anchor>,
+    directory: String,
+    children: Vec<(String, bool)>,
+    comparisons: Option<Comparisons>,
+}
+
+struct Comparisons {
+    token: String,
+    edges: Vec<(String, Option<String>)>,
+}
+
+#[derive(Serialize)]
+pub struct Reply {
+    ticket: String,
+    repo: usize,
+    source: String,
+    scope: String,
+    selection: String,
+    #[serde(flatten)]
+    view: View,
+}
+
+// No host path, identity or Git path token is needed for navigation.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum View {
+    Details {
+        details: Details,
+    },
+    Files {
+        action: &'static str,
+        entries: Vec<Entry>,
+        #[serde(flatten)]
+        preview: Preview,
+    },
+}
+
+impl Viewer {
+    pub fn plan(&self, request: &Request, opening: Option<Anchor>) -> Result<Plan, String> {
+        let previous = self.ticket.clone();
+        if let Request::Open { ticket, row, mode } = request {
+            // The host already resolved this page ticket and row against
+            // this window's Navigation. A viewer ticket cannot open a log.
+            let anchor = opening.ok_or(INVALID)?;
+            if ticket.is_empty() || *row >= 100 {
+                return Err(INVALID.into());
+            }
+            let action = match mode {
+                Mode::Details => Action::Details,
+                Mode::Files => Action::Tree(String::new()),
+                Mode::Head if anchor.head.is_some() => Action::Head,
+                Mode::Head => return Err("The viewed checkout has no HEAD commit.".into()),
+            };
+            return Ok(Plan {
+                anchor,
+                action,
+                previous,
+            });
+        }
+        if opening.is_some() {
+            return Err(INVALID.into());
+        }
+        let anchor = self.anchor.clone().ok_or(INVALID)?;
+        let action = match request {
+            Request::Browse { ticket, index } if ticket == &self.ticket => {
+                let (token, folder) = self.children.get(*index).ok_or(INVALID)?;
+                if *folder {
+                    Action::Tree(token.clone())
+                } else {
+                    Action::Blob(token.clone())
+                }
+            }
+            Request::Ancestor { ticket, depth } if ticket == &self.ticket => {
+                Action::Tree(ancestor(&self.directory, *depth)?.into())
+            }
+            Request::History { ticket, index } if ticket == &self.ticket => {
+                let token = match index {
+                    Some(i) => &self.children.get(*i).ok_or(INVALID)?.0,
+                    None => &self.directory,
+                };
+                Action::History(token.clone())
+            }
+            Request::Compare { ticket, index } if ticket == &self.ticket => {
+                let comparisons = self.comparisons.as_ref().ok_or(INVALID)?;
+                let (revision, parent) = comparisons.edges.get(*index).ok_or(INVALID)?;
+                Action::Diff {
+                    token: comparisons.token.clone(),
+                    revision: revision.clone(),
+                    parent: parent.clone(),
+                }
+            }
+            _ => return Err(INVALID.into()),
+        };
+        Ok(Plan {
+            anchor,
+            action,
+            previous,
+        })
+    }
+
+    pub fn publish(&mut self, plan: Plan, output: Output) -> Result<Reply, String> {
+        // A single path at one SHA can yield multiple valid responses (a
+        // blob or a patch against either parent). Match the exact request.
+        if plan.previous != self.ticket
+            || output.snapshot.is_empty()
+            || plan.anchor != output.anchor
+            || plan.action != output.action
+        {
+            return Err(INVALID.into());
+        }
+        let mut anchor = plan.anchor;
+        if matches!(plan.action, Action::Head) {
+            anchor.scope = "HEAD".into();
+            anchor.offset = 0;
+            anchor.selection = anchor.head.clone().ok_or(INVALID)?;
+            anchor.snapshot = output.snapshot;
+        } else if anchor.snapshot != output.snapshot {
+            return Err(INVALID.into());
+        }
+
+        let view = match output.body {
+            Body::Details(details) => {
+                // The log grants object inspection only. A work receipt has
+                // a separate source of authority and is never implied here.
+                if !matches!(plan.action, Action::Details)
+                    || details.verified
+                    || details.sha != anchor.selection
+                {
+                    return Err(INVALID.into());
+                }
+                *self = Self::default();
+                View::Details { details }
+            }
+            Body::Files(files) => {
+                if files.selection != anchor.selection || files.token != plan.action.token() {
+                    return Err(INVALID.into());
+                }
+                let mut entries = Vec::new();
+                let action = match plan.action {
+                    Action::Tree(_) | Action::Head => {
+                        self.directory = files.token;
+                        self.anchor = Some(anchor.clone());
+                        self.comparisons = None;
+                        self.children = files
+                            .entries
+                            .into_iter()
+                            .map(|node| {
+                                let folder = node.display.kind == "tree";
+                                entries.push(node.display);
+                                (node.token, folder)
+                            })
+                            .collect();
+                        "tree"
+                    }
+                    Action::History(_) => {
+                        self.comparisons = Some(Comparisons {
+                            token: files.token,
+                            edges: files
+                                .preview
+                                .history
+                                .iter()
+                                .map(|row| (row.revision.clone(), row.parent.clone()))
+                                .collect(),
+                        });
+                        "history"
+                    }
+                    Action::Blob(_) => {
+                        self.comparisons = None;
+                        "blob"
+                    }
+                    Action::Diff { .. } => "diff",
+                    Action::Details => return Err(INVALID.into()),
+                };
+                View::Files {
+                    action,
+                    entries,
+                    preview: files.preview,
+                }
+            }
+        };
+        self.ticket = uuid::Uuid::new_v4().to_string();
+        Ok(Reply {
+            ticket: self.ticket.clone(),
+            repo: anchor.repo,
+            source: output.source,
+            scope: anchor.scope,
+            selection: anchor.selection,
+            view,
+        })
+    }
+}
+
+// Slash is one encoded Git byte (2f). A substring search on a hex token
+// could mistake the low and high nibbles of adjacent bytes for a slash.
+fn ancestor(token: &str, depth: usize) -> Result<&str, String> {
+    if token.is_empty() {
+        return Err(INVALID.into());
+    }
+    if depth == 0 {
+        return Ok("");
+    }
+    token
+        .as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .enumerate()
+        .filter(|(_, byte)| *byte == b"2f")
+        .nth(depth - 1)
+        .and_then(|(index, _)| token.get(..index * 2))
+        .ok_or_else(|| INVALID.into())
+}

@@ -27,6 +27,16 @@ a checkout. It grants no Git operation. Workspace files never import
 the AppKit registry or approvals. Reject stale, locked and malformed
 state without replacing it.
 
+For Tauri revision inspection the host resolves a window-local page ticket
+and row, then verifies the exact source and scope. The native viewer retains
+path tokens and parent choices. Manager Practice limits direct selection,
+family approval and subsequent linked metadata to its example root before
+following a pointer. On macOS the only working comparison is the fixed
+synthetic Map checkout in that profile. Recheck the actual pinned member,
+HEAD, status records, file side and index independently of Viewing. Never
+treat that comparison as an approval or an ordinary checkout as clean
+under an isolated Git configuration.
+
 ## Principles
 
 ### JSON First

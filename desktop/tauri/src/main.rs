@@ -1,9 +1,12 @@
 //! The trusted launcher owns profile and folder selection. A webview can
 //! request native review, but cannot supply a checkout path or authorize Git writes.
+mod changes;
 mod discovery;
+mod inspection;
 mod navigation;
 mod organizer;
 mod reader;
+mod revision;
 mod session;
 mod worker;
 mod workspace;
@@ -76,6 +79,7 @@ struct AppInfo {
     practice: bool,
     workspace: Option<workspace::Snapshot>,
     scan_available: bool,
+    sample_changes: bool,
 }
 
 #[tauri::command]
@@ -95,6 +99,9 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
     Ok(AppInfo {
         workspace: if i == 0 { workspace } else { None },
         scan_available: cfg!(target_os = "macos"),
+        sample_changes: i == 0
+            && host.organizer.as_ref().is_some_and(|m| m.practice())
+            && cfg!(target_os = "macos"),
         key,
         repos,
         check: host.check,
@@ -411,7 +418,17 @@ fn run() -> Result<(), String> {
             opening: AtomicBool::new(false),
         })
         .invoke_handler(tauri::generate_handler![
-            catalog, history, cancel, report, second, organize, dismiss, remember
+            catalog,
+            history,
+            cancel,
+            report,
+            second,
+            organize,
+            dismiss,
+            remember,
+            inspection::inspect_revision,
+            inspection::cancel_panel,
+            inspection::sample_changes
         ])
         .setup(|app| {
             create_view(app.handle(), false)?;
