@@ -25,6 +25,16 @@ proofs. A proposal can grant only reviewed rows. The web UI can arrange
 saved IDs and switch the viewing scope. A saved position is restored
 only after matching the full SHA in a freshly verified history.
 
+The macOS [closed profile copy](../desktop/tauri/README.md#copy-a-closed-appkit-profile-on-this-mac)
+runs at launch before any webview is created. The trusted local launcher
+supplies an explicit source and a private Organizer base. Rust locks
+the original, parses a bounded in-memory copy and verifies the entire
+direct family using the existing isolated readers. A second confirmation
+precedes revalidation. Fresh workspace records, space IDs and draft
+versions go through the normal store. The host reopens and compares
+the saved state before publishing the directory with an exclusive rename.
+The ordinary Organizer can reopen it by ID. No renderer import API exists.
+
 ### Tauri inspection
 
 The revision dialog obtains a grant from a verified log page, then uses

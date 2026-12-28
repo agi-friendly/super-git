@@ -1,3 +1,6 @@
+#[cfg(target_os = "macos")]
+pub(crate) mod handoff;
+
 use super::drafts::Drafts;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

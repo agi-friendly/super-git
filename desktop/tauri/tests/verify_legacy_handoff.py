@@ -166,7 +166,7 @@ def native_tests():
     return binary
 
 
-def replay(binary, root, proposal, phase):
+def replay(binary, root, proposal, phase, copy_id=""):
     # A native save has no Git dependency. Detect attempts separately
     # from fingerprint checks, since even failed calls may leave no trace.
     guard = root / "guard"
@@ -176,12 +176,12 @@ def replay(binary, root, proposal, phase):
         (guard / "git").write_text('#!/bin/sh\n: > "$HANDOFF_MARKER"\nexit 99\n')
         (guard / "git").chmod(0o700)
     env = dict(practice.isolated(root / "home"), PATH=str(guard),
-               HANDOFF_MARKER=str(marker), HANDOFF_PHASE=phase)
+               HANDOFF_MARKER=str(marker), HANDOFF_PHASE=phase, HANDOFF_ID=copy_id)
     result = subprocess.run([binary, "--ignored", "--exact", "--nocapture", "workspace::tests::handoff::private_copy"],
                             input=json.dumps(proposal).encode(), env=env, cwd=root,
                             check=True, stdout=subprocess.PIPE, timeout=30)
     assert not marker.exists() and b"1 passed" in result.stdout
-    if phase == "restart":
+    if phase in ("restart", "copy"):
         line, = [line for line in result.stdout.splitlines() if line.startswith(b"HANDOFF ")]
         return json.loads(line.removeprefix(b"HANDOFF "))
 
@@ -257,6 +257,10 @@ def main():
     assert saved == fingerprint(root / "profile")
     assert source == fingerprint(original) and preserved == fingerprint(copy) and before == fingerprint(repos)
 
+    from profile_copy import check_copy
+    product = check_copy(root, original, MESSAGE, proposal, binary, replay, verify_saved)
+    assert source == fingerprint(original) and preserved == fingerprint(copy) and before == fingerprint(repos)
+
     # AppKit may rewrite its own session on startup. Use a second private
     # copy to verify fallback without opening the original a second time.
     fallback = shutil.copytree(copy, output / "rollback")
@@ -264,7 +268,7 @@ def main():
     assert reopened["sha"] == screen["sha"] and reopened["message"] == MESSAGE
     assert plan(json.loads((fallback / "session.json").read_bytes()), *facts) == proposal
     assert source == fingerprint(original) and preserved == fingerprint(copy) and before == fingerprint(repos)
-    result = dict(checkouts=2, spaces=2, readings=proposal["readings"], refused=rejected,
+    result = dict(product=product, checkouts=2, spaces=2, readings=proposal["readings"], refused=rejected,
                   gitItems=len(before), appkitCopyReopened=True, nativeRestart=True,
                   cancelledBeforePublication=True, retryPreservedBytes=True, gitOnPathDuringRetry=False,
                   binary=hashlib.sha256(practice.APP.read_bytes()).hexdigest(),

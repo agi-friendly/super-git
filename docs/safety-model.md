@@ -27,6 +27,18 @@ a checkout. It grants no Git operation. Workspace files never import
 the AppKit registry or approvals. Reject stale, locked and malformed
 state without replacing it.
 
+Only the separate macOS [profile copy command](../desktop/tauri/README.md#copy-a-closed-appkit-profile-on-this-mac)
+can read a chosen closed AppKit session. Require a private local directory
+and an exclusive lock on the existing AppKit lock file. Fail on additional
+sidecars, unknown fields, missing identities and stale selections.
+Review the exact paths before offline family reads. Recreate only direct
+grants after comparing the authoritative checkout, admin directory,
+member generation, family, instance and branch. Leave picks, operations
+and approvals in AppKit. The only publication is a fresh sibling under
+the Organizer data root, with no overwrite or automatic retry.
+These checks detect changes at their boundaries. They cannot freeze a
+checkout or protect against a malicious process with the same user rights.
+
 For Tauri revision inspection the host resolves a window-local page ticket
 and row, then verifies the exact source and scope. The native viewer retains
 path tokens and parent choices. Manager Practice limits direct selection,

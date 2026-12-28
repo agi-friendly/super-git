@@ -12,6 +12,8 @@ pub use columns::ColumnLayout;
 pub use drafts::{DraftRequest, DraftView};
 
 mod model;
+#[cfg(target_os = "macos")]
+pub(crate) use model::handoff;
 mod store;
 #[cfg(test)]
 mod tests;

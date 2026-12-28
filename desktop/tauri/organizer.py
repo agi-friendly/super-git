@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import practice
@@ -297,6 +298,22 @@ def launch(profile, expected, check, home):
     return code
 
 
+def copied(base, identifier):
+    if str(uuid.UUID(identifier)) != identifier:
+        raise ValueError("Invalid copy identifier.")
+    root = base / f"local-copy-{identifier}"
+    profile = root / "profile"
+    private(root)
+    private(profile)
+    # Never fall through to an empty workspace on a missing copy.
+    for name in ("workspace.json", "workspace.lock"):
+        info = (profile / name).lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                or info.st_uid != os.getuid() or info.st_mode & 0o077):
+            raise ValueError("Unsafe copy.")
+    return profile
+
+
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("mode", choices=("organizer", "practice"))
@@ -305,8 +322,17 @@ def main():
     parser.add_argument("--check", action="store_true", help="Check a disposable catalog in a hidden window")
     parser.add_argument("--check-changes", action="store_true",
                         help="Test an empty macOS Organizer on new synthetic checkouts")
+    copies = parser.add_mutually_exclusive_group()
+    copies.add_argument("--copy-appkit", metavar="CLOSED_PROFILE",
+                        help="Review a closed macOS AppKit profile in Terminal and save a separate copy")
+    copies.add_argument("--copied", metavar="ID", help="Open a previously verified copy on this Mac")
     args = parser.parse_args()
     demo = args.mode == "practice"
+    if args.copy_appkit is not None or args.copied is not None:
+        if demo or sys.platform != "darwin" or args.fresh or args.check or args.check_changes:
+            parser.error("Profile copies require a separate macOS Organizer launch.")
+        if args.copy_appkit is not None and (args.setup_only or not sys.stdin.isatty() or not sys.stdout.isatty()):
+            parser.error("Review the copy in an interactive terminal.")
     if args.check and not demo:
         parser.error("--check requires Manager Practice.")
     if args.check_changes and (demo or sys.platform != "darwin" or args.fresh or args.setup_only):
@@ -315,9 +341,28 @@ def main():
         raise SystemExit("Build the release app before running Organizer.")
     practice.git_executable(os.environ.get("PATH", ""))
     base = practice.external_path(practice.dogfood_root() / "organizer/v1")
-    base.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if args.copy_appkit is not None:
+        source = Path(args.copy_appkit)
+        if (not source.is_absolute() or str(source) != args.copy_appkit or ".." in source.parts
+                or not args.copy_appkit.isprintable()
+                or base.is_relative_to(source) or source.is_relative_to(base)):
+            parser.error("Choose a separate, absolute AppKit profile directory.")
+        # APFS can resolve two Unicode spellings or case variants to the same
+        # folder. Check physical ancestry before creating even a scratch home.
+        original = practice.external_path(source).lstat()
+        if any(os.path.samestat(original, info) for parent in (base, *base.parents)
+               if (info := practice.dogfood.metadata(parent)) is not None):
+            parser.error("Choose a data root outside the closed profile.")
+    if args.copied is None:
+        base.mkdir(mode=0o700, parents=True, exist_ok=True)
     private(base)
-    if args.check_changes:
+    if args.copy_appkit is not None:
+        with tempfile.TemporaryDirectory(dir=base) as home:
+            return subprocess.call([practice.APP, "--copy-appkit", source, base],
+                                   cwd=home, env=practice.isolated(home))
+    if args.copied is not None:
+        profile, expected = copied(base, args.copied), None
+    elif args.check_changes:
         profile, expected = workspace_check(base), None
         before = digest(profile.parent / "repos")
     else:
@@ -336,6 +381,8 @@ if __name__ == "__main__":
     os.umask(0o077)
     try:
         raise SystemExit(main())
+    except KeyboardInterrupt:
+        raise SystemExit("Stopped. The AppKit profile was not changed.") from None
     except (OSError, ValueError, ImportError, subprocess.SubprocessError):
         raise SystemExit("Cannot open Organizer. Check the private data root and native picker. "
                          "Existing data kept. Use --fresh for a separate profile.") from None

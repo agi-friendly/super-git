@@ -29,7 +29,10 @@ remain separate work.
 The primary Organizer now saves column layouts and per-checkout messages.
 The macOS Organizer can compare a small set of staged versions with a
 saved draft. A proposed new index remains confined to the sealed sample.
-Git execution in Tauri, automatic family tracking and AppKit profile handoff remain separate. Committed Files and Details now use verified rows. Blame covers the
+The macOS [explicit profile copy](../desktop/tauri/README.md#copy-a-closed-appkit-profile-on-this-mac)
+supports small closed direct families. General profile migration, Git
+execution in Tauri and automatic family tracking remain separate gates.
+Committed Files and Details now use verified rows. Blame covers the
 last change of lines in a committed text snapshot. Practice can also
 [trace a range](../desktop/tauri/RANGE-TRACE-PREWORK.md) through a short
 linear history at the same path. Ordinary folders and following ranges

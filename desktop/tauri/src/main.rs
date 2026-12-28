@@ -429,6 +429,15 @@ fn run() -> Result<(), String> {
             Err(DENIED.into())
         };
     }
+    #[cfg(target_os = "macos")]
+    if args.next_if(|s| s == "--copy-appkit").is_some() {
+        return match (args.next(), args.next(), args.next()) {
+            (Some(source), Some(base), None) => {
+                workspace::handoff::copy(source.as_ref(), base.as_ref())
+            }
+            _ => Err(DENIED.into()),
+        };
+    }
     let check = args.next_if(|s| s == "--check").is_some();
     let test = !check && args.next_if(|s| s == "--probe").is_some();
     let (source, organizer) = match (

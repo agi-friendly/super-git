@@ -4,6 +4,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "macos")]
+pub(super) mod legacy;
+
 use super_git_core::git::log::read_member_generation;
 use tempfile::NamedTempFile;
 
@@ -58,8 +61,12 @@ impl Store {
             return Err(UNSAFE.into());
         }
         let parent = dir.parent().ok_or(UNSAFE)?;
-        verify_directory(parent, false)?;
-        if absent(&dir)? {
+        #[cfg(target_os = "macos")]
+        let existing_copy = legacy::is_copy(parent)?;
+        #[cfg(not(target_os = "macos"))]
+        let existing_copy = false;
+        verify_directory(parent, existing_copy)?;
+        if !existing_copy && absent(&dir)? {
             let options = fs::DirBuilder::new();
             #[cfg(unix)]
             let options = {
@@ -72,7 +79,12 @@ impl Store {
         }
         let generation = verify_directory(&dir, true)?;
         let path = dir.join("workspace.lock");
-        let lock = guarded_file(&path, true)?;
+        // A published copy must never reopen as a new, empty workspace
+        // after a lock or state file disappears.
+        let lock = guarded_file(&path, !existing_copy)?;
+        if lock.metadata().map_err(|_| UNSAFE)?.len() != 0 {
+            return Err(UNSAFE.into());
+        }
         lock.try_lock().map_err(|_| LOCKED)?;
         let mut store = Self {
             dir,
@@ -81,6 +93,9 @@ impl Store {
             saved: None,
         };
         store.saved = store.observe()?;
+        if existing_copy && store.saved.is_none() {
+            return Err(STALE.into());
+        }
         Ok(store)
     }
 
