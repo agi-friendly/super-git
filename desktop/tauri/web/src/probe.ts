@@ -155,6 +155,10 @@ async function runChecks(app: LogApp): Promise<void> {
     const oldest = active(size - 1);
     const oldestMs = Math.round(performance.now() - jumped);
     expect(h.total === size && h.offset === size - 100 && !oldest.parents.length);
+    if (repo === 0) {
+      stage = "file lines and history";
+      await checkInvestigation(app, oldest.sha);
+    }
     stage = "previous " + repo;
     scroll(7);
     // At fractional Windows DPI, WebView2 quantizes the requested scroll

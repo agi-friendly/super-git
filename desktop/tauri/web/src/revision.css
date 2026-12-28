@@ -159,3 +159,20 @@
   background: var(--muted); margin: 3px auto;
 }
 #revision-resize:hover::before, #selected-resize:hover::before { background: var(--blue); }
+
+#revision-attribution [data-origin-line] {
+  padding: 0; height: auto; font: inherit; border: 0; border-radius: 0;
+  color: var(--blue); background: transparent; text-decoration: underline;
+}
+#revision-origin {
+  display: flex; gap: 10px; align-items: center; padding: 8px 0;
+  position: sticky; top: -12px; background: var(--surface); z-index: 1;
+  font-size: 12px; overflow-wrap: anywhere;
+}
+#revision-back-blame { flex: none; }
+#revision-edges button[data-origin-match] {
+  box-shadow: inset 3px 0 var(--blue); padding-left: 10px;
+}
+#revision-edges button[data-origin-match]:not([aria-pressed="true"]) {
+  background: var(--ref); color: var(--ref-text);
+}

@@ -544,11 +544,29 @@ secondary windows and Windows have no export controls.
 ### See who last changed each committed line
 
 Choose **Files** on one selected commit, or **HEAD Files** for the actual
-checkout tip. Preview a regular text file and choose **Blame**. For part
-of the file, enter inclusive line numbers and choose **Blame range**.
-Use **Show all lines** to expand a result and **Preview** to return.
-Hover over a revision for its full ID. A line shows its origin file and
-line number at the last change. This does not list all prior edits.
+checkout tip. Preview a regular text file and choose **Blame**. To inspect
+a range, click a line number and Shift-click its other end, or use
+Shift+Up/Down on a line number. You can also type inclusive bounds. Choose
+**Blame range** to read those lines. Moving the selection alone runs
+no Git command. **Show all lines** expands a result.
+
+Choose a revision in Blame to locate that commit in the selected file's
+history. Use Up/Down between revisions. Matching rows say **Blame match**.
+Select the parent comparison you want. Its patch covers the whole file.
+A merge may have more than one matching row. A matching ID does not prove
+that a particular parent introduced a line. Renames, merges and the
+bounded walk can leave the origin outside the displayed history.
+
+**Back to Blame** checks the file and original line range again and
+returns to the chosen line. **Preview** restores the text and the marked
+range. Changing files or closing the viewer clears the selection.
+The original log, work target and draft remain independent.
+
+Try it without a working folder in **Practice**. On **Map 1k**, choose
+**Oldest** and select the root commit. Open **Files**, preview `map.txt`,
+choose line 1 and **Blame range**, then choose the revision and its empty
+tree comparison. At the newest commit the same line can be older than
+the examined history.
 
 The reader accepts up to 256 KiB and 2,000 lines. Linked checkouts,
 shallow histories, binary files and symlinks can have no attribution.
@@ -738,6 +756,7 @@ python3 -I -B tests/verify_ref_review.py
 ./Workspace.command --check
 python3 -I -B tests/verify_reader.py
 python3 -I -B tests/verify_blame.py
+python3 -I -B tests/verify_file_investigation.py
 ./ManagerPractice.command --check
 ./Organizer.command --check-changes
 python3 -I -B tests/verify_workspace_changes.py
@@ -754,6 +773,7 @@ py -3 -I -B tests/verify_ref_review.py
 .\Workspace.cmd --check
 py -3 -I -B tests/verify_reader.py
 py -3 -I -B tests/verify_blame.py
+py -3 -I -B tests/verify_file_investigation.py
 .\ManagerPractice.cmd --check
 ```
 

@@ -16,8 +16,8 @@ const source = ["blame", "revision"].map(name =>
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.None },
 });
-const { blameMatches, blameRange, renderBlame, blameControls, blameLineCount, RevisionPanel } = new vm.Script(
-  outputText + "\n({blameMatches, blameRange, renderBlame, blameControls, blameLineCount, RevisionPanel})"
+const { blameMatches, blameRange, renderBlame, blameControls, blameLineCount, RevisionPanel, matchesOrigin, originMatches } = new vm.Script(
+  outputText + "\n({blameMatches, blameRange, renderBlame, blameControls, blameLineCount, RevisionPanel, matchesOrigin, originMatches})"
 ).runInNewContext({ document: { createElement: node }, window: { sg } });
 const sha = "a".repeat(40);
 const payload = {
@@ -87,7 +87,7 @@ function viewer() {
     dialog: { open: true, close() { this.open = false; } },
     source: node("div"), status: node("div"), alert: node("div"), body: node("div"),
     path: node("div"), area: node("div"), filter: node("input"), list: node("div"),
-    ticket: "blob-ticket", generation: 12, selected: 1,
+    ticket: "blob-ticket", generation: 12, selected: 1, fileVersion: 0,
     anchor: { repo: 1, scope: "HEAD", sha },
   });
 }
@@ -217,4 +217,113 @@ test("a superseded trace cannot update a new selection or a closed viewer", asyn
   assert.deepEqual(cancelled, [13]);
   assert.equal(panel.ticket, "");
   assert.equal(panel.body.children.length, 0);
+});
+
+function investigation() {
+  const panel = viewer();
+  panel.items = [{}, {kind: "blob", name: "notes", mode: "100644", oid: "c".repeat(40)}];
+  panel.body.scrollTop = 110;
+  panel.body.scrollLeft = 15;
+  const origin = {
+    entry: panel.items[1], index: 1, label: payload.label, total: 1,
+    range: payload.range, line: 1, revision: payload.lines[0].revision, top: 110, left: 15,
+  };
+  return { panel, origin };
+}
+
+test("find a full origin in this file only, retaining every matching parent in native order", () => {
+  const samePrefix = "b".repeat(39) + "d";
+  const merge = "b".repeat(40);
+  const rows = [samePrefix, merge, merge, sha].map((revision, i) => ({
+    revision, parent: String(i).repeat(40), label: "same display path",
+  }));
+  assert.deepEqual(Array.from(originMatches(rows, merge)), [1, 2]);
+  assert.deepEqual(Array.from(originMatches(rows, merge.slice(0, 12))), []);
+  assert.deepEqual(Array.from(originMatches(rows, "f".repeat(40))), []);
+  assert.deepEqual(Array.from(originMatches([], merge)), []);
+});
+
+test("a blame line asks for history by ticket and index only; detached controls cannot redirect it", () => {
+  const {panel, origin} = investigation(), requests = [];
+  panel.request = (request, selected) => requests.push([request, selected]);
+  const click = panel.fromBlame(payload);
+  click({...payload.lines[0]});
+  panel.area.inert = true;
+  click(payload.lines[0]);
+  panel.area.inert = false;
+  panel.ticket = "rotated";
+  click(payload.lines[0]);
+  panel.ticket = "blob-ticket";
+  click(payload.lines[0]);
+  panel.selected = 0;
+  click(payload.lines[0]);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(requests[0])), [{kind:"history", ticket:"blob-ticket", index:1}, origin]);
+});
+
+test("restoring the line requires fresh file, range and full revision evidence", () => {
+  const {origin} = investigation();
+  assert(matchesOrigin(payload, origin));
+  for (const changed of [{total_lines:2}, {label:"other"}, {range:null}, {lines:[]},
+    {lines:[{...payload.lines[0],revision:"b".repeat(39)+"f"}]}]) {
+    assert(!matchesOrigin({...payload, ...changed}, origin));
+  }
+});
+
+const blob = {kind:"files", action:"blob", ticket:"new-blob", selection:sha, scope:"HEAD",
+  repo:1, source:"demo", text:"literal\n", label:payload.label, notice:null,
+  partial:false, blame_available:true, trace_available:false};
+
+test("a failed Back read cannot show old attribution or use an unrelated grant", async () => {
+  for (const bad of [{repo:3}, {selection:"d".repeat(40)}, {scope:"ALL"},
+    {label:"other"}, {notice:"busy"}, {ticket:"blob-ticket"}, {blame_available:false},
+    {text:"line\nextra\n"}, {partial:true}]) {
+    const {panel, origin} = investigation(), calls = [];
+    sg.revision = async (_, request) => { calls.push(request); return {...blob, ...bad}; };
+    panel.request({kind:"browse", ticket:panel.ticket, index:1}, origin);
+    await panel.settled();
+    assert.equal(calls.length, 1);
+    assert(!panel.ticket && !panel.body.children.length && panel.alert.textContent);
+  }
+});
+
+test("Back rotates tickets and closing cancels the second read without publishing a late result", async () => {
+  const {panel, origin} = investigation(), calls = [], cancelled = [];
+  let complete, ready;
+  const second = new Promise(resolve => { ready = resolve; });
+  sg.cancelRevision = async generation => cancelled.push(generation);
+  sg.revision = async (generation, request) => {
+    calls.push([generation, request]);
+    if (calls.length === 1) return blob;
+    ready();
+    return new Promise(resolve => { complete = resolve; });
+  };
+  panel.request({kind:"browse", ticket:panel.ticket, index:1}, origin);
+  await second;
+  assert(panel.area.inert);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+    [13, {kind:"browse", ticket:"blob-ticket", index:1}],
+    [14, {kind:"blame", ticket:"new-blob", range:payload.range}],
+  ]);
+  panel.close();
+  complete(reply);
+  await panel.settled();
+  assert.deepEqual(cancelled, [14]);
+  assert(!panel.ticket && !panel.body.children.length && !panel.alert.textContent);
+});
+
+test("changing A to B and back cannot revive detached actions on the same ticket", () => {
+  const {panel} = investigation(), sent = [];
+  panel.request = request => sent.push(request.kind);
+  const previous = panel.fromBlame(payload), previousRange = panel.chooseBlame();
+  for (const index of [0, 1]) {
+    panel.selected = index;
+    panel.clearFile();
+  }
+  previous(payload.lines[0]);
+  previousRange(null);
+  assert.deepEqual(sent, []);
+  panel.fromBlame(payload)(payload.lines[0]);
+  panel.chooseBlame()(null);
+  assert.deepEqual(sent, ["history", "blame"]);
 });

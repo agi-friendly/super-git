@@ -1,6 +1,72 @@
+async function checkBlameRoundTrip(app: LogApp, root: string, click: (selector: string) => Promise<void>) {
+  const dialog = ui<HTMLDialogElement>("revision-view");
+  const before = app.evidence();
+  function expect(ok: unknown): asserts ok {
+    if (!ok) throw Error("revision blame round trip");
+  }
+  const link = dialog.querySelector<HTMLButtonElement>('button[data-origin-line="1"]');
+  expect(link && link.title.includes(root));
+  await click('button[data-origin-line="1"]');
+  expect(dialog.querySelectorAll("[data-origin-match]").length === 1 &&
+    !dialog.querySelector("[data-revision-edge][aria-pressed=true]"));
+  const edge = dialog.querySelector<HTMLButtonElement>("[data-origin-match]")!;
+  expect(edge.title === "Empty tree → " + root);
+  await click("[data-origin-match]");
+  expect(ui("revision-diff").textContent?.includes("+journey"));
+  await click("#revision-back-blame");
+  const restored = dialog.querySelector<HTMLButtonElement>('button[data-origin-line="1"]');
+  expect(restored && restored !== link && document.activeElement === restored && restored.title.includes(root));
+  const current = app.revision["ticket"];
+  link.click();
+  edge.click();
+  expect(app.revision["ticket"] === current && !ui("revision-area").inert);
+  expect(JSON.stringify(app.evidence()) === JSON.stringify(before));
+}
+
+// Exercise the normal Files action on the actual Practice root commit.
+async function checkInvestigation(app: LogApp, root: string) {
+  const dialog = ui<HTMLDialogElement>("revision-view");
+  const before = app.evidence();
+  const revision = app.history.revision;
+  const workspace = app.workspace;
+  const click = async (id: string) => {
+    const button = dialog.querySelector<HTMLButtonElement>(id);
+    if (!button || button.disabled || button.closest("[inert],[hidden]")) throw Error(id);
+    button.click();
+    await app.revision.settled();
+    if (ui("revision-alert").textContent) throw Error(id);
+  };
+  function expect(ok: unknown): asserts ok {
+    if (!ok) throw Error("Committed investigation");
+  }
+  try {
+    ui("revision-files").click();
+    await app.revision.settled();
+    expect(dialog.open && ui("revision-source").textContent?.endsWith(root));
+    await click('[data-revision-entry="0"]');
+    await click("#revision-preview");
+    expect(ui("file-lines").textContent === "journey\n");
+    await click('button[data-file-line="1"]');
+    expect(ui<HTMLInputElement>("blame-first").value === "1" &&
+      dialog.querySelector('[data-file-line="1"]')?.getAttribute("aria-pressed") === "true");
+    await click("#blame-range");
+    await checkBlameRoundTrip(app, root, click);
+    await click("#revision-preview");
+    expect(ui("file-lines").textContent === "journey\n" &&
+      dialog.querySelector('[data-file-line="1"]')?.getAttribute("aria-pressed") === "true");
+  } finally {
+    if (dialog.open) app.revision.close();
+  }
+  const after = app.evidence();
+  expect(app.history.revision === revision && app.workspace === workspace && before.repo === after.repo &&
+    before.scope === after.scope && before.snapshot === after.snapshot && before.active === after.active &&
+    equalIds(before.selected, after.selected) && before.first === after.first &&
+    Math.abs(before.pixel - after.pixel) * devicePixelRatio <= 1);
+}
+
 // Hidden ManagerPractice only. Use the same controls, page tickets and
 // worker as a normal viewer. Never send paths, revisions or marker tokens.
-async function checkRevision(app: LogApp): Promise<void> {
+async function checkRevision(app: LogApp, restart: boolean): Promise<void> {
   let stage = "revision source";
   const log = app.history;
   const dialog = ui<HTMLDialogElement>("revision-view");
@@ -90,6 +156,9 @@ async function checkRevision(app: LogApp): Promise<void> {
     stage = "revision root line trace";
     await click('button[data-revision-entry="0"]');
     await click("#revision-preview");
+    const number = button('[data-file-line="1"]');
+    number.click();
+    expect(ui("file-lines").textContent === "journey\n" && number.getAttribute("aria-pressed") === "true");
     const rootBlob = app.revision["ticket"];
     const trace = { kind: "trace", ticket: rootBlob, range: { first: 1, last: 1 } } as const;
     const injected = { ...trace, token: "forged" };
@@ -106,6 +175,15 @@ async function checkRevision(app: LogApp): Promise<void> {
     managerStage("root-blame");
     await click("#blame-all");
     attribution("HEAD", oldest, oldest);
+    // On restart the existing draft check below must still find the exact
+    // saved message after investigating a commit other than the draft HEAD.
+    if (restart) {
+      stage = "revision saved work and line history";
+      await checkBlameRoundTrip(app, oldest, click);
+      attribution("HEAD", oldest, oldest);
+      expect(app.workspace.target === target && app.workspace.viewing === saved.repo &&
+        layout === JSON.stringify([app.workspace.tabs, app.workspace.spaces]));
+    }
     managerStage("root-history");
     stage = "revision root comparison";
     await click("#revision-close");

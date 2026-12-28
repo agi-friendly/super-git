@@ -393,7 +393,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       managerStage("columns");
       await checkColumns(app);
       managerStage("revision");
-      await checkRevision(app);
+      await checkRevision(app, restart);
       stage = "pinned changes";
       if (app.info.sample_changes) managerStage("changes");
       if (app.info.sample_changes) await checkChanges(app);
