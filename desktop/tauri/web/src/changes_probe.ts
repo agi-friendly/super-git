@@ -1,6 +1,6 @@
-// Manager Practice only. Exercise the same controls and native reads as the
-// visible window. The launcher independently checks the fixture fingerprint.
-async function checkChanges(app: LogApp): Promise<void> {
+// Both hidden checks use the same Map fixture and visible controls. The
+// ordinary Organizer has a staged-only review, separate from sample previews.
+async function checkChanges(app: LogApp, reviewPinned?: (head: string) => Promise<void>): Promise<void> {
   function expect(value: unknown, step: string): asserts value {
     if (!value) throw Error("Changes check failed · " + step);
   }
@@ -12,7 +12,7 @@ async function checkChanges(app: LogApp): Promise<void> {
   }
 
   const state = app.workspace;
-  expect(app.info.check && !app.info.secondary && app.changes && state, "primary practice window");
+  expect(app.info.check && !app.info.secondary && app.changes && state, "primary organizer window");
   const pane = app.changes;
   const map = state.entries.find(entry => entry.name === "Map 1k");
   const other = state.entries.find(entry => !entry.main && state.tabs.includes(entry.id));
@@ -136,9 +136,249 @@ async function checkChanges(app: LogApp): Promise<void> {
   version("notes/길 안내.txt", "unstaged");
   expect(ui<HTMLButtonElement>("changes-staged").disabled &&
     patch() === "Untracked file • raw working copy\n+A note\n", "untracked bytes");
+  // The only visible row is untracked. Staged picks belong to the whole
+  // pinned checkout, independent of both this filter and the viewed log.
+  if (reviewPinned) {
+    const original = patch();
+    await reviewPinned(head);
+    version("notes/길 안내.txt", "unstaged");
+    expect(files().length === 1 && patch() === original, "comparison after staged review");
+  }
   await click("#hide-changes");
   await app.settled();
   sameLog(linked);
   await tab(map.id);
   sameLog(saved);
+}
+
+// The ordinary Organizer check has its own empty synthetic profile and a
+// broker that answers folder requests in a fixed order. Never emit paths,
+// patches, draft contents or raw IPC errors in the check report.
+async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
+  let stage = "workspace launch";
+
+  function expect(ok: unknown): asserts ok {
+    if (!ok) throw Error();
+  }
+
+  function state() {
+    expect(app.workspace);
+    return app.workspace;
+  }
+
+  function control<T extends HTMLElement = HTMLElement>(selector: string) {
+    const node = document.querySelector<T>(selector);
+    expect(node && !node.matches(":disabled") && !node.closest("[hidden],[inert]"));
+    return node;
+  }
+
+  async function click(selector: string) {
+    control(selector).click();
+    await app.changes?.settled();
+    await app.draft?.settled();
+    await app.settled();
+    expect(!app.evidence().error && ui("failure").hidden);
+  }
+
+  async function register(count: number) {
+    const before = state().entries.length;
+    await click("#manager-add");
+    const choices = [...document.querySelectorAll<HTMLInputElement>("input[data-candidate]:enabled")];
+    expect(choices.length === count && choices.every(choice => !choice.checked));
+    await click("#manager-select-all");
+    await click("#manager-register");
+    expect(state().entries.length === before + count && !state().tabs.length && state().target === null);
+  }
+
+  async function pin(id: number) {
+    const before = state().viewing;
+    await click("#manager-toggle");
+    await click('button[data-browse="tabs"]');
+    await click(`button[data-pin="${id}"]`);
+    await click("#manager-toggle");
+    expect(state().viewing === before && state().target === id);
+  }
+
+  const read = "#staged-review-read";
+  const close = "#staged-review-close";
+  const text = (selector: string) => control(selector).textContent ?? "";
+  const pick = (path: string) => `.preview-files label[title="${path}"] input[data-row]`;
+  const patches = () => [...document.querySelectorAll(".preview-patch")].map(node => node.textContent ?? "");
+
+  async function openReview(entry: WorkspaceEntry, head: string, count: number) {
+    expect(state().target === entry.id && state().viewing !== entry.id);
+    await click("#show-staged-review");
+    const dialog = control<HTMLDialogElement>("#staged-review-dialog[open]");
+    const target = text(".preview-target");
+    const choices = [...dialog.querySelectorAll<HTMLInputElement>(".preview-files input[data-row]")];
+    expect(entry.path && target.includes(changeLabel(entry.path)) &&
+      target.includes(entry.branch) && target.includes(head));
+    expect(choices.length === count && choices.every(box => !box.checked && !box.disabled) &&
+      ui<HTMLButtonElement>("staged-review-read").disabled && !text(".preview-result"));
+    expect(!document.querySelector("#show-preview, #preview-dialog, #preview-working, #preview-staged"));
+  }
+
+  async function reviewMap(map: WorkspaceEntry, head: string, message: string) {
+    stage = "staged subset while viewing another checkout";
+    expect(app.history.head !== head);
+    await openReview(map, head, 2);
+    await click(pick("map.txt"));
+    await click(read);
+    const single = patches();
+    expect(text(".preview-status").includes("Read-only review") &&
+      single.length === 1 && single[0].includes("-journey\n+Staged trail\n") &&
+      !single[0].includes("Working trail") && !single[0].includes("Landmarks"));
+    expect(text(".preview-included").includes("map.txt") && !text(".preview-included").includes("guide.md") &&
+      text(".preview-kept").includes("guide.md") && text(".preview-excluded").includes("map.txt") &&
+      text(".preview-untracked").normalize("NFC").includes("notes/길 안내.txt") &&
+      text(".preview-message") === message);
+
+    stage = "cancel staged pair and reject late reply";
+    await click(pick("guide.md"));
+    expect(!text(".preview-result"));
+    control(read).click();
+    await click("#staged-review-stop");
+    expect(!text(".preview-result") && text(".preview-status").includes("Read cancelled."));
+    stage = "retry staged pair";
+    await click(read);
+    const pair = patches();
+    expect(pair.length === 2 && pair.includes(single[0]) && pair.some(patch => patch.includes("+Landmarks\n")) &&
+      pair.every(patch => !patch.includes("Working trail") && !patch.includes("+A note")) &&
+      text(".preview-included").includes("guide.md") && text(".preview-message") === message);
+    await click(close);
+    stage = "staged picks reset on close";
+    await openReview(map, head, 2);
+    await click(close);
+  }
+
+  async function exercise() {
+    expect(app.info.check && !app.info.practice && !app.info.secondary && app.info.workspace_changes &&
+      !app.info.sample_changes && app.manager?.visible && app.changes && app.draft && !state().entries.length);
+    stage = "direct family registration";
+    await register(1);
+    await register(3);
+    await register(2);
+    const entries = state().entries;
+    const map = entries.find(entry => entry.main && entry.name === "Map 1k");
+    const [linked, clean, filtered] = [1, 2, 3].map(n => entries.find(entry => entry.branch === "review-" + n));
+    expect(map && linked && clean && filtered && entries.every(entry => entry.available) &&
+      linked.family === clean.family && filtered.family !== linked.family);
+    stage = "open workspace tabs";
+    const tabs = [map.id, linked.id, clean.id, filtered.id];
+    let linkedHead: string | null = null;
+    for (const id of tabs) {
+      if (!app.manager.visible) await click("#manager-toggle");
+      await click(`button[data-open="${id}"]`);
+      expect(!app.manager.visible && state().viewing === id && state().target === map.id);
+      if (id === linked.id) linkedHead = app.history.head;
+    }
+    await click(`button[data-repo="${map.id}"]`);
+    await click("#oldest");
+    await click("#row-995");
+    const reading = app.evidence();
+    expect(reading.active && reading.active === app.row(995)?.sha && reading.first >= 900);
+    stage = "save pinned draft";
+    const message = "  Local draft\n기록 하나\n";
+    await click("#show-draft");
+    const field = control<HTMLTextAreaElement>("#draft-message");
+    expect(!field.readOnly && !field.value);
+    field.value = message;
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    await click("#draft-save");
+    expect(ui("draft-status").textContent === "Saved locally");
+    await click("#draft-close");
+
+    stage = "main staged, unstaged and cancellation";
+    await checkChanges(app, head => reviewMap(map, head, message));
+    stage = "ignored path and review refusal";
+    expect(!document.querySelector("#show-preview, #preview-dialog"));
+    // Use an otherwise valid request so bad row data cannot mask an
+    // accidentally enabled preview command in a normal workspace.
+    const signal = new AbortController().signal;
+    const list = await window.sg.changes({ kind: "list" }, signal);
+    expect(list.kind === "list" && list.rows.length === 3 &&
+      !list.rows.some(file => file.path === "ghost.ignore"));
+    const row = list.rows.findIndex(file => file.path === "map.txt" && file.index === "M");
+    expect(row >= 0);
+    const denied = await window.sg.preview({ snapshot: list.snapshot, version: "staged", rows: [row] }, signal)
+      .then(() => false, reason => reason === "This request is unavailable.");
+    expect(denied);
+
+    stage = "linked checkout comparison";
+    await pin(linked.id);
+    stage = "linked draft";
+    await click("#show-draft");
+    expect(!control<HTMLTextAreaElement>("#draft-message").value && ui("draft-status").textContent === "No saved message");
+    await click("#draft-close");
+    const shortcut = { code: "KeyD", key: "D", metaKey: true, shiftKey: true, bubbles: true, cancelable: true };
+    app.grid.dispatchEvent(new KeyboardEvent("keydown", { ...shortcut, isComposing: true }));
+    expect(ui("change-view").hidden);
+    app.grid.dispatchEvent(new KeyboardEvent("keydown", shortcut));
+    await app.changes.settled();
+    stage = "linked status";
+    const target = text(".changes-target");
+    expect(target.includes("review-1") && target.normalize("NFC").includes("기록 하나") &&
+      control(".changes-count").textContent === "1 / 1");
+    stage = "linked mixed row";
+    await click('.changes-file[title^="garden.txt · Both"]');
+    stage = "linked staged bytes";
+    const patch = () => control(".changes-patch").textContent ?? "";
+    expect(control("#changes-staged").getAttribute("aria-pressed") === "true" &&
+      patch().includes("-north\n+Linked index\n") && !patch().includes("Linked disk"));
+    stage = "linked working bytes";
+    await click("#changes-unstaged");
+    expect(control("#changes-unstaged").getAttribute("aria-pressed") === "true" &&
+      patch().includes("-Linked index\n+Linked disk\n") && !patch().includes("-north"));
+    stage = "linked staged review without a draft";
+    const working = patch();
+    expect(linkedHead && linkedHead !== list.head && target.includes(linkedHead));
+    await openReview(linked, linkedHead, 1);
+    await click(pick("garden.txt"));
+    await click(read);
+    const garden = patches();
+    expect(garden.length === 1 && garden[0].includes("-north\n+Linked index\n") &&
+      !garden[0].includes("Linked disk") && text(".preview-excluded").includes("garden.txt") &&
+      text(".preview-message") === "No saved draft." && !text(".preview-result").includes(message));
+    await click(close);
+    expect(patch() === working && control("#changes-unstaged").getAttribute("aria-pressed") === "true");
+    await click("#hide-changes");
+
+    stage = "verified clean sibling";
+    await pin(clean.id);
+    await click("#show-changes");
+    expect(control(".changes-target").textContent?.includes("review-2") && !patch() &&
+      ui<HTMLButtonElement>("show-staged-review").disabled &&
+      control(".changes-count").textContent === "0 / 0" &&
+      control(".changes-notice:not(.warning)").textContent === "No changes in the verified work target.");
+    await click("#hide-changes");
+    stage = "active filter must stay unknown";
+    await pin(filtered.id);
+    await click("#show-changes");
+    expect(control(".changes-notice.warning").textContent?.includes("Working status unknown") &&
+      ui<HTMLButtonElement>("show-staged-review").disabled &&
+      !control(".changes-count").textContent && !patch() && !document.querySelector(".changes-file"));
+    await click("#hide-changes");
+
+    stage = "return to pinned draft and reading";
+    await pin(map.id);
+    await click("#show-draft");
+    expect(control<HTMLTextAreaElement>("#draft-message").value === message);
+    await click("#draft-close");
+    const after = app.evidence();
+    expect(state().viewing === map.id && state().target === map.id && sameMembers(state().tabs, tabs) &&
+      after.active === reading.active && after.snapshot === reading.snapshot && after.first === reading.first &&
+      Math.abs(after.pixel - reading.pixel) * devicePixelRatio <= 1 &&
+      JSON.stringify(after.selected) === JSON.stringify(reading.selected));
+    return { ok: true, observations: {
+      checkouts: entries.length, main: true, linked: true, ignored: true, clean: true, unknown: true,
+      cancelled: true, previewDenied: denied, draft: true, reading: true,
+      stagedSubset: true, stagedPair: true, stagedCancelled: true, linkedReview: true,
+    } };
+  }
+
+  const report = await exercise().catch(error => ({
+    ok: false, reason: error instanceof Error && error.message.startsWith("Changes check failed · ") ?
+      error.message : stage,
+  }));
+  await window.sg.report(JSON.stringify(report));
 }

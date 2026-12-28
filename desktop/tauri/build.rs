@@ -19,7 +19,7 @@ fn main() {
         "linked_work",
         "stop_review",
         "sample_preview",
-        "sample_changes",
+        "inspect_changes",
         "save_columns",
         "draft",
     ]);

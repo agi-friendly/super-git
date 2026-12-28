@@ -304,11 +304,74 @@ fn unavailable(path: &Path, reason: &str) {
     assert_eq!(page.commits[0].sha, summary.recent[0].sha);
 }
 
+#[cfg(unix)]
+#[test]
+fn checksum_failure_must_not_hide_a_working_edit_in_either_reader() {
+    for (algorithm, width) in [("sha1", 20), ("sha256", 32)] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path();
+        git(
+            path,
+            &[
+                "init",
+                "-q",
+                "-b",
+                "main",
+                &format!("--object-format={algorithm}"),
+            ],
+        );
+        commit(path, "base\n");
+        git(
+            path,
+            &["update-index", "--index-version=2", "--force-write-index"],
+        );
+        let index = path.join(".git/index");
+        let file = path.join("route");
+        let original = fs::read(&index).unwrap();
+        assert_eq!(&original[..12], b"DIRC\0\0\0\x02\0\0\0\x01");
+        fs::write(&file, b"edit\n").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000))
+            .unwrap();
+
+        // Take the real edited file's stat fields, without its new blob ID.
+        // Git can trust that cached metadata even if the trailer is stale.
+        git(path, &["add", "route"]);
+        let edited = fs::read(&index).unwrap();
+        let mut stale = original.clone();
+        stale[12..52].copy_from_slice(&edited[12..52]);
+        assert_ne!(stale, original);
+        assert_ne!(stale[52..52 + width], edited[52..52 + width]);
+        let mut flipped = original.clone();
+        *flipped.last_mut().unwrap() ^= 1;
+        let mut absent = original.clone();
+        absent[original.len() - width..].fill(0);
+        for broken in [stale, flipped, absent] {
+            fs::write(&index, &broken).unwrap();
+            let stamp = fs::metadata(&index).unwrap().modified().unwrap();
+            unavailable(path, "checksum");
+            assert_eq!(fs::metadata(&index).unwrap().modified().unwrap(), stamp);
+            assert_eq!(fs::read(&index).unwrap(), broken);
+            assert_eq!(fs::read(&file).unwrap(), b"edit\n");
+        }
+        fs::write(&index, original).unwrap();
+        let page = reader(path).unwrap();
+        let changes = page.changes.unwrap();
+        assert_eq!(changes.len(), 1);
+        assert_eq!(changes[0].worktree, 'M');
+        assert_eq!(inspect(request(path)).unwrap().unstaged, Some(1));
+    }
+}
+
 #[test]
 fn both_readers_leave_shared_index_timestamps_intact() {
     let repo = init();
     let path = repo.path();
     commit(path, "base");
+    let page = reader(path).unwrap();
     git(path, &["update-index", "--split-index"]);
     let shared = fs::read_dir(path.join(".git"))
         .unwrap()
@@ -320,9 +383,69 @@ fn both_readers_leave_shared_index_timestamps_intact() {
                 .starts_with("sharedindex.")
         })
         .unwrap();
+    let raw = fs::read(&shared).unwrap();
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    fs::File::options()
+        .write(true)
+        .open(&shared)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
     let before = fs::metadata(&shared).unwrap().modified().unwrap();
-    unavailable(path, "shared index");
-    assert_eq!(fs::metadata(shared).unwrap().modified().unwrap(), before);
+    let check = |base: &Path| {
+        // Capture only the status preflight. Opening the history still
+        // runs metadata commands and must continue to work independently.
+        let (status, commands) =
+            crate::git::command::trace::capture(|| changes::status(&Git::default(), &page, true));
+        assert!(status.is_err());
+        assert!(commands.is_empty());
+        unavailable(path, "shared index");
+        assert_eq!(fs::metadata(base).unwrap().modified().unwrap(), before);
+        assert_eq!(fs::read(base).unwrap(), raw);
+    };
+    check(&shared);
+    let upper = shared.with_file_name(shared.file_name().unwrap().to_str().unwrap().replacen(
+        "sharedindex.",
+        "SHAREDINDEX.",
+        1,
+    ));
+    let parked = shared.with_file_name("parked");
+    fs::rename(&shared, &parked).unwrap();
+    fs::rename(&parked, &upper).unwrap();
+    check(&upper);
+    fs::rename(&upper, &parked).unwrap();
+    // The link extension alone must refuse the read before Git tries to
+    // resolve a missing base, regardless of filesystem case sensitivity.
+    check(&parked);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_late_split_cannot_redirect_the_private_status_reader() {
+    let repo = init();
+    let path = repo.path();
+    commit(path, "initial");
+    let page = reader(path).unwrap();
+    let view = changes::verified_view(&page, true).unwrap();
+    git(path, &["update-index", "--split-index"]);
+    let shared = fs::read_dir(path.join(".git"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .as_encoded_bytes()
+                .starts_with(b"sharedindex.")
+        })
+        .unwrap();
+    let file = fs::File::options().write(true).open(&shared).unwrap();
+    file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000))
+        .unwrap();
+    let before = file.metadata().unwrap().modified().unwrap();
+    // The copy remains readable, but this result may no longer be returned.
+    changes::status_in(&Git::default(), &page, &view).unwrap();
+    assert!(view.recheck().is_err());
+    assert_eq!(file.metadata().unwrap().modified().unwrap(), before);
 }
 
 #[test]

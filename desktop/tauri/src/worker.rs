@@ -138,8 +138,8 @@ pub fn revision(
     )
 }
 
-// Only the primary host can construct this operation for the sealed
-// sample pin. There is no command-line probe that requests status.
+// The parent derives the only permitted source from the primary pin.
+// A workspace comparison has its own worker and cannot run a preview.
 pub fn changes(
     source: &Source,
     request: crate::changes::Request,
@@ -372,10 +372,12 @@ fn git_path() -> Result<OsString, String> {
         .ok_or_else(|| GIT.to_string())
 }
 
-fn command(home: &Path, tracking: bool) -> Result<Command, String> {
+fn command(home: &Path, tracking: bool, workspace: bool) -> Result<Command, String> {
     let mut command = Command::new(env::current_exe().map_err(|_| FAILED)?);
     command
-        .arg(if tracking {
+        .arg(if workspace {
+            "--worktree-reader"
+        } else if tracking {
             "--family-observer"
         } else {
             "--worker"
@@ -393,6 +395,12 @@ fn command(home: &Path, tracking: bool) -> Result<Command, String> {
         .env("TMPDIR", home)
         .env("LC_ALL", "C")
         .envs(OFFLINE.iter().copied());
+    if workspace {
+        #[cfg(target_os = "macos")]
+        crate::changes::settings::configure(&mut command)?;
+        #[cfg(not(target_os = "macos"))]
+        return Err(FAILED.into());
+    }
     platform::configure(&mut command, home)?;
     Ok(command)
 }
@@ -436,6 +444,8 @@ fn invoke<T: DeserializeOwned>(
         return Err(CANCELLED.into());
     }
     let tracking = matches!(operation, Operation::Track(_));
+    let workspace = matches!(operation, Operation::Changes { .. })
+        && matches!(source, Source::Member { boundary: None, .. });
     let data = serde_json::to_vec(&(source, operation)).map_err(|_| FAILED)?;
     if data.len() > if tracking { FAMILY_INPUT } else { INPUT } {
         return Err(LIMIT.into());
@@ -448,11 +458,15 @@ fn invoke<T: DeserializeOwned>(
     }
     let temp = env::temp_dir().canonicalize().map_err(|_| FAILED)?;
     check_scratch(&temp)?;
+    #[cfg(target_os = "macos")]
+    if workspace {
+        crate::changes::settings::require_local(&temp)?;
+    }
     let home = builder
         .prefix("sg-history-")
         .tempdir_in(&temp)
         .map_err(|_| FAILED)?;
-    let child = command(home.path(), tracking)?
+    let child = command(home.path(), tracking, workspace)?
         .spawn()
         .map_err(|_| FAILED)?;
     exchange(child, data, cancel)
@@ -569,16 +583,20 @@ fn reply(value: Result<impl Serialize, String>) -> Result<(), String> {
 
 /// Private child path, before GUI initialization. Only reader-owned display
 /// errors cross the pipe. Never serialize process diagnostics or OS errors.
-pub fn serve(tracking: bool) -> Result<(), String> {
-    if OFFLINE
-        .iter()
-        .any(|(k, v)| env::var_os(k).as_deref() != Some(std::ffi::OsStr::new(v)))
-        || env::vars_os().any(|(key, _)| {
-            let name = key.to_string_lossy().to_ascii_uppercase();
-            name.starts_with("GIT_") && !OFFLINE.iter().any(|(allowed, _)| name == *allowed)
-        })
-        || env::var_os("PATH") != Some(git_path()?)
-        || env::var_os("HOME") != env::var_os("XDG_CONFIG_HOME")
+pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
+    let system = workspace && env::var_os("SG_CHANGES_MODE").as_deref() == Some("native".as_ref());
+    if OFFLINE.iter().any(|(k, v)| {
+        let expected = if system && matches!(*k, "GIT_CONFIG_NOSYSTEM" | "GIT_ATTR_NOSYSTEM") {
+            None
+        } else {
+            Some(std::ffi::OsStr::new(v))
+        };
+        env::var_os(k).as_deref() != expected
+    }) || env::vars_os().any(|(key, _)| {
+        let name = key.to_string_lossy().to_ascii_uppercase();
+        name.starts_with("GIT_") && !OFFLINE.iter().any(|(allowed, _)| name == *allowed)
+    }) || env::var_os("PATH") != Some(git_path()?)
+        || (!workspace && env::var_os("HOME") != env::var_os("XDG_CONFIG_HOME"))
         || env::var_os("HOME").is_none()
     {
         return Err(FAILED.into());
@@ -589,6 +607,23 @@ pub fn serve(tracking: bool) -> Result<(), String> {
     )?;
     let (source, operation): (Source, Operation) =
         serde_json::from_slice(&input).map_err(|_| FAILED)?;
+    if workspace {
+        // Keep global Git settings out of every other request, especially
+        // the isolated index preview. A path from a folder probe is no grant.
+        #[cfg(target_os = "macos")]
+        if let (
+            Source::Member {
+                id,
+                checkout,
+                boundary: None,
+            },
+            Operation::Changes { request },
+        ) = (&source, operation)
+        {
+            return reply(crate::changes::workspace(checkout, *id, request));
+        }
+        return Err(FAILED.into());
+    }
     if tracking != matches!(operation, Operation::Track(_)) {
         return Err(FAILED.into());
     }

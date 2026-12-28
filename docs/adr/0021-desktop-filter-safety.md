@@ -66,8 +66,13 @@ tip or an unborn HEAD, a constrained copy of relevant file and status
 settings and the checkout's private ignores and attributes. Resolve the
 two private files without following links. Do not give this command the
 original common directory or any system, global or local filter commands.
-Use the real object directory and read-only index for inspection. Staging
-retains its own disposable index and object store.
+Use the real object directory and a private copy of the checked index
+for inspection. Preserve the source mtime for Git's racy-file checks.
+Reject mixed-case shared base names and split-index link records,
+including an index whose base is missing. Check the trailer on the
+captured bytes before relying on cached stat fields. Reject a checksum
+mismatch or a deliberately omitted checksum. Staging retains its own
+disposable index and object store.
 
 Recheck the root, Git directory, tip, relevant settings, paths, index
 entries and filter attributes before accepting the result. Keep the

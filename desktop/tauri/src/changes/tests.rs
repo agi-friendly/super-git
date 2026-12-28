@@ -25,7 +25,10 @@ fn mixed() -> FileChange {
 
 #[test]
 fn launch_capability_cannot_come_from_the_renderer() {
-    assert!(check_scope(Scope::Workspace).is_err());
+    assert_eq!(
+        check_scope(Scope::Workspace).is_ok(),
+        cfg!(target_os = "macos")
+    );
     assert!(check_scope(Scope::Practice).is_err());
     assert_eq!(
         check_scope(Scope::SyntheticLab).is_ok(),
@@ -97,25 +100,98 @@ fn status_witness_binds_native_pin_branch_head_raw_paths_and_order() {
 #[test]
 fn version_choice_rejects_ambiguous_conflicted_and_missing_sides() {
     for side in [Side::Staged, Side::Unstaged] {
-        assert_eq!(selected(vec![mixed()], 0, side).unwrap(), mixed());
-        assert!(selected(vec![mixed()], 1, side).is_err());
-        assert!(selected(vec![mixed(), mixed()], 0, side).is_err());
+        assert_eq!(selected(&[mixed()], 0, side).unwrap(), mixed());
+        assert!(selected(&[mixed()], 1, side).is_err());
+        assert!(selected(&[mixed(), mixed()], 0, side).is_err());
         let conflict = FileChange {
             conflict: true,
             ..mixed()
         };
-        assert!(selected(vec![conflict], 0, side).is_err());
+        assert!(selected(&[conflict], 0, side).is_err());
     }
     let new = || FileChange {
         index: '?',
         worktree: '?',
         ..mixed()
     };
-    assert!(selected(vec![new()], 0, Side::Staged).is_err());
-    assert!(selected(vec![new()], 0, Side::Unstaged).is_ok());
+    assert!(selected(&[new()], 0, Side::Staged).is_err());
+    assert!(selected(&[new()], 0, Side::Unstaged).is_ok());
     let staged_only = FileChange {
         worktree: ' ',
         ..mixed()
     };
-    assert!(selected(vec![staged_only], 0, Side::Unstaged).is_err());
+    assert!(selected(&[staged_only], 0, Side::Unstaged).is_err());
+}
+
+#[test]
+fn staged_comparison_only_accepts_distinct_verified_staged_rows() {
+    let files = (0..9)
+        .map(|n| FileChange {
+            path: format!("item-{n}"),
+            ..mixed()
+        })
+        .collect::<Vec<_>>();
+    let valid = staged(&files, &[7, 0, 2]).unwrap();
+    assert_eq!(valid[0].path, "item-7");
+    assert_eq!(valid[1].path, "item-0");
+    for rows in [vec![], vec![0, 0], vec![9], (0..9).collect::<Vec<_>>()] {
+        assert!(staged(&files, &rows).is_err());
+    }
+    for index in [' ', '?'] {
+        assert!(staged(&[FileChange { index, ..mixed() }], &[0]).is_err());
+    }
+    assert!(staged(&[mixed(), mixed()], &[0]).is_err());
+    assert!(staged(
+        &[
+            mixed(),
+            mixed(),
+            FileChange {
+                path: "different".into(),
+                ..mixed()
+            }
+        ],
+        &[2]
+    )
+    .is_err());
+    assert!(staged(
+        &[FileChange {
+            conflict: true,
+            ..mixed()
+        }],
+        &[0]
+    )
+    .is_err());
+    let good = json!({"kind":"staged","snapshot":"a".repeat(64),"rows":[0,1]});
+    assert!(serde_json::from_value::<Request>(good.clone()).is_ok());
+    for field in [
+        "head",
+        "id",
+        "message",
+        "path",
+        "plan_id",
+        "confirmed",
+        "execute",
+        "version",
+    ] {
+        let mut forged = good.clone();
+        forged[field] = "arbitrary".into();
+        assert!(serde_json::from_value::<Request>(forged).is_err());
+    }
+}
+
+#[test]
+fn serialized_limit_applies_after_attaching_the_saved_draft() {
+    // Tabs cost two bytes in JSON. A complete, in-budget worker response
+    // can cross the wire limit once the host attaches a saved draft.
+    let reply = |message| Reply::Staged {
+        snapshot: "a".repeat(64),
+        rows: vec![0, 1],
+        patches: vec!["\t".repeat(1024 * 1024 - 256); 2],
+        head: Some("a".repeat(40)),
+        branch: Some("main".into()),
+        message,
+    };
+    assert!(reply(None).bounded().is_ok());
+    assert!(reply(Some("review".into())).bounded().is_ok());
+    assert!(reply(Some("draft".repeat(1024))).bounded().is_err());
 }

@@ -7,13 +7,32 @@ const { join } = require("node:path");
 const vm = require("node:vm");
 const ts = require("typescript");
 
-const code = ["graph", "history", "combined"].map(name =>
+const code = ["ime", "graph", "history", "combined"].map(name =>
   readFileSync(join(__dirname, "../src", name + ".ts"), "utf8")).join("\n");
 const { outputText } = ts.transpileModule(code, {
   compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.None },
 });
+// Keep the real event handlers, filter, selection and request lifecycle.
+// The native probe covers virtual row layout in the packaged webview.
+function element() {
+  return {
+    style: {}, classList: { toggle() {} }, scrollTop: 0, value: "",
+    append() {}, replaceChildren() {}, setAttribute() {}, removeAttribute() {},
+    addEventListener(type, handler) { this["on" + type] = handler; },
+    closest() { return this.hidden ? this : null; },
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    focus() {
+      document.activeElement?.onblur?.();
+      document.activeElement = this;
+    },
+  };
+}
+const document = { body: element(), createElement: element, hidden: false };
 const { combinedLog, combinedRows, combinedFilter, CombinedPane } =
-  new vm.Script(outputText + "\n({combinedLog,combinedRows,combinedFilter,CombinedPane})").runInNewContext();
+  new vm.Script(outputText + "\n({combinedLog,combinedRows,combinedFilter,CombinedPane})").runInNewContext({
+    document, window: element(), AbortController, describe(node, text) { node.textContent = text; },
+  });
 
 const sha = n => n.toString(16).padStart(40, "0");
 function commit(n, timestamp = 10000 - n) {
@@ -206,7 +225,7 @@ test("inserting 100 earlier rows preserves the viewport pixel and selected exact
   const first = combinedLog(f.state, f.get());
   const pane = Object.assign(Object.create(CombinedPane.prototype), {
     height: 30, log: first, rows: first.rows, active: 151, space: {style: {}},
-    search: {value: ""}, list: {scrollTop: 4206}, controls() {},
+    query: "", list: {scrollTop: 4206}, controls() {},
     select(index, reveal) {
       assert.equal(reveal, false);
       this.active = index;
@@ -234,7 +253,223 @@ test("while composing text, arrows, Find and Continue never select, read or tran
   pane.key({ ...event, metaKey: true, code: "KeyF" });
   pane.composing = false;
   pane.ime.pending = true;
+  pane.key({ ...event, key: "ArrowDown" });
+  pane.key({ ...event, ctrlKey: true, code: "KeyL" });
   pane.key({ ...event, ctrlKey: true, code: "KeyF" });
   pane.key({ ...event, target: pane.search, key: "ArrowDown" });
   pane.key({ ...event, target: pane.search, metaKey: true, code: "KeyL" });
+});
+
+async function openPair(f) {
+  const calls = [];
+  const pane = new CombinedPane(() => f.state, ({ kind }, signal) =>
+    new Promise(resolve => calls.push({ kind, signal, resolve })));
+  pane.paint = () => {};
+  pane.list.clientHeight = 300;
+  function press(key) {
+    pane.dialog.onkeydown({ key, target: pane.list, isTrusted: true, preventDefault() {} });
+  }
+  function scroll(top) {
+    pane.list.scrollTop = top;
+    pane.list.onscroll({ isTrusted: true });
+  }
+  async function deliver(offset) {
+    const call = calls.at(-1);
+    assert.equal(call.kind, offset ? "next" : "open");
+    call.resolve(f.get(offset));
+    await pane.settled();
+    assert.equal(pane.failed, false, pane.status.textContent);
+  }
+  pane.open();
+  await deliver(0);
+  return { pane, calls, press, scroll, deliver };
+}
+
+test("downward scroll reads one pair and restoration after earlier insertions never reads again", async () => {
+  const { pane, calls, scroll, deliver } = await openPair(fixture([commit(900)], chain(301, 0)));
+  pane.search.focus();
+  scroll(0);
+  scroll(1500);
+  assert.equal(calls.length, 1);
+  scroll(2573.5);
+  scroll(2581.5);
+  scroll(2581.5);
+  assert.equal(calls.length, 2);
+  const position = pane.position();
+  await deliver(100);
+  assert.deepEqual(pane.position(), position);
+  assert.equal(document.activeElement, pane.search);
+  assert.equal(pane.rows.length, 201);
+  scroll(5729);
+  const anchor = pane.position();
+  await deliver(200);
+  assert.deepEqual(pane.position(), anchor);
+  assert.equal(calls.length, 3);
+});
+
+test("one in-flight keyboard move crosses exactly 100 to 101 and later arrows supersede it", async () => {
+  const { pane, calls, press, scroll, deliver } = await openPair(fixture([], chain(301, 0)));
+  press("End");
+  assert.equal(pane.active, 99);
+  press("ArrowDown");
+  scroll(pane.list.scrollTop);
+  assert.equal(calls.length, 2);
+  await deliver(100);
+  assert.equal(pane.active, 100);
+  assert.equal(pane.rows[100].key, "target:" + sha(100));
+  press("End");
+  press("PageDown");
+  press("ArrowUp");
+  await deliver(200);
+  assert.equal(pane.active, 198);
+  press("End");
+  press("ArrowDown");
+  pane.search.focus();
+  await deliver(300);
+  assert.equal(pane.active, 299);
+  assert.equal(document.activeElement, pane.search);
+  assert.equal(pane.next.disabled, true);
+});
+
+test("a filtered tail and a viewport moved by an insertion need a fresh user gesture", async () => {
+  const { pane, calls, scroll, deliver } = await openPair(fixture(chain(250, 500), chain(250, 0)));
+  scroll(5700);
+  const before = pane.position();
+  await deliver(100);
+  assert.equal(pane.list.scrollTop, 8700);
+  assert.deepEqual(pane.position(), before);
+  scroll(pane.list.scrollTop);
+  pane.search.value = "item 509";
+  pane.filter();
+  scroll(0);
+  assert.equal(pane.rows.length, 1);
+  assert.equal(calls.length, 2);
+  pane.next.onclick();
+  await deliver(200);
+  assert.equal(calls.length, 3);
+  assert.equal(pane.rows.length, 1);
+  pane.search.value = "";
+  pane.filter();
+  assert.deepEqual(pane.position(), before);
+});
+
+test("idle, hidden, composing and closed lists cannot continue, including at a stationary bottom", async () => {
+  const { pane, calls, scroll, deliver } = await openPair(fixture([], chain(300, 0)));
+  pane.list.hidden = true;
+  scroll(2523);
+  pane.list.hidden = false;
+  document.hidden = true;
+  scroll(2560);
+  document.hidden = false;
+  pane.composing = true;
+  scroll(2700);
+  pane.composing = false;
+  scroll(2700);
+  pane.list.onwheel({ deltaY: -1 });
+  pane.list.onwheel({ deltaY: 1, ctrlKey: true });
+  assert.equal(calls.length, 1);
+  pane.list.onwheel({ deltaY: 1 });
+  await deliver(100);
+  pane.close();
+  scroll(5700);
+  pane.list.onwheel({ deltaY: 1 });
+  assert.equal(calls.length, 2);
+});
+
+test("stop and close retire silent continuations, and a failed seam needs explicit reload", async () => {
+  const f = fixture([], chain(210, 0));
+  const { pane, calls, press, scroll, deliver } = await openPair(f);
+  press("End");
+  press("ArrowDown");
+  const stopped = pane.settled();
+  pane.stop.onclick();
+  assert.equal(calls[1].signal.aborted, true);
+  assert.match(pane.status.textContent, /Reload both/);
+  scroll(2650);
+  scroll(2700);
+  assert.equal(calls.length, 2);
+  pane.reload.onclick();
+  await deliver(0);
+  calls[1].resolve(f.get(100));
+  await stopped;
+  assert.equal(pane.active, 0);
+  assert.equal(pane.rows.length, 100);
+  scroll(2700);
+  const prior = pane.position();
+  const damaged = f.get(100);
+  damaged.target.commits[0] = commit(1000);
+  calls[3].resolve(damaged);
+  await pane.settled();
+  assert.equal(pane.failed, true);
+  assert.match(pane.status.textContent, /Reload both/);
+  assert.deepEqual(pane.position(), prior);
+  pane.list.onwheel({ deltaY: 1 });
+  assert.equal(calls.length, 4);
+  pane.reload.onclick();
+  await deliver(0);
+  press("End");
+  const closed = pane.settled();
+  pane.close();
+  assert.equal(calls[5].signal.aborted, true);
+  pane.open();
+  await deliver(0);
+  calls[5].resolve(f.get(100));
+  await closed;
+  assert.equal(pane.rows.length, 100);
+  assert.equal(pane.active, 0);
+  assert.equal(calls.length, 7);
+});
+
+test("a late pair respects a changed filter and never applies an unfinished IME query", async () => {
+  const { pane, calls, press, deliver } = await openPair(fixture([], chain(301, 0)));
+  press("End");
+  press("ArrowDown");
+  pane.search.focus();
+  pane.search.value = "item 1";
+  pane.search.oninput({});
+  pane.search.oncompositionstart();
+  pane.search.value = "검색";
+  pane.search.oninput({isComposing: true});
+  await deliver(100);
+  assert.equal(pane.rows.length, 111);
+  assert.equal(pane.rows[pane.active].key, "target:" + sha(1));
+  assert.equal(document.activeElement, pane.search);
+  pane.search.oncompositionend();
+  assert.equal(pane.rows.length, 0);
+  assert.equal(calls.length, 2);
+});
+
+test("the actual 10,000 per-source cap disables keyboard, scroll and explicit continuations", async () => {
+  const { pane, calls, press, scroll, deliver } = await openPair(fixture([], chain(10001, 0)));
+  for (let offset = 100; offset < 10000; offset += 100) {
+    press("End");
+    await deliver(offset);
+  }
+  assert.equal(pane.rows.length, 10000);
+  assert.match(pane.status.textContent, /10,000 per source limit/);
+  press("End");
+  press("ArrowDown");
+  scroll(299600);
+  scroll(299700);
+  pane.next.onclick();
+  assert.equal(calls.length, 100);
+});
+
+test("Process-only input defers automatic pages until the IME transition ends", async () => {
+  const { pane, calls, scroll, deliver } = await openPair(fixture([], chain(210, 0)));
+  pane.search.focus();
+  pane.search.onkeydown({ key: "Process", keyCode: 229, code: "" });
+  pane.search.value = "Item";
+  pane.search.oninput({ isComposing: false });
+  assert.equal(pane.ime.pending, true);
+  scroll(2700);
+  pane.list.onwheel({ deltaY: 1 });
+  assert.equal(calls.length, 1);
+  pane.search.onkeyup({ key: "Process", code: "Enter" });
+  assert.equal(calls.length, 1);
+  pane.list.onwheel({ deltaY: 1 });
+  assert.equal(calls.length, 2);
+  await deliver(100);
+  assert.equal(document.activeElement, pane.search);
+  assert.equal(pane.rows.length, 200);
 });

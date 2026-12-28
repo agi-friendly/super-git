@@ -28,6 +28,27 @@ async function checkRevision(app: LogApp): Promise<void> {
     expect(!dialog.querySelector("script"));
   }
 
+  function attribution(scope: string, selection: string, oldest: string) {
+    source(scope, selection);
+    // The staged and working copies differ. Only the root commit introduced
+    // the one line still present in both committed snapshots.
+    const rows = ui("revision-attribution").querySelectorAll("table tr");
+    expect(rows.length === 2);
+    const cells = rows[1].querySelectorAll("td");
+    expect(cells.length === 5 && cells[0].textContent === "1");
+    expect(cells[1].title === oldest && cells[1].textContent === oldest.slice(0, 12));
+    expect(cells[2].textContent === "Author 1" && cells[3].textContent === "map.txt:1");
+    expect(cells[4].querySelector("code")?.textContent === "journey");
+  }
+
+  async function rejectBlame(request: RevisionRequest) {
+    // Use the next valid generation so stale-generation rejection cannot
+    // conceal a missing ticket or field check. The next real click must work.
+    const generation = app.revision["generation"] + 1;
+    const denied = await window.sg.revision(generation, request).then(() => false, () => true);
+    expect(denied);
+  }
+
   async function scope(name: string) {
     expect(!dialog.open && !app.scope.disabled);
     app.scope.value = name;
@@ -102,12 +123,61 @@ async function checkRevision(app: LogApp): Promise<void> {
     await click("#revision-files");
     source(remote, tip);
     expect(dialog.querySelectorAll("[data-revision-entry]").length === 1);
+    expect(!dialog.querySelector("#revision-blame"));
+    await rejectBlame({ kind: "blame", ticket: app.revision["ticket"], range: null });
     await click('button[data-revision-entry="0"]');
     await click("#revision-preview");
     expect(ui("revision-body").querySelector("pre")?.textContent === "journey\n");
+
+    stage = "revision blame ticket and field refusal";
+    const blob = app.revision["ticket"];
+    expect(blob);
+    const request = { kind: "blame", ticket: blob, range: null } as const;
+    await rejectBlame({ ...request, ticket: "forged" });
+    const extra = { ...request, token: "forged" };
+    await rejectBlame(extra);
+    await rejectBlame({ ...request, range: { first: 1, last: 2 } });
+
+    stage = "revision blame selected commit";
+    await click("#revision-blame");
+    attribution(remote, tip, oldest);
+    const all = app.revision["ticket"];
+    expect(all && all !== blob);
+    await rejectBlame(request);
+
+    stage = "revision blame invalid range";
+    ui<HTMLInputElement>("blame-last").value = "2";
+    await click("#blame-range");
+    expect(ui("blame-error").textContent && app.revision["ticket"] === all);
+
+    stage = "revision blame inclusive range";
+    ui<HTMLInputElement>("blame-first").value = "1";
+    ui<HTMLInputElement>("blame-last").value = "1";
+    await click("#blame-range");
+    attribution(remote, tip, oldest);
+    const range = app.revision["ticket"];
+    expect(range && range !== all);
+    await click("#blame-all");
+    attribution(remote, tip, oldest);
+    expect(app.revision["ticket"] !== range);
+
+    stage = "revision blame close during read";
+    button("#blame-range").click();
+    expect(ui("revision-area").inert);
     await click("#revision-close");
+    expect(!dialog.open && !ui("revision-body").childElementCount && !ui("revision-source").textContent);
+    expect(app.evidence().active === tip && log.scope === remote && app.workspace.target === target);
+
+    stage = "revision blame independent HEAD";
     await click("#revision-head");
     source("HEAD", head);
+    await click('button[data-revision-entry="0"]');
+    await click("#revision-preview");
+    await click("#revision-blame");
+    attribution("HEAD", head, oldest);
+    await click("#revision-preview");
+    expect(!dialog.querySelector("#revision-attribution") &&
+      ui("revision-body").querySelector("pre")?.textContent === "journey\n");
     await click("#revision-close");
     expect(app.evidence().active === tip && log.scope === remote);
 
@@ -115,10 +185,15 @@ async function checkRevision(app: LogApp): Promise<void> {
     const literal = log.rows.findIndex(row => row.subject.includes("<script>"));
     expect(literal >= 0);
     await click("#row-" + literal);
-    await click("#revision-details");
+    await click("#log-copy");
+    await click('#log-copy-actions [data-copy="message"]');
     source(remote, log.rows[literal].sha);
     const message = ui("revision-message");
     expect(!message.childElementCount && message.textContent?.includes(log.rows[literal].subject));
+    expect(ui("revision-status").textContent?.includes("Copy Full Message"));
+    // A scripted click may open a preview but must never publish it.
+    await click("#revision-copy");
+    expect(dialog.open && !ui("log-copy-status").textContent);
     await click("#revision-close");
 
     stage = "revision return";

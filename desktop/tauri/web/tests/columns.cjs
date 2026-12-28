@@ -7,13 +7,13 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const ts = require("typescript");
 
-const code = ["history", "ref_picker", "columns"].map(file =>
+const code = ["history", "ref_picker", "columns", "revision"].map(file =>
   readFileSync(join(__dirname, "../src", file + ".ts"), "utf8")).join("\n");
 const { outputText } = ts.transpileModule(code, {
   compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.None },
 });
 const script = new vm.Script(outputText + `
-  ({logLayout, logSelection, logSource, logWidth, sameLogSelection, logCopyText, LogColumns, LogHistory})`);
+  ({logLayout, logSelection, logSource, logWidth, sameLogSelection, logCopyText, LogColumns, LogHistory, RevisionPanel})`);
 
 function sample(index) {
   return {
@@ -62,7 +62,7 @@ function fixture() {
     controls.write(copyEvent());
     return true;
   };
-  const text = action => model.logCopyText(action, model.logSelection(h), controls.layout, host);
+  const text = (action, message) => model.logCopyText(action, model.logSelection(h), controls.layout, host, message);
   return { ...model, grid, h, state, host, controls, status, sink, document, window, copyEvent, text };
 }
 
@@ -147,7 +147,7 @@ test("stale selection guards compare checkout, scope, snapshot, generation and e
   const { h, logSelection, sameLogSelection } = fixture();
   const selected = logSelection(h);
   assert.ok(sameLogSelection(selected, logSelection(h)));
-  for (const change of [{repo: {...h.repo, identity: "B"}}, {scope: "ALL"}, {snapshot: "new"},
+  for (const change of [{repo: {...h.repo, identity: "B"}}, {scope: "ALL"}, {snapshot: "new"}, {branch:"other"},
     {revision: h.revision + 1}, {rows: [{...h.rows[0]}]}, {rows: [h.rows[0], h.rows[1]]}]) {
     assert.ok(!sameLogSelection(selected, {...selected, ...change}));
   }
@@ -166,16 +166,95 @@ test("stale selection guards compare checkout, scope, snapshot, generation and e
 });
 
 test("a single verified message retains newlines and respects the 8 MiB UTF-8 limit", () => {
-  const { host, text } = fixture();
+  const { h, text, logSelection } = fixture();
+  const selection = logSelection(h);
+  const checked = value => text("message", {selection, text: value});
   assert.equal(text("message"), null);
-  host.message = () => "subject\n\nbody\n";
-  assert.equal(text("message"), "subject\n\nbody\n");
+  assert.equal(checked(""), null);
+  assert.equal(checked("subject\n\nbody\n"), "subject\n\nbody\n");
   const limit = 8 * 1024 * 1024;
   const bytes = "한".repeat(Math.floor(limit / 3));
-  host.message = () => bytes + "ab";
-  assert.equal(text("message"), bytes + "ab");
-  host.message = () => bytes + "abc";
-  assert.equal(text("message"), null);
+  assert.equal(checked(bytes + "ab"), bytes + "ab");
+  assert.equal(checked(bytes + "abc"), null);
+  h.select(1);
+  assert.equal(checked("old"), null);
+  h.select(0, true);
+  assert.equal(checked("old"), null);
+});
+
+function messagePanel() {
+  const { h, controls, sink, document, window, RevisionPanel } = fixture();
+  const node = () => ({
+    children: [], append(...children) { this.children.push(...children); },
+    replaceChildren(...children) { this.children = children; },
+    set innerHTML(_) { assert.fail("Never interpret a commit as markup"); },
+  });
+  document.createElement = node;
+  const panel = Object.assign(Object.create(RevisionPanel.prototype), {
+    log: h, generation: 0, copyMessage: controls.copyMessage.bind(controls),
+    dialog: {showModal() { this.open = true; }, close() { this.open = false; }},
+    source: node(), status: node(), alert: node(), area: node(), filter: node(),
+    path: node(), body: node(), list: node(), listSetup() {},
+  });
+  h.select(100);
+  h.scope = "refs/remotes/origin/main";
+  const sha = h.rows[100].sha;
+  const message = "Title\n\n<script>\t" + "한글".normalize("NFD") + "\n";
+  const reply = {
+    kind: "details", repo: h.repo.id, ticket: "native", selection: sha, scope: h.scope, source: "Sample",
+    details: {sha, message, verified: false, parents: [], files: [], patch: ""},
+  };
+  let finish;
+  window.sg = {
+    revision: (_, request) => new Promise(resolve => {
+      assert.deepEqual({...request}, { kind:"open", mode:"details", offset:100, row:0 });
+      finish = resolve;
+    }),
+    cancelRevision: async () => {},
+  };
+  panel.openDetails(true);
+  return {h, sink, panel, reply, finish: () => finish(reply), button: () => panel.path.children[0]};
+}
+
+test("a checked full message requires a fresh gesture and copies exactly the reviewed text", async () => {
+  const { panel, sink, reply, finish, button } = messagePanel();
+  sink.push("later copy");
+  finish();
+  await panel.settled();
+  assert.equal(panel.body.children[1].textContent, reply.details.message);
+  const copy = button();
+  copy.onclick({isTrusted: false});
+  assert.deepEqual(sink, ["later copy"]);
+  copy.onclick({isTrusted: true});
+  copy.onclick({isTrusted: true});
+  assert.deepEqual(sink, ["later copy", reply.details.message]);
+  assert.equal(panel.dialog.open, false);
+});
+
+test("closed panels, late replies and stale selections cannot publish a full message", async () => {
+  for (const change of [
+    ({panel}) => panel.close(),
+    ({reply}) => { reply.details.sha = "f".repeat(40); },
+    ({reply}) => { reply.details.verified = true; },
+    ({reply}) => { reply.scope = "HEAD"; },
+    ({h}) => { h.repo = { ...h.repo, identity: "another checkout" }; },
+    ({h}) => { h.snapshot = "replacement"; },
+    ({h}) => h.select(99),
+  ]) {
+    const run = messagePanel();
+    change(run);
+    run.finish();
+    await run.panel.settled();
+    assert.equal(run.button(), undefined);
+    assert.deepEqual(run.sink, []);
+  }
+  const {h, panel, sink, finish, button} = messagePanel();
+  finish();
+  await panel.settled();
+  h.select(99);
+  button().onclick({isTrusted:true});
+  assert.match(panel.alert.textContent, /Selection changed/);
+  assert.deepEqual(sink, []);
 });
 
 test("native-like shortcuts and copy events publish to the in-memory destination only under grid focus", () => {

@@ -55,7 +55,7 @@ class LogApp {
   private destination: WorkspaceSnapshot | null = null;
   readonly draft: DraftEditor | null;
   private columnError = "";
-  readonly revision = new RevisionPanel(this.history);
+  readonly revision = new RevisionPanel(this.history, (event, message) => this.columns.copyMessage(event, message));
   readonly changes: ChangesPane | null;
   workspace: WorkspaceSnapshot | null;
   private proposal: CatalogProposal | null = null;
@@ -78,7 +78,7 @@ class LogApp {
       composing: () => this.composing(),
       repaint: () => { this.visible.clear(); this.space.replaceChildren(); this.paint(); },
       save: layout => this.saveColumns(layout),
-      details: () => ui("revision-details").click(),
+      details: action => this.revision.openDetails(action === "message"),
       check: info.check,
     }, this.workspace?.columns);
     this.signals = new LogSignals(this.history, {
@@ -129,10 +129,13 @@ class LogApp {
           !ui("change-view").hidden || this.history.busy) return;
       void this.draft?.open();
     };
-    this.changes = info.sample_changes ?
-      new ChangesPane(ui("change-view"), window.sg.changes, () => this.leaveChanges()) : null;
+    const mode = changesMode(info);
+    this.changes = mode ? new ChangesPane(ui("change-view"), window.sg.changes,
+      () => this.leaveChanges(), () => this.workspace, mode) : null;
+    ui("show-changes").setAttribute("aria-keyshortcuts", "Meta+Shift+D");
     ui("show-changes").onclick = () => {
-      if (!this.changes || this.history.busy || this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled) return;
+      if (!this.changes?.pinned || this.history.busy || this.manager?.visible ||
+          ui<HTMLButtonElement>("manager-toggle").disabled || !ui("change-view").hidden) return;
       this.record();
       document.querySelector("main")!.inert = true;
       ui("repos").inert = true;
@@ -140,7 +143,7 @@ class LogApp {
       ui("show-draft").hidden = true;
       ui("show-overview").hidden = true;
       ui("show-combined").hidden = true;
-      ui("status-scope").textContent = "Sample only · pinned target";
+      ui("status-scope").textContent = mode === "sample" ? "Sample only · pinned target" : "Pinned target only";
       ui("show-changes").hidden = true;
       void this.changes.open();
       ui("hide-changes").focus();
@@ -214,7 +217,6 @@ class LogApp {
   }
 
   private leaveChanges() {
-    ui("status-scope").textContent = "Working status unavailable";
     document.querySelector("main")!.inert = false;
     ui("repos").inert = false;
     ui<HTMLButtonElement>("manager-toggle").disabled = false;
@@ -247,9 +249,14 @@ class LogApp {
     ui<HTMLButtonElement>("show-combined").disabled = this.history.busy;
     ui("show-draft").hidden = !this.draft || this.workspace?.target == null || !!this.manager?.visible || !ui("change-view").hidden;
     ui<HTMLButtonElement>("show-draft").disabled = this.history.busy;
-    const target = this.workspace?.entries.find(entry => entry.id === this.workspace?.target);
-    ui("show-changes").hidden = !this.changes || target?.name !== "Map 1k" || !target.main ||
-      !!this.manager?.visible || !ui("change-view").hidden;
+    const target = this.changes?.pinned;
+    if (ui("change-view").hidden) {
+      const blocked = this.info.native_signals && !this.info.practice && !this.info.workspace_changes;
+      ui("status-scope").textContent = blocked ? "Changes requires Apple Git and default Git environment" :
+        target ? "Working status not checked" : "Working status unavailable";
+    }
+    ui("show-changes").hidden = !target || !!this.manager?.visible || !ui("change-view").hidden;
+    ui("show-changes").title = target ? "Inspect Work Target #" + target.id + " · " + changeLabel(target.name) : "";
     ui<HTMLButtonElement>("show-changes").disabled = this.history.busy;
   }
 
@@ -458,6 +465,12 @@ class LogApp {
     if (event.isComposing || this.composing() || event.keyCode === 229 || event.altKey) return;
     const h = this.history;
     const shortcut = event.metaKey || event.ctrlKey;
+    if (event.metaKey && !event.ctrlKey && event.shiftKey && event.code === "KeyD" &&
+        !event.repeat && !ui("show-changes").hidden) {
+      event.preventDefault();
+      ui("show-changes").click();
+      return;
+    }
     if (shortcut && event.shiftKey && event.code === "KeyO" && !ui("show-overview").hidden) {
       event.preventDefault();
       ui("show-overview").click();

@@ -1,5 +1,6 @@
 // The native session grants only numbered repositories and verified local refs.
-// No paths, shell commands or status/write operations cross this boundary.
+// The native host resolves paths. Changes takes only a pinned list request
+// or a row and side from that list. No shell commands or Git writes.
 interface Repository {
   id: number;
   name: string;
@@ -66,6 +67,7 @@ interface AppInfo {
   workspace: WorkspaceSnapshot | null;
   scan_available: boolean;
   sample_changes: boolean;
+  workspace_changes: boolean;
   native_signals: boolean;
 }
 

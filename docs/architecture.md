@@ -31,8 +31,26 @@ The revision dialog obtains a grant from a verified log page, then uses
 short-lived native handles for tree entries and parent comparisons. The
 committed snapshot never falls back to the working filesystem. A separate
 worker operation checks the pinned synthetic sample for the Changes pane.
-The native window has independent cancellation generations for the log,
-revision inspection and working comparisons. Verify the current authority
+The regular primary macOS Organizer uses a dedicated worktree reader
+only after a Changes request. The ordinary worktree reader requires
+a known Apple Git installation. It validates the checkout and its local
+volume, then checks system and user settings before granting that read.
+The shared Rust desktop index reader verifies a bounded, no-follow
+snapshot, checks its format-specific trailer and preserves its timestamp
+in a private copy. The same captured bytes supply the proof and the copy. Working reads,
+cached previews and path checks must not reopen an externally replaced
+index. Git operations that explicitly install a new index keep their
+separate transaction and authorization requirements. It accepts a registered member
+from the host, never a folder request, plan or preview. It shares the
+[conversion guard](adr/0021-desktop-filter-safety.md) and
+[per-side diff reader](adr/0026-changes.md) with AppKit.
+For [committed Blame](../desktop/tauri/BLAME-INTEGRATION.md), the same
+revision worker resolves the current blob and optional line bounds.
+Origin labels are display data only. The native window has independent cancellation generations for the log,
+revision inspection and working comparisons. A staged set uses one
+cancellable worktree reader for its ordered patches. The host resolves
+the saved draft after checking the original revision. The worker never
+receives its text. Verify the current authority
 again before publishing results. These operations do not invoke a writer.
 
 ### Local presentation and messages

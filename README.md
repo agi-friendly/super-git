@@ -7,7 +7,9 @@ operations for automation.
 [Try the Tauri Organizer](desktop/tauri/README.md#organizer) with
 **ManagerPractice** to review a family, arrange tabs, save two spaces and
 reopen a selected commit with a separate work target. The new profile
-does not import AppKit data.
+does not import AppKit data. The primary macOS Organizer can
+[compare staged and working versions](desktop/tauri/README.md#inspect-a-pinned-checkout-on-macos)
+in a pinned main or linked checkout.
 
 [Try the read-only Tauri log](desktop/tauri/README.md) to browse real local
 Git history in a separate application for macOS and Windows. Start with

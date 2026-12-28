@@ -1,8 +1,12 @@
 //! Local fixed-volume read-only identity. Do not use this as write approval.
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
-use std::io;
-use std::os::windows::{ffi::OsStringExt, fs::OpenOptionsExt, io::AsRawHandle};
+use std::io::{self, Read};
+use std::os::windows::{
+    ffi::OsStringExt,
+    fs::{MetadataExt, OpenOptionsExt},
+    io::AsRawHandle,
+};
 use std::path::{Component, Path, PathBuf, Prefix};
 use windows_sys::Win32::Storage::FileSystem::*;
 
@@ -68,22 +72,163 @@ fn final_path(file: &File) -> io::Result<PathBuf> {
     Ok(PathBuf::from(OsString::from_wide(&buffer)))
 }
 
-fn open(path: &Path, read: bool) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    if !read {
-        options.access_mode(FILE_READ_ATTRIBUTES);
-    }
-    options
+fn open_attributes(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
         .open(path)
 }
 
-// Require an absolute DOS disk spelling and walk every component while
-// holding parent handles that deny deletion. Reject UNC/device names,
-// ADS, dot traversal, trailing dot/space, and any reparse point.
+fn open_shared_read(path: &Path, directory: bool) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    if directory {
+        // FILE_READ_ATTRIBUTES alone does not enforce the requested share
+        // restrictions. FILE_LIST_DIRECTORY is actual directory read access.
+        options.access_mode(FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES);
+    }
+    options
+        .custom_flags(
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_NO_RECALL,
+        )
+        .share_mode(FILE_SHARE_READ)
+        .open(path)
+}
+
+fn offline(file: &File) -> io::Result<bool> {
+    Ok(file.metadata()?.file_attributes() & FILE_ATTRIBUTE_OFFLINE != 0)
+}
+
+fn component(path: &Path, read: bool, exact: bool) -> io::Result<(PathBuf, File, Identity)> {
+    component_with_probe(path, read, exact, || {})
+}
+fn component_with_probe(
+    path: &Path,
+    read: bool,
+    exact: bool,
+    after_probe: impl FnOnce(),
+) -> io::Result<(PathBuf, File, Identity)> {
+    // Do not request data access for an unverified offline or reparse item.
+    let probe = open_attributes(path)?;
+    let before = info(&probe)?;
+    let canonical = final_path(&probe)?;
+    if offline(&probe)? || (exact && canonical.as_os_str() != path.as_os_str()) {
+        return Err(invalid("Unsupported or nonexact local metadata path."));
+    }
+    if !before.directory && !read {
+        return Ok((canonical, probe, before));
+    }
+    if read && !before.directory && before.links != 1 {
+        return Err(invalid(
+            "Only ordinary single-link metadata files can be read.",
+        ));
+    }
+    after_probe();
+    let data = open_shared_read(&canonical, before.directory)?;
+    let after = info(&data)?;
+    if after != before || offline(&data)? || final_path(&data)? != canonical {
+        return Err(invalid("Local path changed while opening it."));
+    }
+    Ok((canonical, data, before))
+}
+
+fn directory_component(path: &Path, exact: bool) -> io::Result<(PathBuf, File, Identity)> {
+    let file = open_shared_read(path, true)?;
+    let identity = info(&file)?;
+    let canonical = final_path(&file)?;
+    if !identity.directory
+        || offline(&file)?
+        || (exact && canonical.as_os_str() != path.as_os_str())
+    {
+        return Err(invalid("Unsupported or nonexact local directory."));
+    }
+    Ok((canonical, file, identity))
+}
+
+fn metadata_stamp(file: &File) -> io::Result<(i64, i64, u32)> {
+    let mut details = FILE_BASIC_INFO::default();
+    // SAFETY: live borrowed file handle, correctly sized output.
+    if unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            (&mut details as *mut FILE_BASIC_INFO).cast(),
+            std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    if details.FileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_OFFLINE) != 0 {
+        return Err(invalid("Unsupported local metadata file."));
+    }
+    Ok((
+        details.ChangeTime,
+        details.LastWriteTime,
+        details.FileAttributes,
+    ))
+}
+
+pub(super) struct Held {
+    pub canonical: PathBuf,
+    pub file: File,
+    pub identity: Identity,
+    _ancestors: Vec<File>,
+}
+
+impl Held {
+    pub(super) fn read_bounded(&self, limit: u64) -> io::Result<Vec<u8>> {
+        if limit == 0
+            || limit > 64 * 1024
+            || self.identity.directory
+            || self.identity.links != 1
+            || self.identity.size > limit
+        {
+            return Err(invalid("Cannot verify a bounded ordinary metadata file."));
+        }
+        let before = metadata_stamp(&self.file)?;
+        let mut content = Vec::new();
+        (&self.file).take(limit + 1).read_to_end(&mut content)?;
+        let (after, _, after_id) = checked(&self.canonical, false)?;
+        if content.len() as u64 != self.identity.size
+            || after_id != self.identity
+            || after != self.canonical
+            || metadata_stamp(&self.file)? != before
+        {
+            return Err(invalid("Local metadata changed while reading."));
+        }
+        Ok(content)
+    }
+}
+
+/// Exact internal metadata-byte access. Do not reuse directory alias
+/// normalization as authority to read another filename.
+pub(super) fn read_exact(path: &Path) -> io::Result<Held> {
+    let held = checked_with(path, true, true, |_, _| {})?;
+    if held.identity.directory
+        || held.identity.links != 1
+        || held.canonical.as_os_str() != path.as_os_str()
+    {
+        return Err(invalid("Expected an exact ordinary metadata file."));
+    }
+    Ok(held)
+}
+
 pub(super) fn checked(path: &Path, read: bool) -> io::Result<(PathBuf, File, Identity)> {
+    let held = checked_with(path, read, false, |_, _| {})?;
+    Ok((held.canonical, held.file, held.identity))
+}
+
+// Read/list handles pin each verified directory during its next child open.
+// The ordinary directory lookup can normalize DOS/case spellings, while
+// read_exact requires the recorded canonical spelling at every component.
+fn checked_with(
+    path: &Path,
+    read: bool,
+    exact: bool,
+    mut after_component: impl FnMut(&Path, &File),
+) -> io::Result<Held> {
     let mut parts = path.components();
     let drive = match parts.next() {
         Some(Component::Prefix(p)) => match p.kind() {
@@ -102,8 +247,12 @@ pub(super) fn checked(path: &Path, read: bool) -> io::Result<(PathBuf, File, Ide
         return Err(invalid("Only local fixed-volume paths are supported."));
     }
     let mut current = PathBuf::from(format!("\\\\?\\{disk}"));
-    let root = open(&current, false)?;
-    let root_id = info(&root)?;
+    let (canonical, root, root_id) = directory_component(&current, exact)?;
+    if !root_id.directory {
+        return Err(invalid("Expected a local root directory."));
+    }
+    current = canonical;
+    after_component(&current, &root);
     // File IDs and creation times are supported on the tested NTFS volume.
     let mut fs_name = [0u16; 32];
     if unsafe {
@@ -151,19 +300,190 @@ pub(super) fn checked(path: &Path, read: bool) -> io::Result<(PathBuf, File, Ide
         }
         current.push(name);
         let last = parts.peek().is_none();
-        let file = open(&current, last && read)?;
-        let identity = info(&file)?;
+        let (canonical, file, identity) = if last {
+            component(&current, read, exact)?
+        } else {
+            directory_component(&current, exact)?
+        };
         if identity.volume != root_id.volume || (!last && !identity.directory) {
             return Err(invalid("Unexpected local volume or directory."));
         }
+        current = canonical;
+        after_component(&current, &file);
+        if final_path(&file)? != current {
+            return Err(invalid("Local path changed after inspection."));
+        }
         if last {
-            let canonical = final_path(&file)?;
-            return Ok((canonical, file, identity));
+            return Ok(Held {
+                canonical: current,
+                file,
+                identity,
+                _ancestors: ancestors,
+            });
         }
         ancestors.push(file);
     }
     let file = ancestors.pop().unwrap();
-    Ok((final_path(&file)?, file, root_id))
+    Ok(Held {
+        canonical: final_path(&file)?,
+        file,
+        identity: root_id,
+        _ancestors: ancestors,
+    })
+}
+
+/// A short ordinary DOS directory spelling suitable for Git for Windows'
+/// GIT_OBJECT_DIRECTORY. Both actual spellings and the rooted native chain
+/// remain held for the caller; this is not a write grant or a Git sandbox.
+pub(super) struct GitDosDirectory {
+    pub path: PathBuf,
+    _canonical: Held,
+    _raw: File,
+}
+
+fn ordinary_dos_component(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    let reserved = matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || stem
+        .strip_prefix("COM")
+        .or_else(|| stem.strip_prefix("LPT"))
+        .is_some_and(|suffix| {
+            matches!(
+                suffix,
+                "0" | "1"
+                    | "2"
+                    | "3"
+                    | "4"
+                    | "5"
+                    | "6"
+                    | "7"
+                    | "8"
+                    | "9"
+                    | "\u{b9}"
+                    | "\u{b2}"
+                    | "\u{b3}"
+            )
+        });
+    !reserved
+        && !name.is_empty()
+        && !name.ends_with(['.', ' '])
+        && !name.contains([':', '/', '\\', '<', '>', '"', '|', '?', '*'])
+        && !name.chars().any(char::is_control)
+}
+
+pub(super) fn git_dos_directory(path: &Path) -> io::Result<GitDosDirectory> {
+    use std::os::windows::{ffi::OsStrExt, io::FromRawHandle};
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+
+    // This is only a conversion of an already exact, canonical local path.
+    // Reject device names/UNC/long paths before attempting the raw DOS open.
+    let mut original = path.components();
+    let drive = match original.next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::VerbatimDisk(letter) => letter,
+            _ => return Err(invalid("Expected an exact canonical local directory.")),
+        },
+        _ => return Err(invalid("Expected an exact canonical local directory.")),
+    };
+    if original.next() != Some(Component::RootDir) {
+        return Err(invalid("Expected an absolute local directory."));
+    }
+    for part in original {
+        if !matches!(part, Component::Normal(name) if name.to_str().is_some_and(ordinary_dos_component))
+        {
+            return Err(invalid("Unsupported ordinary DOS directory component."));
+        }
+    }
+    let spelling = path
+        .to_str()
+        .and_then(|p| p.strip_prefix(r"\\?\"))
+        .ok_or_else(|| invalid("Unsupported canonical local directory spelling."))?;
+    let dos = PathBuf::from(spelling);
+    if !matches!(dos.components().next(), Some(Component::Prefix(prefix)) if prefix.kind()==Prefix::Disk(drive))
+        || !dos.is_absolute()
+        || spelling.contains('/')
+    {
+        return Err(invalid("Expected an ordinary absolute DOS path."));
+    }
+    let wide = dos.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    // The ordinary path must be representable within MAX_PATH, including
+    // the terminator. Do not pretend an extended path has equivalent Git
+    // behavior merely because Win32 verbatim opening would succeed.
+    if wide.len() > 260 {
+        return Err(invalid(
+            "Blame requires a shorter local object directory on Windows.",
+        ));
+    }
+    let held = checked_with(path, false, true, |_, _| {})?;
+    if !held.identity.directory || held.canonical.as_os_str() != path.as_os_str() {
+        return Err(invalid(
+            "Expected an exact canonical local object directory.",
+        ));
+    }
+    // SAFETY: actual ordinary DOS NUL-terminated UTF-16 spelling, valid
+    // read/list-only flags, no inheritance and no create/truncate operation.
+    // The exact canonical folder and every read/list ancestor stay held
+    // while this second spelling is opened and while Git uses the result.
+    let raw = unsafe {
+        CreateFileW(
+            wide.as_ptr(),
+            FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ,
+            std::ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_NO_RECALL,
+            std::ptr::null_mut(),
+        )
+    };
+    if raw == INVALID_HANDLE_VALUE || raw.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: successful CreateFileW transfers one owned handle.
+    let file = unsafe { File::from_raw_handle(raw) };
+    if info(&file)? != held.identity
+        || offline(&file)?
+        || final_path(&file)?.as_os_str() != held.canonical.as_os_str()
+    {
+        return Err(invalid(
+            "The DOS object directory does not match the verified local path.",
+        ));
+    }
+    Ok(GitDosDirectory {
+        path: dos,
+        _canonical: held,
+        _raw: file,
+    })
+}
+
+impl GitDosDirectory {
+    pub(super) fn canonical(&self) -> &Path {
+        &self._canonical.canonical
+    }
+}
+
+/// Only for an app-created private directory whose recorded path is already
+/// absolute, ordinary DOS or exact verbatim. Add the prefix when needed,
+/// never canonicalize an unchecked alias or broaden source authority.
+pub(super) fn git_dos_created_directory(path: &Path) -> io::Result<GitDosDirectory> {
+    let raw = path
+        .to_str()
+        .ok_or_else(|| invalid("Unsupported private path."))?;
+    let expected = match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(_) => PathBuf::from(format!(r"\\?\{raw}")),
+            Prefix::VerbatimDisk(_) => path.to_owned(),
+            _ => return Err(invalid("Unsupported private local directory.")),
+        },
+        _ => return Err(invalid("Expected an absolute private directory.")),
+    };
+    git_dos_directory(&expected)
 }
 
 pub(super) fn directory(path: &Path) -> io::Result<(PathBuf, Identity)> {
@@ -200,6 +520,7 @@ pub(super) fn generation(path: &Path) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::windows::ffi::OsStrExt;
 
     #[test]
     fn canonical_handle_identity_and_replacement() {
@@ -216,6 +537,202 @@ mod tests {
         let (_, second) = directory(&original).unwrap();
         assert_ne!(first.id, second.id);
         assert!(!same_directory(&original, &moved));
+    }
+
+    #[test]
+    fn real_metadata_probe_replacement_and_junction_refuse_before_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = root.join("Config");
+        let retained = root.join("OriginalConfig");
+        std::fs::write(&path, b"original").unwrap();
+        let changed = component_with_probe(&path, true, true, || {
+            // The older attribute-only handle permits this synthetic leaf
+            // rename. The newly opened data object must not be read.
+            std::fs::rename(&path, &retained).unwrap();
+            std::fs::write(&path, b"replacement").unwrap();
+        });
+        assert!(changed.is_err());
+        assert_eq!(std::fs::read(&retained).unwrap(), b"original");
+        assert_eq!(std::fs::read(&path).unwrap(), b"replacement");
+        let parent = root.join("Parent");
+        let moved = root.join("RetainedParent");
+        let outside = root.join("OtherSyntheticDirectory");
+        std::fs::create_dir(&parent).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("marker"), b"unrelated").unwrap();
+        let result = component_with_probe(&parent, false, true, || {
+            std::fs::rename(&parent, &moved).unwrap();
+            let junction = std::process::Command::new("cmd.exe")
+                .args(["/D", "/C", "mklink", "/J"])
+                .arg(&parent)
+                .arg(&outside)
+                .output()
+                .unwrap();
+            assert!(
+                junction.status.success(),
+                "{}",
+                String::from_utf8_lossy(&junction.stderr)
+            );
+        });
+        assert!(result.is_err());
+        assert!(read_exact(&parent.join("marker")).is_err());
+        std::fs::remove_dir(&parent).unwrap(); // only the synthetic junction
+        assert_eq!(std::fs::read(outside.join("marker")).unwrap(), b"unrelated");
+        assert!(moved.is_dir());
+        eprintln!("actual between-probe replacement and junction refused before file bytes");
+    }
+
+    #[test]
+    fn held_read_ancestors_refuse_rename_and_metadata_aliases() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let parent = root.join("Parent");
+        std::fs::create_dir(&parent).unwrap();
+        let file = parent.join("Long Metadata Name");
+        std::fs::write(&file, b"fixture").unwrap();
+        let mut attempted = false;
+        let held = checked_with(&file, true, true, |path, _| {
+            if path == parent {
+                attempted = true;
+                assert!(std::fs::rename(&parent, root.join("MovedParent")).is_err());
+                assert!(parent.is_dir());
+            }
+        })
+        .unwrap();
+        assert!(attempted);
+        assert!(std::fs::rename(&parent, root.join("MovedParent")).is_err());
+        assert!(std::fs::OpenOptions::new().write(true).open(&file).is_err());
+        drop(held);
+        assert!(read_exact(&parent.join("long metadata name")).is_err());
+        let wide: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
+        let mut short = vec![0u16; 32768];
+        // SAFETY: terminated input path and sized writable output buffer.
+        let size =
+            unsafe { GetShortPathNameW(wide.as_ptr(), short.as_mut_ptr(), short.len() as u32) };
+        if size > 0 && (size as usize) < short.len() {
+            short.truncate(size as usize);
+            let alias = PathBuf::from(OsString::from_wide(&short));
+            if alias.as_os_str() != file.as_os_str() {
+                assert!(read_exact(&alias).is_err());
+                eprintln!("actual NTFS short-name alias refused");
+            }
+        }
+        let link = parent.join("same-file");
+        std::fs::hard_link(&file, &link).unwrap();
+        assert!(read_exact(&file).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"fixture");
+        // No longer held: actual ordinary rename remains permitted.
+        std::fs::rename(&parent, root.join("MovedParent")).unwrap();
+        eprintln!("verified read/list ancestor blocked real rename while held");
+    }
+
+    #[test]
+    fn native_bounded_exact_metadata_contract() {
+        use crate::git::log::read_local_metadata_exact;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let path = root.join("Data");
+        std::fs::write(&path, [1, 0, 2, 3]).unwrap();
+        assert_eq!(
+            read_local_metadata_exact(&path, 4).unwrap(),
+            Some(vec![1, 0, 2, 3])
+        );
+        assert!(read_local_metadata_exact(&path, 3).is_err());
+        assert!(read_local_metadata_exact(&path, 0).is_err());
+        assert!(read_local_metadata_exact(&path, 65537).is_err());
+        assert_eq!(
+            read_local_metadata_exact(&root.join("Absent"), 4).unwrap(),
+            None
+        );
+        assert!(read_local_metadata_exact(&root.join("data"), 4).is_err());
+        let writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+        assert!(read_local_metadata_exact(&path, 4).is_err());
+        drop(writer);
+        assert_eq!(std::fs::read(&path).unwrap(), [1, 0, 2, 3]);
+    }
+
+    #[test]
+    fn git_dos_object_directory_proves_actual_native_equivalence_or_refuses() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let exact = root.join("Long Korean 객체 Garden");
+        std::fs::create_dir(&exact).unwrap();
+        let held = git_dos_directory(&exact).unwrap();
+        assert_eq!(
+            held.path.to_str().unwrap(),
+            exact.to_str().unwrap().strip_prefix(r"\\?\").unwrap()
+        );
+        assert!(same_directory(&held.path, &exact));
+        // Actual raw DOS handle and rooted chain stay alive and deny rename.
+        assert!(std::fs::rename(&exact, root.join("Moved")).is_err());
+        assert!(git_dos_directory(&held.path).is_err()); // source helper only exact canonical
+        let created = git_dos_created_directory(&held.path).unwrap();
+        assert_eq!(created.path, held.path);
+        assert_eq!(created.canonical(), exact);
+        drop(created);
+        let extended = git_dos_created_directory(&exact).unwrap();
+        assert_eq!(extended.path, held.path);
+        drop(extended);
+        drop(held);
+        assert!(git_dos_directory(&root.join("long Korean 객체 Garden")).is_err());
+
+        let wide: Vec<u16> = exact.as_os_str().encode_wide().chain([0]).collect();
+        let mut short = vec![0u16; 32768];
+        // SAFETY: terminated input, writable sized output buffer.
+        let n = unsafe { GetShortPathNameW(wide.as_ptr(), short.as_mut_ptr(), short.len() as u32) };
+        if n > 0 && (n as usize) < short.len() {
+            short.truncate(n as usize);
+            let raw = PathBuf::from(OsString::from_wide(&short));
+            if raw.as_os_str() != exact.as_os_str() {
+                assert!(git_dos_directory(&raw).is_err());
+                eprintln!("actual NTFS short-name object directory alias refused");
+            }
+        }
+        for raw in [
+            r"\\invalid.invalid\share\objects",
+            r"\\?\UNC\invalid.invalid\share\objects",
+            r"\\.\PhysicalDrive0",
+        ] {
+            assert!(git_dos_directory(Path::new(raw)).is_err());
+        }
+        for name in [
+            "NUL.txt",
+            "CON .txt",
+            "COM\u{b9}.txt",
+            "LPT\u{b2}.txt",
+            "trailing.",
+        ] {
+            assert!(!ordinary_dos_component(name));
+        }
+
+        let junction = root.join("JunctionObjects");
+        let result = std::process::Command::new("cmd.exe")
+            .args(["/D", "/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&exact)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(git_dos_directory(&junction).is_err());
+        std::fs::remove_dir(&junction).unwrap(); // remove only this test junction
+        assert!(exact.is_dir());
+
+        let long = root
+            .join("A".repeat(120))
+            .join("B".repeat(120))
+            .join("objects");
+        std::fs::create_dir_all(&long).unwrap();
+        assert!(long.as_os_str().encode_wide().count() > 260);
+        assert!(git_dos_directory(&long).is_err());
+        assert!(long.is_dir());
+        eprintln!(
+            "native raw DOS object directory equivalent; junction, UNC, alias, long path refused"
+        );
     }
 
     #[test]

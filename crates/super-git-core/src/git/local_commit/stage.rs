@@ -145,16 +145,6 @@ fn inspect(input: &StageInput) -> Result<StageReview> {
             .into());
         }
     }
-    if !git
-        .run_bytes_in(
-            &input.path,
-            ["--no-lazy-fetch", "rev-parse", "--shared-index-path"],
-        )?
-        .stdout
-        .is_empty()
-    {
-        return Err(invalid("Split indexes are unsupported.").into());
-    }
     let mut seen = BTreeSet::new();
     let mut overwrites = Vec::new();
     let mut remaining_staged = Vec::new();
@@ -272,11 +262,17 @@ fn prepare(input: &StageInput) -> Result<Candidate> {
     if !fs::symlink_metadata(&live)?.is_file() {
         return Err(invalid("A regular Git index is required.").into());
     }
-    let old = fs::read(&live)?;
-    review.index_hash = hash(&old);
-    let mut objects = Shadow::new(input, &old)?;
-    let index = objects.stage(&old, &mut review)?;
-    if fs::read(&live)? != old || fingerprint(&input.path, &review.paths)? != review.working_hash {
+    // Read the exact self-contained bytes used to seed the disposable
+    // index. A change after the status read cannot introduce a split base.
+    let source = crate::git::desktop_index::Snapshot::capture(&input.git_dir)?;
+    source.verify(input.head.len() / 2, false)?;
+    let old = source.bytes();
+    review.index_hash = hash(old);
+    let mut objects = Shadow::new(input, old)?;
+    let index = objects.stage(old, &mut review)?;
+    if crate::git::desktop_index::Snapshot::capture(&input.git_dir)? != source
+        || fingerprint(&input.path, &review.paths)? != review.working_hash
+    {
         return Err(invalid("The index or working files changed during staging review.").into());
     }
     verified_target(input, false)?;

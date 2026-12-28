@@ -274,3 +274,61 @@ picking, clipboard, dragging, IME and accessibility separately.
 actual Stage and Commit, multi-repository execution and receipt recovery,
 Work History and all Fetch transports remain outside this revision.
 Keep AppKit available.
+
+## After the sample review
+
+The family observer in `d66ef71` is an explicit, bounded macOS check.
+The [macOS Organizer Changes](../desktop/tauri/README.md#inspect-a-pinned-checkout-on-macos)
+reader now covers registered primary and linked checkouts. It preserves
+the pin, draft and log selection across separate staged and working views.
+Run `./Organizer.command --check-changes` and the packaged
+`tests/verify_workspace_changes.py` suite. Test installation-specific
+settings separately. The ordinary Workspace single-folder launcher remains
+a standalone log. General Git writes, Windows working status and execution
+receipts are independent gates. Keep the legacy profile handoff rehearsal
+as a condition for retirement.
+
+## Log navigation follow-up
+
+In the shared web UI, moving down near the end of Combined HEADs
+requests one verified pair at a time. The explicit continuation action
+remains available. The search applies only to loaded rows. Copy Full Message
+opens Details for a single selection and needs a second, trusted gesture.
+No clipboard permission is added. The packaged Manager Practice check
+uses the actual readers and a scripted negative copy event. Verify the
+physical clipboard gesture separately on both supported hosts.
+
+## Organizer usability follow-up
+
+Favorites remain a family-level setting. Only a registered main worktree
+shows the star control. A linked checkout has neither a star nor a separate
+favorite shortcut. Keep the current layout as these flows evolve.
+
+- Check whether the count and existing Expand and Collapse hints are
+  discoverable in a large family before changing the disclosure control.
+- Let **+** in Work open a compact, searchable list of registered checkouts
+  with a direct route to Manager. Opening a tab must leave the pin and draft intact.
+- Consider one folder picker with two distinct permissions. **Add Folder**
+  reviews a checkout. Only an explicit **Find Repositories** starts a parent scan.
+- If a sibling falls outside the approved root, flag only its family for
+  review or exclusion. Continue checking unrelated candidates inside the root.
+  Never widen access automatically or read the excluded sibling.
+- Give Organizer a native launcher independent of the Python broker terminal.
+  Handle cancellation and Ctrl+C cleanly, without a traceback or orphaned workers.
+
+## Staged comparison in the primary macOS Organizer
+
+The [read-only staged set](../desktop/tauri/README.md#review-a-set-of-staged-versions)
+combines per-row staged diffs with a checked local draft. It uses no
+Commit or Stage operation. AppKit retains the reviewed execution flow.
+Check the packaged Organizer with a main checkout and a linked checkout,
+a hidden selection under a path filter, cancellation, two staged files
+and a draft pinned outside the viewed history.
+
+## Committed line attribution
+
+From Files or HEAD Files, preview a regular text blob, then request
+Blame or an inclusive subset of its lines. This reuses the current viewer
+ticket and never grants free-form revision or path access. Check the
+[reader limits](../desktop/tauri/BLAME-INTEGRATION.md) separately from
+working changes, executable Git actions and full range history.

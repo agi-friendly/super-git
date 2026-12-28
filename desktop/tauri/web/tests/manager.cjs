@@ -206,14 +206,16 @@ test("renewal of a saved proof needs an explicit choice even when its ID and bra
 function navigation() {
   class Element {
     dataset = {};
-    classList = { toggle() {} };
+    attributes = {};
+    classList = { toggle() {}, add() {} };
     children = [];
     get childElementCount() { return this.children.length; }
     append(...items) { this.children.push(...items); }
+    prepend(...items) { this.children.unshift(...items); }
     replaceChildren(...items) { this.children = items; }
     querySelector() { return null; }
     closest() { return this.editable; }
-    setAttribute() {}
+    setAttribute(name, value) { this.attributes[name] = value; }
     removeAttribute() {}
     add() {}
     addEventListener() {}
@@ -226,7 +228,7 @@ function navigation() {
   const ui = id => nodes[id] ??= new Element();
   const doc = {
     body: new Element(),
-    createElement: () => new Element(),
+    createElement: tag => Object.assign(new Element(), { tag }),
     querySelector: () => doc.modal,
     getElementById: id => nodes[id],
   };
@@ -258,6 +260,34 @@ function navigation() {
   };
   return { mgr, key, state, sent, doc, ui, Element, ManagerNotice };
 }
+
+test("only registered main worktrees control Favorites, including a linked-only family restored as starred", async () => {
+  const { mgr, state, sent, Element } = navigation();
+  const entries = [...grouped([3, 2, 2]).values()].flat();
+  state.entries = entries.filter(row => row.id !== 5).map(row => ({ ...row, starred: row.family !== "1" }));
+  state.pathOrder = true;
+  state.tabs = [];
+  Object.assign(mgr, { source: "all", search: "", collapsed: new Set() });
+  const list = new Element();
+  mgr.rows(list);
+  const stars = list.children.flatMap(row => row.children.filter(node => node.dataset.star !== undefined));
+  assert.deepEqual(stars.map(node => node.dataset.star), ["0", "3"]);
+  assert.deepEqual(stars.map(node => node.attributes["aria-pressed"]), ["true", "false"]);
+  for (const row of list.children.filter(row => !["0", "3"].includes(row.dataset.entry))) {
+    const gap = row.children.find(node => node.className === "mgr-star-gap");
+    assert.equal(gap.tag, "span");
+    assert.equal(gap.onclick, undefined);
+    assert.equal(gap.tabIndex, undefined);
+    assert.deepEqual(gap.attributes, {});
+    assert.ok(row.children.every(node => !node.attributes["aria-label"]?.includes("Favorites")));
+  }
+  mgr.source = "favorites";
+  mgr.rows(list);
+  assert.deepEqual(list.children.map(row => row.dataset.entry), ["0", "1", "2", "6"]);
+  stars[1].onclick();
+  await mgr.settled();
+  assert.deepEqual(sent, [{ kind: "star", repo: 3 }]);
+});
 
 test("Work folder proposals wait for a trusted pick and never navigate on cancel or error", async () => {
   const { mgr, key, state, sent } = navigation();

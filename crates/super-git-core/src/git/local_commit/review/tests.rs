@@ -233,6 +233,19 @@ fn hidden_gitlink_cannot_enter_the_review_as_an_ordinary_file() {
 }
 
 #[test]
+fn a_private_index_must_preserve_cached_binary_policy() {
+    let temp = setup();
+    let repo = temp.path();
+    fs::write(repo.join("guide"), b"text treated as binary\n").unwrap();
+    git(repo, &["add", "guide"]);
+    fs::create_dir_all(repo.join(".git/info")).unwrap();
+    fs::write(repo.join(".git/info/attributes"), "guide diff=demo\n").unwrap();
+    git(repo, &["config", "diff.demo.binary", "true"]);
+    let review = inspect(&request(repo, &["guide"])).unwrap();
+    assert!(review.blockers.iter().any(|b| b.contains("Binary staged")));
+}
+
+#[test]
 fn binary_and_oversized_changes_never_produce_an_approvable_preview() {
     let temp = setup();
     let repo = temp.path();

@@ -1,4 +1,3 @@
-use std::fs;
 use std::io;
 
 use serde::{Deserialize, Serialize};
@@ -29,21 +28,9 @@ pub(super) fn status(git: &Git, page: &LogPage, read_only: bool) -> Result<Vec<u
     Ok(bytes)
 }
 
-pub(super) fn verified_view(page: &LogPage, read_only: bool) -> Result<WorktreeGit<'_>> {
-    if read_only {
-        let dir = &page.git_dir;
-        // Even rev-parse --shared-index-path updates the shared file's
-        // timestamp, so do not open an index with a possible shared base.
-        for entry in fs::read_dir(dir)? {
-            if entry?
-                .file_name()
-                .as_encoded_bytes()
-                .starts_with(b"sharedindex.")
-            {
-                return Err(invalid("Status unavailable: shared index metadata present.").into());
-            }
-        }
-    }
+pub(super) fn verified_view(page: &LogPage, _read_only: bool) -> Result<WorktreeGit<'_>> {
+    // Previews and status reads now require the same self-contained
+    // index proof. The Git process only sees the validated private copy.
     WorktreeGit::new(&page.path, &page.git_dir, page.head.as_deref())
 }
 

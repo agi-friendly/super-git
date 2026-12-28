@@ -48,7 +48,7 @@ pub async fn inspect_revision(
 }
 
 #[tauri::command]
-pub async fn sample_changes(
+pub async fn inspect_changes(
     window: WebviewWindow,
     host: State<'_, Host>,
     session: String,
@@ -62,16 +62,10 @@ pub async fn sample_changes(
     };
     changes::check_scope(scope)?;
     let manager = host.manager(&window, &session)?;
-    let pin = manager.sample()?;
+    let target = manager.changes_target()?;
     let view = host.views[0].clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let data = view.read_changes(&session, generation, &pin.source, request)?;
-        let current = manager.sample()?.repo;
-        if pin.repo.id != current.id || pin.repo.identity != current.identity {
-            return Err(DENIED.into());
-        }
-        view.authorize(&session)?;
-        Ok(data)
+        view.read_changes(&manager, &session, generation, target, request)
     })
     .await
     .map_err(|_| DENIED)?

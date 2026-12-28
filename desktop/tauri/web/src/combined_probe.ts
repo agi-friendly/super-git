@@ -45,7 +45,7 @@ async function checkCombined(app: LogApp): Promise<void> {
 
   function count(n: number) {
     expect(!control("combined-status").classList.contains("warning") &&
-      control("combined-status").textContent?.includes(n + " shown ·"), "loaded rows " + n);
+      control("combined-status").textContent?.startsWith(n + " shown ·"), "loaded rows " + n);
   }
 
   control("show-combined").click();
@@ -62,17 +62,36 @@ async function checkCombined(app: LogApp): Promise<void> {
   press("End");
   const anchor = selected();
   expect(anchor.dataset.source === "target" && anchor.dataset.combinedRow === "99", "keyboard to Map 100");
-  const top = control("combined-list").scrollTop;
-  control("combined-next").click();
+  const list = control("combined-list");
+  const top = list.scrollTop;
+  expect(!ui("combined-stop").hidden, "keyboard requested the next pair");
   await pane.settled();
   count(200);
   expect(selected().dataset.key === anchor.dataset.key &&
-    Math.abs(control("combined-list").scrollTop - top) * devicePixelRatio <= 1, "selection and scroll anchor");
+    Math.abs(list.scrollTop - top) * devicePixelRatio <= 1, "selection and scroll anchor");
   press("ArrowDown");
   expect(selected().dataset.combinedRow === "100" && selected().dataset.sha !== anchor.dataset.sha,
     "Map 100 to 101");
+
+  const search = control<HTMLInputElement>("combined-search");
+  search.focus({ preventScroll: true });
+  const key = selected().dataset.key;
+  list.scrollTop = list.scrollHeight - list.clientHeight - 73;
+  // Hidden webviews may not deliver the native event. Exercise the same
+  // handler twice while the real paired reader has a request outstanding.
+  list.dispatchEvent(new Event("scroll"));
+  const viewport = list.scrollTop;
+  const first = "combined-row-" + Math.floor(viewport / 30);
+  const firstKey = control(first).dataset.key;
+  expect(firstKey && !ui("combined-stop").hidden, "scroll requested the next pair");
+  list.dispatchEvent(new Event("scroll"));
+  await pane.settled();
+  count(300);
+  expect(document.activeElement === search && selected().dataset.key === key &&
+    control(first).dataset.key === firstKey &&
+    Math.abs(list.scrollTop - viewport) * devicePixelRatio <= 1, "scroll kept focus, source, SHA and pixel");
   filter("");
-  count(201);
+  count(301);
 
   control("combined-next").click();
   control("combined-close").click();

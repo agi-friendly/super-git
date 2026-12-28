@@ -55,7 +55,7 @@
       const generation = ++changesGeneration;
       const cancel = () => void invoke("cancel_panel", {session, generation, changes:true}).catch(() => {});
       signal.addEventListener("abort", cancel, {once:true});
-      return invoke("sample_changes", {session, generation, request})
+      return invoke("inspect_changes", {session, generation, request})
         .finally(() => signal.removeEventListener("abort", cancel));
     },
     async info() {

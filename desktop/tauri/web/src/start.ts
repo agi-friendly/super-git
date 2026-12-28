@@ -2,7 +2,10 @@ async function launchLog() {
   const info = await window.sg.info();
   const app = new LogApp(info);
   await app.start();
-  if (info.check) await (info.workspace ? runManagerChecks(app) : runChecks(app));
+  if (!info.check) return;
+  if (info.workspace && !info.practice && info.workspace_changes) await runWorkspaceChangesCheck(app);
+  else if (info.workspace) await runManagerChecks(app);
+  else await runChecks(app);
 }
 
 launchLog().catch(() => {

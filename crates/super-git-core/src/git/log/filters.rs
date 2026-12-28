@@ -8,6 +8,7 @@ use std::process::Command;
 
 use super::{bounded_read, full_id, invalid};
 use crate::git::command::Git;
+use crate::git::desktop_index::Snapshot as Index;
 use crate::Result;
 
 mod attributes;
@@ -23,6 +24,7 @@ pub(crate) struct WorktreeGit<'a> {
     admin: &'a Path,
     head: Option<&'a str>,
     private: tempfile::TempDir,
+    index: Index,
     snapshot: Snapshot,
 }
 
@@ -36,7 +38,13 @@ struct Snapshot {
 }
 
 impl Snapshot {
-    fn read(root: &Path, admin: &Path, head: Option<&str>) -> Result<Self> {
+    fn read(
+        root: &Path,
+        admin: &Path,
+        head: Option<&str>,
+        index: &Index,
+        copy: &Path,
+    ) -> Result<Self> {
         let git = Git::default();
         let mut args = vec![
             "rev-parse",
@@ -66,12 +74,14 @@ impl Snapshot {
         {
             return Err(invalid(CHANGED).into());
         }
-        if head.is_none() {
+        let width = if let Some(sha) = head {
+            sha.len() / 2
+        } else {
             // Only an unborn worktree is allowed to use the synthetic unborn HEAD.
             let trees = bounded_read(&git, root, &["worktree", "list", "--porcelain", "-z"])?;
-            if !crate::git::worktree::parse_worktree_list(&trees)
-                .iter()
-                .any(|entry| {
+            crate::git::worktree::parse_worktree_list(&trees)
+                .into_iter()
+                .find(|entry| {
                     entry.path == root
                         && entry.branch.is_some()
                         && entry
@@ -79,14 +89,16 @@ impl Snapshot {
                             .as_ref()
                             .is_some_and(|id| full_id(id) && id.bytes().all(|b| b == b'0'))
                 })
-            {
-                return Err(invalid(CHANGED).into());
-            }
-        }
+                .and_then(|entry| entry.head)
+                .ok_or_else(|| invalid(CHANGED))?
+                .len()
+                / 2
+        };
+        index.verify(width, head.is_none())?;
         let settings = settings::read(&git, root)?;
         let exclude = private_file(&common, "exclude")?;
         let attributes = private_file(&common, "attributes")?;
-        let paths = attributes::verify(&git, root, head)?;
+        let paths = attributes::verify(&git, root, head, copy)?;
         Ok(Self {
             common,
             settings,
@@ -140,7 +152,7 @@ fn private_file(_common: &Path, _name: &str) -> Result<Option<Vec<u8>>> {
 
 impl<'a> WorktreeGit<'a> {
     pub(crate) fn new(root: &'a Path, admin: &'a Path, head: Option<&'a str>) -> Result<Self> {
-        let snapshot = Snapshot::read(root, admin, head)?;
+        let index = Index::capture(admin)?;
         let tmp = fs::canonicalize(std::env::temp_dir())?;
         if tmp.starts_with(root) {
             return Err(invalid("Use a temporary directory outside the worktree.").into());
@@ -155,6 +167,9 @@ impl<'a> WorktreeGit<'a> {
         }
         let private = builder.tempdir_in(tmp)?;
         let dir = private.path();
+        let copy = dir.join("index");
+        index.copy_to(&copy)?;
+        let snapshot = Snapshot::read(root, admin, head, &index, &copy)?;
         fs::create_dir(dir.join("refs"))?;
         fs::create_dir(dir.join("objects"))?;
         fs::write(
@@ -176,18 +191,27 @@ impl<'a> WorktreeGit<'a> {
             admin,
             head,
             private,
+            index,
             snapshot,
         })
     }
 
+    // A cached-only diff still needs Git's binary classification. Keep
+    // that configuration and redirect only the verified index. Callers
+    // must disable textconv and external diffs on those requests.
+    pub(crate) fn cached_index(&self, command: &mut Command) {
+        command.env("GIT_INDEX_FILE", self.private.path().join("index"));
+    }
+
     pub(crate) fn isolate(&self, command: &mut Command) {
         // Neither the original common directory nor an include can inject
-        // an executable driver after the check. The real index is read only.
+        // an executable driver after the check. Never reopen a live index
+        // that could have switched to a shared base since preflight.
         // Staging replaces both index and object paths with its private copies.
         command
             .env("GIT_DIR", self.private.path())
             .env("GIT_WORK_TREE", self.root)
-            .env("GIT_INDEX_FILE", self.admin.join("index"))
+            .env("GIT_INDEX_FILE", self.private.path().join("index"))
             .env("GIT_OBJECT_DIRECTORY", self.snapshot.common.join("objects"))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -200,7 +224,15 @@ impl<'a> WorktreeGit<'a> {
     }
 
     pub(crate) fn recheck(&self) -> Result<()> {
-        if Snapshot::read(self.root, self.admin, self.head)? != self.snapshot {
+        if Snapshot::read(
+            self.root,
+            self.admin,
+            self.head,
+            &self.index,
+            &self.private.path().join("index"),
+        )? != self.snapshot
+            || Index::capture(self.admin)? != self.index
+        {
             return Err(invalid(CHANGED).into());
         }
         Ok(())

@@ -87,6 +87,9 @@ The original Practice and Workspace launchers keep their existing scope.
    On macOS a separate folder search can find checkouts below a root.
    Review each batch and use Rescan for an approved root. A family extending
    outside that root needs a separate direct choice.
+   Star the main worktree to see its whole registered family in Favorites.
+   If only linked worktrees are listed, register the main worktree to
+   change that family's star.
 2. Open more tabs, move them and save them as a named space. Create a
    second space with a shared member and a different order. Editing a space
    does not apply it to open tabs. Updating from open tabs is explicit.
@@ -146,7 +149,11 @@ or secondary log the layout lasts for the current window. With the log
 focused, Command/Ctrl+A selects loaded rows. Command/Ctrl+C copies visible
 text columns in display order, omitting the graph. Use **Copy** or the
 context menu for full IDs, subjects or the available checkout path with
-full ID. Keep these private. Copy depends on a trusted browser event.
+full ID. For one selected commit, **Copy Full Message…** opens Details.
+Review the message, then choose **Copy Full Message** there to copy the
+subject and body with their line breaks. Opening or closing the preview
+alone never copies text. This uses the same verified read as Details,
+including the 1 MiB patch limit. Keep these private. Copy depends on a trusted browser event.
 The app never reads clipboard contents. The automated checks use strings
 in memory and cannot certify a host clipboard gesture.
 
@@ -183,9 +190,14 @@ block the comparison. Windows reports this capability as unavailable.
 
 - In Organizer, open a different checkout while keeping a work target
   pinned. **Combined HEADs** shows the two local HEAD histories. Search
-  loaded rows by source, author, committer, subject, ID or ref. **Next
-  pages** checks both snapshots and boundaries before advancing either
-  side. A shared ID is collapsed only within the same verified local
+  loaded rows by source, author, committer, subject, ID or ref. Scroll
+  down or move toward the last few rows with the keyboard. Each request
+  checks both snapshots and page boundaries before advancing either side.
+  One pair can be in flight at a time. Appending rows keeps the active
+  source and commit, the first visible row and its pixel offset where
+  possible. **Next pages** and Command/Ctrl+L in the list remain available,
+  including when a filter hides the end. Stop or a failed check requires
+  **Reload both**. A shared ID is collapsed only within the same verified local
   family and instance. The two reads do not form an atomic Git transaction.
   If the source orders cannot be reconciled, inspect them individually.
   Each source is limited to 10,000 loaded commits. Return to the previous
@@ -218,6 +230,80 @@ comparison. A partial history is labeled. A binary, unsupported or oversized
 blob has no invented preview. Close the dialog to return to the original
 log. Use the second log window for independent navigation.
 
+### See who last changed each committed line
+
+Choose **Files** on one selected commit, or **HEAD Files** for the actual
+checkout tip. Preview a regular text file and choose **Blame**. For part
+of the file, enter inclusive line numbers and choose **Blame range**.
+Use **Show all lines** to expand a result and **Preview** to return.
+Hover over a revision for its full ID. A line shows its origin file and
+line number at the last change. This does not list all prior edits.
+
+The reader accepts up to 256 KiB and 2,000 lines. Linked checkouts,
+shallow histories, binary files and symlinks can have no attribution.
+Large object stores or uncertain boundaries stop the read. Attribution
+uses local Git objects without checking out the revision or opening a
+working file.
+See the [native verification contract](BLAME-INTEGRATION.md).
+
+### Inspect a pinned checkout on macOS
+
+Start **Organizer.command** and register an exact main or linked checkout.
+Pin it in Open Tabs. In Work choose **Changes** or press Shift+Command+D
+with focus on the log. The heading identifies the pin, its checked-out
+branch and actual HEAD, even while a different log or ref is selected.
+A linked checkout shows the family and the folder. Switch between the
+tree and list or filter by path or version. A mixed file initially
+shows HEAD → Index. Choose Index → Working tree to see later edits.
+New files show raw text. Refresh after saving in another tool. Back to
+Log preserves the previous selection and position. No file choices,
+preview approvals or Git mutations result from inspecting these rows.
+
+Ordinary working inspection currently requires Apple Git at /usr/bin/git.
+The host can check this installation's fixed system paths without running
+a Git command that might already follow an include. With another Git
+installation the log stays available but Changes is disabled. To choose
+Apple Git for this launch only, run the following from this directory.
+
+    PATH=/usr/bin:/bin:/usr/sbin:/sbin ./Organizer.command
+
+Only an explicit working inspection uses those system settings and the
+standard HOME and optional XDG locations. Use the launcher without Git
+environment overrides. Unknown means inspection failed.
+A global conversion driver may be installed, but active filter rules,
+external attributes, config includes, unsafe ignore paths, an index lock,
+a shared index or a replaced checkout can prevent inspection. A custom
+global ignore must be an exact private path below HOME or use `~/`.
+The limits include 1 MiB per settings or ignore file, 8 MiB for the
+index, 4,096 changed rows, 4 MiB per response and 1 MiB per patch.
+The reader rejects shared base markers regardless of ASCII case, even
+if a leftover marker accompanies a standalone index. It also checks the
+actual index structure and verifies its SHA-1 or SHA-256 trailer before
+comparing against a private timestamped copy. Missing or mismatched
+checksums, including all-zero trailers from index.skipHash, leave status
+unknown. The log remains independently available.
+The observation does not lock out concurrent edits. The standalone
+**Workspace** log, secondary windows and Windows have no working status.
+
+#### Review a set of staged versions
+
+In the ordinary macOS Organizer choose **Review Staged…** inside Changes.
+Select up to eight staged paths using the folder or file checkboxes.
+The list covers the entire pin even when the Changes pane is filtered.
+Choose **Read Staged Diffs** to compare each selected index version
+against HEAD and read the saved draft for that checkout. Other staged
+paths, working edits and untracked files are listed separately. Later
+working edits are excluded even on a mixed file. Closing clears the picks.
+
+A changed checkout, stale index, conflicting or duplicate rows, unavailable
+draft, oversized patch or failed comparison stops the entire request.
+Refresh Changes and inspect Draft if the branch or HEAD has moved.
+Each patch is limited to 1 MiB, with 2 MiB of patch text per selection.
+This operation cannot determine commit eligibility, stage files or commit.
+It never grants a plan or calls the example preview.
+
+#### Review the example
+
 In the macOS Manager Practice profile, pin **Map 1k**, open another log
 and choose **Changes**. Compare the staged version of `map.txt` with
 its working version. The two patches use different starting points.
@@ -238,9 +324,9 @@ checkout remains unchanged. No execution token is returned. If the
 launcher reports a changed example, close it and start a separate
 `ManagerPractice.command --fresh`. Do not repair or reuse altered data.
 
-Outside this dedicated sample, working status remains unavailable. An
-isolated history reader cannot infer which global settings affect real
-files. The general Workspace and Windows capabilities stay closed.
+Review Files is confined to that example. The general macOS Organizer
+can display changes but cannot stage or commit them. Overview and
+ordinary history reads never collect working status.
 
 ## Choose data
 
@@ -268,6 +354,17 @@ neither draft state nor status to infer a clean working tree.
 
 ## Verify
 
+On macOS the Organizer check always creates a new disposable catalog
+and six real example checkouts. It drives the ordinary Organizer controls
+in a hidden window. The test broker supplies folders and synthetic HOME
+and XDG inputs. System settings are disabled for this test. Passing it
+does not certify a specific machine's settings or physical keyboard.
+The worker suite compares raw Git patches and records before/after
+fingerprints, refusals and the tested executable digest. On a stock Mac
+with empty system config and attribute locations, repeat the worker
+suite with `--apple-empty-system` to exercise the native system lookup
+under Apple Git with synthetic user settings.
+
 Build the same release first. In the nested Cargo workspace run
 
 ```sh
@@ -284,6 +381,10 @@ root for all commands and write the report outside a checkout.
 python3 -I -B tests/verify_ui.py --report "$SUPER_GIT_DOGFOOD_ROOT/check.json"
 ./Workspace.command --check
 python3 -I -B tests/verify_reader.py
+python3 -I -B tests/verify_blame.py
+./Organizer.command --check-changes
+python3 -I -B tests/verify_workspace_changes.py
+python3 -I -B tests/verify_index_checksum.py
 ```
 
 For Windows set the root in the environment first. Use direct byte
@@ -294,6 +395,7 @@ cmd /d /c '.\Practice.cmd --check > "%SUPER_GIT_DOGFOOD_ROOT%\check.json"'
 py -3 -I -B tests/verify_ui.py --report "$env:SUPER_GIT_DOGFOOD_ROOT\check.json"
 .\Workspace.cmd --check
 py -3 -I -B tests/verify_reader.py
+py -3 -I -B tests/verify_blame.py
 ```
 
 Practice runs the real release webviews hidden, with the same catalog and

@@ -3,7 +3,7 @@ use super::{
     VOLUME,
 };
 use crate::git::log::windows_identity::{self, Identity};
-use std::io::{ErrorKind, Read};
+use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 #[derive(Debug)]
@@ -63,24 +63,21 @@ pub(super) fn checkout_path(root: &Path, path: &Path) -> Check<u64> {
 }
 
 pub(super) fn text(path: &Path, device: u64) -> Check<String> {
-    let (canonical, file, id) = windows_identity::checked(path, true).map_err(|_| MARKER)?;
+    // The direct directory API may canonicalize an initial user spelling.
+    // Internal metadata bytes must instead name the exact opened file, and
+    // retain its ancestor/read handles through the complete bounded read.
+    let held = windows_identity::read_exact(path).map_err(|_| MARKER)?;
+    let id = &held.identity;
     if id.volume != device || id.directory || id.links != 1 {
         return Err(MARKER);
     }
     if id.size > FILE_LIMIT {
         return Err(LIMIT);
     }
-    let mut content = String::new();
-    file.take(FILE_LIMIT + 1)
-        .read_to_string(&mut content)
-        .map_err(|_| MARKER)?;
-    let (after, _, after_id) = windows_identity::checked(path, false).map_err(|_| CHANGED)?;
-    if content.len() as u64 != id.size
-        || content.contains('\0')
-        || id != after_id
-        || canonical != after
-    {
-        return Err(CHANGED);
+    let bytes = held.read_bounded(FILE_LIMIT).map_err(|_| CHANGED)?;
+    let content = String::from_utf8(bytes).map_err(|_| MARKER)?;
+    if content.contains('\0') {
+        return Err(MARKER);
     }
     Ok(content)
 }

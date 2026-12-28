@@ -74,9 +74,10 @@ fn paths(data: &[u8], tree: bool, names: &mut BTreeSet<String>) -> Result<()> {
     Ok(())
 }
 
-fn check(git: &Git, root: &Path, input: &[u8], source: Option<&str>) -> Result<()> {
+fn check(git: &Git, root: &Path, input: &[u8], source: Option<&str>, copy: &Path) -> Result<()> {
     let mut command = offline(git, root);
     command
+        .env("GIT_INDEX_FILE", copy)
         .arg("check-attr")
         .args(source)
         .args(["-z", "--stdin", "filter"]);
@@ -98,7 +99,8 @@ fn check(git: &Git, root: &Path, input: &[u8], source: Option<&str>) -> Result<(
     // Git prints the literal driver name "unspecified" exactly like an
     // absent attribute. The all-attributes view omits truly absent keys.
     let mut all = offline(git, root);
-    all.arg("check-attr")
+    all.env("GIT_INDEX_FILE", copy)
+        .arg("check-attr")
         .args(source)
         .args(["-z", "--stdin", "--all"]);
     let explicit = bounded_output(all, Some(input.to_vec()), 8 * 1024 * 1024)?;
@@ -120,26 +122,24 @@ fn check(git: &Git, root: &Path, input: &[u8], source: Option<&str>) -> Result<(
     Ok(())
 }
 
-pub(super) fn verify(git: &Git, root: &Path, head: Option<&str>) -> Result<Vec<u8>> {
+pub(super) fn verify(git: &Git, root: &Path, head: Option<&str>, copy: &Path) -> Result<Vec<u8>> {
     // Do not let higher-priority, machine-specific rules mask a repository
     // rule that the private Git directory would interpret differently.
     external(git, root, "GIT_ATTR_GLOBAL")?;
     if std::env::var_os("GIT_ATTR_NOSYSTEM").as_deref() != Some("1".as_ref()) {
         external(git, root, "GIT_ATTR_SYSTEM")?;
     }
-    let index = bounded_read(
-        git,
-        root,
-        &[
-            "ls-files",
-            "--stage",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "-v",
-            "-z",
-        ],
-    )?;
+    let mut files = offline(git, root);
+    files.env("GIT_INDEX_FILE", copy).args([
+        "ls-files",
+        "--stage",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "-v",
+        "-z",
+    ]);
+    let index = bounded_output(files, None, 8 * 1024 * 1024)?;
     let mut names = BTreeSet::new();
     paths(&index, false, &mut names)?;
     if let Some(id) = head {
@@ -163,10 +163,10 @@ pub(super) fn verify(git: &Git, root: &Path, head: Option<&str>) -> Result<Vec<u
         input.extend_from_slice(name.as_bytes());
         input.push(0);
     }
-    check(git, root, &input, None)?;
-    check(git, root, &input, Some("--cached"))?;
+    check(git, root, &input, None, copy)?;
+    check(git, root, &input, Some("--cached"), copy)?;
     if let Some(id) = head {
-        check(git, root, &input, Some(&format!("--source={id}")))?;
+        check(git, root, &input, Some(&format!("--source={id}")), copy)?;
     }
     Ok(index)
 }

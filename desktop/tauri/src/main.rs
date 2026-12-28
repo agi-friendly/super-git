@@ -87,6 +87,7 @@ struct AppInfo {
     workspace: Option<workspace::Snapshot>,
     scan_available: bool,
     sample_changes: bool,
+    workspace_changes: bool,
     native_signals: bool,
 }
 
@@ -108,6 +109,14 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
         workspace: if i == 0 { workspace } else { None },
         scan_available: cfg!(target_os = "macos"),
         native_signals: i == 0 && host.organizer.is_some() && cfg!(target_os = "macos"),
+        workspace_changes: i == 0
+            && host.organizer.as_ref().is_some_and(|m| !m.practice())
+            && cfg!(target_os = "macos")
+            && env::var_os("SG_CHANGES_HOME").is_some()
+            && matches!(
+                (host.check, env::var("SG_CHANGES_MODE").as_deref()),
+                (true, Ok("fixture")) | (false, Ok("native"))
+            ),
         sample_changes: i == 0
             && host.organizer.as_ref().is_some_and(|m| m.practice())
             && cfg!(target_os = "macos"),
@@ -396,9 +405,11 @@ fn probe(source: &Source) -> Result<Value, String> {
 
 fn run() -> Result<(), String> {
     let mut args = env::args_os().skip(1).peekable();
-    if let Some(mode) = args.next_if(|s| s == "--worker" || s == "--family-observer") {
+    if let Some(mode) =
+        args.next_if(|s| s == "--worker" || s == "--family-observer" || s == "--worktree-reader")
+    {
         return if args.next().is_none() {
-            worker::serve(mode == "--family-observer")
+            worker::serve(mode == "--family-observer", mode == "--worktree-reader")
         } else {
             Err(DENIED.into())
         };
@@ -413,7 +424,7 @@ fn run() -> Result<(), String> {
         (Some("--practice"), Some(path), None) => (Some(Source::Practice(path.into())), None),
         (Some("--folder"), Some(path), None) if !check => (Some(Source::Folder(path.into())), None),
         (Some(mode @ ("--organizer" | "--manager-practice")), Some(path), None)
-            if !test && (!check || mode == "--manager-practice") =>
+            if !test && (!check || mode == "--manager-practice" || cfg!(target_os = "macos")) =>
         {
             let manager = organizer::Organizer::open(
                 std::path::Path::new(&path),
@@ -484,7 +495,7 @@ fn run() -> Result<(), String> {
             research::linked_work,
             research::stop_review,
             inspection::sample_preview,
-            inspection::sample_changes
+            inspection::inspect_changes
         ])
         .setup(|app| {
             create_view(app.handle(), false)?;
