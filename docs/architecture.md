@@ -52,6 +52,18 @@ the saved draft after checking the original revision. The worker never
 receives its text. Verify the current authority
 again before publishing results. These operations do not invoke a writer.
 
+### Tauri committed patch export
+
+The primary macOS Organizer can export a single committed comparison.
+Details retains the originating page ticket and row. A separate inspector
+resolves the parent ordinal, prepares exact bytes through a short-lived
+worker and keeps them native. The webview has a bounded preview and an
+opaque single-use ticket. A small system AppKit panel returns a destination
+only to the host. No general filesystem plugin is installed. The host
+rechecks the grant and regenerates the patch after the panel returns.
+The no-overwrite publisher never receives a Git command. See the
+[trial and verification steps](../desktop/tauri/README.md#save-one-committed-patch-on-macos).
+
 ### Local presentation and messages
 
 The primary Organizer serializes layout changes and reading hints without

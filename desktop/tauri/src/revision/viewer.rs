@@ -6,6 +6,8 @@ use serde::Serialize;
 #[derive(Default)]
 pub struct Viewer {
     ticket: String,
+    #[cfg(target_os = "macos")]
+    details_row: Option<(String, usize)>,
     anchor: Option<Anchor>,
     directory: String,
     children: Vec<Child>,
@@ -60,6 +62,21 @@ enum View {
 }
 
 impl Viewer {
+    #[cfg(target_os = "macos")]
+    pub fn revoke_details(&mut self) {
+        self.details_row = None;
+    }
+
+    // Only a live Details reply can refer back to the page that opened it.
+    // A Files, HEAD, or path-history ticket carries no export authority.
+    #[cfg(target_os = "macos")]
+    pub fn details_row(&self, ticket: &str) -> Result<(String, usize), String> {
+        if self.ticket != ticket || ticket.is_empty() {
+            return Err(INVALID.into());
+        }
+        self.details_row.clone().ok_or_else(|| INVALID.into())
+    }
+
     pub fn plan(&self, request: &Request, opening: Option<Anchor>) -> Result<Plan, String> {
         let previous = self.ticket.clone();
         if let Request::Open { ticket, row, mode } = request {
@@ -79,6 +96,8 @@ impl Viewer {
                 anchor,
                 action,
                 previous,
+                #[cfg(target_os = "macos")]
+                details_row: matches!(mode, Mode::Details).then(|| (ticket.clone(), *row)),
             });
         }
         if opening.is_some() {
@@ -129,6 +148,8 @@ impl Viewer {
             anchor,
             action,
             previous,
+            #[cfg(target_os = "macos")]
+            details_row: None,
         })
     }
 
@@ -270,6 +291,10 @@ impl Viewer {
                 }
             }
         };
+        #[cfg(target_os = "macos")]
+        {
+            self.details_row = plan.details_row;
+        }
         self.ticket = uuid::Uuid::new_v4().to_string();
         Ok(Reply {
             ticket: self.ticket.clone(),

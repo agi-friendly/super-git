@@ -109,6 +109,8 @@ pub struct Plan {
     pub anchor: Anchor,
     pub action: Action,
     previous: String,
+    #[cfg(target_os = "macos")]
+    details_row: Option<(String, usize)>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

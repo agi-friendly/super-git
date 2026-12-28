@@ -14,7 +14,6 @@ use std::ffi::{c_int, c_void, OsString};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::{AsFd, AsRawFd};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use uuid::Uuid;
 
@@ -35,13 +34,6 @@ fn id(stat: &Stat) -> Identity {
     Identity {
         dev: stat.st_dev as u64,
         ino: stat.st_ino,
-    }
-}
-
-fn meta_id(meta: &std::fs::Metadata) -> Identity {
-    Identity {
-        dev: meta.dev(),
-        ino: meta.ino(),
     }
 }
 
@@ -76,13 +68,21 @@ fn folded_inside(path: &Path, root: &Path) -> bool {
 
 fn excluded_ids(registered: &Forbidden) -> Result<Vec<Identity>, String> {
     let mut ids = Vec::new();
-    for root in &registered.0 {
-        match std::fs::symlink_metadata(root) {
-            Ok(meta) if meta.is_dir() => ids.push(meta_id(&meta)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
-            // A changed registered path is not permission to save there.
-            _ => return Err(DESTINATION.into()),
+    'registered: for root in &registered.0 {
+        // A stale ancestor might now redirect a previously registered
+        // path. Do not follow it even to obtain an exclusion identity.
+        let mut dir = open("/", OPEN_DIR, Mode::empty()).map_err(|_| DESTINATION)?;
+        for part in root.iter().skip(1) {
+            dir = match openat(&dir, part, OPEN_DIR, Mode::empty()) {
+                Ok(fd) => fd,
+                Err(Errno::NOENT) => continue 'registered,
+                Err(_) => return Err(DESTINATION.into()),
+            };
+            if fstatfs(&dir).map_err(|_| DESTINATION)?.f_flags & LOCAL == 0 {
+                return Err(DESTINATION.into());
+            }
         }
+        ids.push(id(&fstat(&dir).map_err(|_| DESTINATION)?));
     }
     Ok(ids)
 }

@@ -27,6 +27,11 @@ history of a range remains separate. Write approvals require
 separate platform gates for identity, locks and recovery. AppKit remains
 available throughout the transition.
 
+The primary macOS Organizer supports [single-commit patch export](../desktop/tauri/README.md#save-one-committed-patch-on-macos).
+Windows export still needs an independently verified native destination
+and publication contract. Applying patches and sending mail remain outside
+this workflow.
+
 [Changes](adr/0026-changes.md) compares one staged or working file while
 keeping the pinned draft separate from the viewed history. Hunk writes
 and unstaging remain future work.

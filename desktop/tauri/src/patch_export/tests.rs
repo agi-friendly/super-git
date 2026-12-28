@@ -629,3 +629,15 @@ fn linked_merge_parent_choices_are_derived_from_native_row() {
     assert_eq!(git(&linked, &["rev-parse", "HEAD"]), merge);
     assert_eq!(fs::read(checkout.git_dir.join("index")).unwrap(), index);
 }
+
+#[test]
+fn redirected_registered_parent_cannot_be_followed_during_save_checks() {
+    let fixture = fixture();
+    let root = fixture.repo.parent().unwrap();
+    let alias = root.join("old parent");
+    std::os::unix::fs::symlink(&fixture.repo, &alias).unwrap();
+    let guarded = Forbidden::new(vec![alias.join(".git")]).unwrap();
+    let target = fixture.output.join("unsafe.patch");
+    assert!(destination::validate(&target, &guarded, true).is_err());
+    assert!(!target.exists());
+}

@@ -69,6 +69,7 @@ interface AppInfo {
   sample_changes: boolean;
   workspace_changes: boolean;
   native_signals: boolean;
+  patch_export: boolean;
 }
 
 interface Window {
@@ -81,6 +82,7 @@ interface Window {
     remember(offset: number, first: number, pixel: number): Promise<WorkspaceReading>;
     revision(generation: number, request: RevisionRequest): Promise<RevisionReply>;
     cancelRevision(generation: number): Promise<void>;
+    patch(request: PatchRequest): Promise<PatchReply>;
     changes(request: ChangesRequest, signal: AbortSignal): Promise<ChangesReply>;
     saveColumns(layout: LogColumnLayout | null): Promise<LogColumnLayout | null>;
     draft(request: DraftRequest): Promise<DraftReply>;

@@ -230,6 +230,33 @@ comparison. A partial history is labeled. A binary, unsupported or oversized
 blob has no invented preview. Close the dialog to return to the original
 log. Use the second log window for independent navigation.
 
+### Save one committed patch on macOS
+
+In the primary **Organizer** or **Manager Practice** window, select one
+commit, open **Details**, then **Create Patch…**. For a simple trial in
+Manager Practice, open Map 1k and select its oldest commit. Most later
+commits in this synthetic history deliberately share the same tree.
+
+- **Raw Patch** compares the selected commit to its parent, or an empty
+  tree for a root. For a merge, explicitly choose one numbered parent.
+  **Email Patch** includes the author and commit message for a root or
+  one-parent commit. Neither format sends mail or applies a patch.
+- Review the full IDs, byte count and SHA-256. A text preview shows up
+  to 128 KiB. The output contains the complete verified bytes up to 1 MiB.
+  Empty comparisons, shallow boundaries, unavailable objects and larger
+  or unsupported inputs can prevent export.
+- Choose **Save As…** and confirm a new file ending in `.patch` within
+  two minutes. Use a local folder you own with no extended ACL or shared
+  write access, outside Git repositories and the current profile.
+  Create a private subfolder first if the usual folder has an ACL.
+  There is no overwrite. After cancellation or failure prepare a fresh
+  preview. If a result is uncertain, check the destination before retrying.
+
+The selected committed tree supplies the contents. Working files, staged
+changes, drafts and the Work Target are independent. Keep patches private
+until you inspect them for sensitive data. Export is unavailable on
+Windows, in standalone logs and in secondary windows.
+
 ### See who last changed each committed line
 
 Choose **Files** on one selected commit, or **HEAD Files** for the actual
@@ -369,6 +396,18 @@ cargo fmt --all --check
 cargo clippy --release --locked --all-targets -- -D warnings
 cargo test --release --locked
 ```
+
+For patch checks on macOS, use `cargo test --release --locked patch`,
+`python3 -I -B tests/verify_patch.py` and
+`python3 -I -B tests/verify_organizer.py`. The packaged worker check
+applies both outputs to independent synthetic repositories and compares
+the resulting Git trees. The hidden webview checks both
+formats and an untrusted click. Its host always cancels a save request.
+Rust tests substitute the native choice in a disposable directory and
+exercise actual artifact generation, filesystem checks, replay denial,
+head drift, Git apply and mail application. The system Save panel needs
+a separate manual check. On Map 1k try Cancel, then a new private file,
+then a preexisting name. Check that its old contents survive.
 
 For macOS choose an existing, private external test root. Use the same
 root for all commands and write the report outside a checkout.

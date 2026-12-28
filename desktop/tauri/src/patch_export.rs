@@ -234,6 +234,12 @@ pub struct Exporter {
     ready: Option<Ready>,
 }
 
+pub struct Prompt {
+    pub plan: Plan,
+    pub generation: u64,
+    pub message: String,
+}
+
 fn current(navigation: &Navigation, plan: &Plan) -> Result<(), String> {
     if navigation.anchor(&plan.ticket, plan.row)? != plan.anchor {
         return Err(DENIED.into());
@@ -248,6 +254,50 @@ fn digest_ok(artifact: &Artifact) -> bool {
 }
 
 impl Exporter {
+    // The host moves this exporter out of the view before asking the OS.
+    // Nothing from the renderer supplies the description of the file.
+    pub fn prompt(
+        &self,
+        session: &str,
+        navigation: &Navigation,
+        token: &str,
+    ) -> Result<Prompt, String> {
+        let generation = self.context.as_ref().ok_or(DENIED)?.generation;
+        let ready = self.ready("primary", session, generation, navigation, token)?;
+        let a = &ready.artifact;
+        let format = match a.format {
+            Format::Raw => "Raw patch",
+            Format::Email => "Email patch including commit message and author",
+        };
+        let message = format!(
+            "{} · {} bytes\nCommit {}\nFrom {}\nSHA-256 {}\nNew .patch file only. Choose a private local folder outside repositories.",
+            format, a.bytes.len(), a.commit, a.parent.as_deref().unwrap_or("empty tree"), a.sha256
+        );
+        Ok(Prompt {
+            generation,
+            plan: ready.plan.clone(),
+            message,
+        })
+    }
+
+    // Navigation guards the displayed snapshot. Regeneration separately
+    // catches real checkout and history changes while the panel was open.
+    pub fn recheck(&self, output: &Output) -> Result<(), String> {
+        let ready = self.ready.as_ref().ok_or(DENIED)?;
+        let actual = output.artifact.as_ref().ok_or(DENIED)?;
+        let approved = &ready.artifact;
+        if output.plan != ready.plan
+            || actual.format != approved.format
+            || actual.commit != approved.commit
+            || actual.parent != approved.parent
+            || actual.sha256 != approved.sha256
+            || actual.bytes != approved.bytes
+        {
+            return Err(DENIED.into());
+        }
+        Ok(())
+    }
+
     pub fn reset(&mut self) {
         self.context = None;
         self.pending = None;

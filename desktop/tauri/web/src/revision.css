@@ -64,6 +64,21 @@
   font: inherit; padding-block: 12px; margin-block: 12px; border-block: 1px solid var(--line);
 }
 #revision-patch span { scroll-margin-top: 8px; }
+#patch-view {
+  width: min(880px, 92vw); max-height: 84vh; padding: 14px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--line);
+}
+#patch-view[open] { display: flex; flex-direction: column; gap: 10px; }
+#patch-view::backdrop { background: rgb(0 0 0 / .2); }
+#patch-view > div { overflow-wrap: anywhere; }
+#patch-view footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#patch-status { color: var(--muted); }
+#patch-error { color: var(--alert); }
+#patch-error:empty, #patch-text:empty { display: none; }
+#patch-text {
+  min-height: 0; margin: 0; overflow: auto; white-space: pre;
+  font: 12px/1.5 var(--mono); user-select: text; -webkit-user-select: text;
+}
 #blame-controls {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block: 10px;
 }

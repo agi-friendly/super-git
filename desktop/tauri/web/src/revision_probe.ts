@@ -95,6 +95,29 @@ async function checkRevision(app: LogApp): Promise<void> {
     await click("#revision-details");
     source("HEAD", oldest);
     expect(ui("revision-patch").textContent?.includes("+journey"));
+    if (app.info.patch_export) {
+      stage = "revision export native preview";
+      await click("#revision-export");
+      await click("#patch-raw");
+      expect(!ui("patch-error").textContent && ui("patch-text").textContent?.includes("+journey"));
+      expect(ui("patch-status").textContent?.includes("empty tree"));
+      await click("#patch-save");
+      // A programmatic click has no trusted gesture. The button stays live
+      // and no file is created. The check-mode host also denies any picker.
+      expect(button("#patch-save") && ui("patch-status").textContent?.includes("SHA-256"));
+      await click("#patch-email");
+      expect(!ui("patch-error").textContent && ui("patch-text").textContent?.startsWith("From " + oldest));
+      const current = app.revision["patch"]!["ready"]!;
+      expect(current.ticket && current.format === "email");
+      const save = {kind: "save", ticket: current.ticket} as const;
+      expect((await window.sg.patch(save)).kind === "cancelled");
+      expect(await window.sg.patch(save).then(() => false, () => true));
+      await click("#patch-back");
+      expect(!document.getElementById("patch-view") && app.evidence().active === oldest);
+      stage = "revision changed files";
+    } else {
+      expect(!document.getElementById("revision-export"));
+    }
     const filter = ui<HTMLInputElement>("revision-filter");
     filter.value = "guide.md";
     filter.dispatchEvent(new Event("input"));

@@ -176,6 +176,16 @@ impl Workspace {
         self.state.snapshot()
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn patch_exclusions(&self) -> Result<crate::patch_export::Forbidden, String> {
+        let mut paths = vec![self.store.verified_directory()?.to_path_buf()];
+        for row in self.snapshot().entries {
+            let checkout = self.entry(row.id).ok_or(MISSING)?;
+            paths.extend([checkout.path.clone(), checkout.git_dir.clone()]);
+        }
+        crate::patch_export::Forbidden::new(paths)
+    }
+
     pub fn checkpoints(&self) -> crate::signals::State {
         self.state.checkpoints.clone().unwrap_or_default()
     }
