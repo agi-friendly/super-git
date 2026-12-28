@@ -114,6 +114,36 @@ run bypasses the OS picker and uses the same proposal and registration
 controls. Test the real picker, IME, accessibility and native dragging
 separately. No AppKit data is required.
 
+### Find a Windows checkout for direct review
+
+Choose **Find Repositories…** in Manager and pick a local NTFS project
+folder. The list shows marker metadata without running Git. A Git file
+may be a linked worktree or an invalid pointer. Its target has not been
+checked. Skipped paths and partial searches appear separately. Choose
+**Continue** to check the next 100 markers. A search stops at five levels,
+2,000 folders, 20,000 entries or a time limit. Narrow the folder if needed.
+
+Choose **Review directly…** for one marker. Check the exact path in
+the Windows prompt. **Yes** allows a new direct family review that may
+read linked folders outside the search. Practice stays inside its example
+folder. **No** is the default. Either answer closes the search. Only the
+new family screen offers registration. Check the exact worktrees you
+want and choose **Register**. The search root is never saved and no
+family tracking starts. Search again if the five-minute review expires.
+
+**Windows release check.** Run the locked native tests and
+`py -3 -I -B tests/verify_organizer.py` on a disposable root. The hidden
+window checks six markers, absence of registration controls, cancellation,
+direct folder picks and restart. It never answers a permission dialog.
+Also run `ManagerPractice.cmd --fresh` visibly in an isolated session.
+Verify the default No, repeat the search, confirm a linked checkout,
+check that all family boxes start empty, register one, and reopen the
+profile. Confirm only that member appears and the Git fingerprint is
+unchanged. Replacing a marker or closing the owner must not publish a
+review. On a disposable Organizer profile, check a linked checkout
+with a main folder outside the chosen parent. A fresh direct review
+requires the same explicit warning and confirmation.
+
 ## Return to work and recheck a family
 
 In the primary Organizer, **Open Folder** or Command/Ctrl+O starts a

@@ -73,7 +73,23 @@ interface CatalogProposal {
   more: boolean;
   summary: string;
 }
+// Windows discovery offers metadata only. Keeping this separate from
+// CatalogProposal prevents marker IDs from entering a registration batch.
+interface FinderReview {
+  token: string;
+  title: string;
+  summary: string;
+  notice: string;
+  more: boolean;
+  items: { id: number; name: string; path: string; branch: string | null; linked_marker: boolean; reason: string | null }[];
+  issues: { path: string; reason: string }[];
+}
 interface ManagerHost {
+  finder?: {
+    search(): Promise<FinderReview | null>;
+    more(token: string): Promise<FinderReview | null>;
+    review(token: string, id: number): Promise<CatalogProposal | null>;
+  };
   tracking?: TrackingSend;
   action(action: WorkspaceAction): Promise<WorkspaceSnapshot>;
   pick(scan: boolean): Promise<CatalogProposal | null>;
@@ -280,6 +296,7 @@ class RepoManager {
   private edit?: SpaceEdit;
   private paused?: SpaceEdit;
   private proposal?: CatalogProposal;
+  private finder?: FinderReview;
   private inFlight?: Promise<void>;
   private reviewing = false;
   private checking = false;
@@ -395,7 +412,7 @@ class RepoManager {
   }
 
   private switchMode(manager: boolean) {
-    if (!manager && (this.dirty || this.paused || this.proposal)) {
+    if (!manager && (this.dirty || this.paused || this.proposal || this.finder)) {
       this.message("Finish or cancel your edits before returning to Work.");
       return;
     }
@@ -442,7 +459,7 @@ class RepoManager {
   }
 
   private open(id: number) {
-    if (this.paused || this.dirty || this.proposal || this.reviewing) return;
+    if (this.paused || this.dirty || this.proposal || this.finder || this.reviewing) return;
     if (this.inFlight && !this.checking) {
       if (!this.visible && this.openingTab !== undefined && this.state.tabs.includes(id)) this.queuedTab = id;
       return;
@@ -477,7 +494,7 @@ class RepoManager {
     if (this.visible) {
       if (event.key === "Escape" && !this.inFlight) {
         event.preventDefault();
-        if (this.proposal) this.cancelReview();
+        if (this.proposal || this.finder) this.cancelReview();
         else this.switchMode(false);
       }
       return;
@@ -586,6 +603,8 @@ class RepoManager {
     if (this.reviewing) {
       panel.append(managerNode("p", "mgr-note", "Checking local worktrees…"),
         managerButton("Cancel", () => this.cancelReview(), "", "manager-cancel"));
+    } else if (this.finder) {
+      this.drawFinder(panel, this.finder);
     } else if (this.proposal) {
       this.drawReview(panel, this.proposal);
     } else {
@@ -663,7 +682,11 @@ class RepoManager {
         }), managerButton("Discard Edits", () => { this.paused = undefined; this.drawManager(); }));
     } else {
       actions.append(managerButton("Add Folder…", () => this.pick(false), "", "manager-add"));
-      if (this.host.scanAvailable) {
+      const finder = this.host.finder;
+      if (finder) {
+        actions.append(managerButton("Find Repositories…", () => this.check(() => finder.search()),
+          "Find checkout markers for individual direct review", "manager-find"));
+      } else if (this.host.scanAvailable) {
         actions.append(managerButton("Find Repositories…", () => this.pick(true), "", "manager-scan"));
         if (s.roots.length) {
           const roots = managerNode("select");
@@ -679,7 +702,7 @@ class RepoManager {
       }
     }
     panel.append(actions);
-    if (this.source === "all" && !this.host.scanAvailable) {
+    if (this.source === "all" && !this.host.scanAvailable && !this.host.finder) {
       panel.append(managerNode("span", "mgr-muted", "Folder discovery unavailable. Add an exact checkout folder."));
     }
     const tools = managerNode("div", "mgr-line");
@@ -1136,15 +1159,21 @@ class RepoManager {
     this.check(() => root === undefined ? this.host.pick(scan) : this.host.rescan(root));
   }
 
-  private check(read: () => Promise<CatalogProposal | null>) {
+  private check(read: () => Promise<CatalogProposal | FinderReview | null>) {
     this.run(async () => {
       const id = this.job;
       const previous = this.proposal;
       this.proposal = undefined;
+      this.finder = undefined;
       this.drawManager();
       const result = await read();
       if (id !== this.job) return;
-      this.replaceProposal(previous, result);
+      if (result && "notice" in result) {
+        this.chosen.clear();
+        this.finder = result;
+      } else {
+        this.replaceProposal(previous, result);
+      }
       this.reviewing = false;
       this.drawManager();
     }, "review");
@@ -1161,9 +1190,40 @@ class RepoManager {
     this.checking = this.reviewing = false;
     this.inFlight = undefined;
     this.proposal = undefined;
+    this.finder = undefined;
     this.chosen.clear();
     this.drawManager();
     this.run(() => this.host.cancel());
+  }
+
+  private drawFinder(panel: HTMLElement, found: FinderReview) {
+    const finder = this.host.finder!;
+    const actions = managerNode("div", "mgr-actions");
+    if (found.more) actions.append(managerButton("Continue", () => this.check(() => finder.more(found.token)), "", "manager-continue"));
+    actions.append(managerButton("Cancel", () => this.cancelReview(), "", "manager-cancel"));
+    const list = managerNode("div", "mgr-list");
+    for (const item of found.items) {
+      const row = managerNode("div", "mgr-row");
+      const caption = managerNode("div", "mgr-caption");
+      const detail = item.linked_marker ? "Git file · link unverified" : item.branch || "Branch unverified";
+      caption.append(managerNode("strong", "", item.name + " · " + detail),
+        managerNode("span", "mgr-path", item.path));
+      if (item.reason) caption.append(managerNode("span", "mgr-muted", item.reason));
+      const direct = managerButton("Review directly…", () => {
+        if (this.finder === found) this.check(() => finder.review(found.token, item.id));
+      }, "Review checkout directly · " + item.path);
+      direct.dataset.reviewDirect = String(item.id);
+      row.append(caption, direct);
+      list.append(row);
+    }
+    for (const issue of found.issues) {
+      const skipped = managerNode("div", "mgr-caption");
+      skipped.append(managerNode("strong", "mgr-unavailable", "Skipped · " + issue.reason),
+        managerNode("span", "mgr-path", issue.path));
+      list.append(skipped);
+    }
+    panel.append(managerNode("h2", "", found.title), managerNode("span", "mgr-muted", found.summary),
+      managerNode("span", "mgr-review", "Direct review required · " + found.notice), list, actions);
   }
 
   private drawReview(panel: HTMLElement, proposal: CatalogProposal) {

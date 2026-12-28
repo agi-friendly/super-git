@@ -86,6 +86,7 @@ struct AppInfo {
     practice: bool,
     workspace: Option<workspace::Snapshot>,
     scan_available: bool,
+    direct_finder: bool,
     sample_changes: bool,
     workspace_changes: bool,
     native_signals: bool,
@@ -108,6 +109,7 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
     Ok(AppInfo {
         workspace: if i == 0 { workspace } else { None },
         scan_available: cfg!(target_os = "macos"),
+        direct_finder: i == 0 && host.organizer.is_some() && cfg!(windows),
         native_signals: i == 0 && host.organizer.is_some() && cfg!(target_os = "macos"),
         workspace_changes: i == 0
             && host.organizer.as_ref().is_some_and(|m| !m.practice())
@@ -210,7 +212,15 @@ async fn organize(
     let manager = host.manager(&window, &session)?;
     let view = host.views[0].clone();
     tauri::async_runtime::spawn_blocking(move || {
-        manager.handle(&view, &session, revision, generation, request)
+        manager.handle(
+            &view,
+            &session,
+            revision,
+            generation,
+            request,
+            #[cfg(windows)]
+            Some(&window),
+        )
     })
     .await
     .map_err(|_| DENIED)?

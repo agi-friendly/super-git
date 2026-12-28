@@ -81,8 +81,16 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       expect(candidates().length === 0);
       await click("#manager-cancel");
     } else {
-      // The next two exact folder picks are a primary and a linked checkout
-      // in separate families. Windows has no parent discovery yet.
+      // The hidden check must not open an OS permission dialog. A marker
+      // result is never selectable for registration, even in Practice.
+      stage = "Windows metadata-only search";
+      await click("#manager-find");
+      expect(document.querySelectorAll("[data-review-direct]").length === 6);
+      expect(!document.querySelector("#manager-register, input[data-candidate], #manager-select-all"));
+      expect(document.getElementById("manager")?.textContent?.includes("Direct review required"));
+      await click("#manager-cancel");
+      expect(state().entries.length === 1 && !state().roots.length && !state().tabs.length);
+      // Separate exact picks still register a primary and a linked checkout.
       stage = "direct primary selection";
       await click("#manager-add");
       await approve(2);
