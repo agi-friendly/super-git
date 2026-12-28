@@ -65,6 +65,7 @@ final class HistoryWindow {
     let combined = NSButton(checkboxWithTitle: "Include target log", target: nil, action: nil)
     let past = NSButton(title: "Work History…", target: nil, action: nil)
     let refNames = NSPopUpButton(frame: .zero, pullsDown: true)
+    let files = NSPopUpButton(frame: .zero, pullsDown: true)
     let inspect = NSButton(title: "Details…", target: nil, action: nil)
     let work = NSButton(title: "Work Commit…", target: nil, action: nil)
     let copyRows = NSPopUpButton(frame: .zero, pullsDown: true)
@@ -108,6 +109,10 @@ final class HistoryWindow {
         refNames.addItem(withTitle: "Refs")
         refNames.isEnabled = false
         refNames.widthAnchor.constraint(equalToConstant: 88).isActive = true
+        files.addItem(withTitle: "Files")
+        files.setAccessibilityLabel("Browse files at a commit or the viewed checkout HEAD")
+        files.toolTip = "Open an independent, read-only repository snapshot."
+        files.isEnabled = false
         inspect.isEnabled = false
         past.toolTip = "Find active and archived work on this Mac (⌘Y)"
         inspect.toolTip = "Read the selected commit, files and patch"
@@ -201,7 +206,7 @@ final class HistoryWindow {
             scroll,
             bar([status, copyRows, past, paging.menu], height: 42),
             separator,
-            bar([subject, details, refNames, inspect], height: 36),
+            bar([subject, details, refNames, files, inspect], height: 36),
             bar([sha], height: 24),
             bar([parents], height: 28),
             linkBar,

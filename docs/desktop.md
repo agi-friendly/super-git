@@ -774,6 +774,36 @@ are bounded to 50,000 new commits. Missing objects, partial clones and
 unsupported histories can prevent a complete comparison. For the other
 limits see [ADR 0014](adr/0014-review-checkpoints.md).
 
+## Browse files at a commit
+
+Select one log row and choose **Files → At Selected Commit** beside
+**Details**. Alternatively, choose **At Viewed Checkout HEAD** for the
+actual HEAD of the viewed checkout. This can differ from both a remote
+branch you are reading and the pinned work target.
+
+The separate window shows its source and full ID. Switch Work tabs
+without changing the open tree. Open Files again to use a new source.
+Press Return on a folder to enter it or on a file to preview committed
+content. Filter the current folder, use **Up** or choose a breadcrumb
+to navigate. Symlinks show their stored target. Submodules stop at the
+recorded Git object. Binary or large content gets a notice.
+
+Use **File History** or **Folder History** on a selected path. With
+nothing selected, request the current folder's history. Choose a
+comparison and press Return or **Show Diff**. A merge can appear several
+times. Check the parent ID for each comparison. Only unambiguous,
+unchanged-content file renames are followed. Folders use their exact path.
+If the source moved or changed, reload the log and reopen Files.
+
+This first viewer accepts rows with page offsets below 200,000. A
+directory shows up to 2,000 entries within a 2 MiB tree listing. Text
+previews are UTF-8 up to 256 KiB. History examines up to 64 reachable
+commits and 96 parent comparisons, subject to time and size limits.
+A shallow or limited walk cannot prove that no earlier change exists.
+The path comparison budget is 8 MiB of raw data and patches are limited
+to 1 MiB. History can be partial or a request can be refused. No content
+is written into the checkout.
+
 ## Browse branches and tags
 
 Try this disposable example from the checkout root.
@@ -1536,6 +1566,8 @@ python3 -B desktop/tests/measure_cues.py
 desktop/cues.command --check
 python3 -B desktop/tests/verify_refs.py
 python3 -B desktop/tests/verify_refs_ui.py
+python3 -B desktop/tests/verify_files.py
+python3 -B desktop/tests/verify_files_ui.py
 desktop/refs.command --check
 desktop/refs.command --fresh --all --check
 python3 -B desktop/tests/verify_checkpoints.py

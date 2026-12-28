@@ -83,11 +83,19 @@ struct ExampleSpace {
 
     // Restored tabs, links and work receipts can also request a checkout.
     // Apply the same boundary at the helper entry point as at the folder picker.
-    static func validate(_ data: Data, under repositories: URL) throws {
+    static func validate(_ data: Data, under repositories: URL, tool: String) throws {
         let error = ReaderError(message: "Open My Workspace to use folders outside Example Space.")
         guard let request = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw error }
-        let targets = request["targets"] as? [[String: Any]] ??
-            [request["input"] as? [String: Any] ?? request["request"] as? [String: Any] ?? request]
+        let targets: [[String: Any]]
+        if tool == "desktop-files" {
+            // The files reader takes its repository only from the selected
+            // query. A sibling top-level path cannot stand in for it.
+            guard let query = request["query"] as? [String: Any] else { throw error }
+            targets = [query]
+        } else {
+            targets = request["targets"] as? [[String: Any]] ??
+                [request["input"] as? [String: Any] ?? request["request"] as? [String: Any] ?? request]
+        }
         for target in targets {
             guard let name = target["path"] as? String, name.hasPrefix(repositories.path + "/") else { throw error }
             let folder = URL(fileURLWithPath: name).standardizedFileURL

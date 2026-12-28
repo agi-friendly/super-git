@@ -388,6 +388,14 @@ The original prefix and one temporary return position remain separate
 from the jump window. Absolute offsets keep path cues and patch inspection
 on the correct source page. This cache never supplies a write target.
 
+### Files at a revision
+
+The [Files viewer](adr/0027-revision-files.md) holds its own immutable
+query. The `desktop-files` helper verifies the source page, resolves
+one directory or file by Git path bytes and derives parent comparisons.
+AppKit owns the independent window, navigation and cancellation. The
+viewer has no draft, staging request or commit approval.
+
 ### Review checkpoints
 
 A private `desktop-checkpoint` helper uses the reference catalog, graph
