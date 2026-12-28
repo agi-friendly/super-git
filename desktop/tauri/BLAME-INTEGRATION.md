@@ -39,8 +39,8 @@ are observations under a trusted user account.
 A range reports the last change Git assigned to each line in the
 selected snapshot. It does not enumerate every edit, follow deleted
 lines or guarantee a unique mapping through merges, renames and
-repeated lines. A separate history reader must state any boundaries
-or uncertainty explicitly.
+repeated lines. In Practice, the separate [Trace changes](RANGE-TRACE-PREWORK.md)
+action shows Git's line changes, boundaries and uncertainty.
 
 ## Verification
 

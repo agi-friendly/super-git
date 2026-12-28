@@ -41,6 +41,37 @@ token and validates the anchor, scope, range and committed text again
 before rotating the ticket. A displayed origin ID never grants permission
 to browse a different object or change a checkout.
 
+Only the primary macOS Manager Practice window can prepare an export
+preview or save a patch from an example checkout. **Create Patch** requires a
+live Details ticket. The host retains the page, exact checkout, commit and
+source grant. The launcher checks the complete example stamp before and
+after each patch read. Only the parent ordinal and raw or email format are choices.
+A merge requires an explicit parent and supports raw comparison only.
+The isolated worker formats committed objects with a private Git admin
+directory and empty working tree. It grants no index or ref access for
+mutation. Never derive output bytes from the rendered preview.
+
+One preview grants a two-minute opportunity to request a native Save
+panel. A request spends the ticket, including on cancellation. The
+renderer cannot supply a destination or a confirmation. The native host
+checks the approved parent directory, live workspace, selected page and
+fresh worker bytes before publishing a new private file. Reject redirects,
+shared-writable or ACL-bearing destinations, existing names, known
+checkout and admin paths, current profile and detected repository roots.
+Use descriptor-relative creation and atomic no-overwrite publication.
+Report uncertainty after a failed post-publication check. Never remove
+or replace a user's destination to simulate rollback. Directory identities
+are observed at checks, not frozen against other processes between checks.
+
+The separate [line trace](../desktop/tauri/RANGE-TRACE-PREWORK.md)
+requires a bounded example grant and a ticket for committed text in a
+main checkout. The revision worker rechecks that grant. It rejects a
+merge or history beyond 200 commits and stops at a path or type boundary.
+The host compares the full text digest and line count with the preview.
+Unknown history never becomes an empty successful comparison. Ordinary
+folders remain excluded pending stronger object isolation and resource
+limits.
+
 For ordinary macOS Organizer Changes the launcher supplies the account
 home and optional XDG directory only to a dedicated local worker.
 Check the local volume of the selected checkout and its admin directory
@@ -993,8 +1024,25 @@ supported in this initial slice.
 This is intentionally read-only. A Windows browsing identity is not a
 write-approval identity. Working status, selective staging, commit,
 history edit, fetch and verified worktree execution remain subject to
-their existing platform-specific refusals. The Windows desktop GUI,
-scoped discovery and persistent family tracking are not included.
+their existing platform-specific refusals. Windows scoped registration
+from a parent and persistent family tracking remain unavailable.
+
+On Windows, ordinary Organizer uses Add Folder for registration. Restrict
+marker search and direct review of its results to the Manager Practice
+example root. Check ancestor markers to reject a nested root. Never
+follow a gitfile to its target or invoke Git during that search. Keep
+the native witnesses out of the renderer. A continuation revalidates
+the walk and rotates the five-minute search token.
+
+Direct review consumes that token before a native prompt which defaults
+to No. Show the exact checkout and explain the linked family lookup.
+Check the primary window, session, generations and deadline again
+before dispatch and publication. Only the native Yes
+permits one fresh direct preview. Reject linked paths outside the
+approved example root even after confirmation.
+A separate choice of exact members and a fresh family check are required
+to register anything. Cancellation, expiry or a failed check requires
+a new search. Never convert search metadata into a checkout grant.
 
 The handle walk verifies an observed identity, not a filesystem transaction.
 Git still reads the explicitly selected trusted repository; this adapter is

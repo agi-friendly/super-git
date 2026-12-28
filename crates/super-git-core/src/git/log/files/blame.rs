@@ -7,6 +7,8 @@ use std::io::Read;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
+pub mod range_trace;
+
 const MAX_LINES: usize = 2_000;
 const MAX_OUTPUT: u64 = 4 * 1024 * 1024;
 const DEADLINE: Duration = Duration::from_secs(15);
@@ -393,7 +395,13 @@ fn object_identity(path: &Path, meta: &fs::Metadata, hash: &mut Sha256) -> Resul
     Ok(id.volume)
 }
 
-fn bounded_blame(mut command: Command) -> Result<Vec<u8>> {
+fn bounded_blame(command: Command) -> Result<Vec<u8>> {
+    bounded_command_until(command, Instant::now() + DEADLINE)
+}
+fn bounded_command_until(mut command: Command, deadline: Instant) -> Result<Vec<u8>> {
+    if Instant::now() >= deadline {
+        return Err(invalid("Blame operation timed out.").into());
+    }
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -410,7 +418,6 @@ fn bounded_blame(mut command: Command) -> Result<Vec<u8>> {
     });
     let err =
         std::thread::spawn(move || std::io::copy(&mut stderr.take(4097), &mut std::io::sink()));
-    let deadline = Instant::now() + DEADLINE;
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;

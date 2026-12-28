@@ -215,6 +215,16 @@ pub(super) fn read_exact(path: &Path) -> io::Result<Held> {
     Ok(held)
 }
 
+// Discovery needs the same exact data/list hold as the direct byte reader,
+// including for a marker file whose contents it must never read.
+pub(super) fn discovery_open(path: &Path) -> io::Result<(PathBuf, File, Identity, Vec<File>)> {
+    let held = checked_with(path, true, true, |_, _| {})?;
+    if held.canonical.as_os_str() != path.as_os_str() {
+        return Err(invalid("Expected an exact discovery path."));
+    }
+    Ok((held.canonical, held.file, held.identity, held._ancestors))
+}
+
 pub(super) fn checked(path: &Path, read: bool) -> io::Result<(PathBuf, File, Identity)> {
     let held = checked_with(path, read, false, |_, _| {})?;
     Ok((held.canonical, held.file, held.identity))

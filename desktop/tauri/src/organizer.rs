@@ -1,5 +1,9 @@
 //! The primary window arranges a local catalog. A saved row authorizes
 //! neither a different checkout at the same path nor any Git mutation.
+#[cfg(windows)]
+pub(crate) mod direct_review;
+#[cfg(windows)]
+mod finder;
 mod proposal;
 use crate::{
     reader::{Checkout, Repository},
@@ -34,6 +38,8 @@ pub struct Organizer {
 struct State {
     model: Workspace,
     pending: Option<Proposal>,
+    #[cfg(windows)]
+    finder: Option<Box<finder::Session>>,
     active: Option<Arc<AtomicBool>>,
     draft: Option<Arc<AtomicBool>>,
     generation: u64,
@@ -42,17 +48,41 @@ struct State {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Request {
-    Layout { action: Action },
-    Pick { scan: bool },
-    Rescan { root: usize },
-    More { token: String },
-    Register { token: String, ids: Vec<usize> },
+    Layout {
+        action: Action,
+    },
+    Pick {
+        scan: bool,
+    },
+    Rescan {
+        root: usize,
+    },
+    More {
+        token: String,
+    },
+    Register {
+        token: String,
+        ids: Vec<usize>,
+    },
     Verify {},
+    #[cfg(windows)]
+    Find {},
+    #[cfg(windows)]
+    FindMore {
+        token: String,
+    },
+    #[cfg(windows)]
+    ReviewDirect {
+        token: String,
+        id: usize,
+    },
 }
 #[derive(Serialize)]
 pub struct Response {
     workspace: Snapshot,
     proposal: Option<Review>,
+    #[cfg(windows)]
+    finder: Option<direct_review::FinderReview>,
 }
 pub struct ReadGrant {
     pub source: Source,
@@ -87,11 +117,13 @@ impl State {
         snap
     }
 
-    fn response(&self) -> Response {
-        Response {
+    fn response(&self, #[cfg(windows)] owner: &str) -> Result<Response, String> {
+        Ok(Response {
             workspace: self.snapshot(),
             proposal: self.pending.as_ref().map(|p| p.review(&self.model)),
-        }
+            #[cfg(windows)]
+            finder: self.finder.as_ref().map(|f| f.review(owner)).transpose()?,
+        })
     }
 }
 
@@ -136,6 +168,8 @@ impl Organizer {
             state: Mutex::new(State {
                 model,
                 pending: None,
+                #[cfg(windows)]
+                finder: None,
                 active: None,
                 draft: None,
                 generation: 0,
@@ -157,6 +191,15 @@ impl Organizer {
 
     pub fn practice(&self) -> bool {
         self.examples.is_some()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn with_patch_picker<T>(
+        &self,
+        choose: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _picker = self.picker.try_lock().map_err(|_| BUSY)?;
+        choose()
     }
     fn lock(&self) -> Result<MutexGuard<'_, State>, String> {
         self.state.lock().map_err(|_| STALE.into())
@@ -231,7 +274,7 @@ impl Organizer {
         })
     }
 
-    // Only the sealed example can reach the stage/commit preview.
+    // Recheck the sealed example before using Practice-only operations.
     // Read-only inspection of a real work target uses a different grant.
     pub fn verify_sample(&self) -> Result<(), String> {
         if self.examples.is_none() {
@@ -406,6 +449,10 @@ impl Organizer {
             job.store(true, Ordering::Release);
         }
         state.pending = None;
+        #[cfg(windows)]
+        {
+            state.finder = None;
+        }
         if let Some(job) = state.draft.take() {
             job.store(true, Ordering::Release);
         }
@@ -422,6 +469,10 @@ impl Organizer {
                 job.store(true, Ordering::Release);
             }
             state.pending = None;
+            #[cfg(windows)]
+            {
+                state.finder = None;
+            }
             state.generation = generation;
         }
         Ok(())
@@ -446,17 +497,38 @@ impl Organizer {
         revision: u64,
         generation: u64,
         request: Request,
+        #[cfg(windows)] window: Option<&tauri::WebviewWindow>,
     ) -> Result<Response, String> {
+        #[cfg(windows)]
+        let finder;
         let cancel = Arc::new(AtomicBool::new(false));
         let mut pending = {
             let mut state = self.lock()?;
             view.authorize(key)?;
+            // A hidden control is not a permission check. Reject Finder
+            // requests before touching an ordinary direct-folder proposal.
+            #[cfg(windows)]
+            if !self.practice()
+                && matches!(
+                    request,
+                    Request::Find {} | Request::FindMore { .. } | Request::ReviewDirect { .. }
+                )
+            {
+                return Err(finder::PRACTICE_ONLY.into());
+            }
             if generation <= state.generation {
                 return Err(STALE.into());
             }
             state.generation = generation;
-            if state.active.is_some() {
+            if let Some(previous) = &state.active {
+                // A newer request invalidates the job even if the caller
+                // must wait for the old native picker or worker to finish.
+                previous.store(true, Ordering::Release);
                 return Err(BUSY.into());
+            }
+            #[cfg(windows)]
+            {
+                finder = state.finder.take();
             }
             if state.model.snapshot().revision != revision {
                 return Err(STALE.into());
@@ -465,23 +537,49 @@ impl Organizer {
             state.pending.take()
         };
         // No blocking picker, Git process or filesystem walk holds the catalog lock.
-        let outcome = self.prepare(&request, &mut pending, &cancel);
+        let outcome = self.prepare(
+            &request,
+            &mut pending,
+            &cancel,
+            #[cfg(windows)]
+            finder::Job {
+                window,
+                view,
+                key,
+                revision,
+                generation,
+                prior: finder,
+            },
+        );
         let mut state = self.lock()?;
-        if cancel.load(Ordering::Acquire)
-            || !state
-                .active
-                .as_ref()
-                .is_some_and(|a| Arc::ptr_eq(a, &cancel))
+        if !state
+            .active
+            .as_ref()
+            .is_some_and(|a| Arc::ptr_eq(a, &cancel))
         {
             return Err(STALE.into());
         }
         state.active = None;
         view.authorize(key)?;
         let prepared = outcome?;
-        if state.model.snapshot().revision != revision {
+        if cancel.load(Ordering::Acquire)
+            || state.generation != generation
+            || state.model.snapshot().revision != revision
+        {
             return Err(STALE.into());
         }
         match prepared {
+            #[cfg(windows)]
+            Prepared::Dismissed => (),
+            #[cfg(windows)]
+            Prepared::Finder(found) => state.finder = Some(found),
+            #[cfg(windows)]
+            Prepared::Confirmed(proposal, deadline) => {
+                if std::time::Instant::now() >= deadline {
+                    return Err(STALE.into());
+                }
+                state.pending = Some(*proposal);
+            }
             Prepared::Review => state.pending = pending,
             Prepared::Layout(action, checked) => {
                 let before = state.model.snapshot();
@@ -527,7 +625,10 @@ impl Organizer {
                 }
             }
         }
-        Ok(state.response())
+        state.response(
+            #[cfg(windows)]
+            key,
+        )
     }
 
     fn check(&self, id: usize, cancel: &AtomicBool) -> Result<String, String> {
@@ -555,8 +656,13 @@ impl Organizer {
         request: &Request,
         pending: &mut Option<Proposal>,
         cancel: &AtomicBool,
+        #[cfg(windows)] finder: finder::Job<'_>,
     ) -> Result<Prepared, String> {
         match request {
+            #[cfg(windows)]
+            Request::Find {} | Request::FindMore { .. } | Request::ReviewDirect { .. } => {
+                return finder.prepare(self, request, cancel);
+            }
             Request::Layout { action } => {
                 let (before, after) = {
                     let state = self.lock()?;
@@ -659,6 +765,12 @@ impl Organizer {
 }
 
 enum Prepared {
+    #[cfg(windows)]
+    Dismissed,
+    #[cfg(windows)]
+    Finder(Box<finder::Session>),
+    #[cfg(windows)]
+    Confirmed(Box<Proposal>, std::time::Instant),
     Review,
     Layout(Action, Option<(usize, String)>),
     Register(Vec<Checkout>),
@@ -686,9 +798,27 @@ mod tests {
         let view = View::default();
         let key = view.begin().unwrap();
         org.cancel(&view, &key, 2).unwrap();
-        assert!(org.handle(&view, &key, 0, 1, Request::Verify {}).is_err());
-        assert!(org.handle(&view, &key, 0, 3, Request::Verify {}).is_ok());
-        assert!(org.handle(&view, &key, 0, 3, Request::Verify {}).is_err());
+        let verify = |generation| {
+            org.handle(
+                &view,
+                &key,
+                0,
+                generation,
+                Request::Verify {},
+                #[cfg(windows)]
+                None,
+            )
+        };
+        assert!(verify(1).is_err());
+        assert!(verify(3).is_ok());
+        assert!(verify(3).is_err());
+        let active = Arc::new(AtomicBool::new(false));
+        org.lock().unwrap().active = Some(active.clone());
+        assert!(verify(4).is_err());
+        assert!(active.load(Ordering::Acquire));
+        org.cancel(&view, &key, 5).unwrap();
+        assert!(verify(5).is_err());
+        assert!(verify(6).is_ok());
         assert!(org.current(0, "unknown", false).is_err());
         assert!(org.cancel(&view, "old", 5).is_err());
         assert!(org.allow_path(&dir).is_err());
@@ -704,6 +834,12 @@ mod tests {
             r#"{"kind":"register","ids":[0],"token":"t","allow":true}"#,
             r#"{"kind":"rescan","root":0,"cursor":{}}"#,
             r#"{"kind":"verify","path":"x"}"#,
+            r#"{"kind":"find","root":"x"}"#,
+            r#"{"kind":"findMore","token":"t","cursor":{}}"#,
+            r#"{"kind":"reviewDirect","token":"t","id":0,"yes":true}"#,
+            r#"{"kind":"reviewDirect","token":"t","id":0,"grant":{}}"#,
+            r#"{"kind":"reviewDirect","token":"t","id":0,"path":"x"}"#,
+            r#"{"kind":"reviewDirect","token":"t","id":0,"hwnd":123}"#,
             r#"{"kind":"layout","action":{"kind":"open","repo":0,"path":"x"}}"#,
         ] {
             assert!(serde_json::from_str::<Request>(raw).is_err());

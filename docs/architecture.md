@@ -46,12 +46,28 @@ from the host, never a folder request, plan or preview. It shares the
 [per-side diff reader](adr/0026-changes.md) with AppKit.
 For [committed Blame](../desktop/tauri/BLAME-INTEGRATION.md), the same
 revision worker resolves the current blob and optional line bounds.
-Origin labels are display data only. The native window has independent cancellation generations for the log,
+On main checkouts in Practice, that viewer can also [trace a range](../desktop/tauri/RANGE-TRACE-PREWORK.md).
+It requires explicit inclusive bounds and verifies the entire committed text
+against the preview before showing changes. Origin and trace IDs are display
+data only. The native window has independent cancellation generations for the log,
 revision inspection and working comparisons. A staged set uses one
 cancellable worktree reader for its ordered patches. The host resolves
 the saved draft after checking the original revision. The worker never
 receives its text. Verify the current authority
 again before publishing results. These operations do not invoke a writer.
+
+### Tauri committed patch export
+
+Only the primary macOS Manager Practice window can prepare an export
+preview or save a patch from an example checkout.
+Details retains the originating page ticket and row. A separate inspector
+resolves the parent ordinal, prepares exact bytes through a short-lived
+worker and keeps them native. The webview has a bounded preview and an
+opaque single-use ticket. A small system AppKit panel returns a destination
+only to the host. No general filesystem plugin is installed. The host
+rechecks the grant and regenerates the patch after the panel returns.
+The no-overwrite publisher never receives a Git command. See the
+[trial and verification steps](../desktop/tauri/README.md#save-one-committed-patch-on-macos).
 
 ### Local presentation and messages
 
@@ -868,3 +884,16 @@ identity. The existing metadata policy checks standard linked pointers and
 configuration before Git runs. The read-member generation is separate
 from the write-bound generation, which still refuses Windows.
 This does not change the AppKit UI or enable Windows index mutations.
+
+On Windows, only Manager Practice offers Find. Its native picker supplies
+the example root to the private metadata worker. The host retains the
+exact root, marker witnesses and continuation cursor. A Finder reply exposes
+only display rows, a search token and progress. The renderer can request one row by
+index. The host consumes the search, asks the original primary HWND for
+consent and moves a confirmed grant into a single worker call. The
+worker holds the selected marker during the direct family lookup, stays
+inside the example root and rechecks the marker before returning. The
+result enters the same unchecked direct proposal path as Add Folder.
+Ordinary Windows Organizer uses Add Folder for direct registration.
+The macOS scoped search still uses its own walk, proof and registration
+contract.

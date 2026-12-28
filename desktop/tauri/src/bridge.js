@@ -5,6 +5,7 @@
   const pages = new Map();
   let session, latest = 0, generation = 0;
   let changesGeneration = 0;
+  let patchGeneration = 0;
   const counters = {tracking:0, combined:0, links:0, overview:0, preview:0};
   const stop = (panel, generation) => invoke("stop_review", {session, generation, panel});
   function query(panel, command, request, signal) {
@@ -50,6 +51,7 @@
       return invoke("inspect_revision", {session, generation, request});
     },
     cancelRevision: generation => invoke("cancel_panel", {session, generation, changes:false}),
+    patch: request => invoke("committed_patch", {session, generation: ++patchGeneration, request}),
     changes(request, signal) {
       if (signal.aborted) return Promise.reject("Canceled");
       const generation = ++changesGeneration;

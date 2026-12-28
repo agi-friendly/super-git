@@ -66,9 +66,11 @@ interface AppInfo {
   check: boolean;
   workspace: WorkspaceSnapshot | null;
   scan_available: boolean;
+  direct_finder: boolean;
   sample_changes: boolean;
   workspace_changes: boolean;
   native_signals: boolean;
+  patch_export: boolean;
 }
 
 interface Window {
@@ -76,11 +78,12 @@ interface Window {
     info(): Promise<AppInfo>;
     read(generation: number, request: ReadRequest): Promise<Page>;
     cancel(generation: number): Promise<void>;
-    organize(revision: number, request: OrganizerRequest): Promise<{ workspace: WorkspaceSnapshot; proposal: CatalogProposal | null }>;
+    organize(revision: number, request: OrganizerRequest): Promise<{ workspace: WorkspaceSnapshot; proposal: CatalogProposal | null; finder?: FinderReview | null }>;
     dismiss(): Promise<void>;
     remember(offset: number, first: number, pixel: number): Promise<WorkspaceReading>;
     revision(generation: number, request: RevisionRequest): Promise<RevisionReply>;
     cancelRevision(generation: number): Promise<void>;
+    patch(request: PatchRequest): Promise<PatchReply>;
     changes(request: ChangesRequest, signal: AbortSignal): Promise<ChangesReply>;
     saveColumns(layout: LogColumnLayout | null): Promise<LogColumnLayout | null>;
     draft(request: DraftRequest): Promise<DraftReply>;
@@ -101,5 +104,8 @@ type OrganizerRequest =
   | {kind: "pick"; scan: boolean}
   | {kind: "more"; token: string}
   | {kind: "register"; token: string; ids: number[]}
+  | {kind: "find"}
+  | {kind: "findMore"; token: string}
+  | {kind: "reviewDirect"; token: string; id: number}
   | {kind: "verify"}
   | {kind: "rescan"; root: number};

@@ -55,10 +55,12 @@ class LogApp {
   private destination: WorkspaceSnapshot | null = null;
   readonly draft: DraftEditor | null;
   private columnError = "";
-  readonly revision = new RevisionPanel(this.history, (event, message) => this.columns.copyMessage(event, message));
+  readonly revision = new RevisionPanel(this.history, (event, message) => this.columns.copyMessage(event, message),
+    this.info.patch_export);
   readonly changes: ChangesPane | null;
   workspace: WorkspaceSnapshot | null;
   private proposal: CatalogProposal | null = null;
+  private finder: FinderReview | null = null;
   private managerJob = 0;
   private lastPlace = "";
   readonly refPicker = new RefPicker(this.history);
@@ -279,6 +281,7 @@ class LogApp {
       const renew = request.kind === "register" && this.proposal?.items.some(item =>
         request.ids.includes(item.id) && item.reason && item.path === this.workspace?.entries.find(e => e.id === before)?.path);
       this.proposal = reply.proposal;
+      this.finder = reply.finder ?? null;
       this.workspace = reply.workspace;
       this.columns.refresh();
       this.updateChanges();
@@ -306,10 +309,16 @@ class LogApp {
       rescan: root => review({kind: "rescan", root}),
       register: ids => update({kind: "register", ids, token: this.proposal?.token ?? ""}),
       remaining: () => this.proposal,
+      finder: this.info.direct_finder ? {
+        search: async () => { await update({kind: "find"}); return this.finder; },
+        more: async token => { await update({kind: "findMore", token}); return this.finder; },
+        review: async (token, id) => { await update({kind: "reviewDirect", token, id}); return this.proposal; },
+      } : undefined,
       verify: () => update({kind: "verify"}),
       cancel: () => {
         this.managerJob++;
         this.proposal = null;
+        this.finder = null;
         return window.sg.dismiss();
       },
       scanAvailable: this.info.scan_available,

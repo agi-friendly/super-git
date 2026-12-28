@@ -58,11 +58,12 @@ def check_report(proc, restart, expected):
     assert report["roots"] == (0 if practice.WINDOWS else 1)
     assert report["tracking"] is (sys.platform == "darwin")
     assert report["preview"] is (sys.platform == "darwin")
-    assert report["refs"] and report["overview"]
+    assert report["refs"] and report["overview"] and report["tabChooser"]
     assert report["columns"] and report["drafts"]
     assert report["linked"] and report["combined"] and report["signals"]
     assert report["checkpoint"] is (sys.platform == "darwin")
     assert report["revision"] is True and report["changes"] is (sys.platform == "darwin")
+    assert report["patchPreview"] is (sys.platform == "darwin")
     ids = report["ids"]
     assert len(ids) == len(set(ids)) == 6
     atlas, north, south, one, two, three = ids

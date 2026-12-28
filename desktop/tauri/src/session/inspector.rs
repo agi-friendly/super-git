@@ -26,14 +26,19 @@ impl Inspector {
             self.stop();
         }
     }
+    pub(super) fn check_next(&self, generation: u64) -> Result<(), String> {
+        if generation <= self.generation || generation > 9_007_199_254_740_991 {
+            return Err(CANCELED.into());
+        }
+        Ok(())
+    }
+
     pub(super) fn reserve(
         &mut self,
         generation: u64,
         pending: &Arc<AtomicUsize>,
     ) -> Result<Job, String> {
-        if generation <= self.generation || generation > 9_007_199_254_740_991 {
-            return Err(CANCELED.into());
-        }
+        self.check_next(generation)?;
         if pending.fetch_add(1, Ordering::AcqRel) >= 8 {
             pending.fetch_sub(1, Ordering::AcqRel);
             return Err("Too many outstanding reads.".into());
@@ -104,6 +109,13 @@ impl View {
         };
         let plan = state.viewer.plan(&request, opening)?;
         let job = state.files.reserve(generation, &self.pending)?;
+        #[cfg(target_os = "macos")]
+        {
+            // Do not let a still-visible old ticket initiate another export
+            // while the replacement Details or Files read is in flight.
+            state.viewer.revoke_details();
+            state.patch.reset();
+        }
         Ok(Inspection { job, plan })
     }
 
@@ -192,6 +204,8 @@ impl View {
         } else {
             if generation >= state.files.generation {
                 state.viewer = revision::Viewer::default();
+                #[cfg(target_os = "macos")]
+                state.patch.reset();
             }
             state.files.cancel(generation);
         }

@@ -8,6 +8,8 @@ mod links;
 mod navigation;
 mod organizer;
 mod overview;
+#[cfg(target_os = "macos")]
+mod patch_export;
 mod preview;
 mod reader;
 mod research;
@@ -86,9 +88,11 @@ struct AppInfo {
     practice: bool,
     workspace: Option<workspace::Snapshot>,
     scan_available: bool,
+    direct_finder: bool,
     sample_changes: bool,
     workspace_changes: bool,
     native_signals: bool,
+    patch_export: bool,
 }
 
 #[tauri::command]
@@ -105,10 +109,15 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
         Some(state) => organizer::Organizer::tabs(state),
         None => host.display.clone(),
     };
+    // The new native dialogs are being exercised only with Manager Practice.
+    // A standalone Practice log or secondary window has no organizer grant.
+    let example = i == 0 && host.organizer.as_ref().is_some_and(|m| m.practice());
     Ok(AppInfo {
         workspace: if i == 0 { workspace } else { None },
         scan_available: cfg!(target_os = "macos"),
+        direct_finder: example && cfg!(windows),
         native_signals: i == 0 && host.organizer.is_some() && cfg!(target_os = "macos"),
+        patch_export: example && cfg!(target_os = "macos"),
         workspace_changes: i == 0
             && host.organizer.as_ref().is_some_and(|m| !m.practice())
             && cfg!(target_os = "macos")
@@ -117,9 +126,7 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
                 (host.check, env::var("SG_CHANGES_MODE").as_deref()),
                 (true, Ok("fixture")) | (false, Ok("native"))
             ),
-        sample_changes: i == 0
-            && host.organizer.as_ref().is_some_and(|m| m.practice())
-            && cfg!(target_os = "macos"),
+        sample_changes: example && cfg!(target_os = "macos"),
         key,
         repos,
         check: host.check,
@@ -210,7 +217,15 @@ async fn organize(
     let manager = host.manager(&window, &session)?;
     let view = host.views[0].clone();
     tauri::async_runtime::spawn_blocking(move || {
-        manager.handle(&view, &session, revision, generation, request)
+        manager.handle(
+            &view,
+            &session,
+            revision,
+            generation,
+            request,
+            #[cfg(windows)]
+            Some(&window),
+        )
     })
     .await
     .map_err(|_| DENIED)?
@@ -485,6 +500,8 @@ fn run() -> Result<(), String> {
             dismiss,
             remember,
             inspection::inspect_revision,
+            #[cfg(target_os = "macos")]
+            session::patch::committed_patch,
             inspection::cancel_panel,
             save_columns,
             draft,
