@@ -90,6 +90,7 @@ interface AppInfo {
   workspace_changes: boolean;
   workspace_writer: boolean;
   native_signals: boolean;
+  manager_branches?: boolean;
   patch_export: boolean;
   selected_files: boolean;
   selected_example: boolean;
@@ -125,6 +126,8 @@ interface Window {
     writer: WriterBridge;
     preview(request: PreviewRequest, signal: AbortSignal): Promise<PreviewReply>;
     track: TrackingSend;
+    branches: BranchesRead;
+    closeBranches(): Promise<void>;
     fetchReview: FetchBridge;
     overview(request: OverviewRequest, signal: AbortSignal): Promise<OverviewSummary>;
     combined(request: CombinedRequest, signal: AbortSignal): Promise<CombinedReply>;

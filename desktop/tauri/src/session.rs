@@ -1,5 +1,7 @@
 //! The two webviews share only the approved catalog. Selection, anchors and
 //! cancellation stay window-local, including when a closed window is reopened.
+#[cfg(all(target_os = "macos", feature = "manager-branches"))]
+pub mod branches;
 mod inspector;
 #[cfg(target_os = "macos")]
 pub mod patch;

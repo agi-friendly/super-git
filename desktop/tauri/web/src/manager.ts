@@ -91,6 +91,7 @@ interface ManagerHost {
     review(token: string, id: number): Promise<CatalogProposal | null>;
   };
   tracking?: TrackingSend;
+  branches?: BranchesRead;
   action(action: WorkspaceAction): Promise<WorkspaceSnapshot>;
   readonly fixedExamples?: boolean;
   pick(scan: boolean): Promise<CatalogProposal | null>;
@@ -286,6 +287,7 @@ function managerDrag(row: HTMLElement, index: number, move: (to: number) => void
 
 class RepoManager {
   readonly tracking?: TrackingPane;
+  readonly branches?: BranchPane;
   private readonly root = ui("manager");
   private readonly main = document.querySelector("main")!;
   private readonly tabs = ui("repos");
@@ -307,6 +309,7 @@ class RepoManager {
   private job = 0;
 
   constructor(private state: WorkspaceSnapshot, private readonly host: ManagerHost) {
+    if (host.branches) this.branches = new BranchPane(host.branches);
     if (host.tracking) this.tracking = new TrackingPane(() => this.state, host.tracking, snapshot => this.refresh(snapshot));
     this.alert.id = "manager-alert";
     this.alert.setAttribute("role", "alert");
@@ -331,10 +334,12 @@ class RepoManager {
   async settled() {
     while (this.inFlight) await this.inFlight;
     await this.tracking?.settled();
+    await this.branches?.settled();
   }
 
   refresh(snapshot: WorkspaceSnapshot) {
     if (snapshot.revision < this.state.revision) return;
+    if (snapshot.revision !== this.state.revision) this.branches?.close();
     this.state = snapshot;
     this.render();
   }
@@ -1024,6 +1029,14 @@ class RepoManager {
       row.append(spaces);
     }
     if (!this.paused && !this.checking) {
+      const pane = this.branches;
+      if (pane) {
+        const browse = managerButton("Branches…", () => pane.open(repo, this.state.revision, browse),
+          "Inspect branches and worktrees · " + this.describeEntry(entry));
+        browse.dataset.branches = String(repo);
+        browse.disabled = !entry.available;
+        row.append(browse);
+      }
       const button = this.tracking?.button(entry);
       if (button) row.append(button);
     }

@@ -50,7 +50,12 @@ pub(super) fn begin(workspace: bool) -> Result<Option<Recording>, String> {
     let Some(value) = env::var_os(SWITCH) else {
         return Ok(None);
     };
-    if value != "1" || workspace || crate::ISOLATED_LAB || crate::SELECTION_TRIAL {
+    if value != "1"
+        || workspace
+        || crate::ISOLATED_LAB
+        || crate::SELECTION_TRIAL
+        || crate::BRANCH_TRIAL
+    {
         return Err(FAILED.into());
     }
     // Only this dedicated single-threaded worker sees the switch. Never

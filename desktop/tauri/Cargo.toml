@@ -11,6 +11,7 @@ publish = false
 [features]
 # Multi-commit inspection is available only to explicit Practice builds.
 selected-files-lab = []
+manager-branches = ["super-git-core/branch-practice"]
 
 fetch-practice = []
 workspace-write-lab = []

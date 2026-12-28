@@ -1,0 +1,20 @@
+{
+  "productName": "Super Git Branch Practice",
+  "version": "0.1.0",
+  "identifier": "com.agi-friendly.super-git.branch-practice",
+  "build": { "frontendDist": "web/dist" },
+  "app": {
+    "windows": [],
+    "security": {
+      "capabilities": [
+        { "identifier": "practice", "windows": ["primary"], "local": true, "permissions": ["allow-snapshot", "allow-report"] }
+      ],
+      "csp": "default-src 'none'; style-src 'self'; script-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-src 'none'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "icon": ["../icons/icon.png"]
+  }
+}

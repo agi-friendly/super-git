@@ -92,6 +92,11 @@ impl Checkout {
         Ok(layout)
     }
 
+    #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+    pub(crate) fn verify_branch_member(&self, root: &Path) -> Result<(), String> {
+        self.verify(Some(root))
+    }
+
     pub(super) fn verify(&self, boundary: Option<&Path>) -> Result<(), String> {
         self.bound_layout(boundary)?.validate_endpoints()?;
         Ok(())

@@ -1,0 +1,33 @@
+{
+  "productName": "Super Git Branch Manager",
+  "identifier": "com.agi-friendly.super-git.branch-manager",
+  "app": {
+    "security": {
+      "capabilities": [
+        {
+          "identifier": "branch-manager",
+          "windows": [
+            "primary"
+          ],
+          "local": true,
+          "permissions": [
+            "read-history",
+            "open-history",
+            "organizer-tools",
+            "allow-manager-branches"
+          ]
+        },
+        {
+          "identifier": "independent",
+          "windows": [
+            "secondary"
+          ],
+          "local": true,
+          "permissions": [
+            "read-history"
+          ]
+        }
+      ]
+    }
+  }
+}

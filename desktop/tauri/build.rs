@@ -2,6 +2,14 @@
 #[cfg(any(
     all(feature = "workspace-write-lab", feature = "fetch-practice"),
     all(
+        feature = "manager-branches",
+        any(
+            feature = "selected-files-lab",
+            feature = "workspace-write-lab",
+            feature = "fetch-practice"
+        )
+    ),
+    all(
         feature = "selected-files-lab",
         any(feature = "workspace-write-lab", feature = "fetch-practice")
     )
@@ -20,6 +28,7 @@ fn main() {
     } else if cfg!(any(
         feature = "workspace-write-lab",
         feature = "fetch-practice",
+        feature = "manager-branches",
         feature = "selected-files-lab"
     )) {
         panic!("The isolated trials require macOS.");
@@ -33,6 +42,8 @@ fn main() {
         "write_review",
         #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
         "work_history",
+        #[cfg(all(target_os = "macos", feature = "manager-branches"))]
+        "manager_branches",
         "catalog",
         "history",
         "cancel",

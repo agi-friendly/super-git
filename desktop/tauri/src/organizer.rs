@@ -133,6 +133,15 @@ impl Organizer {
     pub fn open(dir: &Path, practice: bool, check: bool) -> Result<Self, String> {
         let base = dir.parent().ok_or(INVALID)?;
         let name = base.file_name().and_then(|s| s.to_str()).ok_or(INVALID)?;
+        // A synthetic catalog is not interchangeable with the ordinary
+        // Manager profile even when both use the same layout schema.
+        if !crate::BRANCH_TRIAL
+            && base
+                .parent()
+                .is_some_and(|p| p.ends_with("branch-manager/organizer/v1"))
+        {
+            return Err(INVALID.into());
+        }
         if base
             .parent()
             .is_some_and(|p| p.ends_with("fetch-lab/organizer/v1"))

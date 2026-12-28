@@ -6,6 +6,14 @@ available with its own profiles, Manager, Files, pinned drafts and commits.
 The standard build has no Git write or network controls. On macOS
 [Review Fetch](FETCH.md) can check Open Tabs offline. A separate
 Fetch Practice app can transfer only its generated examples.
+[Branch & Worktree Practice](branch-practice/README.md) is a separate
+macOS inspector for a generated local family. It compares tip subjects,
+dates, worktree status and reachability without opening an existing folder.
+
+[Branch Manager Practice](MANAGER-BRANCHES.md) brings the table into the
+existing Manager for a separate set of generated macOS examples. Pick a
+local comparison base without moving a tab, checkout or Work Target.
+
 [Writer Lab](WRITER-LAB.md) is an optional macOS build with its own
 disposable workspaces and a separate native confirmation step.
 Its [Work History](WRITER-LAB.md#work-history) browser checks recorded

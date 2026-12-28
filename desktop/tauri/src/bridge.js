@@ -11,7 +11,7 @@
   let selectedGeneration = 0;
   let followGeneration = 0, followTicket, followSingle = false;
   let followReads = 0, followStats = 0;
-  const counters = {tracking:0, combined:0, statistics:0, links:0, overview:0, preview:0};
+  const counters = {tracking:0, branches:0, combined:0, statistics:0, links:0, overview:0, preview:0};
   const stop = (panel, generation) => invoke("stop_review", {session, generation, panel});
   function query(panel, command, request, signal) {
     if (signal.aborted) return Promise.reject("Cancelled.");
@@ -81,6 +81,8 @@
       request:{kind:"cancel",dismiss:true}}),
     writer: request => invoke("write_review", {session, generation: ++writerGeneration, request}),
     preview: (request, signal) => query("preview", "sample_preview", request, signal),
+    branches: (request, signal) => query("branches", "manager_branches", request, signal),
+    closeBranches: () => invoke("stop_review", {session, generation:++counters.branches, panel:"branches"}),
     track: (request, signal) => query("tracking", "track_family", request, signal),
     overview: (request, signal) => query("overview", "overview_tab", request, signal),
     combined: (request, signal) => query("combined", "combined_history", request, signal),
