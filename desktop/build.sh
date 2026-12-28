@@ -27,6 +27,7 @@ copy_trial() {
 }
 build_helpers
 copy_trial "$app/Resources"
+cp docs/licenses/sha1_smol.txt "$app/Resources/"
 copy_helpers "$app/MacOS"
 cp desktop/macos/Info.plist "$app/Info.plist"
 build_swift() {

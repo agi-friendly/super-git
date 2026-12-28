@@ -8,7 +8,8 @@ test "$(uname -s)" = "Darwin"
 cargo build --release --locked --target-dir target
 release=target/release
 bundle="$release/bundle/macos/Super Git Log.app"
-mkdir -p "$bundle/Contents/MacOS"
+mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+install -m 644 ../../docs/licenses/sha1_smol.txt "$bundle/Contents/Resources/sha1_smol.txt"
 install -m 755 "$release/super-git-log" "$bundle/Contents/MacOS/super-git-log"
 cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

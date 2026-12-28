@@ -36,7 +36,8 @@ only after a Changes request. The ordinary worktree reader requires
 a known Apple Git installation. It validates the checkout and its local
 volume, then checks system and user settings before granting that read.
 The shared Rust desktop index reader verifies a bounded, no-follow
-snapshot and preserves its timestamp in a private copy. Working reads,
+snapshot, checks its format-specific trailer and preserves its timestamp
+in a private copy. The same captured bytes supply the proof and the copy. Working reads,
 cached previews and path checks must not reopen an externally replaced
 index. Git operations that explicitly install a new index keep their
 separate transaction and authorization requirements. It accepts a registered member

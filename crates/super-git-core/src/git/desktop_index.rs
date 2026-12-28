@@ -6,9 +6,12 @@ use std::path::Path;
 use std::time::SystemTime;
 
 #[cfg(unix)]
+mod checksum;
+#[cfg(unix)]
 mod format;
 
-const BLOCKED: &str = "Status unavailable: shared index or unsupported index structure.";
+const BLOCKED: &str =
+    "Status unavailable: shared index, invalid structure or unverifiable index checksum.";
 
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, BLOCKED)
@@ -34,6 +37,7 @@ pub(crate) fn shared_marker(admin: &Path) -> io::Result<bool> {
 #[derive(PartialEq)]
 pub(crate) struct Snapshot {
     bytes: Vec<u8>,
+    hash_len: Option<usize>,
     modified: Option<SystemTime>,
     identity: (u64, u64, i64, i64),
 }
@@ -60,6 +64,7 @@ impl Snapshot {
             Err(rustix::io::Errno::NOENT) => {
                 return Ok(Self {
                     bytes: Vec::new(),
+                    hash_len: None,
                     modified: None,
                     identity: (0, 0, 0, 0),
                 })
@@ -91,12 +96,22 @@ impl Snapshot {
         if bytes.len() as u64 != meta.len()
             || stamp(&file.metadata()?) != stamp(&meta)
             || stamp(&fs::symlink_metadata(admin.join("index"))?) != stamp(&meta)
-            || !(format::standalone(&bytes, 20) || format::standalone(&bytes, 32))
         {
+            return Err(invalid());
+        }
+        // At this point no Git metadata query has supplied the repository
+        // format. Accept exactly one valid framing and matching digest, then
+        // compare that width with the checkout before using the copy.
+        let mut widths = [20, 32]
+            .into_iter()
+            .filter(|&width| format::standalone(&bytes, width) && checksum::valid(&bytes, width));
+        let hash_len = widths.next().ok_or_else(invalid)?;
+        if widths.next().is_some() {
             return Err(invalid());
         }
         Ok(Self {
             bytes,
+            hash_len: Some(hash_len),
             modified: Some(meta.modified()?),
             identity: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
         })
@@ -105,9 +120,8 @@ impl Snapshot {
     // A preliminary check can run before the object format is known.
     // Require the actual checkout width before interpreting any entries.
     pub(crate) fn verify(&self, hash_len: usize, unborn: bool) -> io::Result<()> {
-        #[cfg(unix)]
         if self.modified.is_some() {
-            return format::standalone(&self.bytes, hash_len)
+            return (self.hash_len == Some(hash_len))
                 .then_some(())
                 .ok_or_else(invalid);
         }

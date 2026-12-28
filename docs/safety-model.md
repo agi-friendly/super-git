@@ -63,7 +63,13 @@ Desktop working-index checks refuse possible shared bases before Git
 opens an index. Case-insensitive markers and the DIRC link extension
 are independent denial reasons. Validate v2–v4 entry and extension
 boundaries including optional threaded offsets and the checkout object
-width. This is a framing guard, not a checksum verifier. Status, attribute
+width. Before using the captured bytes, verify the index trailer against
+the exact body. Require exactly one compatible layout and SHA-1 or SHA-256
+digest, then check the width against the repository object format. A
+missing, mismatched or zero trailer (including index.skipHash) leaves
+status unknown. Integrity checking detects accidental corruption. It
+cannot authenticate metadata deliberately rewritten with a valid digest
+or establish the content of every file on disk. Status, attribute
 enumeration and the two comparison sides use a private copy with the
 original index modification time. Revalidate before returning. A staged
 preview retains its Git binary classification and forbids external diff

@@ -278,7 +278,10 @@ The limits include 1 MiB per settings or ignore file, 8 MiB for the
 index, 4,096 changed rows, 4 MiB per response and 1 MiB per patch.
 The reader rejects shared base markers regardless of ASCII case, even
 if a leftover marker accompanies a standalone index. It also checks the
-actual index structure and compares against a private timestamped copy.
+actual index structure and verifies its SHA-1 or SHA-256 trailer before
+comparing against a private timestamped copy. Missing or mismatched
+checksums, including all-zero trailers from index.skipHash, leave status
+unknown. The log remains independently available.
 The observation does not lock out concurrent edits. The standalone
 **Workspace** log, secondary windows and Windows have no working status.
 
@@ -381,6 +384,7 @@ python3 -I -B tests/verify_reader.py
 python3 -I -B tests/verify_blame.py
 ./Organizer.command --check-changes
 python3 -I -B tests/verify_workspace_changes.py
+python3 -I -B tests/verify_index_checksum.py
 ```
 
 For Windows set the root in the environment first. Use direct byte
