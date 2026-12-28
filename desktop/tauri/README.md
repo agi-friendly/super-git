@@ -85,6 +85,11 @@ require separate verification.
   Reload to refresh local labels. A local remote-tracking ref can be stale.
 - Scroll through 100-row pages in both directions. Use arrow keys,
   Shift for a range and Command-click or Ctrl-click to toggle rows.
+  Scrolling up after **Oldest** loads newer commits, even when the last
+  page has only one row. If the same page is already loading, an arrow or
+  Page Up/Down key moves once when it arrives. Repeats during that read
+  coalesce. Changing selection, leaving the grid or cancelling the read
+  drops the pending move.
   The details pane follows the active commit and shows its full SHA and
   ordered parents. Read the selection count beside the row range.
 - **Oldest** and **Newest** jump within the current history. **Return**

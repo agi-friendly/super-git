@@ -246,6 +246,8 @@ class LogApp {
       ui("revision-details").click();
     });
     this.grid.addEventListener("keydown", event => this.key(event));
+    this.grid.addEventListener("blur", () => this.history.discardMove());
+    window.addEventListener("blur", () => this.history.discardMove());
     this.scroll.addEventListener("scroll", () => this.onScroll(), { passive: true });
     this.scroll.addEventListener("wheel", event => {
       // An Oldest jump can land on a single row. At the top, a wheel gesture
@@ -503,6 +505,7 @@ class LogApp {
   }
 
   private navigate(where: "oldest" | "newest" | "back") {
+    this.history.discardMove();
     if (this.composing() || this.history.busy) return;
     this.grid.focus({ preventScroll: true });
     this.run(this.history[where]());
@@ -603,7 +606,9 @@ class LogApp {
     }
     const target = Math.max(0, h.active + delta);
     if ((h.active + delta < 0 && h.hasPrevious) || (target >= h.rows.length && h.hasNext)) {
-      if (!h.busy) this.run(this.crossBoundary(delta, event.shiftKey));
+      const read = h.crossBoundary(delta, event.shiftKey,
+        () => document.activeElement === this.grid && !this.composing());
+      if (read) this.run(read);
       return;
     }
     const i = Math.min(h.rows.length - 1, target);
@@ -611,31 +616,8 @@ class LogApp {
     this.reveal(i);
   }
 
-  private async crossBoundary(delta: number, range: boolean) {
-    const h = this.history;
-    const { repo, scope, snapshot } = h;
-    const from = h.offset + h.active;
-    const sha = h.rows[h.active]?.sha;
-    const request = delta > 0 ? h.next() : h.previous();
-    const revision = h.revision;
-    await request;
-    // Never move the cursor for a late keyboard request after a tab or selection change.
-    if (h.error || h.repo !== repo || h.scope !== scope || h.snapshot !== snapshot ||
-        h.revision !== revision || h.offset + h.active !== from || h.rows[h.active]?.sha !== sha) return;
-    const index = Math.max(0, Math.min(h.rows.length - 1, from + delta - h.offset));
-    if (h.rows[index]) {
-      h.select(index, range);
-      this.reveal(index);
-    }
-  }
-
   private reveal(i: number) {
-    const y = i * this.height;
-    const grid = this.scroll;
-    if (y < grid.scrollTop) grid.scrollTop = y;
-    else if (y + this.height > grid.scrollTop + grid.clientHeight) {
-      grid.scrollTop = Math.max(0, y + this.height - grid.clientHeight);
-    }
+    this.scroll.scrollTop = this.history.revealTop(i, this.scroll.scrollTop);
     this.paint();
   }
 
@@ -649,6 +631,7 @@ class LogApp {
     this.lastScroll = grid.scrollTop;
     this.paint();
     const h = this.history;
+    h.scrolled(delta);
     if (h.busy || h.error) return;
     if (delta > 0 && h.hasNext && grid.scrollHeight - grid.scrollTop - grid.clientHeight < 10 * this.height) {
       this.run(h.next());

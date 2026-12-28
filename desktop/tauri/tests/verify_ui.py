@@ -48,6 +48,9 @@ def verify(report):
             assert [sample["last"], *sample["lastParents"]] == rows[-1].split()
             assert sample["previousOffset"] == count - 200
             assert sample["previousTop"] == rows[-100].split()[0]
+            boundary = sample["boundary"]
+            assert [boundary["sha"], *boundary["parents"]] == rows[-201].split()
+            assert boundary["selected"] == [rows[-201].split()[0], rows[-200].split()[0]]
             assert sample["selected"] == [sample["head"], edge["sha"]]
             assert sample["first"] == sample["returnFirst"] and 0 < sample["first"] < 100
             assert sample["pixel"] == sample["returnPixel"] and 0 < sample["pixel"] < 30

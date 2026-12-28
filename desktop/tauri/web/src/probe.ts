@@ -98,7 +98,8 @@ async function runChecks(app: LogApp): Promise<void> {
     const previousTop = app.row(previous.offset)?.sha;
     expect(previousTop);
     stage = "all newest " + repo;
-    ui("newest").click();
+    if (repo === 0) key(app.grid, "ArrowUp", { metaKey: true });
+    else ui("newest").click();
     await ready();
     const newest = active(0).sha;
     expect(newest === remote && h.snapshot === last.snapshot && app.scroll.scrollTop === 0);
@@ -150,7 +151,8 @@ async function runChecks(app: LogApp): Promise<void> {
     const saved = app.evidence();
     const topSha = app.row(saved.first)?.sha;
     const jumped = performance.now();
-    key(app.grid, "End");
+    if (repo === 0) key(app.grid, "ArrowDown", { metaKey: true });
+    else key(app.grid, "End");
     await ready();
     const oldest = active(size - 1);
     const oldestMs = Math.round(performance.now() - jumped);
@@ -160,12 +162,14 @@ async function runChecks(app: LogApp): Promise<void> {
       await checkInvestigation(app, oldest.sha);
     }
     stage = "previous " + repo;
+    const started = performance.now();
     scroll(7);
     // At fractional Windows DPI, WebView2 quantizes the requested scroll
     // position to physical pixels. Preserve the actual measured viewport.
     const beforePrevious = app.evidence();
     const previousTop = app.row(size - 100)?.sha;
     await ready();
+    const previousMs = Math.round(performance.now() - started);
     const previousOffset = h.offset;
     const previous = app.evidence();
     const dpi = window.devicePixelRatio;
@@ -178,6 +182,24 @@ async function runChecks(app: LogApp): Promise<void> {
       previous.snapshot === beforePrevious.snapshot &&
       previous.first === size - 100 && previous.first === beforePrevious.first &&
       app.row(previous.first)?.sha === previousTop);
+    stage = "key during automatic prepend " + repo;
+    const crossing = performance.now();
+    scroll(7);
+    expect(h.paging);
+    const revision = h.revision;
+    row(size - 200).click();
+    key(app.grid, "ArrowUp", { shiftKey: true });
+    key(app.grid, "ArrowUp", { shiftKey: true, repeat: true });
+    await ready();
+    const crossingMs = Math.round(performance.now() - crossing);
+    const moved = active(size - 201);
+    const view = app.evidence();
+    expect(h.revision === revision && view.snapshot === snapshot && view.offset === size - 300 &&
+      view.loaded === 300 && view.selected.length === 2 && view.selected.includes(moved.sha) &&
+      view.selected[1] === app.row(size - 200)?.sha && document.activeElement === app.grid &&
+      Math.abs(app.scroll.scrollTop - 99 * 30) * dpi <= 1);
+    const boundary = { sha: moved.sha, parents: moved.parents, selected: view.selected, crossingMs, previousMs };
+
     stage = "return " + repo;
     ui("back").click();
     await ready();
@@ -213,7 +235,7 @@ async function runChecks(app: LogApp): Promise<void> {
     expect(tag === head && await scope("refs/heads/main") === head && await scope("HEAD") === head);
     return {
       repo, head, edge, last: oldest.sha, lastParents: oldest.parents, total: size, previousOffset,
-      selected: restored.selected, topSha, previousTop, first: saved.first, pixel: saved.pixel, returnFirst: restored.first,
+      selected: restored.selected, topSha, previousTop, boundary, first: saved.first, pixel: saved.pixel, returnFirst: restored.first,
       returnPixel: restored.pixel, querySha: hit.sha, queryIndex: 237, remote, tag, all, openMs, oldestMs,
     };
   }
