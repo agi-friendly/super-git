@@ -55,14 +55,14 @@ def examples(profile, env):
         git(linked.parent / "Garden", "worktree", "add", "-q", "-b", f"review-{index}", linked)
 
 
-def statistics_history(tree, env):
+def statistics_history(tree, env, tour=False):
     # Keep HEAD and every linked checkout untouched. The extra branch gives
     # the changed-files viewer a real merge and a mix of small and large edits.
     data = bytearray()
 
-    def commit(mark, title, parents, edits):
+    def commit(mark, title, parents, edits, branch="file-statistics"):
         data.extend((
-            f"commit refs/heads/file-statistics\nmark :{mark}\n"
+            f"commit refs/heads/{branch}\nmark :{mark}\n"
             f"committer Builder <build@example.invalid> {1700100100 + mark} +0000\n"
             f"data {len(title) + 1}\n{title}\nfrom {parents}\n"
         ).encode())
@@ -81,6 +81,11 @@ def statistics_history(tree, env):
         "src/guide.txt": b"new\n", "docs/guide.txt": b"green\n", "empty": b"",
         "image.bin": b"\x00\xff", "generated.txt": b"item\n" * 4096, "안내.txt": b"map\n",
     })
+    if tour:
+        # One approved Manager example can demonstrate both a true no-op
+        # across two commits and a single-commit table without changing HEAD.
+        commit(6, "Try an alternate route", ":5", {"src/guide.txt": b"detour\n"}, "viewer-tour")
+        commit(7, "Revert the alternate route", ":6", {"src/guide.txt": b"new\n"}, "viewer-tour")
     data.extend(b"done\n")
     subprocess.run([practice.git_executable(env["PATH"]), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
                     "fast-import", "--quiet", "--done"], input=data, cwd=tree, env=env,
@@ -102,7 +107,7 @@ def digest(repos):
     return practice.fingerprint(repos)
 
 
-def prepare(base, demo, check, fresh):
+def prepare(base, demo, check, fresh, tour=False):
     # The hidden probe changes layout and tabs. Never reuse a manual session.
     name = "practice-v1" if demo else "local"
     if check:
@@ -131,7 +136,7 @@ def prepare(base, demo, check, fresh):
             env = practice.isolated(home)
             examples(profile, env)
             if sys.platform == "darwin":
-                statistics_history(members(profile)[1], env)
+                statistics_history(members(profile)[1], env, tour)
         with stamp.open("x", encoding="ascii") as stream:
             stream.write(digest(repos))
     info = stamp.lstat()
@@ -412,7 +417,7 @@ def main():
         profile, expected = workspace_check(base), None
         before = digest(profile.parent / "repos")
     else:
-        profile, expected = prepare(base, demo, args.check, args.fresh)
+        profile, expected = prepare(base, demo, args.check, args.fresh, args.selected_files)
     if args.setup_only:
         if args.copied is not None:
             with tempfile.TemporaryDirectory(dir=base) as home:

@@ -15,6 +15,8 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use crate::discovery::windows::{DirectGrant, FinderBatch, FinderCursor};
 use crate::discovery::{self, Batch, Cursor};
 use crate::reader::{Checkout, Library, Page, ReadRequest, Repository};
+#[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+use crate::session::selected::{self, Action, Feed};
 
 const INPUT: usize = 64 * 1024;
 // Only the family observer can carry a full batch of 100 registrations.
@@ -73,6 +75,11 @@ enum Operation {
     Selected {
         rows: Vec<crate::revision::Anchor>,
         comparison: Option<crate::session::selected::Comparison>,
+    },
+    #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+    Follow {
+        rows: Vec<crate::revision::Anchor>,
+        action: Action,
     },
     #[cfg(target_os = "macos")]
     Statistics(Box<crate::revision::statistics::Plan>),
@@ -187,10 +194,22 @@ pub fn patch(
 pub fn selected(
     source: &Source,
     rows: Vec<crate::revision::Anchor>,
-    comparison: Option<crate::session::selected::Comparison>,
+    feed: Feed,
+    action: Action,
     cancel: &AtomicBool,
-) -> Result<crate::session::selected::Output, String> {
-    invoke(source, Operation::Selected { rows, comparison }, cancel)
+) -> Result<selected::Output, String> {
+    let operation = match feed {
+        Feed::Pinned => {
+            let comparison = match action {
+                Action::Files => None,
+                Action::Diff(comparison) => Some(comparison),
+                Action::Stats { .. } => return Err(FAILED.into()),
+            };
+            Operation::Selected { rows, comparison }
+        }
+        Feed::Follow => Operation::Follow { rows, action },
+    };
+    invoke(source, operation, cancel)
 }
 
 #[cfg(target_os = "macos")]
@@ -616,6 +635,15 @@ fn invoke_checked<T: DeserializeOwned>(
         workspace || matches!(operation, Operation::Patch(_) | Operation::Statistics(_));
     #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
     let local_scratch = local_scratch || matches!(operation, Operation::FetchReview { .. });
+    #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+    let local_scratch = local_scratch
+        || matches!(
+            operation,
+            Operation::Follow {
+                action: Action::Stats { .. },
+                ..
+            }
+        );
     let data = serde_json::to_vec(&(source, operation)).map_err(|_| FAILED)?;
     if data.len() > if tracking { FAMILY_INPUT } else { INPUT } {
         return Err(LIMIT.into());
@@ -946,27 +974,11 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
         }
         #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
         Operation::Selected { rows, comparison } => {
-            let first = rows.first().ok_or(FAILED)?;
-            match &source {
-                Source::Practice(_) => {}
-                Source::Member {
-                    checkout,
-                    boundary: Some(root),
-                    ..
-                } if practice_boundary(root)
-                    && checkout.path.starts_with(root)
-                    && checkout.git_dir.starts_with(root)
-                    && checkout
-                        .scope
-                        .as_ref()
-                        .is_none_or(|s| s.root.starts_with(root)) => {}
-                _ => return Err(FAILED.into()),
-            }
-            let library = bound(&source, first.repo, &first.identity)?;
-            reply(crate::session::selected::inspect(
-                &library, &rows, comparison,
-            ))
+            let action = comparison.map_or(Action::Files, Action::Diff);
+            inspect_rows(&source, Feed::Pinned, &rows, action)
         }
+        #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+        Operation::Follow { rows, action } => inspect_rows(&source, Feed::Follow, &rows, action),
         Operation::Revision { anchor, action } => reply(
             bound(&source, anchor.repo, &anchor.identity).and_then(|lib| {
                 let identity = anchor.identity.clone();
@@ -1117,6 +1129,45 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
             &entries,
         )),
     }
+}
+
+#[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+fn inspect_rows(
+    source: &Source,
+    feed: Feed,
+    rows: &[crate::revision::Anchor],
+    action: Action,
+) -> Result<(), String> {
+    feed.validate(rows.len())?;
+    let first = rows.first().ok_or(FAILED)?;
+    if let Action::Stats { parent, .. } = &action {
+        if crate::ISOLATED_LAB
+            || feed != Feed::Follow
+            || rows.len() != 1
+            || !matches!(parent, None | Some(1))
+        {
+            return Err(FAILED.into());
+        }
+        check_committed_example(source, first)?;
+    } else {
+        match source {
+            Source::Practice(_) => {}
+            Source::Member {
+                checkout,
+                boundary: Some(root),
+                ..
+            } if practice_boundary(root)
+                && checkout.path.starts_with(root)
+                && checkout.git_dir.starts_with(root)
+                && checkout
+                    .scope
+                    .as_ref()
+                    .is_none_or(|s| s.root.starts_with(root)) => {}
+            _ => return Err(FAILED.into()),
+        }
+    }
+    let library = bound(source, first.repo, &first.identity)?;
+    reply(selected::inspect(&library, rows, feed, action))
 }
 
 fn selected_path(source: &Source) -> Result<&Path, String> {

@@ -129,6 +129,7 @@ class LogHistory {
   private get tail() { return this.chunks[this.chunks.length - 1]; }
   get revision() { return this.generation; }
   get busy() { return this.action !== null; }
+  get paging() { return this.action === "next" || this.action === "previous"; }
   get offset() { return this.chunks[0]?.offset ?? 0; }
   get hasNext() { return this.tail?.next != null; }
   get hasPrevious() { return this.offset > 0; }

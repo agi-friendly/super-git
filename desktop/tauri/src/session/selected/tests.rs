@@ -72,22 +72,26 @@ fn selection_requires_distinct_live_rows_from_the_owning_window() {
     let mut nav = Navigation::default();
     let ticket = open(&mut nav);
     let rows = positions(&ticket);
-    let approved = resolve(&nav, &rows).unwrap();
+    let approved = Feed::Pinned.resolve(&nav, &rows).unwrap();
     assert_eq!(approved[0].repo, 7);
     assert_eq!(approved[1].selection, "b".repeat(40));
-    assert!(resolve(&nav, &rows[..1]).is_err());
-    assert!(resolve(&nav, &vec![rows[0].clone(); 33]).is_err());
-    assert!(resolve(&nav, &[rows[0].clone(), rows[0].clone()]).is_err());
+    assert!(Feed::Pinned.resolve(&nav, &rows[..1]).is_err());
+    assert!(Feed::Pinned
+        .resolve(&nav, &vec![rows[0].clone(); 33])
+        .is_err());
+    assert!(Feed::Pinned
+        .resolve(&nav, &[rows[0].clone(), rows[0].clone()])
+        .is_err());
     let mut other = Navigation::default();
     open(&mut other);
-    assert!(resolve(&other, &rows).is_err());
+    assert!(Feed::Pinned.resolve(&other, &rows).is_err());
     for index in [2, 100, usize::MAX] {
         let mut forged = rows.clone();
         forged[1].row = index;
-        assert!(resolve(&nav, &forged).is_err());
+        assert!(Feed::Pinned.resolve(&nav, &forged).is_err());
     }
     open(&mut nav);
-    assert!(resolve(&nav, &rows).is_err());
+    assert!(Feed::Pinned.resolve(&nav, &rows).is_err());
 }
 
 #[test]
@@ -101,6 +105,7 @@ fn cancellation_and_reopening_revoke_a_pinned_union() {
             positions: positions.clone(),
             digest: [11; 32],
             count: 1,
+            single: None,
         }),
         ..Panel::default()
     };
@@ -109,7 +114,7 @@ fn cancellation_and_reopening_revoke_a_pinned_union() {
         row: 0,
     };
     let mut task = panel.prepare(diff(), 1, &nav, &pending).unwrap().unwrap();
-    assert_eq!(task.comparison.as_ref().unwrap().digest, [11; 32]);
+    assert!(matches!(&task.action, Action::Diff(c) if c.digest == [11; 32]));
     panel
         .prepare(Request::Cancel { dismiss: false }, 1, &nav, &pending)
         .unwrap();
@@ -131,4 +136,173 @@ fn cancellation_and_reopening_revoke_a_pinned_union() {
         .unwrap();
     panel.revoke();
     assert!(queued.job.cancel.load(std::sync::atomic::Ordering::Acquire));
+}
+
+#[test]
+fn following_only_accepts_current_native_positions_and_numbered_choices() {
+    for raw in [
+        json!({"kind":"follow","rows":[{"ticket":"t","row":0,"commit":"abc"}]}),
+        json!({"kind":"follow","rows":[],"repo":7}),
+        json!({"kind":"followdiff","ticket":"t","row":0,"digest":[]}),
+        json!({"kind":"followstats","ticket":"t"}),
+        json!({"kind":"followstats","ticket":"t","parent":"HEAD"}),
+        json!({"kind":"followstats","ticket":"t","parent":null,"token":"raw"}),
+        json!({"kind":"followcancel","dismiss":false,"generation":10}),
+    ] {
+        assert!(serde_json::from_value::<Request>(raw).is_err());
+    }
+    for raw in [
+        json!({"kind":"follow","rows":[{"ticket":"t","row":0}]}),
+        json!({"kind":"followdiff","ticket":"t","row":0}),
+        json!({"kind":"followstats","ticket":"t","parent":1}),
+        json!({"kind":"followcancel","dismiss":true}),
+    ] {
+        assert!(serde_json::from_value::<Request>(raw).unwrap().feed() == Feed::Follow);
+    }
+    let mut nav = Navigation::default();
+    let rows = positions(&open(&mut nav));
+    assert!(Feed::Follow.resolve(&nav, &rows[..1]).is_ok());
+    assert!(Feed::Follow.resolve(&nav, &[]).is_err());
+    assert!(Feed::Follow
+        .resolve(&nav, &vec![rows[0].clone(); 33])
+        .is_err());
+    assert!(Feed::Follow
+        .resolve(&nav, &[rows[0].clone(), rows[0].clone()])
+        .is_err());
+    open(&mut nav);
+    assert!(Feed::Follow.resolve(&nav, &rows[..1]).is_err());
+}
+
+fn files(task: &Task, parent_count: usize) -> Output {
+    let commits: Vec<_> = task
+        .anchors
+        .iter()
+        .map(|a| {
+            json!({
+                "commit": a.selection, "source": a.repo, "parent_count":parent_count,
+                "parent":(parent_count != 0).then(|| "f".repeat(40)),
+                "parent_number":(parent_count != 0).then_some(1),
+            })
+        })
+        .collect();
+    Output::Files {
+        digest: [9; 32],
+        report: serde_json::from_value(json!({
+            "sources":[{"source":7,"name":"Example","path":"Example"}],
+            "selected":commits,
+            "rows":[{"source":7,"id":0,"label":"file","parts":["file"],
+                "changes":[{"selected":0,"kind":"modified","counterpart":null}]}]
+        }))
+        .unwrap(),
+    }
+}
+
+fn show(panel: &mut Panel, nav: &Navigation, task: Task, parent_count: usize) -> String {
+    let output = files(&task, parent_count);
+    let Reply::Files { ticket, .. } = panel.publish(nav, task, Ok(output)).unwrap() else {
+        panic!("expected a file list")
+    };
+    ticket
+}
+
+#[test]
+fn tracking_a_different_row_cannot_revoke_or_borrow_a_pin() {
+    let mut nav = Navigation::default();
+    let rows = positions(&open(&mut nav));
+    let pending = Arc::default();
+    let mut reviews = crate::session::reviews::Reviews::default();
+    let prepare = |r: &mut crate::session::reviews::Reviews, req: Request, generation| {
+        req.feed().panel(r).prepare(req, generation, &nav, &pending)
+    };
+    let pin = prepare(&mut reviews, Request::Inspect { rows: rows.clone() }, 1)
+        .unwrap()
+        .unwrap();
+    let follow = |index: usize| Request::Follow {
+        rows: vec![rows[index].clone()],
+    };
+    let old = prepare(&mut reviews, follow(0), 1).unwrap().unwrap();
+    let new = prepare(&mut reviews, follow(1), 2).unwrap().unwrap();
+    assert_eq!(pending.load(Ordering::Acquire), 3);
+    assert!(old.job.cancel.load(Ordering::Acquire));
+    assert!(!pin.job.cancel.load(Ordering::Acquire));
+    let a = show(&mut reviews.selected, &nav, pin, 1);
+    let b = show(&mut reviews.follow, &nav, new, 1);
+    let late = files(&old, 1);
+    assert!(reviews.follow.publish(&nav, old, Ok(late)).is_err());
+    assert_eq!(pending.load(Ordering::Acquire), 0);
+    let diff = |ticket: String| Request::FollowDiff { ticket, row: 0 };
+    let pinned = |ticket: String| Request::Diff { ticket, row: 0 };
+    assert!(prepare(&mut reviews, diff(a.clone()), 3).is_err());
+    assert!(prepare(&mut reviews, pinned(b.clone()), 2).is_err());
+    let left = prepare(&mut reviews, pinned(a.clone()), 2)
+        .unwrap()
+        .unwrap();
+    let right = prepare(&mut reviews, diff(b.clone()), 3).unwrap().unwrap();
+    prepare(&mut reviews, Request::FollowCancel { dismiss: true }, 3).unwrap();
+    assert!(right.job.cancel.load(Ordering::Acquire));
+    assert!(!left.job.cancel.load(Ordering::Acquire));
+    assert!(prepare(&mut reviews, diff(b), 4).is_err());
+    assert!(prepare(&mut reviews, pinned(a.clone()), 3).is_ok());
+    reviews.invalidate();
+    assert!(prepare(&mut reviews, pinned(a), 4).is_err());
+}
+
+#[test]
+fn counts_are_single_only_and_validate_parent_commit_ids_and_row_order() {
+    let mut nav = Navigation::default();
+    let rows = positions(&open(&mut nav));
+    let pending = Arc::default();
+    let mut panel = Panel::default();
+    let mut next = 2;
+    let mut queue = |p: &mut Panel, request| {
+        next += 1;
+        p.prepare(request, next, &nav, &pending)
+    };
+    let list = |p: &mut Panel, n: usize, parents, generation| {
+        let task = p
+            .prepare(
+                Request::Follow {
+                    rows: rows[..n].to_vec(),
+                },
+                generation,
+                &nav,
+                &pending,
+            )
+            .unwrap()
+            .unwrap();
+        show(p, &nav, task, parents)
+    };
+    let both = list(&mut panel, 2, 1, 1);
+    let stats = |s: &str, parent| Request::FollowStats {
+        ticket: s.to_owned(),
+        parent,
+    };
+    assert!(queue(&mut panel, stats(&both, None)).is_err());
+    let one = list(&mut panel, 1, 2, 2);
+    assert!(queue(&mut panel, stats(&one, None)).is_err());
+    assert!(queue(&mut panel, stats(&one, Some(2))).is_err());
+    let read = || stats(&one, Some(1));
+    let valid = json!({"commit":"a".repeat(40),"parent":"f".repeat(40),
+        "rows":[{"id":0,"added":1,"removed":0}]});
+    for wrong in [
+        json!({"commit":"b".repeat(40), "parent":valid["parent"], "rows":valid["rows"]}),
+        json!({"commit":valid["commit"], "parent":null, "rows":valid["rows"]}),
+        json!({"commit":valid["commit"], "parent":valid["parent"], "rows":[]}),
+        json!({"commit":valid["commit"], "parent":valid["parent"], "rows":[{"id":1,"added":1,"removed":0}]}),
+        json!({"commit":valid["commit"], "parent":valid["parent"], "rows":[{"id":0,"added":null,"removed":0}]}),
+    ] {
+        let task = queue(&mut panel, read()).unwrap().unwrap();
+        let data = Output::Stats(serde_json::from_value(wrong).unwrap());
+        assert!(panel.publish(&nav, task, Ok(data)).is_err());
+    }
+    let task = queue(&mut panel, read()).unwrap().unwrap();
+    let raw = Output::Stats(serde_json::from_value(valid.clone()).unwrap());
+    let reply = serde_json::to_value(panel.publish(&nav, task, Ok(raw)).unwrap()).unwrap();
+    assert_eq!(reply["kind"], "stats");
+    assert_eq!(reply["rows"], valid["rows"]);
+    assert!(reply.get("digest").is_none());
+    let task = queue(&mut panel, read()).unwrap().unwrap();
+    let raw = Output::Stats(serde_json::from_value(valid).unwrap());
+    open(&mut nav);
+    assert!(panel.publish(&nav, task, Ok(raw)).is_err());
 }

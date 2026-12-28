@@ -129,14 +129,33 @@
 #statistics-table tr:has([aria-pressed="true"]) { background: var(--selected); }
 #statistics-table tr:has(button[data-revision-entry]):hover { background: var(--faint); }
 
-/* Only the opt-in log preview lives inside the split view. Its pinned
-   counterpart remains interactive without hiding the originating log. */
-main > #revision-view[open][data-space] {
-  position: static; margin: 0; max-width: none; width: 100%; min-height: 160px;
-  flex: 0 0 42vh; height: auto; border: none; border-top: 1px solid var(--line);
-  border-radius: 0;
+/* Keep the top controls and one side of the log reachable at either
+   position. Only the explicit Details / Files dialogs use a backdrop. */
+#revision-view[open][data-space], #selected-panel {
+  position: fixed; z-index: 2; inset: 50px 14px auto auto; margin: 0;
+  width: min(1260px, max(580px, 73vw), 100vw - 166px);
+  height: var(--viewer-height); min-height: min(260px, 50vh); max-height: calc(100vh - 90px);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+  box-shadow: 0 10px 36px rgb(0 0 0 / .24); overflow: hidden;
 }
-main > #revision-view[data-space="held"] { pointer-events: none; }
-main > #revision-view[data-space="held"] #revision-close { display: none; }
-main:has(> #revision-view[data-space]) #details { flex: none; padding-block: 5px; }
-main:has(> #revision-view[data-space]) #details dl { display: none; }
+#revision-view[open][data-space][data-dock="left"], #selected-panel[data-dock="left"] {
+  left: 14px; right: auto;
+}
+#revision-view:not([data-space]) :is(#revision-resize, #revision-dock),
+#revision-view[data-space="held"] :is(#revision-resize, #revision-dock, #revision-close, #revision-filter, #revision-modes),
+#selected-panel[inert] :is(#selected-resize, #selected-tools button, #selected-show-diff) {
+  display: none;
+}
+#revision-view[data-space="held"], #selected-panel[inert] { pointer-events: none; }
+#revision-view[data-space] #revision-area:has(#statistics-table) {
+  grid-template-columns: min(52%, max(400px, 46%)) minmax(0, 1fr);
+}
+#revision-resize, #selected-resize {
+  order: 1; flex: none; height: 8px; cursor: row-resize; touch-action: none; outline-offset: -2px;
+  background: var(--toolbar);
+}
+#revision-resize::before, #selected-resize::before {
+  content: ""; display: block; width: 36px; height: 3px; border-radius: 2px;
+  background: var(--muted); margin: 3px auto;
+}
+#revision-resize:hover::before, #selected-resize:hover::before { background: var(--blue); }

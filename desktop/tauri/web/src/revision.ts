@@ -144,6 +144,12 @@ class RevisionPanel {
     this.open("details", false, mode);
   }
 
+  // A verified commit is already pinned while optional Table counts load.
+  // Moving in the log must not cancel the viewer just because counts lag.
+  previewReady() {
+    return this.pending;
+  }
+
   matchesPreview(selection: LogSelection) {
     return !!this.previewMode && this.dialog.open && !!this.ticket &&
       this.commit?.sha === selection.rows[0].sha && !!sameLogSelection(selection, this.anchor?.selection);
@@ -164,7 +170,8 @@ class RevisionPanel {
   constructor(private readonly log: LogHistory,
               private readonly copyMessage: (event: MouseEvent, message: LogMessage) => void,
               private readonly canExport: boolean,
-              private readonly canReadStatistics = false) {
+              private readonly canReadStatistics = false,
+              private readonly showPlainTable = false) {
     const controls = revisionNode("div", "", "revision-controls");
     this.details.title = "View changed files, full message and first-parent patch for one selected commit";
     this.files.title = "Browse files at one selected commit";
@@ -174,7 +181,8 @@ class RevisionPanel {
 
     const close = revisionButton("Close", () => this.close(), "revision-close");
     const bar = revisionNode("div", "", "revision-bar");
-    bar.append(this.source, close);
+    const { dock, handle } = fileViewerControls(this.dialog, "revision");
+    bar.append(this.source, dock, close);
     this.dialog.setAttribute("aria-labelledby", this.source.id);
     this.status.setAttribute("role", "status");
     this.body.tabIndex = 0;
@@ -189,7 +197,7 @@ class RevisionPanel {
     actions.append(this.up, this.preview, this.history);
     sidebar.append(this.filter, this.count, this.list, actions);
     this.area.append(sidebar, this.body);
-    this.dialog.append(bar, this.alert, this.status, this.path, this.area);
+    this.dialog.append(handle, bar, this.alert, this.status, this.path, this.area);
     document.body.append(this.dialog);
 
     // Esc in an input belongs to the editor/IME. Never forward an active
@@ -280,18 +288,19 @@ class RevisionPanel {
   close() {
     if (!this.dialog.open) return;
     const previous = this.generation++;
-    const inline = this.previewMode;
-    const restore = inline && this.dialog.contains(document.activeElement);
-    if (inline) {
+    const floating = this.previewMode;
+    const restore = floating && this.dialog.contains(document.activeElement);
+    if (floating) {
       this.previewMode = undefined;
       this.dialog.open = false;
       this.dialog.inert = false;
+      this.dialog.removeAttribute("aria-modal");
       delete this.dialog.dataset.space;
       document.body.append(this.dialog);
     } else this.dialog.close();
     this.reset();
     void window.sg.cancelRevision(previous).catch(() => {});
-    if (inline) this.onPreviewClose?.();
+    if (floating) this.onPreviewClose?.();
     if (restore) ui("history").focus({preventScroll: true});
   }
 
@@ -334,11 +343,12 @@ class RevisionPanel {
     this.anchor = { repo: h.repo.id, scope: atHead ? "HEAD" : h.scope, sha, selection, forCopy };
     this.source.textContent = h.repo.name + " · " + sha;
     if (preview) {
-      // Inline presentation deliberately skips the browser's dialog
-      // autofocus so Space-up is still delivered to the original log.
+      // Set open directly. Both show() and showModal() would move focus
+      // away from the log before its Space release can be handled.
       this.previewMode = preview;
       this.dialog.dataset.space = preview;
       this.dialog.inert = preview === "held";
+      this.dialog.setAttribute("aria-modal", "false");
       document.querySelector("main")!.append(this.dialog);
       this.dialog.open = true;
     } else this.dialog.showModal();
@@ -374,7 +384,8 @@ class RevisionPanel {
       this.status.textContent = "";
       this.area.inert = this.path.inert = false;
       this.area.hidden = false;
-      const mode = result.kind === "details" ? "Commit details" : "Files";
+      const mode = this.previewMode === "pinned" ? "Pinned commit" :
+        this.previewMode === "held" ? "Preview" : result.kind === "details" ? "Commit details" : "Files";
       this.source.textContent = mode + " · " + result.source + " (#" + result.repo +
         ") · " + result.scope + " · " + result.selection;
       if (result.kind === "details") {
@@ -432,7 +443,7 @@ class RevisionPanel {
       : details.parents.length ? "Parent → commit" : "Empty tree → root commit";
     this.path.textContent = comparison + " · Git object only";
     if (this.previewMode) {
-      this.path.append(this.previewMode === "held" ? " · Release Space to close" : " · Pinned snapshot");
+      if (this.previewMode === "held") this.path.append(" · Release Space to close");
     } else {
       // A completed read may arrive after another copy. Only a new user gesture
       // can publish the exact text from this still-current, reviewed selection.
@@ -506,13 +517,13 @@ class RevisionPanel {
       const { selection, forCopy } = this.anchor;
       const ticket = this.ticket;
       this.changed = new ChangedFiles({
-        details, ticket, available: this.canReadStatistics,
+        details, ticket, available: this.canReadStatistics, plainTable: this.showPlainTable,
         // Copy Full Message must never start a line-count request.
         preference: forCopy || this.previewMode === "held" ? { mode: "tree" } : this.filePreference,
         current: () => this.dialog.open && this.ticket === ticket && this.commit === details &&
           (this.previewMode === "pinned" ?
             this.log.repo === selection.repo && this.log.snapshot === selection.snapshot &&
-            this.log.scope === selection.scope : !!sameLogSelection(selection, logSelection(this.log))),
+            this.log.scope === selection.scope && !this.log.error : !!sameLogSelection(selection, logSelection(this.log))),
         jump: index => this.sections[index]?.scrollIntoView({ block: "start" }),
         filter: this.filter, list: this.list, count: this.count,
       });

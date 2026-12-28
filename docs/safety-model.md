@@ -65,8 +65,11 @@ token and validates the anchor, scope, range and committed text again
 before rotating the ticket. A displayed origin ID never grants permission
 to browse a different object or change a checkout.
 
-Line counts accept only a live Details ticket and a numbered merge parent
-in the primary macOS Manager Practice window. Verify the exact example
+Only the primary macOS Manager Practice window can request line counts.
+Use a live Details ticket with an explicit merge parent or a single-row
+live-list ticket bound to the current first-parent report. In the latter
+case a merge requires an explicit choice of parent 1. Neither tickets for
+multiple commits nor standalone Practice can authorize counts. Verify the exact example
 grant, original page and ordered parents before enumerating object stores.
 Recheck the example, layout, session and row before publication. The
 worker uses the committed tree, isolated Git metadata and the same process
@@ -173,8 +176,11 @@ private. Tracking cannot authorize registration or mutation.
 
 ### Space preview
 
-The selection trial can open an inline view using existing native
-revision or selection tickets. It adds no IPC command. Only log focus
+The selection trial keeps the live list and floating viewer separate.
+Each uses its own cancellation generation and native tickets under the
+same window budget. The existing selection command accepts 1–32 positions
+for the live list. The pinned union still requires 2–32 positions and
+a single pinned revision uses Details. Neither can borrow a live-list ticket. Only log focus
 can start a press. A release, lost focus, session or scope switch and
 a cancelled generation cannot authorize a late held result. A published
 pin retains its original snapshot. The momentary view is inert and

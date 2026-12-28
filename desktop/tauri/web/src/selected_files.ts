@@ -16,8 +16,8 @@ interface SelectedCapture {
   positions: SelectedPosition[];
 }
 
-function selectedCapture(h: LogHistory): SelectedCapture | null {
-  if (!h.repo || h.busy || h.error || h.shallow || !h.snapshot || h.selected.size < 2 || h.selected.size > 32) {
+function selectedCapture(h: LogHistory, minimum: 1 | 2 = 2): SelectedCapture | null {
+  if (!h.repo || h.busy || h.error || h.shallow || !h.snapshot || h.selected.size < minimum || h.selected.size > 32) {
     return null;
   }
   const commits: Commit[] = [];

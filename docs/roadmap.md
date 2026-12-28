@@ -49,7 +49,9 @@ separate platform gates for identity, locks and recovery. AppKit remains
 available throughout the transition.
 
 An opt-in macOS Practice build supports [selected file lists and diffs](../desktop/tauri/README.md#selected-files-in-macos-practice)
-from one verified log. Ordinary profiles, Windows and multi-source
+from one verified log. The lower list follows the selection while an
+independent modeless viewer retains its snapshot. Ordinary profiles,
+Windows and multi-source
 Combined selections need independent authority and validation.
 
 [Single-commit changed paths](../desktop/tauri/README.md#compare-changed-files-in-one-commit)

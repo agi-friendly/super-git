@@ -55,6 +55,10 @@ async function checkSelectedFiles(app: LogApp) {
       if (error instanceof Error && /^space [a-z ]+$/.test(error.message)) stage = error.message;
       throw error;
     });
+    const following = await checkFollowing(app).catch(error => {
+      if (error instanceof Error && /^follow [a-z ]+$/.test(error.message)) stage = error.message;
+      throw error;
+    });
     click("second");
     await app.settled();
     const head = app.row(0)!.sha;
@@ -135,11 +139,22 @@ async function checkSelectedFiles(app: LogApp) {
     expect(rename.textContent?.includes("rename to trails/Guide.txt"));
     click("selected-close");
 
+    stage = "preserve live file view on pagination";
+    await app.following!.settled();
+    const activePath = ui("follow-paths").querySelector<HTMLButtonElement>("button[data-follow-row]")!;
+    activePath.click();
+    activePath.dispatchEvent(new MouseEvent("dblclick", {bubbles:true}));
+    await app.following!.settled();
+    const livePatch = ui("follow-diff").firstElementChild;
+    const reads = window.sg.followRequests();
+    expect(livePatch && !ui("follow-diff").hidden);
     stage = "two granted pages";
     app.scroll.scrollTop = app.scroll.scrollHeight - app.scroll.clientHeight - 7;
     app.scroll.dispatchEvent(new Event("scroll"));
     await app.settled();
-    expect(app.history.rows.length >= 200);
+    await app.following!.settled();
+    expect(app.history.rows.length >= 200 && ui("follow-diff").firstElementChild === livePatch &&
+      !ui("follow-diff").hidden && window.sg.followRequests() === reads);
     row(100, true);
     await show();
     expect(paths().length === 3 && app.evidence().selected.length === 3);
@@ -148,8 +163,8 @@ async function checkSelectedFiles(app: LogApp) {
     tab.click();
     await app.settled();
     expect(ui("selected-panel").hidden && await reject(0, late));
-    return {ok:true, space, selectedFiles:{head, revert:true, contiguous:true, skipped:true, rename:true,
-      modes:3, literal:true, crossPage:true, cancelled:true, denied:4, switched:true}};
+    return {ok:true, space, following, selectedFiles:{head, revert:true, contiguous:true, skipped:true, rename:true,
+      modes:3, literal:true, crossPage:true, retainedDiff:true, cancelled:true, denied:4, switched:true}};
   }
 
   const result = await exercise().catch(() => ({ok:false,reason:stage}));

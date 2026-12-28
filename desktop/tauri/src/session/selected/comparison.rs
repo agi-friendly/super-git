@@ -1,5 +1,5 @@
 //! Isolated worker data. Display labels are never used as Git paths.
-use super::{Anchor, Comparison, FAILED, INVALID};
+use super::{counts, Action, Anchor, Feed, FAILED, INVALID};
 use crate::reader::{Library, ReadRequest};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -10,6 +10,7 @@ use super_git_core::git::log::{files::selected, refs};
 pub enum Output {
     Files { report: Report, digest: [u8; 32] },
     Diff(Diff),
+    Stats(counts::Counts),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -79,6 +80,16 @@ impl Report {
         self.rows.len()
     }
 
+    pub(super) fn single(&self) -> Option<counts::Edge> {
+        let [commit] = self.selected.as_slice() else {
+            return None;
+        };
+        Some(counts::Edge {
+            parent: commit.parent.clone(),
+            parent_count: commit.parent_count,
+        })
+    }
+
     pub(super) fn matches(&self, anchors: &[Anchor]) -> bool {
         self.selected.len() == anchors.len()
             && self
@@ -90,10 +101,7 @@ impl Report {
 }
 
 fn grants(library: &Library, anchors: &[Anchor]) -> Result<selected::Request, String> {
-    if !(2..=selected::MAX_COMMITS).contains(&anchors.len()) {
-        return Err(INVALID.into());
-    }
-    let first = &anchors[0];
+    let first = anchors.first().ok_or(INVALID)?;
     let checkout = library.location(first.repo)?;
     if checkout.identity != first.identity {
         return Err(FAILED.into());
@@ -141,13 +149,21 @@ fn grants(library: &Library, anchors: &[Anchor]) -> Result<selected::Request, St
 pub fn inspect(
     library: &Library,
     anchors: &[Anchor],
-    comparison: Option<Comparison>,
+    feed: Feed,
+    action: Action,
 ) -> Result<Output, String> {
+    feed.validate(anchors.len())?;
     let request = grants(library, anchors)?;
     let output = selected::inspect(request.clone(), || false).map_err(|_| FAILED)?;
     let first = &anchors[0];
     let checkout = library.location(first.repo)?;
     if checkout.identity != first.identity
+        || output.selected.len() != anchors.len()
+        || output
+            .selected
+            .iter()
+            .zip(anchors)
+            .any(|(row, a)| row.source != a.repo || row.commit != a.selection)
         || output
             .selected
             .iter()
@@ -160,7 +176,17 @@ pub fn inspect(
         return Err(FAILED.into());
     }
     let digest: [u8; 32] = Sha256::digest(serde_json::to_vec(&output).map_err(|_| FAILED)?).into();
-    if let Some(compare) = comparison {
+    if let Action::Stats {
+        digest: expected,
+        parent,
+    } = action
+    {
+        if feed != Feed::Follow || anchors.len() != 1 || digest != expected {
+            return Err(FAILED.into());
+        }
+        return counts::read(library, first, &output, parent).map(Output::Stats);
+    }
+    if let Action::Diff(compare) = action {
         if digest != compare.digest {
             return Err(FAILED.into());
         }

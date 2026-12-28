@@ -5,20 +5,24 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const ts = require("typescript");
 
-const source = fs.readFileSync(path.join(__dirname, "../src/selected_panel.ts"), "utf8");
+const source = ["columns", "revision", "selected_panel"].map(name =>
+  fs.readFileSync(path.join(__dirname, "../src/" + name + ".ts"), "utf8")).join("\n");
 const { outputText } = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.None },
 });
+const script = new vm.Script(outputText + "\n({Panel: SelectedPanel, matches: selectedDiffMatches, RevisionPanel})");
 
-function setup(readDiff) {
+function setup(readDiff, sg, ChangedFiles) {
   class Element {
     constructor(tag) {
       this.tag = tag;
       this.children = [];
       this.attrs = {};
       this.dataset = {};
-      this.style = {};
+      this.style = {setProperty(key, value) { this[key] = value; }};
     }
+    addEventListener() {}
+    prepend(...children) { this.children.unshift(...children); }
     append(...children) { this.children.push(...children); }
     replaceChildren(...children) { this.children = children; }
     setAttribute(key, value) { this.attrs[key] = value; }
@@ -34,17 +38,22 @@ function setup(readDiff) {
   class Button extends Element {}
   const main = new Element("main"), history = new Element("section");
   const document = {
+    body: new Element("body"),
     createElement: tag => tag === "button" ? new Button(tag) : new Element(tag),
     createDocumentFragment: () => new Element("fragment"),
     querySelector: () => main, getElementById: id => id === "history" ? history : null,
   };
-  const Panel = vm.runInNewContext(outputText + "\nSelectedPanel", {document, HTMLButtonElement: Button, AbortController});
+  const {Panel, matches, RevisionPanel} = script.runInNewContext({
+    document, HTMLButtonElement: Button, AbortController,
+    ChangedFiles, SearchImeGuard: class {}, window: {sg, addEventListener() {}},
+    ui: id => id === "history" ? history : new Element(id),
+  });
   const closed = [];
   const panel = new Panel(() => closed.push(true), readDiff);
   const get = id => main.all().find(item => item.id === "selected-" + id);
   const rows = () => get("list").querySelectorAll("button");
   const text = () => get("details").all().map(el => el.textContent).join("\n");
-  return { panel, main, document, history, closed, get, rows, text };
+  return { panel, main, document, history, closed, get, rows, text, matches, RevisionPanel };
 }
 
 function fixture() {
@@ -74,8 +83,8 @@ test("same SHA and labels in separate checkouts retain independent raw rows, gro
   const {panel, main, get, rows, text} = setup();
   panel.show(fixture());
   assert.deepEqual(rows().map(button => button.dataset.row), ["0", "1", "2", "3"]);
-  assert.deepEqual(rows().map(button => button.children[1].textContent), ["2", "1", "1", "1"]);
-  assert.match(get("status").textContent, /Pinned snapshot · 3 commits · 4 paths/);
+  assert.deepEqual(rows().map(button => button.children[1].textContent), ["2 commits", "1 commit", "1 commit", "1 commit"]);
+  assert.match(get("status").textContent, /Pinned snapshot · 3 commits · 4 paths · Merges use parent 1/);
   assert.match(rows()[2].title, /#3/);
   assert.match(rows()[3].title, /#4/);
   assert.match(text(), /Renamed from src\/<img onerror>/);
@@ -138,9 +147,34 @@ test("replacement and empty reports clear previous details and discard stale sel
   stale.click();
   assert.match(text(), /No paths changed/);
   assert.doesNotMatch(text(), /a{40}/);
-  const handle = get("resize");
-  for (let i = 0; i < 10; ++i) handle.onkeydown({key: "ArrowUp", preventDefault() {}});
-  assert.equal(handle.attrs["aria-valuenow"], "48");
+});
+
+test("moving or resizing the modeless viewer preserves the pin, selected path and log focus", () => {
+  const {panel, document, get, history, rows, text} = setup();
+  history.focus();
+  panel.show(fixture(), "pinned");
+  const root = get("panel"), handle = get("resize");
+  assert.equal(root.attrs.role, "dialog");
+  assert.equal(root.attrs["aria-modal"], "false");
+  assert.equal(root.attrs["aria-describedby"], "selected-status");
+  assert.equal(root.dataset.dock, "right");
+  rows()[2].click();
+  const pinned = text();
+  get("dock").click();
+  assert.equal(root.dataset.dock, "left");
+  assert.equal(get("dock").textContent, "Move right");
+  get("dock").click();
+  assert.equal(root.dataset.dock, "right");
+  const key = {key: "ArrowDown", preventDefault() {}};
+  handle.onkeydown({...key, isComposing: true});
+  assert.equal(handle.attrs["aria-valuenow"], "53");
+  for (let i = 0; i < 20; ++i) handle.onkeydown(key);
+  assert.equal(handle.attrs["aria-valuenow"], "82");
+  for (let i = 0; i < 20; ++i) handle.onkeydown({...key, key: "ArrowUp"});
+  assert.equal(root.style["--viewer-height"], "35vh");
+  assert.equal(rows()[2].attrs["aria-current"], "true");
+  assert.equal(text(), pinned);
+  assert.equal(document.activeElement, history);
 });
 
 function linear() {
@@ -158,6 +192,61 @@ const accumulated = {kind: "accumulated", base: null, revision: tip, selected: [
 const separate = {kind: "separate", reason: "Renamed path: individual selected comparisons.",
   edges: [{commit: tip, parent: root, text: "+new"}, {commit: root, parent: null, text: null}]};
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+test("a single commit pin stays valid across row selection while lazy counts are pending", async () => {
+  const log = {repo: {id: 4, name: "demo", available: true}, scope: "HEAD", snapshot: "initial", offset:0,
+    rows: [{sha:tip}, {sha:root}], active:0, selected:new Set([tip])};
+  let finish;
+  const counts = new Promise(resolve => { finish = resolve; });
+  const sg = {
+    revision: async () => ({kind:"details", repo:4, source:"demo", scope:"HEAD", ticket:"pin", selection:tip,
+      details: {sha:tip, parents:[root, "d".repeat(40)], files:[], patch:"", message:"Pinned subject"}}),
+    cancelRevision: async () => {},
+  };
+  class Counts {
+    constructor(context) { this.current = context.current; this.pending = counts; }
+    close() {}
+  }
+  const {history, document, RevisionPanel} = setup(undefined, sg, Counts);
+  history.focus();
+  const view = new RevisionPanel(log, () => assert.fail("Unexpected copy"), false, true);
+  view.openFromLog("pinned");
+  let ready = false, settled = false;
+  view.previewReady().then(() => { ready = true; });
+  view.settled().then(() => { settled = true; });
+  await tick();
+  assert(ready && !settled);
+  assert.equal(view.dialog.attrs["aria-modal"], "false");
+  assert.equal(document.activeElement, history);
+  log.active = 1;
+  log.selected = new Set([root]);
+  view.refresh();
+  assert.match(view.source.textContent, /Pinned commit .*a{40}$/);
+  assert.match(view.path.textContent, /Merge · First parent/);
+  assert(view.changed.current());
+  log.snapshot = "other";
+  assert(!view.changed.current());
+  finish();
+  await tick();
+  assert(settled);
+  view.closePreview();
+  assert(!view.dialog.open && !view.dialog.attrs["aria-modal"]);
+  assert.equal(document.activeElement, history);
+});
+
+test("the follow view can verify a single edge, the selected viewer still requires the full multi-selection", () => {
+  const {panel, get, matches} = setup();
+  const report = linear();
+  const single = {...accumulated, base:root, selected:[tip]};
+  assert(!matches(report, report.rows[0], single));
+  report.selected.length = 1;
+  report.rows[0].changes.length = 1;
+  assert(matches(report, report.rows[0], single));
+  assert(!matches(report, report.rows[0], {...single, base:null}));
+  assert(!matches(report, report.rows[0], {...single, revision:root}));
+  panel.show(report);
+  assert(get("panel").hidden);
+});
 
 test("double-click shows only verified accumulated endpoints and distinguishes reverted from unavailable", async () => {
   for (const [reply, expected] of [
@@ -199,7 +288,7 @@ test("Enter on a rename and Show Diff on sparse history keep each comparison's a
   assert.doesNotMatch(text(), /Accumulated/);
   get("panel").onkeydown({key: "Escape", preventDefault() {}});
   assert(!get("diff"));
-  assert.equal(get("panel").hidden, false);
+  assert.equal(get("panel").hidden, true);
 
   const missing = "f".repeat(40);
   const report = linear();
@@ -334,10 +423,14 @@ test("a held preview cannot start comparisons or display a cancelled pinned comp
   assert(requests[0].signal.aborted);
   panel.show(linear(), "momentary");
   requests[0].reject(Error("late comparison failure"));
+  get("dock").click();
+  get("resize").onkeydown({key:"ArrowDown", preventDefault() {}});
   rows()[0].ondblclick();
   get("show-diff").click();
   await tick();
   assert.equal(requests.length, 1);
+  assert.equal(get("panel").dataset.dock, "right");
+  assert.equal(get("resize").attrs["aria-valuenow"], "53");
   assert(!get("diff"));
   assert.equal(document.activeElement, history);
 });

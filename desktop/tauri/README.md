@@ -104,44 +104,62 @@ guides. Combining features is rejected. After packaging all four apps,
 run `python3 -IB tests/verify_trial_roles.py` to check that the wrong
 launcher is refused before any profile is opened.
 
-1. Select the first two rows with Shift or Command-click. Choose
-   **Selected Files…** beside Details. The resizable pane stays pinned
-   while you read other rows in that history. Open another selection to
-   replace it. Changing logs or leaving Work dismisses it.
-2. Switch between Tree, List and Table. List shows basenames with the
-   parent folder for duplicates and the full path on hover. Table
-   shows paths and the observed change types. Counts are selected
-   commits, never lines. The mode persists until this window closes.
-   Select a path to see the exact commits that touched it. Merges use
-   parent 1, roots use the empty tree and exact renames list both paths.
-3. Double-click `trails/coast.txt` or press Enter. These two commits
-   undo each other, so the file stays in the list with **No changes**
-   between endpoints. Select rows 2 and 3 to see an accumulated patch.
-   Select rows 3 and 5 to skip an unrelated edit and see **By Commit**.
-   No unselected revision is silently added to the selection.
+### Follow the current selection
+
+The bottom **Changed files** list refreshes when you select one to 32
+rows in one log. Moving through rows briefly defers the read, so holding
+an arrow key does not request a patch for every commit. The list never
+edits your target or draft. Changing the selection replaces its comparison.
+
+- Use **Tree**, **List** or **Table**. List shows basenames with a folder
+  cue for duplicates and a full path on hover. Table shows paths and
+  change types. Double-click a file or press Enter for its comparison.
+  **Back to files** returns to the selected path.
+- For a single commit, only **SpaceManager.command** can request line
+  counts in this trial. Table reads counts on demand. Sort **Lines added**
+  or **Lines removed** locally. Zero is a real count. A dash means no
+  verified count. The standalone example shows paths and statuses without
+  a count grant. Multiple selections never request or display line counts.
+- A merge contributes changes against its first parent. Select **Count vs
+  parent 1** to request those counts or open Details to compare a different
+  parent. The live list shows both names of an exact move. Its line counts
+  describe the same move on both rows. Do not sum them. Details Table
+  combines that move in one row.
+
+For an example with both comparisons and counts, use **SpaceManager.command**,
+add **north/Garden**, open the main worktree and choose **viewer-tour** in View.
+Choose the first two commits and double-click `src/guide.txt`. The reverted path
+remains listed with **No changes**. Open the separate viewer, select just
+the third commit in the log and choose **Table** below. The bottom list
+shows the third commit while the viewer keeps the original two. Fresh
+selection profiles include this branch. Use `./SpaceManager.command --fresh`
+to leave an older practice profile intact.
+
+In **SelectedPractice.command**, try the first two Map rows and double-click
+`trails/coast.txt` for the same revert case. Rows 2 and 3 show an accumulated
+patch. Rows 3 and 5 skip an unrelated edit and show **By Commit**.
 
 ### Space preview in the selection trial
 
-Focus the log before using Space. Tap for a pinned changed-file view.
-Tap again or press Escape to close it. Hold for 300 ms to preview the
-files without leaving the log. Release to dismiss. Holding on an
-existing pin leaves that pin intact. The row context menu also offers
-**Pin Changed Files**.
+Use **Open in separate viewer** below the log or in the row context menu.
+With the log focused, tap Space to pin the same comparison. Tap again or
+press Escape to close it. Hold Space for 300 ms to preview without moving
+focus. Release to dismiss. Holding on an existing pin leaves it intact.
 
-A single row shows the verified commit and its changed paths. A
-selection of 2–32 rows uses the same verified union and comparison
-rules as **Selected Files…**. A ready pin follows its original
-snapshot while you highlight other rows. Switching logs closes it.
-Pending reads are cancelled if the selection changes. Switching
-windows or focusing another control cancels an undecided or held
-gesture. Text inputs and IME composition keep their own Space events.
+This modeless viewer floats inside the current app window. Move it left or
+right and resize its height at the lower edge. The log and bottom list
+remain usable. A ready viewer keeps its original commit IDs while the
+bottom list follows new selections. The existing **Selected Files…**
+button also opens the floating viewer for multiple rows. Its file labels
+give the number of selected commits touching a path. Changing logs or
+leaving Work closes the viewer. A selection change cancels an unfinished
+preview. Focus loss cancels an undecided or held gesture. Editors and IME
+composition keep their own Space events.
 
-The momentary view cannot accept focus or file actions. The inline
-single-commit preview omits copying and patch export. Open normal
-Details to use its separate actions. Only the primary macOS practice
-window in the opt-in selection build recognizes this shortcut.
-The hidden check uses DOM events inside the packaged webview. Verify
-physical key repeat, input methods and accessibility separately.
+The momentary view is inert. The floating single-commit view omits copying
+and patch export. Use ordinary Details for those separate actions. The
+hidden check uses DOM events inside the packaged webview. Verify physical
+key repeat, input methods and accessibility separately.
 
 A net diff requires every commit on one first-parent chain. It compares
 the oldest selected commit's first parent with the newest selected commit.
@@ -149,7 +167,7 @@ A gap, a fork or a rename of that path uses individual comparisons.
 Unavailable text does not imply an unchanged file. Single-row Files and
 the pinned work target are independent.
 
-The selection supports 2–32 distinct rows on up to 16 verified pages of
+The live list supports 1–32 distinct rows on up to 16 verified pages of
 one complete local history. The log holds up to ten visible pages. Limits
 include 4,096 paths, 8,192 change records, 128 path components, 1 MiB
 of patch data, 2 MiB per report and a 45-second worker deadline. Smaller
@@ -161,6 +179,7 @@ TAURI_CONFIG="$(cat selected-config.json)" cargo test --locked --features select
 TAURI_CONFIG="$(cat selected-config.json)" cargo clippy --locked --all-targets --features selected-files-lab -- -D warnings
 python3 -I -B tests/verify_organizer.py --selected-files
 python3 -I -B tests/verify_selected.py
+python3 -I -B tests/verify_follow.py
 ./SelectedPractice.command --check
 ```
 
@@ -424,8 +443,8 @@ Double-click one log row. **Tree** groups the changed paths by folder.
 the full path. Selecting a file jumps to its section when the first-parent
 patch can be matched. The view preference lasts for this window.
 
-**Table** is available in the primary macOS Manager Practice window.
-Only this view requests line counts. Select **Lines added** or **Lines
+Line counts are available in **Table** in the primary macOS Manager Practice window.
+The standalone selection trial can also view Table without counts. Select **Lines added** or **Lines
 removed** to sort numerically, then select again to reverse. A zero is a
 real count. An em dash means Git supplied no text count or the row is a
 submodule. Large counts alone cannot establish an encoding or line-ending

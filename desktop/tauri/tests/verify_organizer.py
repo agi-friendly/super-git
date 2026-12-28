@@ -93,6 +93,18 @@ def check_report(proc, restart, expected):
         assert observed["staleDenied"] and observed["cancelled"] and observed["parentReads"] == 2
         assert len(observed["observed"]) == len(stats[1])
         assert {row[0]: row[2:] for row in observed["observed"]} == stats[1]
+        assert observed["tour"] is report["selectedFiles"]
+        lower = observed["following"]
+        if report["selectedFiles"]:
+            assert lower["reads"] == 1 and lower["explicitMerge"] and lower["noMulti"]
+            # The fixture contains one exact move with two visible endpoints.
+            paths = dict(stats[1])
+            moved = paths.pop("old.txt → new.txt")
+            paths.update({"old.txt": moved, "new.txt": moved})
+            assert len(lower["observed"]) == len(paths)
+            assert {row[0]: row[2:] for row in lower["observed"]} == paths
+        else:
+            assert lower is None
     else:
         assert report["fileStatistics"] is None
     if not restart:

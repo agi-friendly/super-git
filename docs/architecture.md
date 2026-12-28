@@ -91,7 +91,7 @@ The no-overwrite publisher never receives a Git command. See the
 
 ### Selected commit comparison
 
-The optional macOS [multi-commit Practice pane](../desktop/tauri/README.md#selected-files-in-macos-practice)
+The optional macOS [changed-file views](../desktop/tauri/README.md#selected-files-in-macos-practice)
 uses the log inspector's window-local concurrency budget. The host freezes
 source-local page positions and the worker verifies the union of first-parent
 changes. The webview sees numbered paths and display labels. Only the
@@ -99,6 +99,14 @@ worker handles raw Git path tokens. A second read validates the original
 selection before producing either a contiguous comparison or separate
 selected edges. Combined HEADs has distinct source walks without these
 page grants and remains outside this route.
+
+The live list waits 140 ms after a selection change before requesting
+paths. It owns a separate inspector and snapshot from the modeless viewer.
+The viewer can stay pinned while the list advances. No file diff is
+requested by the list until a file is activated. An additional single-row
+Table request in Manager Practice verifies the original report digest and
+joins statistics using matching raw paths and reciprocal rename endpoints.
+Counts never originate from a decoded filename or a renderer-supplied SHA.
 
 ### Local presentation and messages
 

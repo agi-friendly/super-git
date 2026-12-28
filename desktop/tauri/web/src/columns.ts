@@ -481,7 +481,7 @@ class LogColumns {
     if (single && this.host.details) add("Details…", "details");
     if (this.host.pinChangedFiles && selected.rows.length <= 32 &&
         (single || !this.history.shallow) && event.type !== "click") {
-      const pin = columnButton("Pin Changed Files", () => {
+      const pin = columnButton("Open in separate viewer", () => {
         this.actions.close();
         this.grid.focus({preventScroll: true});
         if (sameLogSelection(selected, logSelection(this.history))) this.host.pinChangedFiles?.();

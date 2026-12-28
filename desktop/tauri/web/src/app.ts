@@ -57,9 +57,10 @@ class LogApp {
   readonly draft: DraftEditor | null;
   private columnError = "";
   readonly revision = new RevisionPanel(this.history, (event, message) => this.columns.copyMessage(event, message),
-    this.info.patch_export, this.info.file_statistics);
+    this.info.patch_export, this.info.file_statistics, this.info.selected_files);
   readonly selectedFiles = this.info.selected_files ? new SelectedFiles(this.history) : null;
   readonly quickLook: LogPreview | null;
+  readonly following: FollowChanges | null;
   readonly changes: ChangesPane | null;
   workspace: WorkspaceSnapshot | null;
   private proposal: CatalogProposal | null = null;
@@ -82,6 +83,11 @@ class LogApp {
     this.workspace = info.workspace;
     this.quickLook = this.selectedFiles ? new LogPreview(this.history, this.grid, this.revision,
       this.selectedFiles, () => this.composing(), info.check) : null;
+    this.following = this.quickLook ? new FollowChanges(this.history, info.file_statistics, () => {
+      if (this.composing() || !this.quickLook) return;
+      this.grid.focus({preventScroll:true});
+      this.quickLook.pin();
+    }) : null;
     if (this.quickLook) {
       this.grid.setAttribute("aria-keyshortcuts", "Space Escape");
       this.grid.title = "Space pins changed files. Hold for a preview. Escape closes.";
@@ -165,6 +171,7 @@ class LogApp {
       this.record();
       this.quickLook?.invalidate();
       this.selectedFiles?.close();
+      this.following?.pause();
       document.querySelector("main")!.inert = true;
       ui("repos").inert = true;
       ui<HTMLButtonElement>("manager-toggle").disabled = true;
@@ -251,6 +258,7 @@ class LogApp {
     ui("repos").inert = false;
     ui<HTMLButtonElement>("manager-toggle").disabled = false;
     this.updateChanges();
+    this.following?.resume();
     this.grid.focus({ preventScroll: true });
     this.paint();
   }
@@ -358,8 +366,13 @@ class LogApp {
       work: visible => {
         if (!visible) { if (this.fetchReview) this.fetchReview.button.hidden = true; ui("show-overview").hidden = true; ui("show-combined").hidden = true; ui("show-changes").hidden = true; ui("show-draft").hidden = true; }
         else this.updateChanges();
-        if (!visible) { this.quickLook?.invalidate(); this.selectedFiles?.close(); this.record(); }
-        else {
+        if (!visible) {
+          this.quickLook?.invalidate();
+          this.selectedFiles?.close();
+          this.following?.pause();
+          this.record();
+        } else {
+          this.following?.resume();
           this.grid.focus({ preventScroll: true });
           this.paint();
         }
@@ -712,6 +725,7 @@ class LogApp {
     this.quickLook?.refresh();
     this.revision.refresh();
     this.selectedFiles?.refresh();
+    this.following?.refresh();
     this.links?.refresh();
     this.signals.refresh();
     this.updateChanges();

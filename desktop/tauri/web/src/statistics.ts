@@ -46,6 +46,7 @@ interface ChangedFilesContext {
   ticket: string;
   details: RevisionDetails;
   available: boolean;
+  plainTable?: boolean;
   preference: { mode: ChangedFilesMode };
   current(): boolean;
   jump(index: number): void;
@@ -73,7 +74,7 @@ class ChangedFiles {
     for (const mode of ["tree", "list", "table"] as const) {
       const button = revisionButton(mode[0].toUpperCase() + mode.slice(1),
         () => this.show(mode), "revision-" + mode + "-mode");
-      if (mode === "table" && !available) {
+      if (mode === "table" && !available && !context.plainTable) {
         button.disabled = true;
         button.title = "Line counts require the main macOS Manager Practice window.";
       }
@@ -89,7 +90,7 @@ class ChangedFiles {
     this.status.setAttribute("role", "status");
     filter.before(this.controls, this.parent);
     filter.after(this.status, this.retry);
-    this.show(preference.mode === "table" && !available ? "tree" : preference.mode);
+    this.show(preference.mode === "table" && !available && !context.plainTable ? "tree" : preference.mode);
   }
 
   close() {
@@ -104,17 +105,19 @@ class ChangedFiles {
 
   private show(mode: ChangedFilesMode) {
     const { list, preference, details, available } = this.context;
-    if (list.dataset.mode === mode || (mode === "table" && !available)) return;
+    if (list.dataset.mode === mode || (mode === "table" && !available && !this.context.plainTable)) return;
     this.request?.abort();
     this.stats = undefined;
-    this.status.textContent = available ? "" : "Table requires the main macOS Manager Practice window.";
+    this.status.textContent = available ? "" : this.context.plainTable ?
+      (mode === "table" ? "Path and status only. Open Space Manager for line counts." : "") :
+      "Table requires the main macOS Manager Practice window.";
     this.retry.hidden = true;
     list.dataset.mode = preference.mode = mode;
     for (const button of this.controls.querySelectorAll("button")) {
       button.setAttribute("aria-pressed", String(button.id === "revision-" + mode + "-mode"));
     }
-    this.parent.hidden = mode !== "table" || details.parents.length <= 1;
-    if (mode === "table") this.load();
+    this.parent.hidden = !available || mode !== "table" || details.parents.length <= 1;
+    if (mode === "table" && available) this.load();
     else this.render();
   }
 
@@ -167,6 +170,13 @@ class ChangedFiles {
     count.textContent = "";
     if (preference.mode === "table") {
       if (this.stats) this.table(this.stats.rows, key);
+      // The standalone log has a first-parent path list, but no count grant.
+      else if (!this.context.available && this.context.plainTable) {
+        this.table(this.context.details.files.map((file, index) => ({
+          index, label:file.path, status:file.status, original_label:null,
+          original_index:null, added:null, removed:null,
+        })), key);
+      }
     } else this.paths(key, preference.mode);
     this.focusRow ??= this.buttons[0];
     if (this.focusRow) {
@@ -241,6 +251,11 @@ class ChangedFiles {
       const th = revisionNode("th");
       const active = this.sort === column;
       const text = "Lines " + column + (active ? (this.descending ? " ↓" : " ↑") : "");
+      if (!this.context.available) {
+        th.textContent = text;
+        head.append(th);
+        continue;
+      }
       const id = "statistics-" + column;
       th.setAttribute("aria-sort", active ? (this.descending ? "descending" : "ascending") : "none");
       th.append(revisionButton(text, () => {

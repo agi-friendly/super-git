@@ -40,6 +40,54 @@ function selectedAction(text: string, id: string, action: () => void) {
   return button;
 }
 
+// Both viewers float above Work. Moving one exposes the other side of the
+// log without changing its viewport, reading position or selected commits.
+function fileViewerControls(root: HTMLElement, prefix: "revision" | "selected") {
+  root.dataset.dock = "right";
+  const dock = selectedAction("Move left", prefix + "-dock", () => {
+    if (root.inert) return;
+    const left = root.dataset.dock === "right";
+    root.dataset.dock = left ? "left" : "right";
+    dock.textContent = left ? "Move right" : "Move left";
+  });
+  dock.setAttribute("aria-controls", root.id);
+  dock.title = "Move the viewer to reveal the log and current selection";
+
+  const handle = selectedNode("div", "", prefix + "-resize");
+  handle.tabIndex = 0;
+  handle.setAttribute("role", "separator");
+  handle.setAttribute("aria-label", "File viewer height");
+  handle.setAttribute("aria-controls", root.id);
+  handle.setAttribute("aria-orientation", "horizontal");
+  handle.setAttribute("aria-valuemin", "35");
+  handle.setAttribute("aria-valuemax", "82");
+  let height: number;
+  const resize = (percent: number) => {
+    height = Math.min(82, Math.max(35, Math.round(percent)));
+    root.style.setProperty("--viewer-height", height + "vh");
+    handle.setAttribute("aria-valuenow", String(height));
+  };
+  // By default leave the live changed-file list visible below the viewer.
+  resize(53);
+  handle.onpointerdown = event => {
+    if (root.inert || event.button !== 0) return;
+    const initial = height;
+    handle.setPointerCapture(event.pointerId);
+    handle.onpointermove = move => {
+      if (handle.hasPointerCapture(move.pointerId)) resize(initial + 100 * (move.clientY - event.clientY) / window.innerHeight);
+    };
+  };
+  handle.onlostpointercapture = () => { handle.onpointermove = null; };
+  handle.onkeydown = event => {
+    if (root.inert || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    resize(height + (event.key === "ArrowDown" ? 4 : -4));
+  };
+  return {dock, handle};
+}
+
 function selectedComparison(commit: SelectedReport["selected"][number]) {
   if (!commit.parent_count) return "Root commit · compared with the empty tree";
   const label = commit.parent_count > 1 ? "Merge · first parent of " + commit.parent_count : "Parent";
@@ -76,7 +124,7 @@ function selectedDiffMatches(report: SelectedReport, row: SelectedPath, diff: Se
   }
   if (diff.kind !== "accumulated" || rename || !text(diff.text) ||
       typeof diff.no_net_changes !== "boolean" || (diff.no_net_changes && diff.text !== null) ||
-      diff.selected.length !== report.selected.length || diff.selected.length < 2) return false;
+      diff.selected.length !== report.selected.length || diff.selected.length < 1) return false;
   const commits = new Map(report.selected.map(c => [c.commit, c]));
   if (commits.size !== report.selected.length || new Set(diff.selected).size !== commits.size ||
       diff.revision !== diff.selected[diff.selected.length - 1] || (diff.base && commits.has(diff.base))) return false;
@@ -154,24 +202,27 @@ class SelectedPanel {
 
   constructor(private readonly onClose: () => void,
               private readonly readDiff: (row: number, signal: AbortSignal) => Promise<SelectedDiff>) {
+    const { dock, handle } = fileViewerControls(this.root, "selected");
     const bar = selectedNode("div", "", "selected-tools");
     const area = selectedNode("div", "", "selected-area");
     bar.append(selectedNode("strong", "Selected Files", "selected-title"),
-      this.status, this.tree, this.names, this.table, this.dismiss);
+      this.status, this.tree, this.names, this.table, dock, this.dismiss);
     this.status.setAttribute("role", "status");
+    this.root.setAttribute("role", "dialog");
+    this.root.setAttribute("aria-modal", "false");
     this.root.setAttribute("aria-labelledby", "selected-title");
+    this.root.setAttribute("aria-describedby", this.status.id);
     this.details.setAttribute("aria-label", "Changes in the selected commits");
     this.details.tabIndex = 0;
     area.append(this.list, this.details);
-    this.root.append(this.resizer(), bar, area);
+    this.root.append(handle, bar, area);
     this.root.hidden = true;
     this.root.onkeydown = event => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+      if (this.root.inert || event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 ||
           event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
       if (event.key === "Escape") {
         event.preventDefault();
-        if (this.comparison) this.back();
-        else this.close();
+        this.close();
       }
     };
     this.list.onkeydown = event => this.navigate(event);
@@ -179,6 +230,7 @@ class SelectedPanel {
   }
 
   show(report: SelectedReport, opening: SelectedOpening = "button") {
+    if (report.selected.length < 2 || report.selected.length > 32) return this.close();
     this.cancelDiff();
     this.report = report;
     this.root.inert = opening === "momentary";
@@ -186,7 +238,8 @@ class SelectedPanel {
     this.current = undefined;
     const mode = this.root.inert ? "Preview · release Space to close" : "Pinned snapshot";
     this.status.textContent = mode + " · " + report.selected.length +
-      " commits · " + report.rows.length + (report.rows.length === 1 ? " path" : " paths");
+      " commits · " + report.rows.length + (report.rows.length === 1 ? " path" : " paths") +
+      (report.selected.some(commit => commit.parent_count > 1) ? " · Merges use parent 1" : "");
     const current = this.layout(this.mode);
     if (!current) {
       this.details.replaceChildren(selectedNode("p", "No paths changed in these commits against their first parents or the empty tree."));
@@ -208,40 +261,6 @@ class SelectedPanel {
     this.status.textContent = "";
     if (restore) document.getElementById("history")?.focus({ preventScroll: true });
     this.onClose();
-  }
-
-  private resizer() {
-    const handle = selectedNode("div", "", "selected-resize");
-    handle.tabIndex = 0;
-    handle.setAttribute("role", "separator");
-    handle.setAttribute("aria-label", "Selected Files height");
-    handle.setAttribute("aria-controls", this.root.id);
-    handle.setAttribute("aria-orientation", "horizontal");
-    handle.setAttribute("aria-valuemin", "25");
-    handle.setAttribute("aria-valuemax", "48");
-    let height: number;
-    const resize = (percent: number) => {
-      height = Math.min(48, Math.max(25, Math.round(percent)));
-      this.root.style.flexBasis = height + "vh";
-      handle.setAttribute("aria-valuenow", String(height));
-    };
-    resize(35);
-    handle.onpointerdown = event => {
-      if (event.button !== 0) return;
-      const initial = height;
-      handle.setPointerCapture(event.pointerId);
-      handle.onpointermove = move => {
-        if (handle.hasPointerCapture(move.pointerId)) resize(initial + 100 * (event.clientY - move.clientY) / window.innerHeight);
-      };
-    };
-    handle.onlostpointercapture = () => { handle.onpointermove = null; };
-    handle.onkeydown = event => {
-      if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-      event.preventDefault();
-      resize(height + (event.key === "ArrowUp" ? 4 : -4));
-    };
-    return handle;
   }
 
   private layout(mode: SelectedLayout) {
@@ -291,21 +310,25 @@ class SelectedPanel {
         }
         const name = mode === "list" ? selectedBasename(row) : row.parts.slice(depth).join("/");
         const suffix = duplicates.has(row.label.normalize("NFC")) ? " · #" + (row.id + 1) : "";
-        const count = row.changes.length;
-        const button = selectedAction("", "", () => this.select(button, row));
+        const count = row.changes.length + (row.changes.length === 1 ? " commit" : " commits");
+        const button = selectedAction("", "", () => {
+          if (!this.root.inert) this.select(button, row);
+        });
         const compare = () => { void this.compare(button, row); };
         button.ondblclick = compare;
         button.dataset.row = String(row.id);
         button.tabIndex = -1;
-        button.title = row.label + suffix + " · " + count + (count === 1 ? " commit" : " commits");
+        button.title = row.label + suffix + " · " + count;
         button.setAttribute("aria-label", button.title);
         button.append(selectedNode("bdi", name + suffix));
         if (sameName?.has(name.normalize("NFC"))) {
           button.append(selectedNode("bdi", row.parts.slice(0, -1).join("/") || "."));
         }
-        button.append(selectedNode("span", String(count)));
         if (body) selectedTableRow(body, button, row, compare);
-        else parent.append(button);
+        else {
+          button.append(selectedNode("span", count));
+          parent.append(button);
+        }
         if (!chosen || selected === button.dataset.row) chosen = { row, button };
       }
     }
@@ -405,7 +428,7 @@ class SelectedPanel {
   }
 
   private navigate(event: KeyboardEvent) {
-    if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey ||
+    if (this.root.inert || event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey ||
         event.shiftKey || event.defaultPrevented) return;
     if (event.key === "Enter" && event.target instanceof HTMLButtonElement) {
       event.preventDefault();

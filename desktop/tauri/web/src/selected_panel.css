@@ -1,27 +1,9 @@
-/* A pinned selection leaves the active log and its actions available. */
-main:has(> #selected-panel:not([hidden])) #details {
-  flex: none; padding-block: 5px; line-height: 24px;
-}
-main:has(> #selected-panel:not([hidden])) #details dl { display: none; }
-main:has(> #selected-panel:not([hidden])) #subject { margin: 0; }
-#selected-panel { display: flex; flex: none; flex-direction: column; min-height: 144px; }
-#selected-resize {
-  flex: none; height: 7px; cursor: row-resize; touch-action: none;
-  border-block: 1px solid var(--line); outline-offset: -2px; background: var(--toolbar);
-}
-#selected-resize::before {
-  content: ""; display: block; width: 36px; height: 3px; border-radius: 2px;
-  background: var(--muted); margin: 1px auto;
-}
-#selected-resize:hover::before { background: var(--blue); }
+#selected-panel { display: flex; flex-direction: column; }
 #selected-tools {
-  display: flex; gap: 6px; align-items: center; padding: 5px 14px;
+  display: flex; gap: 6px; align-items: center; padding: 7px 14px; flex-wrap: wrap;
   background: var(--toolbar); border-bottom: 1px solid var(--line);
 }
 #selected-tools button { height: 24px; }
-#selected-panel[inert] :is(#selected-tools button, #selected-show-diff, #selected-resize) {
-  display: none;
-}
 #selected-status { color: var(--muted); font-size: 12px; margin-right: auto; }
 #selected-area { flex: 1; display: grid; grid-template-columns: 40% minmax(0, 1fr); min-height: 0; }
 #selected-list, #selected-details { overflow: auto; overscroll-behavior: contain; outline-offset: -2px; }
@@ -43,7 +25,7 @@ main:has(> #selected-panel:not([hidden])) #subject { margin: 0; }
 }
 #selected-list button span {
   margin-left: auto; font-size: 11px; color: var(--ref-text); background: var(--ref);
-  border-radius: 4px; padding: 1px 5px; font-variant-numeric: tabular-nums;
+  flex: none; border-radius: 4px; padding: 1px 5px; font-variant-numeric: tabular-nums;
 }
 #selected-list [aria-current="true"], #selected-tools [aria-pressed="true"] {
   background: var(--selected); color: var(--blue);

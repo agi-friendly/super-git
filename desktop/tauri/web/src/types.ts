@@ -107,6 +107,10 @@ interface Window {
     revision(generation: number, request: RevisionRequest): Promise<RevisionReply>;
     selectedFiles(request: SelectedRequest, signal: AbortSignal): Promise<SelectedReply>;
     closeSelected(): Promise<void>;
+    followFiles(request: FollowRequest, signal: AbortSignal): Promise<FollowReply>;
+    closeFollow(): Promise<void>;
+    followStatsRequests(): number;
+    followRequests(): number;
     cancelRevision(generation: number): Promise<void>;
     patch(request: PatchRequest): Promise<PatchReply>;
     statisticsRequests(): number;

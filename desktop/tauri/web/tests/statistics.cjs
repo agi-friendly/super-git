@@ -207,3 +207,21 @@ test("a remembered Table preference never starts a read for Copy Full Message", 
   assert.equal(panel.filePreference.mode, "table");
   assert.equal(calls, 0);
 });
+
+test("standalone selection viewers have a path table without using the Manager count grant", () => {
+  let calls = 0;
+  const { context, start } = fixture(() => { calls++; });
+  context.available = false;
+  context.plainTable = true;
+  const view = start();
+  view.show("table");
+  assert.equal(context.list.dataset.mode, "table");
+  const table = context.list.children[0];
+  const body = table.children[1];
+  assert.equal(body.children.length, details.files.length);
+  for (const row of body.children) {
+    assert.equal(row.children[2].textContent, "—");
+    assert.equal(row.children[3].textContent, "—");
+  }
+  assert.equal(calls, 0);
+});

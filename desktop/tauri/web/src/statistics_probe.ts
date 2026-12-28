@@ -30,6 +30,7 @@ async function checkFileStatistics(app: LogApp) {
   await scope("refs/heads/file-statistics");
   const commit = app.evidence().active;
   expect(commit && app.row(0)?.sha === commit && app.row(1)?.parents.length === 2, "reference");
+  const following = app.following ? await checkLowerStatistics(app) : null;
   ui("row-1").dispatchEvent(new MouseEvent("click", {ctrlKey:true, bubbles:true}));
   expect(app.history.selected.size === 2 && ui<HTMLButtonElement>("revision-details").disabled, "single only");
   await click("row-0");
@@ -99,7 +100,90 @@ async function checkFileStatistics(app: LogApp) {
   expect(rejected, "spent Details ticket");
   await click("revision-tree-mode");
   await click("revision-close");
+  if (app.following) {
+    // Try the same example a person can open for both a fully reverted
+    // comparison and real counts, without changing the checked-out branch.
+    await scope("refs/heads/viewer-tour");
+    const follow = app.following;
+    await follow.settled();
+    const selected = [app.row(0)?.sha, app.row(1)?.sha];
+    ui("row-1").dispatchEvent(new MouseEvent("click", {ctrlKey:true, bubbles:true}));
+    await follow.settled();
+    const path = ui("follow-paths").querySelector<HTMLButtonElement>("[data-follow-row]");
+    expect(path && path.title.startsWith("src/guide.txt · "), "tour selection");
+    path.dispatchEvent(new MouseEvent("dblclick", {bubbles:true}));
+    await follow.settled();
+    expect(ui("follow-diff").dataset.state === "same", "tour no changes");
+    ui("follow-open").click();
+    await app.quickLook?.settled();
+    await click("row-2");
+    await follow.settled();
+    ui("follow-table").click();
+    await follow.settled();
+    const snapshot = [...ui("selected-details").querySelectorAll("code")].map(el => el.textContent);
+    expect(!ui("selected-panel").hidden && snapshot.join() === selected.join() &&
+      app.evidence().active === commit && app.workspace?.target === pinned &&
+      [...ui("follow-paths").querySelectorAll("td")].some(cell => cell.textContent === "4096"),
+      "tour independent pinned selection");
+    ui("selected-close").click();
+    ui("follow-tree").click();
+  }
   await scope(start.scope);
   expect(app.evidence().active === start.active && app.workspace?.target === pinned, "return");
-  return {commit, observed, localReads, tableReads, sortReads, parentReads, cancelled:pending.aborted, staleDenied:rejected};
+  return {commit, observed, following, tour:!!app.following, localReads, tableReads, sortReads, parentReads, cancelled:pending.aborted, staleDenied:rejected};
+}
+
+// Keep a separate call counter so opening Details cannot satisfy this test.
+async function checkLowerStatistics(app: LogApp) {
+  const follow = app.following!;
+  const start = app.evidence();
+  const target = app.workspace?.target;
+  const count = window.sg.followStatsRequests;
+  const initial = count();
+  function expect(ok: unknown, stage: string): asserts ok {
+    if (!ok) throw Error("Statistics lower " + stage);
+  }
+  const paths = ui("follow-paths");
+  const rows = () => [...paths.querySelectorAll<HTMLTableRowElement>("tbody tr")];
+  const sort = (column: string) => {
+    const button = paths.querySelector<HTMLButtonElement>('[data-follow-sort="' + column + '"]');
+    expect(button && !button.disabled, "sortable " + column);
+    button.click();
+  };
+  const open = async (id: string) => {
+    const button = ui<HTMLButtonElement>(id);
+    expect(!button.disabled && !button.hidden, "open " + id);
+    button.click();
+    await follow.settled();
+  };
+  await follow.settled();
+  await open("follow-list");
+  await open("follow-tree");
+  expect(count() === initial, "no eager counts");
+  await open("follow-table");
+  const observed = rows().map(row => [...row.cells].map(cell => cell.textContent));
+  expect(count() === initial + 1 && observed.length === 8, "one table");
+  for (const [column, maximum, index] of [["added", "4096", 2], ["removed", "2", 3]] as const) {
+    sort(column);
+    expect(rows()[0].cells[index].textContent === "0", "ascending");
+    sort(column);
+    const all = rows();
+    expect(all[0].cells[index].textContent === maximum &&
+      all[all.length - 1].cells[index].textContent === "—", "descending");
+  }
+  const reads = count() - initial;
+  expect(reads === 1, "local sort");
+  ui("row-1").dispatchEvent(new MouseEvent("click", {ctrlKey:true, bubbles:true}));
+  await follow.settled();
+  expect(count() === initial + 1 && paths.querySelectorAll("th").length === 2, "multi without counts");
+  await open("row-1");
+  expect(count() === initial + 1 && !ui("follow-parent").hidden, "explicit merge parent");
+  await open("follow-parent");
+  expect(count() === initial + 2 && rows().length === 1 &&
+    rows()[0].cells[0].textContent === "east.txt" && rows()[0].cells[2].textContent === "1", "first parent");
+  await open("follow-tree");
+  await open("row-0");
+  expect(count() === initial + 2 && app.evidence().active === start.active &&
+    target === app.workspace?.target, "stable target");
+  return {observed, reads, explicitMerge:true, noMulti:true};
 }

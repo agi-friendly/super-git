@@ -83,7 +83,7 @@ class LogPreview implements QuickLookHost<LogSelection, boolean> {
     else this.selected.openFromLog(panel.mode === "held");
     // The two existing presenters already check the full SHA, member,
     // snapshot and raw rows before rendering and have their own counters.
-    const read = one ? this.revision.settled() : this.selected.pending;
+    const read = one ? this.revision.previewReady() : this.selected.pending;
     this.pending = read.then(() => !signal.aborted && this.visible === panel);
     return this.pending;
   }
