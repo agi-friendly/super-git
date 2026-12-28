@@ -30,6 +30,16 @@ pub(super) struct Store {
     saved: Option<FileState>,
 }
 
+#[cfg(unix)]
+impl Drop for Store {
+    fn drop(&mut self) {
+        // A short-lived child can still hold a duplicate between fork and
+        // exec. Release our acquired lock on this exact handle, never by
+        // reopening the path or deleting a different owner's lock file.
+        let _ = self.lock.unlock();
+    }
+}
+
 impl Store {
     pub fn open(dir: &Path) -> Result<Self, String> {
         let dir = platform::profile_path(dir)?;
@@ -56,14 +66,14 @@ impl Store {
         let path = dir.join("workspace.lock");
         let lock = guarded_file(&path, true)?;
         lock.try_lock().map_err(|_| LOCKED)?;
-        let store = Self {
+        let mut store = Self {
             dir,
             generation,
             lock,
             saved: None,
         };
-        let saved = store.observe()?;
-        Ok(Self { saved, ..store })
+        store.saved = store.observe()?;
+        Ok(store)
     }
 
     pub fn bytes(&self) -> Option<&[u8]> {
@@ -239,4 +249,22 @@ mod platform {
         ordinary(&info)?;
         Ok((info.dev(), info.ino()))
     }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn only_the_live_store_holds_the_profile_lock() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap().join("new-profile");
+    let first = Store::open(&dir).unwrap();
+    // Model the descriptor that a concurrently spawned reader holds
+    // briefly between fork and exec. No second writer is permitted.
+    let inherited = first.lock.try_clone().unwrap();
+    assert_eq!(Store::open(&dir).err().as_deref(), Some(LOCKED));
+    drop(first);
+    let second = Store::open(&dir).unwrap();
+    drop(inherited);
+    assert_eq!(Store::open(&dir).err().as_deref(), Some(LOCKED));
+    drop(second);
+    assert!(Store::open(&dir).is_ok());
 }
