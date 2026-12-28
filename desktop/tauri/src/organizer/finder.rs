@@ -166,7 +166,10 @@ mod tests {
 
     #[test]
     fn finder_cannot_register_and_hidden_missing_owner_never_prompts() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = tempfile::Builder::new()
+            .prefix("sg-finder-central-")
+            .tempdir()
+            .unwrap();
         let dir = temp.path().canonicalize().unwrap();
         let base = dir.join("organizer").join("v1").join("practice-check");
         let root = base.join("repos");
