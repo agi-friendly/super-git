@@ -7,6 +7,7 @@ const ts = require("typescript");
 
 function setup() {
   const calls = [], dom = new Map(), shown = [];
+  const document = {activeElement:null};
   const ui = id => {
     if (!dom.has(id)) dom.set(id, {id, append(){}, after(){}, setAttribute(){}});
     return dom.get(id);
@@ -25,7 +26,7 @@ function setup() {
   const source = readFileSync(join(__dirname, "../src/selected_files.ts"),"utf8");
   const result = ts.transpileModule(source,{compilerOptions:{target:ts.ScriptTarget.ES2021}});
   const models = vm.runInNewContext(result.outputText + "\n({SelectedFiles, selectedCapture})", {
-    window:{sg}, AbortController, SelectedPanel, ui, revisionButton: (label, click, id) =>
+    window:{sg}, document, AbortController, SelectedPanel, ui, revisionButton: (label, click, id) =>
       Object.assign(ui(id),{onclick:click}), revisionNode:(tag,label,id) => ui(id),
   });
   const rows = Array.from({length:200}, (_,i) =>
@@ -35,8 +36,22 @@ function setup() {
   const selected = [rows[99],rows[100]].map(c =>
     ({source:3,commit:c.sha,parent:c.parents[0],parent_count:1,parent_number:1}));
   const reply = {kind:"files",ticket:"one",report:{selected,sources:[{source:3}],rows:[]}};
-  return {h,calls,shown,files,reply,ui,open:() => ui("selected-open").onclick()};
+  return {h,calls,shown,files,reply,ui,document,open:() => {
+    document.activeElement = ui("selected-open");
+    document.activeElement.onclick();
+  }};
 }
+
+test("a delayed button result keeps the pin but leaves the next input in control",async () => {
+  const {open,document,ui,calls,reply,files} = setup();
+  open();
+  document.activeElement = ui("find");
+  calls[0].resolve(reply);
+  await files.pending;
+  assert.equal(files.panel.opening, "pinned");
+  assert.equal(files.panel.visible, true);
+  assert.equal(document.activeElement, ui("find"));
+});
 
 test("only page-local positions reach the web bridge, sorted by log order",async () => {
   const {h,open,calls,files,reply,shown} = setup();

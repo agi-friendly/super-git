@@ -142,7 +142,10 @@ class SelectedFiles {
       if (!this.sameHistory(capture) || !this.sameSelection(capture)) return this.close();
       if (result.kind !== "files" || !result.ticket || !selectedMatches(capture, result.report)) throw Error();
       this.ticket = result.ticket;
-      this.panel.show(result.report, opening);
+      // A pending button request can outlive focus, including a new IME
+      // composition in Find. Publish the same pin without moving the caret.
+      const keepFocus = opening === "button" && document.activeElement !== this.button;
+      this.panel.show(result.report, keepFocus ? "pinned" : opening);
       if (opening === "button") this.buttonOpened?.();
     } catch {
       if (this.job === job) {

@@ -278,6 +278,32 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     expect(state().entries.every(row => row.starred === [north, one, two].includes(row.id)));
     expect(state().active === all.id && sameMembers(state().tabs, day));
     const reading = position(map);
+    if (app.info.selected_files) {
+      // Check the opt-in Manager after restoring a distant page, not only
+      // the stand-alone log where every launch starts at the newest row.
+      stage = "Space on saved reading";
+      expect(app.quickLook && app.selectedFiles);
+      app.grid.focus({preventScroll:true});
+      const tap = () => {
+        for (const type of ["keydown", "keyup"]) {
+          expect(document.activeElement === app.grid);
+          app.grid.dispatchEvent(new KeyboardEvent(type, {
+            key:" ", code:"Space", bubbles:true, cancelable:true,
+          }));
+        }
+      };
+      tap();
+      await Promise.resolve();
+      await app.revision.settled();
+      await app.quickLook.settled();
+      const dialog = ui<HTMLDialogElement>("revision-view");
+      expect(dialog.open && dialog.dataset.space === "pinned" &&
+        ui("revision-source").textContent?.endsWith(reading.sha) && !ui("revision-alert").textContent);
+      tap();
+      const after = position(map);
+      expect(!dialog.open && after.sha === reading.sha && after.first === reading.first &&
+        Math.abs(after.pixel - reading.pixel) * devicePixelRatio <= 1);
+    }
     stage = "tab chooser · same names, cancellation and current reading";
     await click("#tab-add");
     expect(!document.querySelector("#tab-choices [data-star]"));

@@ -154,11 +154,28 @@ async function checkSpacePreview(app: LogApp) {
   tap();
   expect(closed() && focused());
 
+  stage = "space button pending search";
+  const trigger = ui("selected-open");
+  trigger.focus();
+  trigger.click();
+  // Change focus in the same turn, before even a cached response can arrive.
+  app.search.focus();
+  app.search.dispatchEvent(new CompositionEvent("compositionstart", {bubbles:true, data:"ㅎ"}));
+  await files.pending;
+  await app.quickLook?.settled();
+  expect(focused(app.search) && !panel.hidden && !panel.inert);
+  app.search.dispatchEvent(new CompositionEvent("compositionend", {bubbles:true, data:"한"}));
+  app.grid.focus();
+  tap();
+  expect(closed() && focused());
+
   stage = "space button pin";
+  trigger.focus();
   ui("selected-open").click();
   await files.pending;
   await app.quickLook?.settled();
   expect(!panel.hidden && !panel.inert);
+  expect(panel.contains(document.activeElement));
   const original = ui("selected-list").firstElementChild;
   app.grid.focus();
   expect(key("keydown"));
@@ -199,6 +216,6 @@ async function checkSpacePreview(app: LogApp) {
     restored.scope === saved.scope && restored.snapshot === saved.snapshot && restored.active === saved.active &&
     equalIds(restored.selected, saved.selected) && restored.first === saved.first &&
     Math.abs(restored.pixel - saved.pixel) * devicePixelRatio <= 1);
-  return {buttonPin:true, pinFilter:true, oversizedClose:true, tap:true, context:true, escape:true, hold:true, repeat:true, blur:true, navigation:true,
+  return {pendingSearch:true, buttonPin:true, pinFilter:true, oversizedClose:true, tap:true, context:true, escape:true, hold:true, repeat:true, blur:true, navigation:true,
     cancelled:true, inputs:true, union:true, heldUnion:true, switched:true, staleRelease:true};
 }
