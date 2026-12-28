@@ -199,6 +199,19 @@ View the staged addition or the untracked Korean path and use **Refresh
 Changes** for a new observation. The profile remains a read-only Git
 example. There are no stage or commit actions.
 
+With that same sample pinned, save a draft, open **Changes** and choose
+**Review Files…**. Pick staged paths for a commit preview or working
+paths for an index preview. The two choices are independent. Inspect
+the proposed patch, files kept staged, possible replacements, working
+edits left out, saved message and actual blockers. Existing examples
+without a Git name or email remain blocked. A new sample has a synthetic
+local author. Closing the review clears its temporary file choices.
+
+The working preview uses a disposable index and object store. The
+checkout remains unchanged. No execution token is returned. If the
+launcher reports a changed example, close it and start a separate
+`ManagerPractice.command --fresh`. Do not repair or reuse altered data.
+
 Outside this dedicated sample, working status remains unavailable. An
 isolated history reader cannot infer which global settings affect real
 files. The general Workspace and Windows capabilities stay closed.

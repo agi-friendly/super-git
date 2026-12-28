@@ -35,6 +35,19 @@ pub struct DraftView {
     token: String,
 }
 
+impl DraftView {
+    pub fn review_message(&self) -> Result<Option<&str>, String> {
+        if self.mode != Mode::Editable {
+            return Err(STALE.into());
+        }
+        Ok(self.saved.then_some(self.message.as_str()))
+    }
+
+    pub fn same_revision(&self, prior: &Self) -> bool {
+        self.token == prior.token && self.target == prior.target
+    }
+}
+
 #[derive(PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 enum Mode {

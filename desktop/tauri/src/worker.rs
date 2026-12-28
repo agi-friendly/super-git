@@ -48,6 +48,10 @@ enum Operation {
     },
     ReviewFamily,
     Overview,
+    Preview {
+        request: crate::preview::Request,
+        message: Option<String>,
+    },
     Signals {
         anchor: Box<crate::signals::Anchor>,
         action: crate::signals::Action,
@@ -132,10 +136,7 @@ pub fn changes(
     invoke(source, Operation::Changes { request }, cancel)
 }
 
-fn compare_sample(
-    source: &Source,
-    request: crate::changes::Request,
-) -> Result<crate::changes::Reply, String> {
+fn sample_library(source: &Source) -> Result<(Library, Repository), String> {
     let Source::Member {
         id,
         checkout,
@@ -171,13 +172,42 @@ fn compare_sample(
     };
     if pin.id != *id
         || pin.identity != checkout.identity
-        || pin.head.as_deref() != Some("f47942f0d2e597549611eefa2accb3b69471cf6c")
+        || pin.branch.as_deref() != Some("main")
+        || pin.head.as_deref() != Some(crate::preview::HEAD)
     {
         return Err(FAILED.into());
     }
-    let data = crate::changes::read(crate::changes::Scope::SyntheticLab, &library, pin, request)?;
-    library.location(*id)?;
+    Ok((library, pin.clone()))
+}
+
+fn compare_sample(
+    source: &Source,
+    request: crate::changes::Request,
+) -> Result<crate::changes::Reply, String> {
+    let (library, pin) = sample_library(source)?;
+    let data = crate::changes::read(crate::changes::Scope::SyntheticLab, &library, &pin, request)?;
+    library.location(pin.id)?;
     Ok(data)
+}
+
+pub fn preview(
+    source: &Source,
+    request: crate::preview::Request,
+    message: Option<&str>,
+    cancel: &AtomicBool,
+) -> Result<crate::preview::Reply, String> {
+    let op = Operation::Preview {
+        request,
+        message: message.map(str::to_owned),
+    };
+    if serde_json::to_vec(&(source, &op))
+        .map_err(|_| FAILED)?
+        .len()
+        > INPUT
+    {
+        return Err("REVIEW_TOO_LARGE".into());
+    }
+    invoke(source, op, cancel)
 }
 
 pub fn catalog(source: &Source, cancel: &AtomicBool) -> Result<Vec<Repository>, String> {
@@ -579,6 +609,13 @@ pub fn serve() -> Result<(), String> {
                 bound(&source, *id, &checkout.identity)
                     .and_then(|lib| crate::overview::inspect(&lib, *id)),
             )
+        }
+        Operation::Preview { request, message } => {
+            reply(sample_library(&source).and_then(|(library, pin)| {
+                let preview = crate::preview::inspect(&library, &pin, request, message.as_deref())?;
+                library.location(pin.id)?;
+                Ok(preview)
+            }))
         }
         Operation::Changes { request } => reply(compare_sample(&source, request)),
         Operation::Catalog => reply(

@@ -8,6 +8,7 @@ mod links;
 mod navigation;
 mod organizer;
 mod overview;
+mod preview;
 mod reader;
 mod research;
 mod revision;
@@ -480,6 +481,7 @@ fn run() -> Result<(), String> {
             research::combined_history,
             research::linked_work,
             research::stop_review,
+            inspection::sample_preview,
             inspection::sample_changes
         ])
         .setup(|app| {

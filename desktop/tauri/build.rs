@@ -17,6 +17,7 @@ fn main() {
         "combined_history",
         "linked_work",
         "stop_review",
+        "sample_preview",
         "sample_changes",
         "save_columns",
         "draft",

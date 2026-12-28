@@ -66,6 +66,8 @@ def main():
     assert heads[1] == heads[3] == heads[4] and heads[2] == heads[5] != heads[1]
     assert heads[0].decode() == practice.HEADS["Map 1k"]
     history = paths[0]
+    assert git(history, "config", "--local", "user.name").strip() == b"Builder"
+    assert git(history, "config", "--local", "user.email").strip() == b"build@example.invalid"
     assert git(history, "rev-list", "--count", "HEAD").strip() == b"1000"
     assert git(history, "show", "HEAD:map.txt") == b"journey\n"
     assert git(history, "show", ":map.txt") == b"Staged trail\n"
@@ -87,6 +89,10 @@ def main():
         return [reply["path"] for reply in replies], report
 
     report = b'{"ok":true}'
+    child = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(b"SG_VERIFY sample\n"))
+    organizer.broker(child, check, expected, True, home)
+    assert json.loads(child.stdin.getvalue()) == {"intact": True}
+    pipe(b"SG_VERIFY sample\n", demo=False, hidden=False, reject=True)
     with patch.object(organizer, "choose", side_effect=AssertionError("No native dialogs in check mode")):
         picked, result = pipe(b"SG_PICK folder\r\n" * 7 + b"SG_PICK root\n" + report + b"\r\n")
         assert picked == [str(p) for p in paths] + [None, str(repos)]
@@ -121,6 +127,9 @@ def main():
     pipe(b"SG_PICK folder\n", reject=True)
     setup("practice", "--check", reject=True)
     assert changed == practice.fingerprint(repos) != expected
+    child = SimpleNamespace(stdin=io.BytesIO(), stdout=io.BytesIO(b"SG_VERIFY sample\n"))
+    organizer.broker(child, check, expected, True, home)
+    assert json.loads(child.stdin.getvalue()) == {"intact": False}
     assert manual == setup("practice") and local == setup("organizer")
     print(json.dumps(dict(profiles=4, checkouts=len(paths), fingerprint=expected, picker="simulated")))
 

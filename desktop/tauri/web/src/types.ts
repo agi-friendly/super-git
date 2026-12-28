@@ -84,6 +84,7 @@ interface Window {
     draft(request: DraftRequest): Promise<DraftReply>;
     signals(generation: number, request: SignalRequest): Promise<SignalReply>;
     cancelSignals(generation: number): Promise<void>;
+    preview(request: PreviewRequest, signal: AbortSignal): Promise<PreviewReply>;
     overview(request: OverviewRequest, signal: AbortSignal): Promise<OverviewSummary>;
     combined(request: CombinedRequest, signal: AbortSignal): Promise<CombinedReply>;
     links(request: LinkRequest, signal: AbortSignal): Promise<{ reply: LinkReply; workspace: WorkspaceSnapshot | null }>;

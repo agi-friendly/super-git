@@ -45,6 +45,14 @@ local actions. Prevent Forget while a message still references the row.
 Neither the display order nor a saved message is a file selection or a
 write approval. A failed save must preserve the original profile.
 
+Whole-file reviews in macOS Manager Practice require the fixed Map tip,
+the main branch, an ordinary private index, an unchanged launcher
+fingerprint and matching native metadata. Verify tracked file evidence
+before and after review. An index preview may create temporary shadow
+objects. Keep them separate from the checkout. The commit preview
+always specifies a selected subset. Never transfer its plan ID as
+execution authority or infer a clean tree from a missing comparison.
+
 ## Principles
 
 ### JSON First

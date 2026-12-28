@@ -28,21 +28,7 @@ pub fn choose(scan: bool) -> Result<Option<PathBuf>, String> {
     } else {
         b"SG_PICK folder\n".as_slice()
     };
-    {
-        let mut out = io::stdout().lock();
-        out.write_all(prompt)
-            .and_then(|_| out.flush())
-            .map_err(|_| PICKER)?;
-    }
-    let mut line = Vec::new();
-    io::stdin()
-        .lock()
-        .take(65536)
-        .read_until(b'\n', &mut line)
-        .map_err(|_| PICKER)?;
-    if !line.ends_with(b"\n") {
-        return Err(PICKER.into());
-    }
+    let line = exchange(prompt)?;
     let answer: Pick = serde_json::from_slice(&line).map_err(|_| PICKER)?;
     if answer.path.as_ref().is_some_and(|p| !p.is_absolute()) {
         return Err(PICKER.into());
@@ -260,4 +246,38 @@ impl Proposal {
             summary,
         }
     }
+}
+
+fn exchange(prompt: &[u8]) -> Result<Vec<u8>, String> {
+    {
+        let mut out = io::stdout().lock();
+        out.write_all(prompt)
+            .and_then(|_| out.flush())
+            .map_err(|_| PICKER)?;
+    }
+    let mut line = Vec::new();
+    io::stdin()
+        .lock()
+        .take(65536)
+        .read_until(b'\n', &mut line)
+        .map_err(|_| PICKER)?;
+    if !line.ends_with(b"\n") {
+        return Err(PICKER.into());
+    }
+    Ok(line)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StampCheck {
+    intact: bool,
+}
+
+pub fn verify_sample() -> Result<(), String> {
+    let line = exchange(b"SG_VERIFY sample\n")?;
+    let reply: StampCheck = serde_json::from_slice(&line).map_err(|_| PICKER)?;
+    if !reply.intact {
+        return Err("EXAMPLE_CHANGED".into());
+    }
+    Ok(())
 }

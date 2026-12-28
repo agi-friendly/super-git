@@ -56,6 +56,7 @@ def check_report(proc, restart, expected):
     assert proc.returncode == 0 and data["ok"] is True and report["ok"] is True, report.get("reason")
     assert data["secondary"] is None and report["restart"] is restart
     assert report["roots"] == (0 if practice.WINDOWS else 1)
+    assert report["preview"] is (sys.platform == "darwin")
     assert report["refs"] and report["overview"]
     assert report["columns"] and report["drafts"]
     assert report["linked"] and report["combined"] and report["signals"]
@@ -147,18 +148,27 @@ def verify():
     assert not state.exists()
     repos = profile.parent / "repos"
     before = organizer.digest(repos)
+    # Include the real index time, which Git can alter even if a subsequent
+    # command restores identical bytes. Only the disposable shadow may move.
+    index = repos / "Map 1k" / ".git" / "index"
+    initial_stat = index.stat()
+    def same_index():
+        info = index.stat()
+        return (info.st_dev, info.st_ino, info.st_mtime_ns) == (
+            initial_stat.st_dev, initial_stat.st_ino, initial_stat.st_mtime_ns)
+
     expected = oracle(profile, home)
     reports = []
     for restart in (False, True):
         reports.append(check_report(launch(env), restart, expected))
-        assert state.is_file() and organizer.digest(repos) == before
+        assert state.is_file() and organizer.digest(repos) == before and same_index()
         check_saved(state, reports[-1])
     first, restored = reports
     for field in ("ids", "tabs", "spaces", "target", "viewing", "reading"):
         assert first[field] == restored[field], field
     check_rejection(env, state)
     assert organizer.digest(repos) == before
-    evidence = {"runs": reports, "unchanged": before, "invalidProfileRejected": True}
+    evidence = {"runs": reports, "unchanged": before, "indexUnchanged": same_index(), "invalidProfileRejected": True}
     with (base / "evidence.json").open("x", encoding="utf-8") as stream:
         json.dump(evidence, stream, indent=2)
     print(f"ManagerPractice verified six checkouts, two spaces, restart and profile refusal. Evidence: {base}")

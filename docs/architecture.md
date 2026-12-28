@@ -71,6 +71,16 @@ per request. Bind each request to the current profile revision, reject
 unknown extra metadata and recheck the registration before publishing.
 The working reader and network are outside this capability.
 
+### Sealed example reviews
+
+The primary macOS Organizer can request a reviewed staged subset or
+a proposed index for the fixed Manager Practice sample. Both use the
+existing Rust preview contract. File indices are resolved against fresh
+status rows. The launcher checks its original example fingerprint,
+the worker verifies index and file evidence, and the host compares the
+pinned identity and saved draft again before publication. A preview
+operation cannot execute its plan.
+
 ## Trial entry point
 
 The native [profile chooser](adr/0015-unified-trial.md) runs before session

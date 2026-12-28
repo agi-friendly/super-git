@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Panel {
+    Preview,
     Overview,
     Signals,
     Combined,
@@ -21,6 +22,7 @@ pub struct LinkReply {
 
 #[derive(Default)]
 pub(super) struct Reviews {
+    preview: Inspector,
     cues: Inspector,
     linked: Inspector,
     overview: Inspector,
@@ -30,6 +32,7 @@ pub(super) struct Reviews {
 }
 impl Reviews {
     pub(super) fn invalidate(&mut self) {
+        self.preview.stop();
         self.cues.stop();
         self.linked.stop();
         self.overview.stop();
@@ -52,12 +55,65 @@ impl View {
     pub fn stop_review(&self, key: &str, generation: u64, panel: Panel) -> Result<(), String> {
         let mut state = self.review_state(key)?;
         match panel {
+            Panel::Preview => state.reviews.preview.cancel(generation),
             Panel::Overview => state.reviews.overview.cancel(generation),
             Panel::Signals => state.reviews.cues.cancel(generation),
             Panel::Combined => state.reviews.combined.cancel(generation),
             Panel::Links => state.reviews.linked.cancel(generation),
         }
         Ok(())
+    }
+
+    pub fn preview(
+        &self,
+        manager: &Organizer,
+        key: &str,
+        generation: u64,
+        request: crate::preview::Request,
+    ) -> Result<crate::preview::Reply, String> {
+        crate::changes::check_scope(crate::changes::Scope::SyntheticLab)?;
+        let layout = manager.snapshot()?;
+        let pin = manager.sample()?;
+        let job = self
+            .review_state(key)?
+            .reviews
+            .preview
+            .reserve(generation, &self.pending)?;
+        // Only native code resolves a saved message against fresh checkout
+        // evidence. A web request cannot supply the target, text or Git paths.
+        let _permit = self.worker.lock().map_err(|_| CANCELED)?;
+        if job.cancel.load(Ordering::Acquire) {
+            return Err(CANCELED.into());
+        }
+        manager.verify_sample()?;
+        let fresh = worker::catalog(&pin.source, &job.cancel)?;
+        let [repo] = fresh.as_slice() else {
+            return Err(INVALID.into());
+        };
+        if Some(repo.id) != layout.target || repo.identity != pin.repo.identity {
+            return Err(INVALID.into());
+        }
+        let read_draft = |model: &mut crate::workspace::Workspace| {
+            model.draft(Some(repo), crate::workspace::DraftRequest::Open {})
+        };
+        let draft = manager.with_layout(layout.revision, read_draft)?;
+        let staged = request.version == crate::preview::Version::Staged;
+        let message = if staged {
+            draft.review_message()?
+        } else {
+            None
+        };
+        manager.verify_sample()?;
+        let result = worker::preview(&pin.source, request, message, &job.cancel);
+        manager.verify_sample()?;
+        manager.with_layout(layout.revision, |model| {
+            let mut window = self.review_state(key)?;
+            window.reviews.preview.complete(&job)?;
+            if !read_draft(model)?.same_revision(&draft) {
+                return Err(INVALID.into());
+            }
+            result
+        })
     }
 
     pub fn overview(

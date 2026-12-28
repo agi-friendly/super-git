@@ -87,3 +87,23 @@ pub fn cancel_panel(
 ) -> Result<(), String> {
     host.views[index(window.label())?].cancel_panel(&session, generation, changes)
 }
+
+#[tauri::command]
+pub async fn sample_preview(
+    window: WebviewWindow,
+    host: State<'_, Host>,
+    session: String,
+    generation: u64,
+    request: crate::preview::Request,
+) -> Result<crate::preview::Reply, String> {
+    let manager = host.manager(&window, &session)?;
+    if !manager.practice() || !cfg!(target_os = "macos") {
+        return Err(DENIED.into());
+    }
+    let view = host.views[0].clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        view.preview(&manager, &session, generation, request)
+    })
+    .await
+    .map_err(|_| DENIED)?
+}

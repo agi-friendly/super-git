@@ -252,6 +252,8 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       stage = "pinned changes";
       if (app.info.sample_changes) await checkChanges(app);
       await checkDraft(app, restart);
+      stage = "file review";
+      if (app.info.sample_changes) await checkPreview(app);
       stage = "linked work";
       expect(app.links);
       await checkLinks(app, app.links, restart);
@@ -260,12 +262,12 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       stage = "signals";
       await checkSignals(app, restart);
     } catch (error) {
-      if (error instanceof Error && /^(overview |refs |column |revision |Changes check failed|Draft check failed|signals |links )/.test(error.message)) stage = error.message;
+      if (error instanceof Error && /^(Preview check failed|overview |refs |column |revision |Changes check failed|Draft check failed|signals |links )/.test(error.message)) stage = error.message;
       throw error;
     }
     const saved = state();
     return {
-      ok: true, overview: true, refs: true, linked: true, combined: true, signals: true, checkpoint: app.info.native_signals, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
+      ok: true, preview: app.info.sample_changes, overview: true, refs: true, linked: true, combined: true, signals: true, checkpoint: app.info.native_signals, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
       tabs: saved.tabs, spaces: saved.spaces.map(space => space.members),
       viewing: saved.viewing, target: saved.target,
     };

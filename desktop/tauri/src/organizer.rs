@@ -216,6 +216,14 @@ impl Organizer {
 
     // A pin can outlive its tab. Verify it separately from viewing. The
     // empty worker HOME does not represent ordinary users' conversion rules.
+    pub fn verify_sample(&self) -> Result<(), String> {
+        if self.examples.is_none() {
+            return Err(UNAVAILABLE.into());
+        }
+        let _broker = self.picker.try_lock().map_err(|_| BUSY)?;
+        proposal::verify_sample()
+    }
+
     pub fn sample(&self) -> Result<ReadGrant, String> {
         let root = self.examples.as_ref().ok_or(UNAVAILABLE)?;
         let id = self.snapshot()?.target.ok_or(UNAVAILABLE)?;

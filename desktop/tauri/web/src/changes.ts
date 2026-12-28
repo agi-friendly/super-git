@@ -54,6 +54,7 @@ function changeTitle(file: ChangedPath): string {
 }
 
 class ChangesPane {
+  readonly preview = new PreviewDialog(window.sg.preview);
   private readonly target = changeNode("strong", "changes-target");
   private readonly search = changeNode("input");
   private readonly filter = changeNode("select");
@@ -98,7 +99,7 @@ class ChangesPane {
     this.filter.id = "changes-filter";
     this.layout.id = "changes-layout";
     this.search.id = "changes-search";
-    heading.append(leave, this.target, refresh, this.cancel);
+    heading.append(leave, this.target, this.preview.button, refresh, this.cancel);
     this.search.type = "search";
     this.search.placeholder = "Filter paths";
     this.search.setAttribute("aria-label", "Filter changed paths");
@@ -156,6 +157,7 @@ class ChangesPane {
 
   async settled() {
     while (this.jobs.size) await Promise.all(this.jobs);
+    await this.preview.settled();
   }
 
   private stop() {
@@ -192,6 +194,7 @@ class ChangesPane {
   private clearList() {
     this.clearSelection();
     this.list = undefined;
+    this.preview.setList(undefined);
     this.duplicates.clear();
     this.target.textContent = "";
     this.target.title = "";
@@ -217,6 +220,7 @@ class ChangesPane {
       this.pending = undefined;
       this.cancel.hidden = true;
       this.list = list;
+      this.preview.setList(list);
       this.target.textContent = ["Work Target", changeLabel(list.name),
         changeLabel(list.branch ?? "Detached HEAD"), list.head ?? "Unborn"].join(" · ");
       this.target.title = this.target.textContent;

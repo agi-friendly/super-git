@@ -1,0 +1,59 @@
+#preview-dialog {
+  width: min(1000px, 94vw); height: min(700px, 92vh);
+  padding: 0; border-radius: 8px; border: 1px solid var(--line);
+  color: var(--text); background: var(--surface);
+}
+#preview-dialog[open] { display: flex; flex-direction: column; }
+#preview-dialog::backdrop { background: var(--text); opacity: .25; }
+.preview-heading, .preview-versions {
+  display: flex; align-items: center; gap: 6px;
+}
+.preview-heading { justify-content: space-between; padding: 10px 14px 4px; }
+#preview-title { margin: 0; font-size: 16px; }
+.preview-target, .preview-note {
+  padding: 0 14px; overflow-wrap: anywhere; flex-shrink: 0;
+}
+.preview-target { color: var(--ref-text); font-weight: 600; }
+.preview-note { color: var(--muted); font-size: 12px; margin: 4px 0 10px; }
+.preview-body {
+  display: grid; grid-template-columns: clamp(245px, 33%, 380px) minmax(0, 1fr);
+  flex: 1; min-height: 0; border-block: 1px solid var(--line);
+}
+.preview-sidebar {
+  display: flex; flex-direction: column; gap: 8px;
+  min-height: 0; padding: 10px; border-right: 1px solid var(--line);
+}
+.preview-versions button { flex: 1; }
+.preview-versions button[aria-pressed="true"] { color: var(--blue); background: var(--selected); }
+.preview-files { flex: 1; overflow: auto; }
+.preview-files label {
+  display: flex; align-items: center; gap: 6px;
+  min-height: 32px; padding: 3px 4px; cursor: pointer;
+}
+.preview-files label:hover { background: var(--faint); }
+.preview-files input {
+  padding: 0; margin: 0; width: 15px; height: 15px; flex: none; accent-color: var(--blue);
+}
+.preview-files span { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.preview-files small { max-width: 40%; color: var(--muted); }
+.preview-folder { margin-left: 12px; }
+#preview-read { color: var(--blue); border-color: currentColor; }
+.preview-result, .preview-target {
+  -webkit-user-select: text; user-select: text; cursor: text;
+  white-space: pre-wrap; unicode-bidi: plaintext;
+}
+.preview-result { min-height: 0; overflow: auto; overflow-wrap: anywhere; padding: 12px; outline-offset: -2px; }
+.preview-result:empty::before { content: "No preview to show."; color: var(--muted); }
+.preview-result[aria-busy="true"]::before { content: "Reading selected versions…"; }
+.preview-result h3 { font-size: 13px; margin: 10px 0 3px; }
+.preview-result > :first-child h3 { margin-top: 0; }
+.preview-result pre {
+  background: var(--toolbar); margin: 4px 0; padding: 8px;
+  font: 12px/1.5 var(--mono); white-space: pre-wrap; tab-size: 4;
+}
+.preview-status { background: var(--toolbar); color: var(--muted); padding: 8px 12px; }
+.preview-blocked, .preview-overwrite, .preview-status.warning {
+  color: var(--alert); background: var(--warning);
+}
+.preview-blocked, .preview-overwrite { padding: 8px; margin-bottom: 8px; }
+.preview-blocked h3, .preview-overwrite h3 { margin-top: 0; }

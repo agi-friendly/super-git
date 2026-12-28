@@ -5,7 +5,7 @@
   "scripts": {
     "check": "tsc --noEmit",
     "build": "tsc && node build.mjs",
-    "test": "npm run build && node tests/model.cjs && node tests/restore.cjs && node tests/manager.cjs && node tests/columns.cjs && node tests/draft.cjs && node tests/signals.cjs && node tests/links.cjs && node tests/combined.cjs && node tests/ref_picker.cjs && node tests/overview.cjs"
+    "test": "npm run build && node tests/model.cjs && node tests/restore.cjs && node tests/manager.cjs && node tests/columns.cjs && node tests/draft.cjs && node tests/signals.cjs && node tests/links.cjs && node tests/combined.cjs && node tests/ref_picker.cjs && node tests/overview.cjs && node tests/preview.cjs"
   },
   "devDependencies": {
     "typescript": "5.9.3"

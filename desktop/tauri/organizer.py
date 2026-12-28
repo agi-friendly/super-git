@@ -30,6 +30,10 @@ def examples(profile, env):
 
     history, north, south, first, second, third = members(profile)
     practice.history(history, 1_000, env)
+    # Give only newly generated examples a synthetic local identity.
+    # A missing identity in an older example remains a real review blocker.
+    git(history, "config", "--local", "user.name", "Builder")
+    git(history, "config", "--local", "user.email", "build@example.invalid")
     # The same path has three distinct versions for Changes. Keep a separate
     # staged addition and an untracked file to catch accidental side mixing.
     (history / "map.txt").write_bytes(b"Staged trail\n")
@@ -189,7 +193,16 @@ def broker(child, profile, expected, check, home):
         if report is not None or len(line) > REPORT_LIMIT or not line.endswith(b"\n"):
             raise ValueError("Invalid launcher message.")
         message = line[:-1].removesuffix(b"\r")
-        if message in (b"SG_PICK root", b"SG_PICK folder"):
+        if message == b"SG_VERIFY sample":
+            if expected is None:
+                raise ValueError("A workspace cannot request fixture verification.")
+            try:
+                valid = digest(profile.parent / "repos") == expected
+            except (OSError, ValueError):
+                valid = False
+            child.stdin.write(b'{"intact":true}\n' if valid else b'{"intact":false}\n')
+            child.stdin.flush()
+        elif message in (b"SG_PICK root", b"SG_PICK folder"):
             scan = message == b"SG_PICK root"
             if check:
                 folder = profile.parent / "repos" if scan else next(pending, None)
