@@ -85,6 +85,8 @@ fn read(lab: &Lab, generation: u64, request: HistoryRequest) -> Result<Value, St
     let reply = lab
         .writer
         .read_history(&lab.manager, &lab.view, &lab.key, generation, request);
+    // Publication must release its guard even on a refused or cancelled read.
+    assert!(lab.writer.journal.try_lock().is_ok());
     assert_eq!(files(base), before);
     reply.map(|result| serde_json::to_value(result).unwrap())
 }

@@ -246,7 +246,7 @@ impl Writer {
             return Err(REFRESH.into());
         }
         let layout = manager.with_review_pin(|m| Ok(m.snapshot().revision))?;
-        let journal = self.journal.try_lock().map_err(|_| REFRESH)?;
+        let mut journal = self.journal.try_lock().map_err(|_| REFRESH)?;
         let mut issued = None;
         let result = match request {
             Request::List { offset } => {
@@ -332,11 +332,11 @@ impl Writer {
                 if stop.load(Ordering::Acquire) {
                     return Err(REFRESH.into());
                 }
-                let same = self
-                    .journal
-                    .try_lock()
-                    .map_err(|_| REFRESH)?
-                    .recorded(ordinal, page.seal)?;
+                // A recovery can finish without changing the layout. Keep the
+                // revalidated journal locked through publication, just as for
+                // List, but never hold it across the Git evidence read.
+                journal = self.journal.try_lock().map_err(|_| REFRESH)?;
+                let same = journal.recorded(ordinal, page.seal)?;
                 if page.issued.elapsed() >= TTL
                     || attempt.intent != same.intent
                     || attempt.outcome != same.outcome
@@ -350,7 +350,7 @@ impl Writer {
         if serde_json::to_vec(&result).map_err(|_| REFRESH)?.len() > 2 * 1024 * 1024 {
             return Err(REFRESH.into());
         }
-        manager.with_review_pin(|m| {
+        let reply = manager.with_review_pin(|m| {
             if self.busy() || m.snapshot().revision != layout || stop.load(Ordering::Acquire) {
                 return Err(REFRESH.into());
             }
@@ -365,12 +365,16 @@ impl Writer {
             {
                 return Err(REFRESH.into());
             }
+            #[cfg(test)]
+            tests::assert_publication_fenced(self);
             if let Some(page) = issued {
                 current.page = Some(page);
             }
             current.cancel = None;
             Ok(Some(result))
-        })
+        });
+        drop(journal);
+        reply
     }
 }
 
@@ -396,6 +400,23 @@ pub(crate) async fn work_history(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Run on the real publication path, after checking the final seal.
+    // A separate thread makes contention deterministic without a sleep or
+    // requiring a second Git operation inside the critical section.
+    pub(super) fn assert_publication_fenced(writer: &Writer) {
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                assert!(
+                    matches!(
+                        writer.journal.try_lock(),
+                        Err(std::sync::TryLockError::WouldBlock)
+                    ),
+                    "a writer could change the verified journal before history publication"
+                );
+            });
+        });
+    }
 
     #[test]
     fn abort_belongs_only_to_the_request_that_issued_it() {
