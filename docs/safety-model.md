@@ -113,6 +113,12 @@ replace an incomplete example. Treat example directories and QA evidence
 as private. These controls assume trusted local tools and storage. Concurrent
 malicious replacement of the profile or executable is outside this model.
 
+[Large-log practice](desktop.md#practice-with-large-logs) keeps demo folder
+restrictions and repository validation enabled. A missing session or
+replaced practice checkout requires a separate profile. The dedicated
+workspace launcher never reads or imports practice state. It preserves
+the normal approval checks for real worktrees the user selects.
+
 ### Repo Manager and saved spaces
 
 [Cached entries](adr/0024-responsive-manager.md) are navigation hints.

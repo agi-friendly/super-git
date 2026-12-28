@@ -54,7 +54,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     let cancel = NSButton(title: "Cancel", target: nil, action: nil)
     private var validation: ScanControl?
     var checking: Bool { validation != nil }
-    private let checkStatus = label("", size: 12, weight: .medium, color: .secondaryLabelColor)
+    let checkStatus = label("", size: 12, weight: .medium, color: .secondaryLabelColor)
     let checkButton = NSButton(title: "Refresh", target: nil, action: nil)
     let status = label("", size: 13, weight: .medium)
     private let heading = label("", size: 15, weight: .semibold)
@@ -108,6 +108,13 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         return editing || !paths.samePaths(original)
     }
 
+    // Opening the new-space form alone leaves nothing to resume. An empty
+    // tab list, on the other hand, can be a deliberate edit to existing tabs.
+    private var hasEditsToKeep: Bool {
+        if mode == .create { return !name.stringValue.isEmpty || !paths.isEmpty }
+        return pending
+    }
+
     init(window: NSWindow, store: @escaping (RepoManagerState, [String]) throws -> Void,
          finish: @escaping (Bool) -> Void) {
         self.window = window
@@ -146,8 +153,12 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         checkButton.title = "Refresh"
         repositories.reset(recent: recent)
         rebuildRoots()
-        message(state.entries.isEmpty ? "Choose Add Folders to register a Git working folder." :
-            "Double-click to open a log. Press Space to select a worktree.")
+        if state.entries.isEmpty {
+            message(Trial.demoRoot == nil ? "Choose Add Folders to register a Git working folder." :
+                "Quit and open My Workspace to add your own folders.")
+        } else {
+            message("Double-click to open a log. Press Space to select a worktree.")
+        }
         workView = window.contentView
         workTitle = window.title
         window.makeFirstResponder(nil)
@@ -297,7 +308,12 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
         brand.setContentCompressionResistancePriority(.required, for: .horizontal)
         context.lineBreakMode = .byTruncatingTail
         context.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let top = row([brand, context, NSView(), checkStatus, checkButton, modes])
+        let demo = label("Demo folders only  ·  Add folders in My Workspace",
+                         size: 12, weight: .medium, color: .secondaryLabelColor)
+        demo.isHidden = Trial.demoRoot == nil
+        demo.toolTip = "Quit and open My Workspace to add your own folders."
+        demo.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let top = row([brand, context, NSView(), demo, checkStatus, checkButton, modes])
         let footer = row([status, NSView(), resume, createOnly, deleteSpace, replace, saveAs, cancel, apply])
         status.setContentHuggingPriority(.defaultLow, for: .horizontal)
         status.lineBreakMode = .byTruncatingTail
@@ -326,7 +342,8 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
     @objc private func switchMode() {
         guard modes.selectedSegment == 0 else { return }
         modes.selectedSegment = 1
-        guard !pending, paused == nil else {
+        guard !composing else { return }
+        guard !hasEditsToKeep, paused == nil else {
             message("Save, apply or cancel the pending changes first.", warning: true)
             return
         }
@@ -336,7 +353,7 @@ final class SpacePicker: NSObject, NSTableViewDataSource, NSTableViewDelegate, N
 
     @objc private func browse(_ sender: NSButton) {
         guard !composing else { return }
-        if pending {
+        if hasEditsToKeep {
             paused = PausedEdit(mode: mode, paths: paths, name: name.stringValue, source: repositories.browse,
                                 filter: repositories.search.stringValue, row: members.selectedRow)
         }

@@ -58,6 +58,9 @@ enum ManagerProbe {
         info["mgrWindow"] = [app.ui.window.contentView!.bounds.width, app.ui.window.contentView!.bounds.height]
         if let picker {
             info["mgrPaused"] = picker.hasPausedEdit
+            info["mgrCanAdd"] = !picker.add.isHidden && picker.add.isEnabled
+            info["mgrResumeVisible"] = !picker.resume.isHidden
+            info["mgrCheckStatus"] = picker.checkStatus.stringValue
             info["mgrCompact"] = picker.repositories.compact
             info["mgrSource"] = String(describing: picker.repositories.browse)
             info["mgrInput"] = picker.name.stringValue

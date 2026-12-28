@@ -18,7 +18,7 @@ import trial_fixture
 
 ROOT = "SUPER_GIT_DOGFOOD_ROOT"
 TESTS = Path(__file__).resolve().parent
-LEGACY = {"demo", "history", "overview", "fetch", "https", "incremental", "cues", "refs", "checkpoints"}
+LEGACY = {"practice", "demo", "history", "overview", "fetch", "https", "incremental", "cues", "refs", "checkpoints"}
 
 
 @contextmanager

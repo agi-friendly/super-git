@@ -14,6 +14,15 @@ and the app's own Git helpers. The shell walkthroughs and test scripts share
 its external path resolver. Build products can remain inside the checkout.
 The app never locates a repository by scanning the example data directory.
 
+The large-history practice launcher creates a separate catalog from
+verified identities. Setup-only Git options stay on the generating command.
+Each checkout must pass both direct catalog inspection and an exact-root
+metadata read before the session is created. Opening Manager first cannot
+turn an unvisited tab into a path-only placeholder. A failed shortcut
+with no Git directory is unavailable. It cannot authorize a lookup as a
+new folder. The separate workspace launcher starts with no demo scope
+and uses its own state directory.
+
 ## Layers
 
 ### Core Library

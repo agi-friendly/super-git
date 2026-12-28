@@ -236,6 +236,13 @@ struct Request: Encodable {
     }
 
     func read(control: ScanControl? = nil) throws -> Page {
+        // A failed catalog check can leave only an unavailable shortcut.
+        // It has never established a checkout and cannot authorize a read.
+        if gitDir?.isEmpty == true {
+            let guidance = Trial.demoRoot == nil ? "Review the folder in Repo Manager." :
+                "Choose a new practice profile. Existing files were kept."
+            throw ReaderError(message: "Unverified checkout. " + guidance)
+        }
         guard gitDir == nil || expectedInstance != nil else {
             throw ReaderError(message: "Older saved checkout without a local identity. Reopen the folder explicitly.")
         }
