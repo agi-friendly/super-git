@@ -179,6 +179,21 @@ pub fn read_member_generation(path: &Path, git_dir: &Path) -> io::Result<String>
     Ok(format!("sha256:{:x}", digest.finalize()))
 }
 
+/// Windows native metadata access for a trusted, already resolved canonical
+/// local path. No renderer authority and no Git invocation. Missing optional
+/// metadata is distinguished from a redirected, aliased, changing or large file.
+#[cfg(windows)]
+pub fn read_local_metadata_exact(path: &Path, limit: usize) -> io::Result<Option<Vec<u8>>> {
+    if !(1..=64 * 1024).contains(&limit) {
+        return Err(invalid("Invalid local metadata read limit."));
+    }
+    match windows_identity::read_exact(path) {
+        Ok(held) => held.read_bounded(limit as u64).map(Some),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 pub fn read_log(request: LogRequest) -> Result<LogPage> {
     read_page(request, false, None)
 }
