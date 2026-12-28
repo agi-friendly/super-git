@@ -36,6 +36,13 @@ def redirected(info):
     )
 
 
+def reserved_name(path):
+    # pathlib's Windows reserved-name API was removed in Python 3.15.
+    # Keep the same check on supported older Python versions.
+    isreserved = getattr(os.path, "isreserved", None)
+    return isreserved(path.name) if isreserved is not None else path.is_reserved()
+
+
 def external_path(path):
     """The original resolver accepts Unix absolute paths only."""
     if not WINDOWS:
@@ -50,7 +57,7 @@ def external_path(path):
         raise ValueError("Choose a fixed local disk for Practice.")
     for folder in (*reversed(path.parents), path):
         if folder.name and (folder.name.endswith((" ", ".")) or ":" in folder.name
-                            or folder.is_reserved() or folder.name.lower() in (".git", ".idea")):
+                            or reserved_name(folder) or folder.name.lower() in (".git", ".idea")):
             raise ValueError("Unsupported practice path.")
         info = dogfood.metadata(folder)
         if info is None:

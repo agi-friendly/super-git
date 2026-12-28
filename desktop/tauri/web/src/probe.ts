@@ -155,12 +155,23 @@ async function runChecks(app: LogApp): Promise<void> {
     expect(h.total === size && h.offset === size - 100 && !oldest.parents.length);
     stage = "previous " + repo;
     scroll(7);
+    // At fractional Windows DPI, WebView2 quantizes the requested scroll
+    // position to physical pixels. Preserve the actual measured viewport.
+    const beforePrevious = app.evidence();
     const previousTop = app.row(size - 100)?.sha;
     await ready();
     const previousOffset = h.offset;
     const previous = app.evidence();
-    expect(previousTop && previousOffset === size - 200 && previous.active === oldest.sha &&
-      previous.first === size - 100 && previous.pixel === 7 && app.row(previous.first)?.sha === previousTop);
+    const dpi = window.devicePixelRatio;
+    expect(Number.isFinite(dpi) && dpi > 0 &&
+      Math.abs(beforePrevious.pixel - 7) * dpi <= 1 &&
+      Math.abs(previous.pixel - beforePrevious.pixel) * dpi <= 1 &&
+      previousTop && beforePrevious.offset === size - 100 && beforePrevious.loaded === 100 &&
+      previousOffset === size - 200 && previous.loaded === 200 && previous.active === oldest.sha &&
+      previous.active === beforePrevious.active && equalIds(previous.selected, beforePrevious.selected) &&
+      previous.snapshot === beforePrevious.snapshot &&
+      previous.first === size - 100 && previous.first === beforePrevious.first &&
+      app.row(previous.first)?.sha === previousTop);
     stage = "return " + repo;
     ui("back").click();
     await ready();
