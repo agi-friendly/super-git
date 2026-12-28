@@ -12,6 +12,7 @@ use super::{bounded_output, full_id, invalid, offline, read_member_generation};
 use crate::git::command::{os_path_from_bytes, Git};
 use crate::Result;
 
+pub mod blame;
 mod history;
 #[cfg(all(test, unix))]
 mod tests;
