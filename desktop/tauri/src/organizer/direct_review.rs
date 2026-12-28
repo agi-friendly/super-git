@@ -187,6 +187,10 @@ impl PendingFinder {
         })
     }
 
+    pub(super) fn deadline(&self) -> Instant {
+        self.expires
+    }
+
     fn current(&self, owner: &str) -> Result<&str, String> {
         if self.owner != owner
             || Instant::now() >= self.expires

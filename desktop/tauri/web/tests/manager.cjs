@@ -460,3 +460,86 @@ test("multi-Forget starts empty, keeps explicit choices across search and requir
   assert.equal(sent[0].kind, "forget");
   assert.deepEqual([...sent[0].members], [5, 4]);
 });
+
+function finderFixture() {
+  const { mgr, sent, Element, state } = navigation();
+  const found = {
+    token: "marker-only", title: "Find checkouts", summary: "2 checked", more: true,
+    notice: "Outside family review needs direct consent.",
+    items: [
+      { id: 0, name: "Garden", branch: "main", path: "north/Garden" },
+      { id: 1, name: "Garden", linked_marker: true, path: "south/별빛 <Garden>", reason: "Review required" },
+    ],
+    issues: [{ path: "elsewhere", reason: "Unavailable" }],
+  };
+  mgr.host.finder = {
+    async search() { return found; },
+    async more(token) { sent.push({ token }); return { ...found, token: "next", more: false }; },
+    async review(token, id) {
+      sent.push({ token, id });
+      return { token: "family", items: [...grouped([2]).values()].flat() };
+    },
+  };
+  mgr.host.register = () => assert.fail("No registration from a marker");
+  mgr.host.cancel = async () => sent.push("cancel");
+  mgr.drawManager = () => {};
+  const controls = () => {
+    const panel = new Element();
+    mgr.drawFinder(panel, mgr.finder);
+    const flat = node => [node, ...node.children.flatMap(flat)];
+    return flat(panel);
+  };
+  return { mgr, sent, found, controls, state };
+}
+
+test("Windows metadata results cannot register or inherit choices, including a linked marker", async () => {
+  const { mgr, sent, found, controls, state } = finderFixture();
+  mgr.chosen.add(1);
+  mgr.check(mgr.host.finder.search);
+  await mgr.settled();
+  const rows = controls();
+  assert.equal(mgr.finder, found);
+  assert.equal(mgr.proposal, undefined);
+  assert.equal(mgr.chosen.size, 0);
+  assert.equal(rows.filter(node => node.dataset.reviewDirect).length, 2);
+  assert.equal(rows.some(node => node.tag === "input" || node.id === "manager-register"), false);
+  assert.ok(rows.some(node => node.textContent === "south/별빛 <Garden>"));
+  assert.ok(rows.some(node => node.textContent?.includes("Direct review required")));
+  assert.ok(rows.some(node => node.textContent?.includes("Skipped · Unavailable")));
+  const old = rows.find(node => node.dataset.reviewDirect === "1");
+  rows.find(node => node.id === "manager-continue").onclick();
+  await mgr.settled();
+  old.onclick();
+  assert.deepEqual(sent, [{ token: "marker-only" }]);
+  controls().find(node => node.dataset.reviewDirect === "1").onclick();
+  await mgr.settled();
+  assert.deepEqual(sent, [{ token: "marker-only" }, { token: "next", id: 1 }]);
+  assert.equal(mgr.finder, undefined);
+  assert.equal(mgr.proposal.token, "family");
+  assert.equal(mgr.chosen.size, 0);
+  assert.equal(mgr.state, state);
+});
+
+test("native No or a canceled direct review cannot reissue a marker or publish a late family", async () => {
+  for (const delayed of [false, true]) {
+    const { mgr, found, controls, sent, state } = finderFixture();
+    let finish;
+    mgr.finder = found;
+    mgr.host.finder.review = async () => delayed ? new Promise(resolve => { finish = resolve; }) : null;
+    const button = controls().find(node => node.dataset.reviewDirect === "0");
+    button.onclick();
+    const pending = mgr.inFlight;
+    if (delayed) {
+      mgr.cancelReview();
+      await mgr.settled();
+      finish({ token: "stale", items: [] });
+    }
+    await pending;
+    assert.equal(mgr.proposal, undefined);
+    assert.equal(mgr.finder, undefined);
+    assert.equal(mgr.chosen.size, 0);
+    assert.equal(mgr.state, state);
+    button.onclick();
+    assert.deepEqual(sent, delayed ? ["cancel"] : []);
+  }
+});

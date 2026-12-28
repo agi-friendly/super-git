@@ -867,3 +867,14 @@ identity. The existing metadata policy checks standard linked pointers and
 configuration before Git runs. The read-member generation is separate
 from the write-bound generation, which still refuses Windows.
 This does not change the AppKit UI or enable Windows index mutations.
+
+The Windows Organizer's Find operation sends the native picker's root
+to the private metadata worker. The host retains the exact root, marker
+witnesses and continuation cursor. A Finder reply exposes only display
+rows, a search token and progress. The renderer can request one row by
+index. The host consumes the search, asks the original primary HWND for
+consent and moves a confirmed grant into a single worker call. The
+worker holds the selected marker during the direct family lookup and
+rechecks it before returning. The result enters the same unchecked
+direct proposal path as Add Folder. The macOS scoped search still uses
+its own walk, proof and registration contract.

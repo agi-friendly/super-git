@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
+#[cfg(windows)]
+use crate::discovery::windows::{DirectGrant, FinderBatch, FinderCursor};
 use crate::discovery::{self, Batch, Cursor};
 use crate::reader::{Checkout, Library, Page, ReadRequest, Repository};
 
@@ -67,6 +69,16 @@ enum Operation {
     },
     Changes {
         request: crate::changes::Request,
+    },
+    #[cfg(windows)]
+    Find {
+        prior: Option<FinderCursor>,
+        expected: Option<String>,
+    },
+    #[cfg(windows)]
+    ReviewDirect {
+        grant: Box<DirectGrant>,
+        boundary: Option<PathBuf>,
     },
     Scan {
         prior: Option<Cursor>,
@@ -253,6 +265,39 @@ pub fn family(
         cancel,
     )
 }
+#[cfg(windows)]
+pub fn find(
+    root: PathBuf,
+    prior: Option<FinderCursor>,
+    expected: Option<String>,
+    cancel: &AtomicBool,
+) -> Result<FinderBatch, String> {
+    invoke(
+        &Source::Folder(root),
+        Operation::Find { prior, expected },
+        cancel,
+    )
+}
+
+#[cfg(windows)]
+pub fn review_direct(
+    grant: DirectGrant,
+    boundary: Option<PathBuf>,
+    cancel: &AtomicBool,
+    before_dispatch: impl FnOnce() -> Result<(), String>,
+) -> Result<Vec<Checkout>, String> {
+    let selected = Source::Folder(grant.item().path.clone());
+    invoke_checked(
+        &selected,
+        Operation::ReviewDirect {
+            grant: Box::new(grant),
+            boundary,
+        },
+        cancel,
+        before_dispatch,
+    )
+}
+
 pub fn scan(
     root: PathBuf,
     prior: Option<Cursor>,
@@ -440,6 +485,15 @@ fn invoke<T: DeserializeOwned>(
     operation: Operation,
     cancel: &AtomicBool,
 ) -> Result<T, String> {
+    invoke_checked(source, operation, cancel, || Ok(()))
+}
+
+fn invoke_checked<T: DeserializeOwned>(
+    source: &Source,
+    operation: Operation,
+    cancel: &AtomicBool,
+    before_dispatch: impl FnOnce() -> Result<(), String>,
+) -> Result<T, String> {
     if cancel.load(Ordering::Acquire) {
         return Err(CANCELLED.into());
     }
@@ -466,10 +520,12 @@ fn invoke<T: DeserializeOwned>(
         .prefix("sg-history-")
         .tempdir_in(&temp)
         .map_err(|_| FAILED)?;
-    let child = command(home.path(), tracking, workspace)?
-        .spawn()
-        .map_err(|_| FAILED)?;
-    exchange(child, data, cancel)
+    let mut cmd = command(home.path(), tracking, workspace)?;
+    if cancel.load(Ordering::Acquire) {
+        return Err(CANCELLED.into());
+    }
+    let child = cmd.spawn().map_err(|_| FAILED)?;
+    exchange(child, data, cancel, before_dispatch)
 }
 
 // Only used after termination, when no further group signal will be sent.
@@ -494,6 +550,7 @@ fn exchange<T: DeserializeOwned>(
     mut child: Child,
     data: Vec<u8>,
     cancel: &AtomicBool,
+    before_dispatch: impl FnOnce() -> Result<(), String>,
 ) -> Result<T, String> {
     // No request bytes are sent until the whole tree can be stopped.
     let tree = match platform::Tree::attach(&child) {
@@ -504,6 +561,15 @@ fn exchange<T: DeserializeOwned>(
             return Err(error);
         }
     };
+    // A window can close or a review can expire during process creation.
+    // Check at the pipe boundary while the worker is still waiting for input.
+    if let Err(reason) = before_dispatch() {
+        if tree.stop(false).is_err() {
+            let _ = child.kill();
+        }
+        reap_stopped(child)?;
+        return Err(reason);
+    }
     let mut input = child.stdin.take().expect("piped stdin");
     let output = child.stdout.take().expect("piped stdout");
     // A descendant can keep either pipe open after the worker has exited.
@@ -722,6 +788,25 @@ pub fn serve(tracking: bool, workspace: bool) -> Result<(), String> {
             selected_path(&source)?,
             boundary.as_deref(),
         )),
+        #[cfg(windows)]
+        Operation::Find { prior, expected } => {
+            let root = selected_path(&source)?;
+            reply(discovery::windows::scan(
+                root,
+                prior.as_ref(),
+                expected.as_deref(),
+            ))
+        }
+        #[cfg(windows)]
+        Operation::ReviewDirect { grant, boundary } => {
+            if selected_path(&source)?.as_os_str() != grant.item().path.as_os_str() {
+                return Err(FAILED.into());
+            }
+            reply(discovery::windows::review_direct(
+                *grant,
+                boundary.as_deref(),
+            ))
+        }
         Operation::Scan { prior, expected } => {
             let root = selected_path(&source)?;
             reply(match expected {
@@ -987,6 +1072,39 @@ mod tests {
     }
 
     #[test]
+    fn expired_at_dispatch_releases_worker_without_sending_a_grant() {
+        const CHILD: &str = "SG_WAIT_FOR_GRANT";
+        if env::var_os(CHILD).is_some() {
+            let mut input = Vec::new();
+            io::stdin().read_to_end(&mut input).unwrap();
+            if !input.is_empty() {
+                std::fs::File::create_new("received").unwrap();
+            }
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        let mut command = Command::new(env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "worker::tests::expired_at_dispatch_releases_worker_without_sending_a_grant",
+            ])
+            .env(CHILD, "1")
+            .current_dir(home.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        platform::configure(&mut command, home.path()).unwrap();
+        let child = command.spawn().unwrap();
+        let result: Result<String, _> =
+            exchange(child, b"grant".to_vec(), &AtomicBool::new(false), || {
+                Err("expired".into())
+            });
+        assert_eq!(result.unwrap_err(), "expired");
+        assert!(!home.path().join("received").exists());
+    }
+
+    #[test]
     fn cancel_live_worker() {
         // This copy of the test binary serves as a deliberately stalled
         // child. No Git operation or pre-existing process is involved.
@@ -1012,7 +1130,7 @@ mod tests {
                 thread::sleep(Duration::from_millis(100));
                 token.store(true, Ordering::Release);
             });
-            let result: Result<String, _> = exchange(child, vec![0; INPUT], &token);
+            let result: Result<String, _> = exchange(child, vec![0; INPUT], &token, || Ok(()));
             assert_eq!(result.unwrap_err(), CANCELLED);
         });
         assert!(start.elapsed() < Duration::from_secs(5));
@@ -1032,7 +1150,7 @@ mod tests {
             .stderr(Stdio::null());
         platform::configure(&mut command, home.path()).unwrap();
         let child = command.spawn().unwrap();
-        let reply: String = exchange(child, vec![], &AtomicBool::new(false)).unwrap();
+        let reply: String = exchange(child, vec![], &AtomicBool::new(false), || Ok(())).unwrap();
         assert_eq!(reply, "ready");
     }
 
@@ -1084,7 +1202,8 @@ mod tests {
             .stderr(Stdio::null());
         platform::configure(&mut command, home.path()).unwrap();
         let child = command.spawn().unwrap();
-        let result: Result<String, _> = exchange(child, b"start".to_vec(), &AtomicBool::new(false));
+        let result: Result<String, _> =
+            exchange(child, b"start".to_vec(), &AtomicBool::new(false), || Ok(()));
         assert_eq!(result.unwrap_err(), FAILED);
         assert!(home.path().join("ready").exists());
         // Returning an error early without stopping the descendant would

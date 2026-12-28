@@ -987,8 +987,23 @@ supported in this initial slice.
 This is intentionally read-only. A Windows browsing identity is not a
 write-approval identity. Working status, selective staging, commit,
 history edit, fetch and verified worktree execution remain subject to
-their existing platform-specific refusals. The Windows desktop GUI,
-scoped discovery and persistent family tracking are not included.
+their existing platform-specific refusals. Windows scoped registration
+from a parent and persistent family tracking remain unavailable.
+
+The Windows Organizer can list marker metadata below an explicitly
+chosen parent. Check ancestor markers to reject a nested root. Never
+follow a gitfile to its target or invoke Git during that search. Keep
+the native witnesses out of the renderer. A continuation revalidates
+the walk and rotates the five-minute search token.
+
+Direct review consumes that token before a native prompt which defaults
+to No. Show the exact checkout and warn about reading linked folders
+outside the search. Check the primary window, session, generations and
+deadline again before dispatch and publication. Only the native Yes
+permits one fresh direct preview. The example boundary still applies.
+A separate choice of exact members and a fresh family check are required
+to register anything. Cancellation, expiry or a failed check requires
+a new search. Never convert search metadata into a checkout grant.
 
 The handle walk verifies an observed identity, not a filesystem transaction.
 Git still reads the explicitly selected trusted repository; this adapter is

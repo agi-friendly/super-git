@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(target_os = "macos")]
 mod darwin;
+#[cfg(windows)]
+pub(crate) mod windows;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
