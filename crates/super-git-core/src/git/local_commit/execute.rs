@@ -354,11 +354,14 @@ pub fn execute(input: &CommitInput, plan_id: &str, confirmed: bool) -> Result<Re
     execute_with_outcome(input, plan_id, confirmed).map_err(|failure| failure.error)
 }
 
+/// Execute the reviewed commit and distinguish not-applied from uncertain failures.
+/// The failure is boxed to keep the result compact on all supported targets;
+/// its outcome and underlying error are unchanged.
 pub fn execute_with_outcome(
     input: &CommitInput,
     plan_id: &str,
     confirmed: bool,
-) -> std::result::Result<Receipt, ExecuteFailure> {
+) -> std::result::Result<Receipt, Box<ExecuteFailure>> {
     let mut progress = Progress::BeforeUpdate;
     execute_inner(input, plan_id, confirmed, &mut progress).map_err(|error| {
         let outcome = if progress == Progress::BeforeUpdate
@@ -368,7 +371,7 @@ pub fn execute_with_outcome(
         } else {
             Outcome::Uncertain
         };
-        ExecuteFailure { outcome, error }
+        Box::new(ExecuteFailure { outcome, error })
     })
 }
 
