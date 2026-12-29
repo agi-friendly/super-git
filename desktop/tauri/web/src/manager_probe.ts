@@ -161,6 +161,87 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     return { sha: point.active, first: point.first, pixel: point.pixel };
   }
 
+  function checkHeads(ids: number[], restart: boolean) {
+    stage = "worktree HEADs · ordinary Manager only";
+    expect(app.info.worktree_heads === (!app.info.selected_files && !app.info.manager_branches));
+    if (!app.info.worktree_heads) {
+      expect(!document.querySelector("#manager-heads, #worktree-heads"));
+      return null;
+    }
+    const [map, north, , one, two] = ids;
+    const before = JSON.stringify([state(), app.evidence(), app.draft?.isOpen]);
+    const trigger = control("#manager-heads");
+    trigger.click();
+    const dialog = control("#worktree-heads[open]");
+    const visible = () => [...dialog.querySelectorAll<HTMLTableRowElement>("tbody tr[data-id]")];
+    const sort = (key: string) => control('#worktree-heads button[data-sort="' + key + '"]');
+    expect(document.activeElement === control("#worktree-heads-search") &&
+      visible().length === ids.length && ui("worktree-heads-count").textContent === "6 of 6");
+
+    // Check the actual displayed cells and detail panel. Return only an
+    // index into the fixture's two known subjects, never a subject or path.
+    const subjects = ["[001000] Map 1k · Adjust the west shore route 37", "Start the garden"];
+    const observed = ids.map((id, index) => {
+      stage = "worktree HEADs · checkout " + index;
+      const entry = state().entries.find(item => item.id === id);
+      const row = visible().find(item => item.dataset.id === String(id));
+      expect(entry?.path && row);
+      const [name, branch, head, subject, date, working] = row.cells;
+      expect(name.querySelector("span")?.textContent === (entry.alias || entry.name) &&
+        name.title === entry.path && working.textContent === "Unknown (not checked)");
+      row.click();
+      expect(row.getAttribute("aria-selected") === "true" &&
+        ui("worktree-heads-path").textContent === entry.path && ui("worktree-heads-sha").textContent === head.title &&
+        ui("worktree-heads-subject").textContent === subject.textContent);
+      // A saved reading is not a fresh HEAD observation. Only Map was
+      // read on restart, at row 995 rather than at its current tip.
+      if (restart && id !== map) {
+        expect(!entry.checkedHead && row.dataset.state === "unchecked" && branch.textContent === "Not checked" &&
+          head.title === "—" && subject.textContent === "—" && date.textContent === "Unknown");
+        return { id, checked: false };
+      }
+      expect(row.dataset.state === "checked" && head.textContent === head.title.slice(0, 12));
+      if (restart) expect(head.title === app.history.head && head.title !== app.evidence().active);
+      else expect(entry.checkedHead?.sha === head.title && entry.checkedHead.branch === branch.textContent);
+      return { id, checked: true, sha: head.title, branch: branch.textContent,
+        utc: date.textContent, subjectIndex: subjects.indexOf(subject.textContent!) };
+    });
+
+    if (!restart) {
+      stage = "worktree HEADs · order";
+      const names = () => visible().map(row => row.cells[0].querySelector("span")!.textContent!);
+      const compare = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+      const ordered = [...names()].sort(compare.compare);
+      expect(JSON.stringify(names()) === JSON.stringify(ordered));
+      sort("name").click();
+      expect(sort("name").closest("th")?.getAttribute("aria-sort") === "descending" &&
+        JSON.stringify(names()) === JSON.stringify(ordered.reverse()));
+      for (const direction of ["descending", "ascending"]) {
+        sort("date").click();
+        const dates = visible().map(row => row.cells[4].textContent!);
+        const sorted = [...dates].sort();
+        if (direction === "descending") sorted.reverse();
+        expect(sort("date").closest("th")?.getAttribute("aria-sort") === direction &&
+          new Set(dates).size === 2 && JSON.stringify(dates) === JSON.stringify(sorted));
+      }
+      stage = "worktree HEADs · independent same-SHA entries";
+      input("#worktree-heads-search", "기록 하나".normalize("NFD"));
+      expect(visible().length === 1 && visible()[0].dataset.id === String(one));
+      input("#worktree-heads-search", "REVIEW-2");
+      expect(visible().length === 1 && visible()[0].dataset.id === String(two));
+      input("#worktree-heads-search", observed[3].sha!);
+      const matches = visible().map(row => Number(row.dataset.id));
+      expect(matches.length === 3 && [north, one, two].every(id => matches.includes(id)));
+      input("#worktree-heads-search", "west shore route");
+      expect(visible().length === 1 && visible()[0].dataset.id === String(map));
+    }
+    stage = "worktree HEADs · unchanged Work";
+    control("#worktree-heads-close").click();
+    expect(document.activeElement === trigger && !dialog.matches("[open]") &&
+      before === JSON.stringify([state(), app.evidence(), app.draft?.isOpen]));
+    return observed;
+  }
+
   async function exercise() {
     managerStage("manager-start");
     expect(app.info.check && !app.info.secondary && app.manager);
@@ -178,6 +259,8 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     const contexts: CheckedFileContext[] = [];
     let fileStatistics = null;
     let linkedHeads = null;
+    let worktreeHeads = null;
+    let refreshedHeads = null;
 
     if (!restart) {
       managerStage("family-search");
@@ -267,7 +350,14 @@ async function runManagerChecks(app: LogApp): Promise<void> {
       managerStage("pin-order-tabs");
       stage = "pin and order tabs";
       await click("#manager-toggle");
+      worktreeHeads = checkHeads(ids, false);
       await click('button[data-browse="tabs"]');
+      if (worktreeHeads) {
+        control("#manager-heads").click();
+        expect(ui("worktree-heads-count").textContent === "6 of 6");
+        control("#worktree-heads-close").click();
+      } else expect(!document.querySelector("#manager-heads"));
+      stage = "pin and order tabs";
       expect(document.querySelectorAll("[data-star]").length === 3);
       await click(`button[data-pin="${one}"]`);
       expect(state().target === one && state().viewing === three);
@@ -317,6 +407,26 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     expect(state().entries.every(row => row.starred === [north, one, two].includes(row.id)));
     expect(state().active === all.id && sameMembers(state().tabs, day));
     const reading = position(map);
+    if (restart && app.info.worktree_heads) {
+      await click("#manager-toggle");
+      worktreeHeads = checkHeads(ids, true);
+      // Explicit catalog verification can supply full IDs without reading
+      // a single sibling log. No reading hint can supply a commit date.
+      stage = "worktree HEADs · explicit refresh";
+      const revision = state().revision;
+      await click("#manager-refresh");
+      expect(state().revision === revision);
+      control("#manager-heads").click();
+      refreshedHeads = ids.map(id => {
+        const tr = control<HTMLTableRowElement>('#worktree-heads tr[data-id="' + id + '"]');
+        expect(tr.dataset.state === "checked" && tr.cells[5].textContent === "Unknown (not checked)");
+        if (id !== map) expect(tr.cells[3].textContent === "—" && tr.cells[4].textContent === "Unknown");
+        return tr.cells[2].title;
+      });
+      control("#worktree-heads-close").click();
+      await click("#manager-toggle");
+      expect(JSON.stringify(position(map)) === JSON.stringify(reading));
+    }
     stage = "bookmark save, restore and verified row";
     const bookmark = await checkBookmark(app, restart, false);
     if (app.info.selected_files) {
@@ -450,7 +560,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     const saved = state();
     return {
       ok: true, tracking: app.info.native_signals, preview: app.info.sample_changes, overview: true, refs: true, linked: true, combined: true, signals: true, checkpoint: app.info.native_signals, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
-      branches, bookmark, combinedHeads, linkedHeads, contexts, patchPreview: app.info.patch_export, fileStatistics, tabChooser: true,
+      branches, bookmark, combinedHeads, linkedHeads, worktreeHeads, refreshedHeads, contexts, patchPreview: app.info.patch_export, fileStatistics, tabChooser: true,
       selectedFiles: app.info.selected_files && app.selectedFiles !== null && app.quickLook !== null,
       tabs: saved.tabs, spaces: saved.spaces.map(space => space.members),
       viewing: saved.viewing, target: saved.target,

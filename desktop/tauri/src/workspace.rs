@@ -49,6 +49,13 @@ pub struct Space {
     pub last_viewed: Option<usize>,
 }
 
+// A point-in-time observation, never part of a saved checkout or a read grant.
+#[derive(Debug, Clone, Serialize)]
+pub struct CheckedHead {
+    pub sha: Option<String>,
+    pub branch: Option<String>,
+}
+
 // Only display fields cross IPC. The renderer cannot supply a checkout,
 // directory, family identity, discovery approval or verification result.
 #[derive(Debug, Clone, Serialize)]
@@ -58,6 +65,8 @@ pub struct Entry {
     pub family: usize,
     pub name: String,
     pub branch: String,
+    #[serde(rename = "checkedHead", skip_serializing_if = "Option::is_none")]
+    pub checked_head: Option<CheckedHead>,
     pub main: bool,
     pub alias: Option<String>,
     pub starred: bool,

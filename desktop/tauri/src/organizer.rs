@@ -9,7 +9,7 @@ use crate::{
     reader::{Checkout, Repository},
     session::View,
     worker::{self, Source},
-    workspace::{Action, Snapshot, Workspace},
+    workspace::{Action, CheckedHead, Snapshot, Workspace},
 };
 use proposal::{Proposal, Review};
 use serde::{Deserialize, Serialize};
@@ -52,8 +52,67 @@ struct State {
     active: Option<Arc<AtomicBool>>,
     draft: Option<Arc<AtomicBool>>,
     generation: u64,
-    checks: HashMap<usize, Result<String, String>>,
+    checks: HashMap<usize, Result<Check, String>>,
 }
+
+struct Check {
+    label: String,
+    head: Option<CheckedHead>,
+}
+
+impl Check {
+    // Registration confirms a location and branch label only. A same-slot
+    // reapproval must not inherit a tip from the previous grant.
+    fn registered(label: String) -> Self {
+        Self { label, head: None }
+    }
+
+    fn catalog(expected: &Repository, rows: &[Repository]) -> Result<Self, String> {
+        let [repo] = rows else {
+            return Err(UNAVAILABLE.into());
+        };
+        if repo.id != expected.id || repo.identity != expected.identity || !repo.available {
+            return Err(UNAVAILABLE.into());
+        }
+        let head = if crate::STANDARD_ORGANIZER {
+            // Use only the standard Organizer's existing metadata observation.
+            // Neither a detached label nor a reading position proves a HEAD.
+            if repo.name != expected.name
+                || repo.reason.is_some()
+                || (repo.head.is_none() && repo.branch.is_none())
+                || repo.head.as_deref().is_some_and(|sha| {
+                    !matches!(sha.len(), 40 | 64)
+                        || !sha.bytes().any(|b| b != b'0')
+                        || !sha
+                            .bytes()
+                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                })
+                || repo.branch.as_deref().is_some_and(|name| {
+                    name.is_empty() || name.len() > 4096 || name.chars().any(char::is_control)
+                })
+            {
+                return Err(UNAVAILABLE.into());
+            }
+            Some(CheckedHead {
+                sha: repo.head.clone(),
+                branch: repo.branch.clone(),
+            })
+        } else {
+            None
+        };
+        let label = repo.branch.clone().unwrap_or_else(|| {
+            format!(
+                "Detached · {}",
+                repo.head
+                    .as_deref()
+                    .and_then(|s| s.get(..10))
+                    .unwrap_or("unknown")
+            )
+        });
+        Ok(Self { label, head })
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Request {
@@ -104,6 +163,14 @@ fn display_id(id: usize) -> String {
 }
 
 impl State {
+    fn discard_heads(&mut self) {
+        // An unavailable check still fences bookmark use. Expiring the
+        // displayed observation must never turn that failure into success.
+        for check in self.checks.values_mut().flatten() {
+            check.head = None;
+        }
+    }
+
     fn snapshot(&self) -> Snapshot {
         let mut snap = self.model.snapshot();
         for entry in &mut snap.entries {
@@ -112,10 +179,11 @@ impl State {
                     entry.available = true;
                     entry.reason = Some("Saved · verified when opened".into());
                 }
-                Some(Ok(label)) => {
+                Some(Ok(check)) => {
                     entry.available = true;
                     entry.reason = None;
-                    entry.branch = label.clone();
+                    entry.branch.clone_from(&check.label);
+                    entry.checked_head.clone_from(&check.head);
                 }
                 Some(Err(_)) => {
                     entry.available = false;
@@ -515,6 +583,7 @@ impl Organizer {
             return Err(STALE.into());
         }
         apply(&mut state.model)?;
+        state.discard_heads();
         Ok(state.snapshot())
     }
 
@@ -616,6 +685,7 @@ impl Organizer {
             job.store(true, Ordering::Release);
         }
         state.generation = 0;
+        state.discard_heads();
         Ok(())
     }
 
@@ -740,11 +810,17 @@ impl Organizer {
                 state.pending = Some(*proposal);
             }
             Prepared::Review => state.pending = pending,
+            Prepared::FailedCheck(id, reason) => {
+                if let Some(Ok(check)) = state.checks.get_mut(&id) {
+                    check.head = None;
+                }
+                return Err(reason);
+            }
             Prepared::Layout(action, checked) => {
                 let before = state.model.snapshot();
                 state.model.apply(revision, action)?;
-                if let Some((id, label)) = checked {
-                    state.checks.insert(id, Ok(label));
+                if let Some((id, check)) = checked {
+                    state.checks.insert(id, Ok(check));
                 }
                 let after = state.model.snapshot();
                 if before.target != after.target {
@@ -777,7 +853,7 @@ impl Organizer {
                     view.invalidate();
                 }
                 for (id, label) in ids.into_iter().zip(branches) {
-                    state.checks.insert(id, Ok(label));
+                    state.checks.insert(id, Ok(Check::registered(label)));
                 }
                 if keep && proposal.has_remaining(&state.model) {
                     state.pending = Some(proposal);
@@ -790,24 +866,10 @@ impl Organizer {
         )
     }
 
-    fn check(&self, id: usize, cancel: &AtomicBool) -> Result<String, String> {
+    fn check(&self, id: usize, cancel: &AtomicBool) -> Result<Check, String> {
         let grant = self.grant(id)?;
         let found = worker::catalog(&grant.source, cancel)?;
-        let [repo] = found.as_slice() else {
-            return Err(UNAVAILABLE.into());
-        };
-        if repo.id != id || repo.identity != grant.repo.identity || !repo.available {
-            return Err(UNAVAILABLE.into());
-        }
-        Ok(repo.branch.clone().unwrap_or_else(|| {
-            format!(
-                "Detached · {}",
-                repo.head
-                    .as_deref()
-                    .and_then(|s| s.get(..10))
-                    .unwrap_or("unknown")
-            )
-        }))
+        Check::catalog(&grant.repo, &found)
     }
 
     fn prepare(
@@ -844,7 +906,10 @@ impl Organizer {
                     _ => None,
                 };
                 let checked = if let Some(id) = id {
-                    Some((id, self.check(id, cancel)?))
+                    match self.check(id, cancel) {
+                        Ok(check) => Some((id, check)),
+                        Err(reason) => return Ok(Prepared::FailedCheck(id, reason)),
+                    }
                 } else {
                     None
                 };
@@ -940,10 +1005,14 @@ enum Prepared {
     #[cfg(windows)]
     Confirmed(Box<Proposal>, std::time::Instant),
     Review,
-    Layout(Action, Option<(usize, String)>),
+    FailedCheck(usize, String),
+    Layout(Action, Option<(usize, Check)>),
     Register(Vec<Checkout>),
-    Verified(HashMap<usize, Result<String, String>>),
+    Verified(HashMap<usize, Result<Check, String>>),
 }
+
+#[cfg(test)]
+mod heads;
 
 #[cfg(test)]
 mod tests {

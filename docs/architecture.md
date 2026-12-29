@@ -224,6 +224,22 @@ checkout. A renderer can select a loaded full ref name. The host resolves
 the saved offset internally and the viewer accepts only the same commit
 ID. This does not change the work target or another ref position.
 
+The primary standard Organizer can display a table of registered
+worktree HEADs without a new worker operation. The existing single-member
+catalog check projects its branch and full HEAD into a transient display
+field. Initial registration, tracking changes and unchecked startup records
+carry no such evidence. A successful opening in Work supplies its original
+page only after generation checks, including a distant restore. A refreshed
+row supersedes the previous observation. Reordering alone cannot replay
+older native labels.
+
+The table retains at most one observation per catalog slot. A title and
+committer timestamp require a loaded row at that exact full ID or a direct
+local branch tip with the same name and ID from an open log in the same
+registered family instance. Only metadata relevant to registered members
+is retained. A subject over 1,024 UTF-16 units is omitted. This cache
+contains no page tickets and is never written to the profile.
+
 The macOS tab comparison reads only current Open Tabs, one local history
 per request. Bind each request to the current profile revision, reject
 unknown extra metadata and recheck the registration before publishing.

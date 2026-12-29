@@ -360,6 +360,34 @@ run bypasses the OS picker and uses the same proposal and registration
 controls. Test the real picker, IME, accessibility and native dragging
 separately. No AppKit data is required.
 
+### Compare registered worktree HEADs
+
+In the primary standard Organizer or Manager Practice, go to Manager,
+choose **All Repositories** or **Open Tabs**, then **Worktree HEADs…**.
+Both entry points show all registered checkouts. No folder or history
+is opened by the table.
+
+- Use **Refresh** in Manager to check registered HEADs. A saved label
+  or reading hint alone leaves a row **Not checked**. Failed verification
+  can leave a row **Unavailable**. These are last local observations.
+- For commit details, open a checkout in Work, then return to Manager.
+  The title and **Committer date (UTC)** come from a loaded commit or
+  an exact local branch tip in an open log of the same registered family.
+  Each checkout must have its own HEAD evidence. Unknown time sorts last
+  in either direction. Opening a remote ref does not move checkout HEAD.
+- Sort by **Name**, **Local branch** or **Committer date**. Search names,
+  aliases, paths, branches, subjects or full IDs. Select a row for the
+  original path, full SHA and evidence source. Use Command/Ctrl+F, the
+  arrow keys, Home, End and Escape. Each page holds up to 100 rows.
+- A commit time does not show last use. Working state stays **Unknown**
+  because this view does not inspect files. The table cannot delete,
+  switch or approve a worktree. The separate family inspector still
+  requires the opt-in macOS build.
+
+Only the current window keeps observations. Closing a log may drop commit
+details. Reopening the application requires new checks. The current Work
+log can supply a fresh HEAD even when restoring an older selection.
+
 ### Copy a closed AppKit profile on this Mac
 
 Use this optional Terminal command for a small, trusted workspace on the

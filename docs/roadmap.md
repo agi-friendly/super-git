@@ -16,6 +16,11 @@ attaches one verified commit at a time to an existing saved message for
 a configurable default remains open. File and line references and custom
 dates remain future work. Neither action inserts text into a message.
 
+The standard primary Organizer now compares [observed worktree HEADs](../desktop/tauri/README.md#compare-registered-worktree-heads)
+from existing registered checks and loaded logs. Family-wide branch
+inspection remains a separate macOS trial. The table never infers last
+use or whether removing a checkout would be safe.
+
 Tauri Organizer supports searchable local refs, per-scope reading hints
 and a macOS local history overview. It can inspect a second HEAD alongside the viewed checkout,
 reopen explicit local links, and annotate loaded rows. Path cues and saved
