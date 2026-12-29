@@ -9,6 +9,10 @@ use super::*;
 
 const OUTSIDE: &str = "This family extends beyond the search folder. Choose the checkout directly.";
 const TOO_MANY: &str = "Choose a family with at most 100 worktrees and 32 parent folders.";
+const LINKED_ENDPOINT: &str =
+    "Cannot verify a linked worktree folder. It may be missing, moved, unreadable or redirected. Check the family in a trusted Git tool.";
+const LINKED_RECORD: &str =
+    "Cannot verify matching linked worktree pointers. Check the family in a trusted Git tool.";
 
 fn parent(path: &Path) -> Check<&Path> {
     path.parent().ok_or(BLOCKED)
@@ -204,7 +208,7 @@ impl Layout {
             let common_dir = file(&admin.join("commondir"), &dir)?;
             let marker = pointer(&admin, &back, "", limit)?;
             if !marker.ends_with(".git") || pointer(&admin, &common_dir, "", limit)? != common {
-                return Err(BLOCKED);
+                return Err(LINKED_RECORD);
             }
             let target = parent(&marker)?;
             within(target, limit)?;
@@ -286,10 +290,19 @@ impl Layout {
                     return Err(TOO_MANY);
                 }
             }
-            exact(path, None)?;
-            let folder = local_directory(path, &common)?;
-            if admin_at(path, &folder, self.boundary.as_deref())?.as_os_str() != admin.as_os_str() {
-                return Err(BLOCKED);
+            let linked = admin != &self.common;
+            let folder_error = |reason| if linked { LINKED_ENDPOINT } else { reason };
+            exact(path, None).map_err(folder_error)?;
+            let folder = local_directory(path, &common).map_err(folder_error)?;
+            let actual = admin_at(path, &folder, self.boundary.as_deref()).map_err(|reason| {
+                if linked && matches!(reason, BLOCKED | UNAVAILABLE | STANDALONE) {
+                    LINKED_RECORD
+                } else {
+                    reason
+                }
+            })?;
+            if actual.as_os_str() != admin.as_os_str() {
+                return Err(if linked { LINKED_RECORD } else { BLOCKED });
             }
         }
         Ok(())
@@ -328,6 +341,51 @@ mod tests {
         )
         .unwrap();
         (scratch, main, linked, admin)
+    }
+
+    #[test]
+    fn registration_diagnostic_does_not_accept_a_missing_or_mismatched_link() {
+        let (_scratch, main, linked, admin) = fixture();
+        let layout = Layout::inspect(&main, None, None, true, None).unwrap();
+        layout.validate_endpoints().unwrap();
+
+        let parked = linked.with_file_name("parked");
+        fs::rename(&linked, &parked).unwrap();
+        assert_eq!(layout.validate_endpoints(), Err(LINKED_ENDPOINT));
+        fs::rename(&parked, &linked).unwrap();
+
+        fs::write(
+            linked.join(".git"),
+            "gitdir: ../../north/repo/.git/worktrees/other\n",
+        )
+        .unwrap();
+        assert_eq!(layout.validate_endpoints(), Err(LINKED_RECORD));
+
+        fs::remove_file(linked.join(".git")).unwrap();
+        assert_eq!(layout.validate_endpoints(), Err(LINKED_RECORD));
+        fs::write(admin.join("commondir"), "../other\n").unwrap();
+        assert!(matches!(
+            Layout::inspect(&main, None, None, true, None),
+            Err(LINKED_RECORD)
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn registration_diagnostic_classifies_unsafe_settings_without_echoing_values() {
+        use crate::reader::Library;
+        let (_scratch, main, _linked, _admin) = fixture();
+        // The core refuses the include before executing Git. No include
+        // target is created or read.
+        let value = "private-setting-value";
+        fs::write(
+            main.join(".git/config"),
+            format!("[core]\n bare = false\n[include]\n path = {value}\n"),
+        )
+        .unwrap();
+        let error = Library::preview_family(&main, None).unwrap_err();
+        assert!(error.starts_with("Unsupported or unsafe Git settings"));
+        assert!(!error.contains(value));
     }
 
     #[test]
