@@ -7,29 +7,36 @@
 | Find Repositories | A scoped result identifies one candidate. No registration, history ticket or sibling grant follows. |
 | Add Folder, family confirmation and Work | Family verification must pass before ordinary reads can consult the worktree list. An unavailable member can block this route even if the selected checkout passed discovery. |
 | Read Main Only on macOS | A separate owner-bound folder choice and confirmation can authorize a bounded HEAD inspection. Initial registration saves a single main-only receipt. Reopening requires fresh consent and verification. |
-| Open Main Once… | Hidden macOS checks only. One temporary HEAD session, with no registration, history authority on restart or change to the workspace revision. |
+| Open Main Once… on macOS | A fresh native choice and confirmation allow one temporary HEAD session. Closing discards the session. No registration or change to the workspace revision. |
 
-In ordinary Manager, a family refusal can point to **Read Main Only…**.
-The app cannot infer the cause from a successful path query. It does
-not automatically retry, use an old picker result, change linked records
-or offer to repair or remove anything.
+In ordinary Manager, a family refusal can point to **Open Main Once…**.
+The message does not diagnose a particular sibling. The app cannot
+automatically retry, reuse a folder choice or remove a linked record.
 
-## Unsaved transition under test
+## Temporary and saved reads
 
-The standard macOS Organizer exercises the new action only in its
-existing hidden, disposable main-check profile, on the primary window,
-before any local receipt exists. The renderer supplies neither a path nor
-an approval. The hidden picker and decision are scripted. The native
-host checks the exact generated location, expected branch, synthetic tip
-and admin labels. Normal profiles reject the action before consuming any
-current review. Other roles and Windows receive no new authority.
+In a standard macOS Organizer, activate **Open Main Once…** in the
+primary Manager toolbar. Choose the main checkout itself. The second
+sheet shows the exact directory and describes access to shared metadata,
+refs and temporary private object copies. Cancel is the default.
+Only the person at that window can confirm the scope. The renderer
+supplies neither a path nor a decision. Both sheets must belong to the
+same live native window and request. Each sheet expires in five minutes.
 
-Opening uses the same directory hold, owner and profile generation,
-bounded main reader, full object verification and continuation proofs
-as Read Main Only. A temporary ticket cannot register a checkout. The
-five-minute read lifetime cannot be extended by paging. Closing discards
-the ticket. The only profile artifact permitted through the unsaved
-checks is the unchanged empty workspace lock.
+The ordinary request (`openOnce`) accepts an empty or populated profile.
+A saved receipt for another checkout cannot supply a path or permission.
+Opening uses the same held directory, owner, profile generation, bounded
+reader, full object checks and page proofs as Read Main Only. Each page
+consumes its own ticket. Paging never extends the five-minute session.
+Cancel, close or restart discards it. A temporary reply contains no saved
+record. It cannot register, replace or forget one.
+
+The hidden test request (`readOnce`) requires a fresh disposable profile
+with revision zero, the exact generated location, branch, tip and admin
+labels. Only this check scripts the picker and decision. Ordinary windows
+reject the test request, and hidden checks reject the ordinary request.
+Neither request is available in secondary windows, on Windows or in
+separate practice roles.
 
 Linked admin names are **Unverified**. A recorded lock may be intentional.
 Other checkout destinations are not resolved by the main-only reader.
@@ -50,6 +57,10 @@ Use the standard locked macOS build and a new, private, external
 
 ```sh
 ./package-macos.sh
+cargo test --release --locked organizer::main_only::
+xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Wextra -Werror -framework AppKit \
+  tests/verify_main_once_sheet.m -o "$SUPER_GIT_DOGFOOD_ROOT/sheet-check"
+"$SUPER_GIT_DOGFOOD_ROOT/sheet-check"
 python3 -IB tests/verify_primary_picker.py
 python3 -IB tests/verify_selected_boundary.py
 ./Organizer.command --check-primary
@@ -66,6 +77,26 @@ shared settings. Git fingerprints are checked around each read phase.
 The other checks cover a malformed opaque pointer, cancellation, Unicode
 folder spelling and a history larger than 10,000 rows. Hidden checks
 cannot establish physical picker, keyboard or accessibility behavior.
+
+The offscreen sheet check exercises the default and key equivalents
+without showing a panel. The populated-profile test starts at native
+publication with verified Git data. It compares the saved receipt,
+profile identity and bytes, tabs, Space, reading position, pinned target
+and draft through cancellation and restart. It also checks two
+different checkout identities with the same tip.
+
+## Physical acceptance on a disposable profile
+
+1. With explicit permission, use a fresh Organizer and two synthetic
+   mains with linked records. Save A through Read Main Only. Keep a
+   separate Work tab, target and draft open.
+2. Tab to Open Main Once. Cancel the chooser, retry and choose B.
+   Cancel the review using Return, keypad Enter and Escape on separate
+   attempts. Check focus returns to the initiating control after Close.
+3. Have the owner confirm B. Verify the exact HEAD, Unverified records,
+   paging, expiry and close. A secondary window must not be able to
+   start or continue this read. No B receipt should appear after restart.
+   Recheck A and the original Work state.
 
 ## Before a real rollout
 

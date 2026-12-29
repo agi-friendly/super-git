@@ -451,13 +451,20 @@ separately. No AppKit data is required.
 
 ### Read Main Only on macOS
 
-In the standard **Organizer** window, use **Read Main Only…** beside
-**Add Folder…** when you need the main checkout's HEAD history and cannot
-verify a linked folder. Some family errors suggest this route. The
-suggestion cannot reopen the last selection, diagnose a particular
-sibling or start a read. Select the main folder again and confirm its
-separate scope. A successful search preview does not establish that a
-family-wide read is safe.
+In the primary standard **Organizer** window, choose **Manager → Open
+Main Once…** for a temporary look at the main checkout's HEAD history.
+Choose the main folder itself, check the exact path and scope in the
+separate macOS sheet, then explicitly choose **Open Main Once**. The
+default is **Cancel**. The five-minute session ends when you close it or
+quit. No registration is saved. A previously saved main can be different.
+
+A family error may suggest this action. It cannot reuse the previous
+folder choice, diagnose a particular sibling or start the read. A
+successful search preview does not establish that a family-wide read is
+safe.
+
+For a separate, saved record choose **Read Main Only…** in Manager.
+Both modes use the same HEAD reader, page controls and limits.
 
 1. Choose **Choose Main Folder…** and select the main checkout itself.
    The chooser opens in the active Organizer window. Check the exact
@@ -508,9 +515,8 @@ python3 -IB tests/verify_primary_picker.py
 ```
 
 The [single-checkout transition check](SELECTED-CHECKOUT.md) exercises
-an unsaved HEAD read on generated examples in the same Organizer. **Open
-Main Once…** is restricted to the hidden check. It is unavailable in
-ordinary windows.
+the unsaved HEAD reader using a separate hidden test request. It cannot
+approve a folder in an ordinary window.
 
 ### Compare registered worktree HEADs
 

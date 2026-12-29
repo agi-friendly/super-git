@@ -95,7 +95,7 @@ function harness() {
     }, dismiss, allowOnce);
   }
   const host = state => LogApp.prototype.managerHost.call(state);
-  return { calls, responses, document, root, find, reply, advance, events, timers, direct, canReadMain, mainReply, host,
+  return { calls, responses, document, root, find, reply, advance, events, timers, direct, MainOnly, canReadMain, mainReply, host,
     sleep: ms => { wall += ms; }, start: large => new PrimaryLogs(1, large), launchPrimaryLogs };
 }
 
@@ -911,8 +911,9 @@ test("a retired temporary picker cannot publish or race a new dialog and errors 
   assert.deepEqual(h.calls, [readOnce, "dismiss", readOnce]);
 });
 
-test("the Organizer refuses read once before native dispatch outside a fresh hidden check", async () => {
-  for (const [check, direct_check, revision] of [[false,false,0], [true,false,0], [false,true,0], [true,true,1]]) {
+test("the Organizer refuses mixed roles and keeps the hidden picker limited to its first revision", async () => {
+  for (const [check, direct_check, revision] of [[true,false,0], [false,true,0], [true,true,1],
+    [false,undefined,0], [undefined,false,0], [false,false,-1], [false,false,1.5]]) {
     const h = harness();
     const workspace = {revision, entries:[], tabs:[], spaces:[], target:null, viewing:null};
     const app = {workspace, manager:{visible:true}, managerJob:0, saving:Promise.resolve(),
@@ -929,9 +930,136 @@ test("the Organizer refuses read once before native dispatch outside a fresh hid
     info:{direct_main:true, check:true, direct_check:true, workspace}};
   const host = h.host(app);
   h.responses.push(() => ({workspace:{revision:0}, direct:onceLog}));
+  await assert.rejects(host.mainOnly({kind:"openOnce"}));
   assert.equal(await host.mainOnly(readOnce), onceLog);
   assert.equal(workspace.revision, 0);
   workspace.revision = 1;
   await assert.rejects(host.mainOnly(readOnce));
   assert.deepEqual(h.calls, [{revision:0, kind:"mainOnly", action:readOnce}]);
+});
+
+function ordinaryMain(revision, overrides = {}) {
+  const h = harness();
+  const workspace = {
+    revision, entries:[{id:1, reading:{scope:"HEAD", first:9}}], tabs:[1], target:1, viewing:1,
+    spaces:[{name:"Review", members:[1]}],
+  };
+  const app = {workspace, manager:{visible:true}, managerJob:0, saving:Promise.resolve(),
+    info:{direct_main:true, check:false, direct_check:false, workspace, ...overrides}};
+  return {h, app, workspace, host:h.host(app)};
+}
+
+test("ordinary one-time reads dispatch openOnce with no inputs and require an explicit native role", async () => {
+  for (const flag of ["secondary", "practice", "primary_logs", "sealed_changes", "manager_branches",
+    "selected_example", "fetch_example", "workspace_writer", "stage_trial", "sample_changes",
+    "direct_finder", "file_statistics", "patch_export", "selected_files"]) {
+    assert.equal(ordinaryMain(0, {[flag]:true}).host.readOnceMode, undefined);
+  }
+  assert.equal(ordinaryMain(0, {direct_main:undefined}).host.mainOnly, undefined);
+  for (const revision of [0, 7]) {
+    const {h, host, workspace} = ordinaryMain(revision);
+    assert.equal(host.readOnceMode, "ordinary");
+    Object.freeze(workspace);
+    for (const action of [{kind:"openOnce"}, {...readOnce, path:"/fixture"}, {...readOnce, approved:true}]) {
+      await assert.rejects(host.mainOnly(action));
+    }
+    h.responses.push(() => ({workspace:{revision}, direct:emptyMain}));
+    assert.equal(await host.mainOnly(readOnce), emptyMain);
+    assert.deepEqual(h.calls, [{revision, kind:"mainOnly", action:{kind:"openOnce"}}]);
+  }
+});
+
+test("choosing a different main once preserves the saved receipt, tabs, pin, space and reading position", async () => {
+  const {h, host, workspace} = ordinaryMain(9);
+  const before = JSON.stringify(workspace);
+  Object.freeze(workspace);
+  const saved = {...mainRecord, saved:{...item, path:"/fixture/Previous", head:"e".repeat(40)}};
+  for (const direct of [saved, oncePage, onceTail, saved]) {
+    h.responses.push(() => ({workspace:{revision:9}, direct}));
+  }
+  const dialog = new h.MainOnly(host.mainOnly, host.cancel, true);
+  const trigger = h.document.createElement("button");
+  trigger.isConnected = true;
+  dialog.open(trigger);
+  await dialog.settled;
+  assert.equal(h.find(".mgr-path").textContent, saved.saved.path);
+  dialog.close();
+  await dialog.settled;
+  dialog.openOnce(trigger);
+  dialog.open(trigger);
+  await dialog.settled;
+  assert.equal(h.find(".mgr-path").textContent, item.path);
+  assert.equal(h.find("#main-only-ready").attributes.role, "status");
+  assert.equal(h.document.activeElement, h.find(".primary-list"));
+  assert.equal(h.find("#main-only-register, #main-only-pick, #main-only-forget"), undefined);
+  h.find(".primary-list").onkeydown({key:"ArrowRight", preventDefault(){}});
+  await dialog.settled;
+  assert.equal(h.find("#main-only-next").disabled, true);
+  h.find("#main-only").onkeydown({key:"Escape", preventDefault(){}});
+  await dialog.settled;
+  assert.equal(h.document.activeElement, trigger);
+  dialog.open(trigger);
+  await dialog.settled;
+  assert.equal(h.find(".mgr-path").textContent, saved.saved.path);
+  assert.equal(h.find(".primary-list"), undefined);
+  assert.equal(JSON.stringify(workspace), before);
+  assert.deepEqual(h.calls.map(request => request.action ?? request),
+    [{kind:"list"}, "dismiss", {kind:"openOnce"}, {kind:"page",ticket:"one",direction:"next"},
+      "dismiss", {kind:"list"}]);
+});
+
+test("ordinary one-time reads reject profile drift before dispatch and before publication", async () => {
+  for (const early of [true, false]) {
+    const {h, app, host, workspace} = ordinaryMain(5);
+    h.responses.push(() => {
+      if (!early) workspace.revision++;
+      return {workspace:{revision:5}, direct:onceLog};
+    });
+    if (early) app.saving = Promise.resolve().then(() => { workspace.revision++; });
+    await assert.rejects(host.mainOnly(readOnce));
+    assert.equal(workspace.revision, 6);
+    assert.equal(h.calls.length, Number(!early));
+  }
+
+  const {h, host, workspace} = ordinaryMain(7);
+  for (const direct of [mainRecord, initialMain, {...oncePage, saved:item}, {...oncePage, review:{item}}]) {
+    h.responses.push(() => ({workspace:{revision:7}, direct}));
+    await assert.rejects(host.mainOnly(readOnce));
+    assert.equal(workspace.revision, 7);
+  }
+  h.responses.push(() => ({workspace:{revision:7}, direct:{...onceTail, saved:item}}));
+  await assert.rejects(host.mainOnly({kind:"page", direction:"next", ticket:"one"}));
+});
+
+test("registering a receipt on an ordinary profile leaves the one-time picker independent", async () => {
+  const {h, host, workspace} = ordinaryMain(3);
+  h.responses.push(() => ({workspace:{revision:4}, direct:initialMain}),
+    () => ({workspace:{revision:4}, direct:onceLog}));
+  await host.mainOnly({kind:"register", token:"registration"});
+  assert.equal(workspace.revision, 4);
+  assert.equal(await host.mainOnly(readOnce), onceLog);
+  assert.deepEqual(h.calls.at(-1), {revision:4, kind:"mainOnly", action:{kind:"openOnce"}});
+  assert.equal(workspace.revision, 4);
+});
+
+test("one-time notices allow exact public guidance but never native error details", async () => {
+  const limit = "Cannot verify this HEAD history within the isolated reader limits (128 MiB stored, 200,000 objects).";
+  const changed = "The selected checkout, refs or object store changed. Select the main again. " +
+    "If the saved entry is outdated, forget only that entry before registering again.";
+  const unsupported = "Cannot verify the main checkout and its local refs.";
+  for (const message of [limit, changed, unsupported, limit + " /private/suffix"]) {
+    const {h, host} = ordinaryMain(4);
+    const dialog = new h.MainOnly(host.mainOnly, host.cancel, true);
+    h.responses.push(() => Promise.reject(message));
+    dialog.openOnce(h.document.createElement("button"));
+    await dialog.settled;
+    const alert = h.find(".mgr-alert");
+    assert.equal(alert.attributes.role, "alert");
+    if (message === limit) assert.equal(alert.textContent, limit);
+    else if (message === changed) assert.equal(alert.textContent, "The selected checkout changed. Choose the main folder again.");
+    else if (message === unsupported) assert.match(alert.textContent, /1–99/);
+    else assert.doesNotMatch(alert.textContent, /private|200,000/);
+    assert.equal(h.find(".primary-list, #main-only-pick, #main-only-register, #main-only-forget"), undefined);
+    assert.equal(h.calls.length, 1);
+  }
 });

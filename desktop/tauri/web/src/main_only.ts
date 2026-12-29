@@ -17,6 +17,39 @@ function canReadMain(info: AppInfo) {
     !info.manager_branches && !info.selected_example;
 }
 
+// Only the macOS primary Organizer supplies both native flags. Never
+// treat an absent flag or a mixed example/check role as an ordinary run.
+function mainOnceMode(info: AppInfo): ReadOnceMode | undefined {
+  if (!canReadMain(info) || info.direct_finder || info.stage_trial || info.sample_changes ||
+      info.sealed_restart || info.primary_large || info.selected_files || info.file_statistics || info.patch_export) return;
+  if (info.check === true && info.direct_check === true) return "check";
+  if (info.check === false && info.direct_check === false) return "ordinary";
+  return undefined;
+}
+
+// Keep the saved-entry recovery advice and unexpected bridge diagnostics
+// out of a one-time read, including errors from a later page.
+const onceNotices = new Set([
+  "Choose the exact local main folder. Aliases, linked folders and redirected paths are unavailable.",
+  "Cannot verify the full history within the 10,000-row and 4 MiB index limits. No partial history was opened.",
+  "Cannot verify this HEAD history within the isolated reader limits (128 MiB stored, 200,000 objects).",
+  "The request or history exceeds the reader limits.",
+  "Could not complete the Main Only folder choice. Try again from the active Organizer window.",
+  "The review or page is no longer current. Reopen the main checkout.",
+]);
+
+function onceNotice(error: unknown) {
+  if (error === "Cannot verify the main checkout and its local refs.") {
+    return "Could not verify the shared Git metadata. Choose a local SHA-1 main on a branch with 1–99 supported linked records.";
+  }
+  if (error === "The selected checkout, refs or object store changed. Select the main again. " +
+      "If the saved entry is outdated, forget only that entry before registering again.") {
+    return "The selected checkout changed. Choose the main folder again.";
+  }
+  if (typeof error === "string" && onceNotices.has(error)) return error;
+  return "Could not verify this checkout. Close and choose the exact local main folder again.";
+}
+
 function sameMain(a: PrimaryItem | null, b: PrimaryItem | null) {
   return a && b ? a.path === b.path && a.id === b.id && a.branch === b.branch && a.head === b.head : a === b;
 }
@@ -230,7 +263,7 @@ class MainOnly {
       this.pending = undefined;
       this.state = undefined;
       this.clearLifetime();
-      this.render(this.once ? "Could not verify this checkout. Close and try again." :
+      this.render(this.once ? onceNotice(error) :
         typeof error === "string" && error ? error :
         "Could not verify the main checkout. Close and try again.");
     });
@@ -266,8 +299,15 @@ class MainOnly {
       const side = managerNode("aside", "mgr-side");
       side.append(primarySummary(log.item));
       const rows = managerNode("section", "mgr-panel");
-      rows.append(managerNode("span", "mgr-muted", "HEAD only · " + (log.mode === "paged"
-        ? "Full verification per page" : "In-memory index") + " · Expires after five minutes"));
+      const mode = log.mode === "paged" ? "Full verification per page" : "In-memory index";
+      const status = managerNode("span", "mgr-muted", this.once
+        ? "Read once · HEAD only · " + mode + " · Expires five minutes after confirmation"
+        : "HEAD only · " + mode + " · Expires after five minutes");
+      if (this.once) {
+        status.id = "main-only-ready";
+        status.setAttribute("role", "status");
+      }
+      rows.append(status);
       primaryPage(rows, log, (label, direction) => button(direction, label, () =>
         this.run({ kind: "page", ticket: log.ticket, direction })));
       body.append(side, rows);

@@ -866,17 +866,11 @@ impl Organizer {
             {
                 return Err(finder::PRACTICE_ONLY.into());
             }
-            // Reject a hidden-only action before it can cancel a live
-            // choice, consume a pending family or move the generation.
             #[cfg(target_os = "macos")]
-            if matches!(
-                request,
-                Request::MainOnly {
-                    action: main_only::Action::ReadOnce {}
+            if let Request::MainOnly { action } = &request {
+                if !self.allow_main_action(action, &state, revision, window) {
+                    return Err(INVALID.into());
                 }
-            ) && (!self.direct_check() || revision != 0 || state.model.snapshot().revision != 0)
-            {
-                return Err(INVALID.into());
             }
             if generation <= state.generation {
                 return Err(STALE.into());
@@ -965,7 +959,9 @@ impl Organizer {
         }
         match prepared {
             #[cfg(target_os = "macos")]
-            Prepared::Direct(read) => return main_only::publish(&mut state, key, *read),
+            Prepared::Direct(read) => {
+                return main_only::publish(&mut state, key, *read, self.main_mode.as_ref())
+            }
             #[cfg(windows)]
             Prepared::Dismissed => (),
             #[cfg(windows)]

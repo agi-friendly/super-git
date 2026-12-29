@@ -10,6 +10,7 @@ fn no_path_scope_or_owner_overrides_are_deserializable() {
         json!({"kind":"list"}),
         json!({"kind":"pick"}),
         json!({"kind":"readOnce"}),
+        json!({"kind":"openOnce"}),
         json!({"kind":"forget"}),
         json!({"kind":"register","token":"example"}),
         json!({"kind":"paged","token":"example"}),
@@ -121,7 +122,8 @@ fn only_the_exact_main_window_owns_an_unexpired_review() {
     assert!(publish(
         &mut manager.lock().unwrap(),
         &owner,
-        PreparedRead::Review(expired)
+        PreparedRead::Review(expired),
+        manager.main_mode.as_ref()
     )
     .is_err());
     let approve = || Request::MainOnly {
@@ -184,14 +186,15 @@ fn only_the_exact_main_window_owns_an_unexpired_review() {
     assert!(ticket.check("another", &generation, 0).is_err());
     assert!(ticket.check(&owner, "other profile", 0).is_err());
     assert!(ticket.check(&owner, &generation, 1).is_err());
-    assert!(ticket.can_continue(&paged(), None, true));
-    assert!(!ticket.can_continue(&paged(), None, false));
+    let check = Mode::Check(base.join("sample"));
+    assert!(ticket.can_continue(&paged(), None, Some(&check)));
+    assert!(!ticket.can_continue(&paged(), None, Some(&Mode::Ordinary)));
     assert!(!ticket.can_continue(
         &Action::Register {
             token: "ticket".into()
         },
         None,
-        true
+        Some(&check)
     ));
     ticket.expires = Instant::now();
     manager.lock().unwrap().direct = Some(ticket);
@@ -256,7 +259,7 @@ fn ordinary_session_cannot_request_the_unsaved_synthetic_scope() {
         "Cannot verify matching linked worktree pointers. Check the family in a trusted Git tool.",
     ] {
         let notice = manager.add_folder_notice(reason.to_owned());
-        assert!(notice.starts_with(reason) && notice.contains("Read Main Only"));
+        assert!(notice.starts_with(reason) && notice.contains("Open Main Once"));
     }
     assert_eq!(manager.add_folder_notice(STALE.into()), STALE);
     assert!(!manager.temporary_allowed(0, None));
