@@ -84,6 +84,8 @@ interface AppInfo {
   workspace: WorkspaceSnapshot | null;
   scan_available: boolean;
   direct_finder: boolean;
+  direct_main?: boolean;
+  direct_check?: boolean;
   sample_changes: boolean;
   sealed_changes?: boolean;
   sealed_restart?: boolean;
@@ -109,7 +111,7 @@ interface Window {
     info(): Promise<AppInfo>;
     read(generation: number, request: ReadRequest): Promise<Page>;
     cancel(generation: number): Promise<void>;
-    organize(revision: number, request: OrganizerRequest): Promise<{ workspace: WorkspaceSnapshot; proposal: CatalogProposal | null; finder?: FinderReview | null; primary?: PrimaryResult | null }>;
+    organize(revision: number, request: OrganizerRequest): Promise<{ workspace: WorkspaceSnapshot; proposal: CatalogProposal | null; finder?: FinderReview | null; primary?: PrimaryResult | null; direct?: MainResult | null }>;
     dismiss(): Promise<void>;
     remember(offset: number, first: number, pixel: number): Promise<WorkspaceReading>;
     revision(generation: number, request: RevisionRequest): Promise<RevisionReply>;
@@ -149,6 +151,7 @@ interface Window {
 
 type OrganizerRequest =
   | {kind: "primary"; action: PrimaryAction}
+  | {kind: "mainOnly"; action: MainAction}
   | {kind: "layout"; action: WorkspaceAction}
   | {kind: "pick"; scan: boolean}
   | {kind: "more"; token: string}

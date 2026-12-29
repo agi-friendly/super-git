@@ -87,6 +87,7 @@ interface FinderReview {
 }
 interface ManagerHost {
   heads?: WorktreeHeads;
+  mainOnly?: MainSend;
   finder?: {
     search(): Promise<FinderReview | null>;
     more(token: string): Promise<FinderReview | null>;
@@ -292,6 +293,7 @@ class RepoManager {
   readonly tracking?: TrackingPane;
   readonly branches?: BranchPane;
   private readonly heads?: WorktreeTable;
+  private readonly mainOnly?: MainOnly;
   private readonly root = ui("manager");
   private readonly main = document.querySelector("main")!;
   private readonly tabs = ui("repos");
@@ -314,6 +316,7 @@ class RepoManager {
 
   constructor(private state: WorkspaceSnapshot, private readonly host: ManagerHost) {
     if (host.heads) this.heads = new WorktreeTable();
+    if (host.mainOnly && !host.fixedExamples) this.mainOnly = new MainOnly(host.mainOnly, host.cancel);
     if (host.branches) this.branches = new BranchPane(host.branches);
     if (host.tracking) this.tracking = new TrackingPane(() => this.state, host.tracking, snapshot => this.refresh(snapshot));
     this.alert.id = "manager-alert";
@@ -340,12 +343,16 @@ class RepoManager {
     while (this.inFlight) await this.inFlight;
     await this.tracking?.settled();
     await this.branches?.settled();
+    await this.mainOnly?.settled;
   }
 
   refresh(snapshot: WorkspaceSnapshot) {
     if (snapshot.revision < this.state.revision) return;
     this.heads?.close();
-    if (snapshot.revision !== this.state.revision) this.branches?.close();
+    if (snapshot.revision !== this.state.revision) {
+      this.branches?.close();
+      this.mainOnly?.close();
+    }
     this.state = snapshot;
     this.render();
   }
@@ -430,6 +437,7 @@ class RepoManager {
       return;
     }
     this.heads?.close();
+    if (this.mainOnly?.active) return;
     if (this.checking) this.cancelReview();
     this.message();
     this.root.hidden = !manager;
@@ -827,6 +835,15 @@ class RepoManager {
         ? "Work Changes Practice · Only the two generated worktrees are available."
         : "Fetch Practice · Only the four generated worktrees are available."));
       else actions.append(managerButton("Add Folder…", () => this.pick(false), "", "manager-add"));
+      if (this.mainOnly) {
+        const main = managerButton("Read Main Only…", () => {
+          if (!this.visible || this.inFlight || this.state !== s || !main.isConnected) return;
+          this.mainOnly?.open(main);
+        }, "Read the checked-out branch of one main checkout without opening linked folders", "manager-main-only");
+        main.setAttribute("aria-haspopup", "dialog");
+        main.disabled = this.checking;
+        actions.append(main);
+      }
       const finder = this.host.finder;
       if (finder) {
         actions.append(managerButton("Find Repositories…", () => this.check(() => finder.search()),

@@ -27,6 +27,17 @@ A small log can use a memory index. The larger generated example has
 a one-use offer for repeated private reads. Registration, offer and
 page tickets are distinct. Neither mode can supply a Workspace member.
 
+In the standard macOS Organizer, [Read Main Only](../desktop/tauri/README.md#read-main-only-on-macos)
+shares these object, cursor, expiry and display contracts. A separate
+typed action on the existing Manager channel owns a single-use native
+session. A folder and approval come only from the launcher. An isolated
+main reader supplies a complete count, index or checked page and fresh
+manifest evidence. The Manager publishes under its generation fence.
+Save the optional main_record in the same atomic profile transaction as
+other local metadata. It stores display fields and fingerprints, never
+a Workspace member, log rows, an object copy or a reusable approval.
+The example profiles and the private process protocols remain distinct.
+
 ### Branch and worktree experiment
 
 [Branch Practice](../desktop/tauri/branch-practice/README.md) has its own

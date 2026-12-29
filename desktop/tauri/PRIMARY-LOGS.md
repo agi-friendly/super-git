@@ -179,12 +179,14 @@ time. Cold means fresh object isolation and verification, not a cleared
 OS file cache. Core times exclude desktop process startup. Tiny synthetic
 trees cannot predict the cost on a large store.
 
-## Before broader use
+## Separate standard route
 
-An ordinary build still rejects these profiles. Before considering a
-general role, replace the example constants with explicit owner selection,
-review a count-based choice without relying on a failed index build, handle
-partial last pages and test the actual supported ref layouts and clocks.
+The standard macOS [Read Main Only](README.md#read-main-only-on-macos)
+action rejects the example profiles and worker messages. It uses an
+independent native picker, confirmation, per-profile receipt and private
+reader. It verifies the actual commit count and supports partial last
+pages. No example path, tip, expected count or approval is imported.
+
 Keep the full-store limit. A bounded native traversal for larger packs
 would need an independent object and reachability verification contract
 before it could replace any existing check. Network and removable volumes

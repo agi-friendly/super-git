@@ -365,6 +365,58 @@ run bypasses the OS picker and uses the same proposal and registration
 controls. Test the real picker, IME, accessibility and native dragging
 separately. No AppKit data is required.
 
+### Read Main Only on macOS
+
+In the standard **Organizer** window, use **Read Main Only…** beside
+**Add Folder…** when you need the main checkout's HEAD history and cannot
+verify a linked folder. A failed family check never starts this operation.
+
+1. Choose **Choose Main Folder…** and select the main checkout itself.
+   Read the exact directory and scope in the separate macOS confirmation.
+   Cancel is the default. The selection and directory handle must still
+   agree when you choose **Read Main Only**.
+2. Check the name, path, branch and full HEAD. Each linked admin name
+   is marked **⚠ Unverified**. A lock marker can protect an offline
+   checkout. No linked folder is opened or diagnosed.
+3. Use **Register Main Only** to save one local record and inspect HEAD.
+   Histories through 10,000 commits must fit a verified 4 MiB memory
+   index. Longer histories require **Read 100 at a time**. Each page
+   repeats the full private object check and can be slow. Use Left and
+   Right, Home and End in the list. The last page can have fewer rows.
+4. Close with Escape. To reopen, choose the same folder and confirm again.
+   The five-minute read is never restored. If a checkout, HEAD, ref or
+   linked record changed, review the folder again after using **Forget
+   main-only entry**. This removes only that local record. It cannot
+   delete files or repair worktrees.
+
+The record is separate from the full catalog, Work tabs, saved spaces,
+working status, Work Target and draft. There is no automatic opening on
+restart. This route cannot authorize any other operation. Try a fresh
+profile with `./Organizer.command --fresh`. Older versions may refuse
+the optional profile field. Forget the entry in this build before
+downgrading, or keep the original closed profile separate.
+
+This first scope requires a local SHA-1 main with a symbolic branch,
+1–99 supported linked admin records and the [bounded ref and object
+layout](PRIMARY-LOGS.md#proof-boundary). Store limits include 128 MiB
+on disk, 200,000 objects and 256 MiB expanded. The 64 KiB private request
+limit may reject a large ref inventory sooner. A short history exceeding
+the index budget, unsupported settings, a lock or a damaged shared store
+will stop the read. Never interpret an unavailable record as a cleanup
+recommendation. Windows, example builds and copied AppKit profiles do
+not provide this action.
+
+From this directory use a new private external test root and a locked
+standard macOS package. The two checks script only the picker and decision.
+They exercise the real hidden app, Git readers, cancellation and restart.
+Test the visible macOS dialogs separately with a disposable checkout.
+
+```sh
+python3 -IB tests/verify_primary_picker.py
+./Organizer.command --check-primary
+./Organizer.command --check-primary --large
+```
+
 ### Compare registered worktree HEADs
 
 In the primary standard Organizer or Manager Practice, go to Manager,

@@ -20,6 +20,8 @@ pub use index::{build_index, observe, Index, Seed, Witness};
 #[cfg(test)]
 mod bench;
 #[cfg(test)]
+mod count_tests;
+#[cfg(test)]
 mod index_tests;
 #[cfg(test)]
 mod tag_tests;
@@ -30,6 +32,7 @@ use crate::Result;
 
 const UNAVAILABLE: &str = "Cannot verify the primary checkout's local history.";
 const LIMIT: &str = "The primary checkout exceeds the isolated history limits.";
+const BYTES: usize = 4 * 1024 * 1024;
 const RECORD: usize = 256 * 1024;
 const PARENTS: usize = 128;
 const MAX_FILES: usize = 16_384;
@@ -51,6 +54,26 @@ pub struct Page {
     pub next: Option<usize>,
     pub next_sha: Option<String>,
     pub next_parents: Option<Vec<String>>,
+}
+
+// Bound JSON expansion before allocating the private worker reply. This also
+// leaves space for framing within the existing five MiB pipe limit.
+struct Budget(usize);
+impl Write for Budget {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0 = self
+            .0
+            .checked_sub(bytes.len())
+            .ok_or_else(|| invalid(LIMIT))?;
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn check_encoded(value: &impl Serialize) -> io::Result<()> {
+    serde_json::to_writer(Budget(BYTES), value).map_err(|_| invalid(LIMIT))
 }
 
 fn hex(name: &str, width: usize) -> bool {
@@ -428,7 +451,10 @@ fn check_page_records(bytes: &[u8]) -> io::Result<()> {
     let mut size = 0;
     for (n, field) in text.split_terminator('\0').enumerate() {
         size += field.len() + 1;
-        if size > RECORD || (n % 9 == 1 && field.split_ascii_whitespace().count() > PARENTS) {
+        if n >= (PAGE_SIZE + 1) * 9
+            || size > RECORD
+            || (n % 9 == 1 && field.split_ascii_whitespace().count() > PARENTS)
+        {
             return Err(invalid(LIMIT));
         }
         if n % 9 == 8 {
@@ -441,15 +467,39 @@ fn check_page_records(bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+fn parse_count(bytes: &[u8]) -> io::Result<usize> {
+    std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|text| text.strip_suffix('\n'))
+        .filter(|text| !text.starts_with('0') && text.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|text| text.parse::<usize>().ok())
+        .filter(|count| (1..=MAX_OBJECTS).contains(count))
+        .ok_or_else(|| invalid(UNAVAILABLE))
+}
+
+fn private_count(admin: &Path, head: &str, deadline: Instant) -> Result<usize> {
+    let result = git(admin, &["rev-list", "--count", head, "--"], 32, deadline)?;
+    Ok(parse_count(&result)?)
+}
+
+/// Only an exact count of the approved HEAD can justify offering a longer
+/// walk. Failure to build an index may instead signal corruption or drift.
+pub fn count(grant: &Primary) -> Result<usize> {
+    verify(grant)?;
+    let total = with_private(
+        &grant.path,
+        &grant.head,
+        &grant.refs,
+        &grant.tags,
+        |admin, _, deadline| private_count(admin, &grant.head, deadline),
+    )?;
+    verify(grant)?;
+    Ok(total)
+}
+
 fn page(admin: &Path, head: &str, offset: usize, oldest: bool, deadline: Instant) -> Result<Page> {
     let (offset, total) = if oldest {
-        let result = git(admin, &["rev-list", "--count", head, "--"], 32, deadline)?;
-        let total = std::str::from_utf8(&result)
-            .ok()
-            .and_then(|text| text.strip_suffix('\n'))
-            .and_then(|text| text.parse::<usize>().ok())
-            .filter(|count| (1..=MAX_OBJECTS).contains(count))
-            .ok_or_else(|| invalid(UNAVAILABLE))?;
+        let total = private_count(admin, head, deadline)?;
         ((total - 1) / PAGE_SIZE * PAGE_SIZE, Some(total))
     } else {
         (offset, None)
@@ -474,7 +524,7 @@ fn page(admin: &Path, head: &str, offset: usize, oldest: bool, deadline: Instant
             head,
             "--",
         ],
-        4 * 1024 * 1024,
+        BYTES as u64,
         deadline,
     )?;
     check_page_records(&bytes)?;
@@ -484,9 +534,11 @@ fn page(admin: &Path, head: &str, offset: usize, oldest: bool, deadline: Instant
         || commits.len() > PAGE_SIZE + 1
         || (offset == 0 && commits[0].sha != head)
         || total.is_some_and(|count| offset + commits.len() != count)
-        || commits
-            .iter()
-            .any(|row| !oid(&row.sha) || !seen.insert(&row.sha))
+        || commits.iter().any(|row| {
+            !oid(&row.sha)
+                || !seen.insert(&row.sha)
+                || row.parents.iter().any(|id| !oid(id) || seen.contains(id))
+        })
     {
         return Err(invalid(UNAVAILABLE).into());
     }
@@ -501,14 +553,18 @@ fn page(admin: &Path, head: &str, offset: usize, oldest: bool, deadline: Instant
     } else {
         (None, None, None)
     };
-    Ok(Page {
+    let result = Page {
         offset,
         total,
         commits,
         next,
         next_sha,
         next_parents,
-    })
+    };
+    // Git's NUL-delimited output can fit while the JSON-escaped page
+    // (including the continuation witness) would overflow its budget.
+    check_encoded(&result)?;
+    Ok(result)
 }
 
 /// Require the exact primary observation on both sides of the isolated read.
@@ -809,6 +865,7 @@ mod tests {
                 fs::write(slot.join(marker), b"opaque\0never resolved").unwrap();
             }
             let grant = super::super::catalog::inspect_primary(&root).unwrap();
+            assert_eq!(super::count(&grant).unwrap(), count);
             let sample = tempfile::tempdir().unwrap();
             let start = Instant::now();
             let copied =

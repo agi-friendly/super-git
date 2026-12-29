@@ -3,7 +3,6 @@
 use super::*;
 
 const ROWS: usize = 10_000;
-const BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,22 +72,6 @@ fn checksum(raw: &str, source: &Witness) -> [u8; 32] {
     hash.finalize().into()
 }
 
-// Bound JSON expansion before allocating the private worker reply. This also
-// leaves space for framing within the existing five MiB pipe limit.
-struct Budget(usize);
-impl Write for Budget {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0 = self
-            .0
-            .checked_sub(bytes.len())
-            .ok_or_else(|| invalid(LIMIT))?;
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 pub fn build_index(grant: &Primary) -> Result<Seed> {
     verify(grant)?;
     let seed = with_private(
@@ -131,7 +114,7 @@ pub fn build_index(grant: &Primary) -> Result<Seed> {
                 source,
                 raw,
             };
-            serde_json::to_writer(Budget(BYTES), &seed).map_err(|_| invalid(LIMIT))?;
+            check_encoded(&seed)?;
             Ok(seed)
         },
     )?;
@@ -197,7 +180,7 @@ impl Seed {
         {
             return Err(invalid(UNAVAILABLE).into());
         }
-        serde_json::to_writer(Budget(BYTES), &self).map_err(|_| invalid(LIMIT))?;
+        check_encoded(&self)?;
         let ends = offsets(&self.raw, &grant.head)?;
         Ok(Index {
             source: self.source,
@@ -272,7 +255,7 @@ impl Index {
             next_sha,
             next_parents,
         };
-        serde_json::to_writer(Budget(BYTES), &result).map_err(|_| invalid(LIMIT))?;
+        check_encoded(&result)?;
         if observe_now()? != self.source {
             return Err(invalid(UNAVAILABLE).into());
         }

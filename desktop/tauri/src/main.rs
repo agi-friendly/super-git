@@ -125,6 +125,10 @@ impl Host {
 
 #[derive(Serialize)]
 struct AppInfo {
+    #[cfg(target_os = "macos")]
+    direct_main: bool,
+    #[cfg(target_os = "macos")]
+    direct_check: bool,
     key: String,
     repos: Vec<Repository>,
     check: bool,
@@ -181,6 +185,10 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
     // A standalone Practice log or secondary window has no organizer grant.
     let example = !ISOLATED_LAB && i == 0 && host.organizer.as_ref().is_some_and(|m| m.practice());
     Ok(AppInfo {
+        #[cfg(target_os = "macos")]
+        direct_main: i == 0 && host.organizer.as_ref().is_some_and(|o| o.direct_main()),
+        #[cfg(target_os = "macos")]
+        direct_check: i == 0 && host.organizer.as_ref().is_some_and(|o| o.direct_check()),
         workspace: if i == 0 { workspace } else { None },
         bookmarks: BOOKMARKS && i == 0 && host.organizer.is_some(),
         worktree_heads: STANDARD_ORGANIZER && i == 0 && host.organizer.is_some(),
@@ -592,6 +600,7 @@ fn allowed_entry(mode: Option<&str>) -> bool {
         Some("--primary-logs" | "--manager-branches") => false,
         Some("--work-changes" | "--issue-changes" | "--capture-changes") => false,
         Some("--worker") => true,
+        Some("--main-reader") => cfg!(target_os = "macos") && STANDARD_ORGANIZER,
         Some("--selected-practice") => SELECTION_TRIAL,
         Some("--family-observer" | "--manager-practice") => !ISOLATED_LAB,
         Some("--worktree-reader") => !SELECTION_TRIAL && !cfg!(feature = "fetch-practice"),
@@ -622,6 +631,14 @@ fn run() -> Result<(), String> {
         return Err(DENIED.into());
     }
     timing::enable(check, mode, ISOLATED_LAB || SELECTION_TRIAL || BRANCH_TRIAL);
+    #[cfg(target_os = "macos")]
+    if mode == Some("--main-reader") {
+        return if !check && !test && args.next().is_none() && STANDARD_ORGANIZER {
+            worker::serve_main()
+        } else {
+            Err(DENIED.into())
+        };
+    }
     if let Some(worker @ ("--worker" | "--family-observer" | "--worktree-reader")) = mode {
         return if !check && !test && args.next().is_none() {
             worker::serve(worker == "--family-observer", worker == "--worktree-reader")

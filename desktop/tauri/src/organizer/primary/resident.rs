@@ -1,39 +1,9 @@
 //! The parent owns only a short-lived log projection. Disk checks always
 //! run in fresh children. No private object store or worker survives a call.
 use super::*;
-use std::sync::{mpsc, Arc, Mutex};
-use std::thread;
-
 const CHANGED: &str = "The source or session changed. Choose Open HEAD to verify it again.";
 const INDEX_LIMIT: &str =
     "Could not verify the history or fit it within 10,000 rows and 4 MiB. No rows retained.";
-
-// Only one owner holds the strong reference. Dropping it wakes the timer,
-// which cannot keep the index alive or clear a later opening of the same tip.
-struct Expiring<T> {
-    value: Arc<Mutex<Option<T>>>,
-    _wake: mpsc::Sender<()>,
-}
-
-impl<T: Send + 'static> Expiring<T> {
-    fn new(value: T, until: Instant) -> Result<Self, String> {
-        let value = Arc::new(Mutex::new(Some(value)));
-        let weak = Arc::downgrade(&value);
-        let (wake, rx) = mpsc::channel();
-        thread::Builder::new()
-            .spawn(move || {
-                if rx.recv_timeout(until.saturating_duration_since(Instant::now()))
-                    == Err(mpsc::RecvTimeoutError::Timeout)
-                {
-                    if let Some(current) = weak.upgrade() {
-                        current.lock().unwrap_or_else(|err| err.into_inner()).take();
-                    }
-                }
-            })
-            .map_err(|_| CHANGED)?;
-        Ok(Self { value, _wake: wake })
-    }
-}
 
 pub(in crate::organizer) struct Resident {
     binding: Binding,
@@ -64,38 +34,6 @@ impl Binding {
         }
         Ok(())
     }
-}
-
-// Share one budget across process launches. The existing cancellation
-// flag stops the whole worker tree, including any Git still using scratch.
-pub(super) fn bounded<T>(
-    cancel: &AtomicBool,
-    expires: Instant,
-    work: impl FnOnce() -> Result<T, String>,
-) -> Result<T, String> {
-    let until = expires.min(Instant::now() + Duration::from_secs(20));
-    if cancel.load(Ordering::Acquire) || Instant::now() >= until {
-        return Err(EXPIRED.into());
-    }
-    thread::scope(|scope| {
-        let (wake, rx) = mpsc::channel::<()>();
-        let watch = thread::Builder::new()
-            .spawn_scoped(scope, move || {
-                if rx.recv_timeout(until.saturating_duration_since(Instant::now()))
-                    == Err(mpsc::RecvTimeoutError::Timeout)
-                {
-                    cancel.store(true, Ordering::Release);
-                }
-            })
-            .map_err(|_| CHANGED)?;
-        let result = work();
-        drop(wake);
-        watch.join().map_err(|_| CHANGED)?;
-        if cancel.load(Ordering::Acquire) || Instant::now() >= until {
-            return Err(EXPIRED.into());
-        }
-        result
-    })
 }
 
 impl Resident {

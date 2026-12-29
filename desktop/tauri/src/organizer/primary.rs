@@ -1,13 +1,14 @@
 //! A separate native catalog of primary-only grants. A grant never becomes
 //! a Workspace Member, a log-row ticket, a working target or a family root.
 mod resident;
+use super::primary_common::*;
 use super::{proposal, Organizer, Prepared, Response, State, BUSY, INVALID, STALE};
 use crate::{changes::settings, worker};
 use resident::Resident;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use super_git_core::git::log::{
     self,
     catalog::{inspect_primary, Primary, QuarantinedSlot, TagTip},
@@ -16,12 +17,10 @@ use super_git_core::git::log::{
 use uuid::Uuid;
 
 const UNAVAILABLE: &str = "Cannot verify the main checkout or fit the store within its limits (128 MiB, 200,000 objects). No history was opened.";
-const EXPIRED: &str = "The review or page is no longer current. Reopen the main checkout.";
 const EXAMPLE_HEAD: &str = "d495503433db9477516a7a0fa83de722e4e5ec73";
 const LARGE_HEAD: &str = "f39815fc6880ee37c6930b3ccdf299630a339ab8";
 const REMOTE_TIP: &str = "55cca8320c68f3f1d31de03527d69fe237abc40b";
 const LARGE_COUNT: usize = 10_100;
-const TTL: Duration = Duration::from_secs(300);
 
 fn example(base: &Path, check: bool) -> Result<(), String> {
     let expected = if check {
@@ -261,114 +260,12 @@ pub enum Action {
     },
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Direction {
-    Next,
-    Previous,
-    First,
-    Oldest,
-}
-
-#[derive(Serialize)]
-struct Item {
-    id: usize,
-    name: String,
-    path: PathBuf,
-    branch: String,
-    head: String,
-    slots: Vec<QuarantinedSlot>,
-}
-
-fn item(entry: &Primary) -> Item {
-    Item {
-        id: 0,
-        name: entry.name.clone(),
-        path: entry.path.clone(),
-        branch: entry.branch.clone(),
-        head: entry.head.clone(),
-        slots: entry.slots.clone(),
-    }
-}
-
-#[derive(Serialize)]
-struct Review {
-    item: Item,
-    token: String,
-}
-
-#[derive(Serialize)]
-struct Offer {
-    item: Item,
-    #[serde(rename = "remainingMs")]
-    remaining_ms: u64,
-    token: String,
-    total: usize,
-}
-
-#[derive(Serialize)]
-struct Log {
-    mode: &'static str,
-    item: Item,
-    ticket: String,
-    #[serde(rename = "remainingMs")]
-    remaining_ms: u64,
-    offset: usize,
-    total: Option<usize>,
-    more: bool,
-    commits: Vec<log::LogCommit>,
-}
-
 #[derive(Serialize)]
 pub(super) struct Display {
     saved: Vec<Item>,
     review: Option<Review>,
     offer: Option<Offer>,
     log: Option<Log>,
-}
-
-struct Cursor {
-    offset: usize,
-    first: (String, Vec<String>),
-    next: Option<(String, Vec<String>)>,
-}
-
-impl Cursor {
-    fn from(page: &Page) -> Result<Self, String> {
-        let first = page.commits.first().ok_or(STALE)?;
-        let next = match (page.next, &page.next_sha, &page.next_parents) {
-            (None, None, None) => None,
-            (Some(offset), Some(sha), Some(parents))
-                if offset == page.offset + 100 && page.commits.len() == 100 =>
-            {
-                Some((sha.clone(), parents.clone()))
-            }
-            _ => return Err(STALE.into()),
-        };
-        Ok(Self {
-            offset: page.offset,
-            first: (first.sha.clone(), first.parents.clone()),
-            next,
-        })
-    }
-    fn destination(&self, direction: &Direction) -> Result<(usize, bool), String> {
-        match direction {
-            Direction::First => Ok((0, false)),
-            Direction::Oldest => Ok((0, true)),
-            Direction::Previous if self.offset >= 100 => Ok((self.offset - 100, false)),
-            Direction::Next if self.next.is_some() => Ok((self.offset + 100, false)),
-            _ => Err(EXPIRED.into()),
-        }
-    }
-    fn check(&self, direction: &Direction, after: &Self) -> Result<(), String> {
-        let valid = match direction {
-            Direction::Next => self.next.as_ref() == Some(&after.first),
-            Direction::Previous => after.next.as_ref() == Some(&self.first),
-            Direction::Oldest => after.next.is_none(),
-            Direction::First => after.offset == 0,
-        };
-        valid.then_some(()).ok_or(STALE.into())
-    }
 }
 
 // Single use, window-local. Reset and dismiss revoke every kind. No token
@@ -513,7 +410,7 @@ impl Organizer {
                 }
                 session.check(owner, &profile, revision)?;
                 let grant = prior.grant;
-                let page = resident::bounded(cancel, session.expires, || {
+                let page = bounded(cancel, session.expires, || {
                     session.page(&grant, 0, false, cancel)
                 })?;
                 PreparedRead::Page(Read { grant, page }, session)
@@ -529,7 +426,7 @@ impl Organizer {
                 session.check(owner, &profile, revision)?;
                 let (offset, oldest) = cursor.destination(direction)?;
                 let grant = prior.grant;
-                let page = resident::bounded(cancel, session.expires, || {
+                let page = bounded(cancel, session.expires, || {
                     session.page(&grant, offset, oldest, cancel)
                 })?;
                 cursor.check(direction, &Cursor::from(&page)?)?;
@@ -566,6 +463,7 @@ pub(super) fn publish(
         }
         PreparedRead::Review(grant) => {
             display.review = Some(Review {
+                remaining_ms: None,
                 item: item(&grant),
                 token: token.clone(),
             });
@@ -652,6 +550,7 @@ pub(super) fn publish(
         workspace: state.model.snapshot(),
         proposal: None,
         primary: Some(display),
+        direct: None,
     })
 }
 

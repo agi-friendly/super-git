@@ -52,6 +52,11 @@ struct Root {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct State {
+    // Ordinary re-selection must never promote a receipt into a catalog
+    // member. Omit the new field for untouched and pre-existing profiles.
+    #[cfg(target_os = "macos")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) main_record: Option<super::MainRecord>,
     // A primary log is not a Member. Its slot can never become a tab,
     // working target, discovery scope or ordinary checkout grant.
     #[cfg(feature = "primary-logs")]
@@ -620,7 +625,8 @@ fn space_name(s: &str) -> Result<String, String> {
 impl State {
     #[cfg(feature = "primary-logs")]
     pub(super) fn only_primary(&self) -> bool {
-        self.primary_logs.len() <= 1
+        self.main_record.is_none()
+            && self.primary_logs.len() <= 1
             && self.members.is_empty()
             && self.roots.is_empty()
             && self.spaces.is_empty()
@@ -634,6 +640,10 @@ impl State {
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        if let Some(record) = &self.main_record {
+            record.validate()?;
+        }
         #[cfg(feature = "primary-logs")]
         if !self.primary_logs.is_empty() && !self.only_primary() {
             return Err(INVALID.into());
@@ -769,7 +779,7 @@ impl State {
     }
 }
 
-fn exact(path: &Path) -> bool {
+pub(super) fn exact(path: &Path) -> bool {
     #[cfg(windows)]
     if !matches!(path.components().next(),
         Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::VerbatimDisk(_)))
@@ -792,7 +802,7 @@ fn simple(text: &str, max: usize) -> bool {
     !text.is_empty() && text.len() <= max && !text.chars().any(char::is_control)
 }
 
-fn digest(text: &str) -> bool {
+pub(super) fn digest(text: &str) -> bool {
     text.len() == 64 && hexadecimal(text)
 }
 
@@ -800,7 +810,7 @@ fn id_hash(value: &str) -> bool {
     value.strip_prefix("sha256:").is_some_and(digest)
 }
 
-fn hexadecimal(text: &str) -> bool {
+pub(super) fn hexadecimal(text: &str) -> bool {
     text.bytes()
         .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }

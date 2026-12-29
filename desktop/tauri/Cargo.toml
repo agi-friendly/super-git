@@ -33,6 +33,11 @@ sha2 = "0.10"
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
 
+# The standard macOS Organizer can verify a directly selected local main.
+# The separate Tauri primary-logs feature still selects only the sealed demo.
+[target.'cfg(target_os = "macos")'.dependencies]
+super-git-core = { path = "../../crates/super-git-core", features = ["primary-logs"] }
+
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs", "process"] }
 

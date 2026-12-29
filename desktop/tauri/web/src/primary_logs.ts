@@ -48,6 +48,60 @@ function primarySummary(item: PrimaryItem) {
   return summary;
 }
 
+// Share the read-only display. The role that owns the page also owns
+// its ticket, lifetime and continuation protocol.
+function primaryPage(panel: HTMLElement, log: NonNullable<PrimaryResult["log"]>,
+                     pageButton: (label: string, direction: PrimaryDirection) => HTMLButtonElement,
+                     close?: HTMLButtonElement) {
+  const paging = managerNode("div", "mgr-actions");
+  const range = log.offset + 1 + "–" + (log.offset + log.commits.length);
+  const count = managerNode("span", "mgr-muted", "Commits " + range + (log.total === null ? "" : " of " + log.total));
+  count.setAttribute("role", "status");
+  count.setAttribute("data-mode", log.mode);
+  paging.append(count);
+  const controls = new Map<string, HTMLButtonElement>();
+  const move = (direction: PrimaryDirection, title: string, key: string, enabled: boolean) => {
+    const control = pageButton(title, direction);
+    control.title = title + " (" + key + ")";
+    control.setAttribute("aria-keyshortcuts", key);
+    control.disabled = !enabled;
+    controls.set(key, control);
+    paging.append(control);
+  };
+  move("first", "Newest", "Home", log.offset > 0);
+  move("previous", "Newer", "ArrowLeft", log.offset > 0);
+  move("next", "Older", "ArrowRight", log.more);
+  move("oldest", "Oldest", "End", log.more);
+  if (close) paging.append(close);
+
+  const list = managerNode("div", "mgr-list primary-list");
+  list.tabIndex = 0;
+  list.setAttribute("role", "region");
+  list.setAttribute("aria-label", "HEAD commits. Left and right switch pages. Home and End jump to the newest and oldest page.");
+  list.onkeydown = event => {
+    if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.shiftKey) return;
+    const key = event.metaKey ? (event.key === "ArrowUp" ? "Home" : event.key === "ArrowDown" ? "End" : "") : event.key;
+    const control = controls.get(key);
+    if (!control) return;
+    event.preventDefault();
+    if (!event.repeat) control.click();
+  };
+  const table = managerNode("table");
+  const heading = table.createTHead().insertRow();
+  for (const field of ["Subject", "Author", "Commit", "Committed"]) heading.append(managerNode("th", "", field));
+  const rows = table.createTBody();
+  for (const commit of log.commits) {
+    const row = rows.insertRow();
+    const text = [commit.subject || "(no subject)", commit.author, commit.sha, commit.date];
+    for (const value of text) describe(row.insertCell(), value);
+    row.cells[2].textContent = commit.sha.slice(0, 12);
+    row.cells[2].className = "mono";
+    row.cells[3].title = commit.committed_at;
+  }
+  list.append(table);
+  panel.append(paging, list, managerNode("span", "mgr-muted", "← Newer · → Older · Home Newest · End Oldest"));
+}
+
 class PrimaryLogs {
   private readonly root = ui("manager");
   private state: PrimaryResult = { saved: [], review: null, log: null };
@@ -234,53 +288,9 @@ class PrimaryLogs {
         managerNode("div", "mono", log.item.head),
         managerNode("span", "mgr-muted primary-read-mode",
           log.mode === "paged" ? "Full verification on every page · No saved rows" : "Verified in-memory index"));
-      const paging = managerNode("div", "mgr-actions");
-      const range = log.offset + 1 + "–" + (log.offset + log.commits.length);
-      const count = managerNode("span", "mgr-muted", "Commits " + range + (log.total === null ? "" : " of " + log.total));
-      count.setAttribute("role", "status");
-      count.setAttribute("data-mode", log.mode);
-      paging.append(count);
-      const controls = new Map<string, HTMLButtonElement>();
-      const move = (direction: PrimaryDirection, title: string, key: string, enabled: boolean) => {
-        const control = button(title, { kind: "page", ticket: log.ticket, direction }, direction);
-        control.title = title + " (" + key + ")";
-        control.setAttribute("aria-keyshortcuts", key);
-        control.disabled = !enabled;
-        controls.set(key, control);
-        paging.append(control);
-      };
-      move("first", "Newest", "Home", log.offset > 0);
-      move("previous", "Newer", "ArrowLeft", log.offset > 0);
-      move("next", "Older", "ArrowRight", log.more);
-      move("oldest", "Oldest", "End", log.more);
-      paging.append(button("Close History", "dismiss", "close"));
-
-      const list = managerNode("div", "mgr-list primary-list");
-      list.tabIndex = 0;
-      list.setAttribute("role", "region");
-      list.setAttribute("aria-label", "HEAD commits. Left and right switch pages. Home and End jump to the newest and oldest page.");
-      list.onkeydown = event => {
-        if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.altKey || event.shiftKey) return;
-        const key = event.metaKey ? (event.key === "ArrowUp" ? "Home" : event.key === "ArrowDown" ? "End" : "") : event.key;
-        const control = controls.get(key);
-        if (!control) return;
-        event.preventDefault();
-        if (!event.repeat) control.click();
-      };
-      const table = managerNode("table");
-      const heading = table.createTHead().insertRow();
-      for (const field of ["Subject", "Author", "Commit", "Committed"]) heading.append(managerNode("th", "", field));
-      const rows = table.createTBody();
-      for (const commit of log.commits) {
-        const row = rows.insertRow();
-        const text = [commit.subject || "(no subject)", commit.author, commit.sha, commit.date];
-        for (const value of text) describe(row.insertCell(), value);
-        row.cells[2].textContent = commit.sha.slice(0, 12);
-        row.cells[2].className = "mono";
-        row.cells[3].title = commit.committed_at;
-      }
-      list.append(table);
-      panel.append(paging, list, managerNode("span", "mgr-muted", "← Newer · → Older · Home Newest · End Oldest"));
+      primaryPage(panel, log,
+        (label, direction) => button(label, { kind: "page", ticket: log.ticket, direction }, direction),
+        button("Close History", "dismiss", "close"));
     } else if (!this.pending) {
       panel.append(managerNode("p", "mgr-note", saved.length ?
         "Choose Open HEAD to check the saved main checkout and read its log." :

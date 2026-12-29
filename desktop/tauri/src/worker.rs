@@ -1,6 +1,12 @@
 //! A single request per process keeps the Git environment out of the GUI.
 //! The parent owns both the grant and the lifetime of the Git process tree.
 mod cost;
+#[cfg(target_os = "macos")]
+mod main_only;
+#[cfg(target_os = "macos")]
+pub(crate) use main_only::{
+    main_count, main_inspect, main_page, main_proof, main_seed, serve_main,
+};
 
 use std::env;
 use std::ffi::OsString;
@@ -682,16 +688,10 @@ fn git_path() -> Result<OsString, String> {
         .ok_or_else(|| GIT.to_string())
 }
 
-fn command(home: &Path, tracking: bool, workspace: bool) -> Result<Command, String> {
+fn command(home: &Path, mode: &str) -> Result<Command, String> {
     let mut command = Command::new(env::current_exe().map_err(|_| FAILED)?);
     command
-        .arg(if workspace {
-            "--worktree-reader"
-        } else if tracking {
-            "--family-observer"
-        } else {
-            "--worker"
-        })
+        .arg(mode)
         .current_dir(home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -705,7 +705,7 @@ fn command(home: &Path, tracking: bool, workspace: bool) -> Result<Command, Stri
         .env("TMPDIR", home)
         .env("LC_ALL", "C")
         .envs(OFFLINE.iter().copied());
-    if workspace {
+    if mode == "--worktree-reader" {
         #[cfg(target_os = "macos")]
         crate::changes::settings::configure(&mut command)?;
         #[cfg(not(target_os = "macos"))]
@@ -815,23 +815,17 @@ fn dispatch<T: DeserializeOwned>(
     if crate::SEALED {
         return Err(FAILED.into());
     }
-    let mut builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
-    }
-    let temp = env::temp_dir().canonicalize().map_err(|_| FAILED)?;
-    check_scratch(&temp)?;
-    #[cfg(target_os = "macos")]
-    if local_scratch {
-        crate::changes::settings::require_local(&temp)?;
-    }
-    let home = builder
-        .prefix("sg-history-")
-        .tempdir_in(&temp)
-        .map_err(|_| FAILED)?;
-    let mut cmd = command(home.path(), tracking, workspace)?;
+    #[cfg(not(target_os = "macos"))]
+    let local_scratch = false;
+    let home = scratch(local_scratch)?;
+    let mode = if workspace {
+        "--worktree-reader"
+    } else if tracking {
+        "--family-observer"
+    } else {
+        "--worker"
+    };
+    let mut cmd = command(home.path(), mode)?;
     if cancel.load(Ordering::Acquire) {
         return Err(CANCELLED.into());
     }
@@ -844,6 +838,27 @@ fn dispatch<T: DeserializeOwned>(
     let child = cmd.spawn().map_err(|_| FAILED)?;
     span.step("spawn");
     exchange_observed(child, data, cancel, before_dispatch, span)
+}
+
+fn scratch(local: bool) -> Result<tempfile::TempDir, String> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let temp = env::temp_dir().canonicalize().map_err(|_| FAILED)?;
+    check_scratch(&temp)?;
+    if local {
+        #[cfg(target_os = "macos")]
+        crate::changes::settings::require_local(&temp)?;
+        #[cfg(not(target_os = "macos"))]
+        return Err(FAILED.into());
+    }
+    builder
+        .prefix("sg-history-")
+        .tempdir_in(&temp)
+        .map_err(|_| FAILED.into())
 }
 
 // Only used after termination, when no further group signal will be sent.

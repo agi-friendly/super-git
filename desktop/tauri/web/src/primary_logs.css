@@ -24,3 +24,14 @@
 .primary-list th:nth-child(4) { width: 98px; }
 .primary-list td:not(:first-child) { color: var(--muted); }
 .primary-list tr:hover { background: var(--toolbar); }
+
+/* Keep long unverified slot lists scrollable without pushing the
+   confirmation or the page controls below the modal viewport. */
+#main-only { width: min(1100px, 94vw); max-height: 90vh; }
+#main-only:has(.primary-list) { height: 86vh; }
+#main-only .primary-summary { overflow: auto; }
+#main-only .mgr-panel > :not(.primary-summary, .mgr-body, .mgr-list) { flex: none; }
+#main-only .mgr-side .primary-summary { overflow: visible; }
+#main-only .primary-warning { unicode-bidi: isolate; }
+#main-only .primary-warning::before { content: "⚠ "; }
+#main-only-register, #main-only-pick, #main-only-paged { border-color: var(--blue); color: var(--blue); }
