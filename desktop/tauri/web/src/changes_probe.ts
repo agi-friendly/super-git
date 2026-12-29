@@ -302,8 +302,17 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
       expect(!app.manager.visible && state().viewing === id && state().target === map.id);
       if (id === linked.id) linkedHead = app.history.head;
     }
+    stage = "linked file list outside the pinned target";
+    await click(`button[data-repo="${linked.id}"]`);
+    expect(app.singleFollow && linkedHead && state().viewing === linked.id && state().target === map.id);
+    await app.singleFollow.settled();
+    const lower = ui("follow-changes");
+    expect(lower.dataset.state === "ready" && lower.dataset.commits === linkedHead);
     await click(`button[data-repo="${map.id}"]`);
     await click("#oldest");
+    stage = "single-commit changed paths";
+    expect(app.info.single_files);
+    await checkSingleRoot(app);
     await click("#row-995");
     const reading = app.evidence();
     expect(reading.active && reading.active === app.row(995)?.sha && reading.first >= 900);
@@ -317,6 +326,15 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
     await click("#draft-save");
     expect(ui("draft-status").textContent === "Saved locally");
     await click("#draft-close");
+
+    // Follow another checkout while the original Map draft remains pinned.
+    await click(`button[data-repo="${linked.id}"]`);
+    await checkMultiWorkspace(app, name => { stage = name; });
+    await click(`button[data-repo="${map.id}"]`);
+    const returned = app.evidence();
+    expect(state().target === map.id && state().viewing === map.id && sameMembers(state().tabs, tabs) &&
+      returned.active === reading.active && returned.snapshot === reading.snapshot && returned.first === reading.first &&
+      Math.abs(returned.pixel - reading.pixel) * devicePixelRatio <= 1 && equalIds(returned.selected, reading.selected));
 
     stage = "main staged, unstaged and cancellation";
     await checkChanges(app, head => reviewMap(map, head, message));
@@ -336,6 +354,16 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
 
     stage = "linked checkout comparison";
     await pin(linked.id);
+    stage = "Space inspection keeps the pinned linked target and the Map reading";
+    await app.singleFollow.settled();
+    expect(state().viewing === map.id && lower.dataset.state === "ready" &&
+      lower.dataset.commits === reading.active);
+    await click("#follow-open");
+    await app.quickLook?.settled();
+    expect(control("#revision-view").dataset.space === "pinned" &&
+      ui("revision-source").textContent?.endsWith(reading.active) && !ui("revision-alert").textContent &&
+      state().target === linked.id && app.evidence().active === reading.active);
+    await click("#revision-close");
     stage = "old list cannot follow the pin";
     const stale = await window.sg.changes({ kind: "candidate", snapshot: list.snapshot, row }, signal)
       .then(() => false, () => true);
@@ -420,6 +448,9 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
       JSON.stringify(after.selected) === JSON.stringify(reading.selected));
     return { ok: true, observations: {
       checkouts: entries.length, main: true, linked: true, ignored: true, clean: true, unknown: true,
+      singleRoot: true, singleLinked: true, singleOutsidePin: true,
+      multiReverted: true, multiAccumulated: true, multiSeparate: true, multiMerge: true,
+      multiPinned: true, multiCancelled: true,
       offlineFetch: true, cancelled: true, previewDenied: denied, draft: true, reading: true,
       stagedSubset: true, stagedPair: true, stagedCancelled: true, linkedReview: true,
       commitContents: true, policyDisclosure: true, contentCancelled: true, linkedContentBlocked: true, staleContentDenied: stale,

@@ -7,6 +7,8 @@ use super::{Action::*, *};
 use crate::reader::Scope;
 
 #[cfg(target_os = "macos")]
+mod direct;
+#[cfg(target_os = "macos")]
 mod handoff;
 
 fn fixture() -> (TempDir, PathBuf, Workspace) {

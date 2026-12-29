@@ -119,6 +119,18 @@ impl Navigation {
         })
     }
 
+    pub(crate) fn single_anchor(
+        &self,
+        ticket: &str,
+        row: usize,
+    ) -> Result<crate::revision::Anchor, String> {
+        // A shallow boundary must not be displayed as an added root tree.
+        if ticket.len() != 36 || row >= 100 || self.current.as_ref().is_none_or(|h| h.shallow) {
+            return Err(INVALID.into());
+        }
+        self.anchor(ticket, row)
+    }
+
     pub fn anchor(&self, ticket: &str, row: usize) -> Result<crate::revision::Anchor, String> {
         let history = self.current.as_ref().ok_or(INVALID)?;
         let (&offset, grant) = history

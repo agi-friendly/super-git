@@ -30,8 +30,8 @@ function sameFollow(a: SelectedCapture, b: SelectedCapture) {
       a.positions[i].offset === b.positions[i].offset && a.positions[i].row === b.positions[i].row);
 }
 
-function followComparison(report: SelectedReport, row: SelectedPath, diff: SelectedDiff) {
-  if (!selectedDiffMatches(report, row, diff)) throw Error();
+function followComparison(report: SelectedReport, row: SelectedPath, diff: SelectedDiff, ordinary = false) {
+  if (!selectedDiffMatches(report, row, diff, ordinary)) throw Error();
   const body = selectedNode("div");
   if (report.selected.some(c => c.parent_count > 1)) {
     body.append(selectedNode("small", "Merge comparisons use parent 1. "));

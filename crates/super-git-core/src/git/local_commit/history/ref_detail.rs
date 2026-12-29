@@ -1,10 +1,23 @@
 //! Named and combined history prove row membership only. This route
 //! never receives a work receipt and cannot grant verified status.
-use super::{commit_details, invalid, CommitDetails};
+use std::path::Path;
+
+use super::{commit_details, invalid, ChangedPaths, CommitDetails};
 use crate::git::log::refs::{read, RefRequest};
 use crate::Result;
 
 pub fn inspect(request: RefRequest) -> Result<CommitDetails> {
+    inspect_ref(request, commit_details)
+}
+
+pub fn changed_paths(request: RefRequest) -> Result<ChangedPaths> {
+    ChangedPaths::project(inspect_ref(request, super::changed_paths::read_commit)?)
+}
+
+fn inspect_ref(
+    request: RefRequest,
+    load: fn(&Path, &str) -> Result<CommitDetails>,
+) -> Result<CommitDetails> {
     let sha = request
         .selection
         .as_deref()
@@ -16,7 +29,7 @@ pub fn inspect(request: RefRequest) -> Result<CommitDetails> {
     }
 
     check_row(&request, sha)?;
-    let details = commit_details(&request.path, sha)?;
+    let details = load(&request.path, sha)?;
     check_row(&request, sha)?;
     Ok(details)
 }

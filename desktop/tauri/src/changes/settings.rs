@@ -79,9 +79,12 @@ fn local(path: &Path, directory: bool) -> Result<Option<File>, String> {
     Ok(Some(file.into()))
 }
 
+pub(crate) fn hold_local(path: &Path) -> Result<File, String> {
+    local(path, true)?.ok_or_else(|| UNKNOWN.to_owned())
+}
+
 pub(crate) fn require_local(path: &Path) -> Result<(), String> {
-    local(path, true)?.ok_or(UNKNOWN)?;
-    Ok(())
+    hold_local(path).map(drop)
 }
 
 fn contents(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {

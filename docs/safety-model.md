@@ -53,6 +53,55 @@ and side. Repinning, replacing the list or closing the pane invalidates
 the ticket. Only practice session state can change. No live working-tree
 privilege or Git action is granted.
 
+The [Primary Refs prototype](../desktop/tauri/PRIMARY-LOGS.md)
+reads only its generated main checkout. Never enumerate the parent or
+follow a linked destination. Retain fixed ancestor and boundary metadata
+checks. Bind slot names and marker metadata without reading pointer
+bytes or lock reasons. A lock marker is not a freshness signal. An
+unverified record cannot authorize any family or Work operation, even
+after a folder reappears. Only the exact selected local branch supplies
+the walk. Verify every loose and packed record including shadowed tips,
+local tags and remote-tracking refs. Peel only validated IDs in the private
+store. A remote HEAD cannot resolve outside its tracking namespace.
+A full private copy and strict fsck precede a bounded, native-only index. Delete the private store before returning
+the index. A row is never proof of access. On each page, independently
+recheck the approved checkout, loose and packed refs and full object
+manifest before and after reading rows. Never reuse a prior observation
+as either check. Bind the index to one owner, profile and grant, discard
+it on failure or cancellation, and expire it after five minutes even when
+idle. For the separate 10,100-row example only, check the actual count
+and require a new explicit choice to read 100 rows at a time. Each page
+repeats full isolated verification and matches the source observed at
+the offer. No automatic retry on failed verification, persisted history
+index or automatic grant upgrade.
+
+The standard macOS [Read Main Only](../desktop/tauri/README.md#read-main-only-on-macos)
+action is independent of both the prototype and family review. Only the
+primary local Organizer can request it. The trusted launcher owns the
+native picker. Open a non-following local directory handle for the
+selected root, retain it across a separate default-cancel confirmation
+and compare the device, inode and literal kernel path. macOS may return
+a decomposed URL. The broker permits a different spelling for display
+only after case-sensitive Unicode canonical equivalence. Always confirm
+and use the kernel path. No normalized string authorizes another lookup.
+
+Only after confirmation, verify the actual checkout, isolated object
+store and HEAD count. Bind the review to its owner, revision, profile
+generation, original grant, source manifest and fixed lifetime. The
+private worker requires the same executable as its parent, owned pipes,
+an isolated process group and private local scratch. This assumes the
+launcher and installed binary are trusted. It is not code-signature
+authentication. The ordinary worker rejects these messages.
+
+Before registration or each page recheck the source. Only a verified
+count greater than 10,000 may offer slower full-copy pages. Never infer
+permission from an error, the selected folder's parent, a linked pointer
+or a stored path. Save one inert profile-bound receipt only after explicit
+registration. Reopening requires fresh native selection and confirmation.
+Expiry can withdraw rows while a completed profile save remains effective.
+The hidden check admits only its exact generated root and an empty profile
+or the original matching receipt. No working or network permission follows.
+
 The [Organizer](adr/0029-tauri-workspace.md) adds explicit local checkout
 and family review. The launcher handles native choices. The application
 revalidates scoped grants, their directory generations and selected
@@ -84,6 +133,24 @@ family approval and subsequent linked metadata to its example root before
 following a pointer. Only the fixed Map checkout in that example profile
 supports working comparisons and disposable review.
 
+The standard [multi-commit list](../desktop/tauri/README.md#compare-selected-commits)
+requires 2–32 distinct native rows in a single checkout and history.
+Recheck the exact raw locations, member generation, page membership,
+snapshot and complete parent vectors. Keep a digest over ordered commits,
+their edges and touched paths. Recompute and match the digest before
+and after each explicit comparison. No renderer-provided SHA, revision
+expression or path is accepted. A raw row must match the same literal
+path in the unfiltered and path-limited comparison.
+
+Only one unbroken non-merge chain can supply an accumulated diff.
+Otherwise show verified individual first-parent comparisons or refuse.
+Never follow an inferred rename, silently drop a selected commit, sum
+line counts across commits or interpret an incomplete read as no changes.
+A selected root compares with the empty tree. A pin has its own ticket
+and cancellation generation. Validate the layout and row grants again
+before publishing. The separate example statistics and export routes
+remain closed to these requests.
+
 The optional [Selected Files check](../desktop/tauri/README.md#selected-files-in-macos-practice)
 accepts only page tickets and row numbers from a primary macOS Practice
 log. A bounded worker rechecks the checkout, scoped snapshot and selected
@@ -99,11 +166,24 @@ token and validates the anchor, scope, range and committed text again
 before rotating the ticket. A displayed origin ID never grants permission
 to browse a different object or change a checkout.
 
-Only the primary macOS Manager Practice window can request line counts.
+The standard primary log can [follow one commit](../desktop/tauri/README.md#follow-one-commit)
+through the existing revision inspection command. Resolve the ticket
+and row in that window. Reject shallow, stale, replaced, partial and
+foreign results. The list checks the same checkout, commit object, full
+parents and row membership as Details, and uses only the raw path/status
+comparison. It cannot supply a blob or export ticket. Table can request
+the existing first-parent patch for that exact row. Compare the digest
+of the ordered file list and parents before returning the patch.
+Treat a mismatched or unsupported patch section as unavailable. Only
+ordinary verified text hunks can supply the displayed numbers. A merge
+uses parent 1 and a move remains two endpoints. Never use this list to
+authorize another scope, path, target or action.
+
+Only the primary macOS Manager Practice window can request Git numstat counts.
 Use a live Details ticket with an explicit merge parent or a single-row
 live-list ticket bound to the current first-parent report. In the latter
 case a merge requires an explicit choice of parent 1. Neither tickets for
-multiple commits nor standalone Practice can authorize counts. Verify the exact example
+multiple commits nor standalone Practice can authorize that statistics worker. Verify the exact example
 grant, original page and ordered parents before enumerating object stores.
 Recheck the example, layout, session and row before publication. The
 worker uses the committed tree, isolated Git metadata and the same process

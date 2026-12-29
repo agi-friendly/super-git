@@ -2,7 +2,7 @@
 //! that commit only, never permission to resume or repeat a write.
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -14,6 +14,9 @@ use crate::git::log::refs::graph_boundary;
 use crate::git::log::{read_log, LogRequest};
 use crate::Result;
 
+mod changed_paths;
+pub(in crate::git) use changed_paths::selected_paths;
+pub use changed_paths::ChangedPaths;
 pub mod incoming;
 pub mod ref_detail;
 #[cfg(all(test, unix))]
@@ -71,8 +74,17 @@ pub struct ChangedFile {
     pub status: String,
 }
 
+/// A path list is a read-only projection. Never interpret a receipt here
+/// or silently discard its verification requirements.
+pub fn changed_paths(request: HistoryRequest) -> Result<ChangedPaths> {
+    if request.proof.is_some() {
+        return Err(invalid("Choose an ordinary log row without a work receipt.").into());
+    }
+    ChangedPaths::project(inspect_history(request, None, changed_paths::read_commit)?)
+}
+
 pub fn inspect(request: HistoryRequest) -> Result<CommitDetails> {
-    inspect_history(request, None)
+    inspect_history(request, None, commit_details)
 }
 
 /// Verify a native work receipt for the original checkout generation.
@@ -82,12 +94,13 @@ pub fn inspect_member(request: HistoryRequest, expected_member: &str) -> Result<
         return Err(invalid("A work receipt is required for this checkout.").into());
     }
     super::verify_member(&request.path, &request.git_dir, expected_member)?;
-    inspect_history(request, Some(expected_member))
+    inspect_history(request, Some(expected_member), commit_details)
 }
 
 fn inspect_history(
     request: HistoryRequest,
     expected_member: Option<&str>,
+    load: fn(&Path, &str) -> Result<CommitDetails>,
 ) -> Result<CommitDetails> {
     let page = read_log(LogRequest {
         path: request.path.clone(),
@@ -142,7 +155,7 @@ fn inspect_history(
         None
     };
 
-    let mut details = commit_details(&request.path, &request.sha)?;
+    let mut details = load(&request.path, &request.sha)?;
     if let Some((_, receipt)) = &evidence {
         if receipt.tree != details.tree || details.parents != [receipt.parent.as_str()] {
             return Err(
@@ -197,13 +210,17 @@ fn oid(value: &str, length: usize) -> bool {
 // All history views use the same object checks and first-parent patch.
 // Each caller separately establishes that its own history includes the SHA.
 fn commit_details(path: &Path, sha: &str) -> Result<CommitDetails> {
-    let mut details = metadata(path, sha)?;
+    let mut details = metadata(path, sha, read)?;
     (details.files, details.patch) =
         first_parent_diff(path, sha, details.parents.first().map(String::as_str))?;
     Ok(details)
 }
 
-fn metadata(path: &Path, sha: &str) -> Result<CommitDetails> {
+fn metadata(
+    path: &Path,
+    sha: &str,
+    read: fn(&Path, &[&str]) -> Result<Vec<u8>>,
+) -> Result<CommitDetails> {
     let object = read(path, &["cat-file", "commit", sha])?;
     if object.contains(&0) {
         return Err(invalid("The commit contains an unsupported NUL byte.").into());
@@ -259,6 +276,27 @@ fn metadata(path: &Path, sha: &str) -> Result<CommitDetails> {
     })
 }
 
+// The lightweight list and the explicit patch must describe identical
+// endpoints in the same order, even when a rename heuristic would fold them.
+const FIRST_PARENT: &[&str] = &[
+    "diff-tree",
+    "-r",
+    "--no-commit-id",
+    "--raw",
+    "-z",
+    "--no-renames",
+    "--no-abbrev",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--no-color",
+    "--ignore-submodules=none",
+    "--submodule=short",
+    "--no-relative",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--full-index",
+];
+
 fn first_parent_diff(
     path: &Path,
     sha: &str,
@@ -266,32 +304,9 @@ fn first_parent_diff(
 ) -> Result<(Vec<ChangedFile>, String)> {
     // Keep raw NUL-delimited names and the corresponding patch in one read.
     // Renames become one deletion and one addition, with no name heuristics.
-    let base = parent.unwrap_or("--root");
-    let raw = read(
-        path,
-        &[
-            "diff-tree",
-            "-r",
-            "--no-commit-id",
-            "--raw",
-            "-z",
-            "--no-renames",
-            "--no-abbrev",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "--ignore-submodules=none",
-            "--submodule=short",
-            "--no-relative",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            "--full-index",
-            "--patch",
-            base,
-            sha,
-            "--",
-        ],
-    )?;
+    let mut args = FIRST_PARENT.to_vec();
+    args.extend(["--patch", parent.unwrap_or("--root"), sha, "--"]);
+    let raw = read(path, &args)?;
     if raw.is_empty() {
         return Ok((vec![], String::new()));
     }
@@ -324,9 +339,9 @@ fn utf8(data: &[u8]) -> Result<&str> {
         .map_err(|_| invalid("Commit details require UTF-8 paths and text.").into())
 }
 
-fn read(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
-    let (mut child, execution) = Git::default()
-        .read_command()
+fn command(path: &Path, args: &[&str]) -> Command {
+    let mut command = Git::default().read_command();
+    command
         .arg("-C")
         .arg(path)
         .env("LC_ALL", "C")
@@ -338,7 +353,12 @@ fn read(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
             "-c",
             "core.quotePath=false",
         ])
-        .args(args)
+        .args(args);
+    command
+}
+
+fn read(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let (mut child, execution) = command(path, args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

@@ -7,6 +7,15 @@ extends it to individual file versions.
 
 ## Current Position
 
+The separate macOS [Primary Refs trial](../desktop/tauri/PRIMARY-LOGS.md)
+checks two generated main checkouts with mixed refs and unverified
+siblings. The standard macOS Organizer separately offers
+[Read Main Only](../desktop/tauri/README.md#read-main-only-on-macos) for a
+directly selected local main, with fresh native approval even after restart.
+Full family registration retains its own contract. Remaining checks include
+physical picker acceptance, integration on both platforms, larger object
+stores and native Windows identity and process isolation.
+
 The standard primary Organizer offers [single-commit bookmarks](../desktop/tauri/README.md#commit-bookmarks)
 for the original loaded checkout and history. Each starts with a 24-hour
 default until the user chooses a different default for new saves. Individual
@@ -83,16 +92,19 @@ across merges or renames remain separate work. Write approvals require
 separate platform gates for identity, locks and recovery. AppKit remains
 available throughout the transition.
 
-An opt-in macOS Practice build supports [selected file lists and diffs](../desktop/tauri/README.md#selected-files-in-macos-practice)
-from one verified log. The lower list follows the selection while an
-independent modeless viewer retains its snapshot. Ordinary profiles,
-Windows and multi-source
-Combined selections need independent authority and validation.
+The standard primary log can [compare selected commits](../desktop/tauri/README.md#compare-selected-commits)
+in a single verified checkout. The lower list follows the current
+selection while a floating viewer keeps the original snapshot.
+Only contiguous, non-merge selections allow accumulated comparisons.
+Combined sources remain separate. The shared Windows implementation
+requires independent native validation before release.
 
 [Single-commit changed paths](../desktop/tauri/README.md#compare-changed-files-in-one-commit)
-support Tree and List views. Table-only line counts require the primary
-macOS Manager Practice window. Ordinary workspace and Windows statistics
-remain separate validation steps.
+follow the selected row in the standard primary log. Space pins the
+current Details snapshot. Tree and List need only the path comparison.
+Table can count verified first-parent patch lines on demand. Native
+Git statistics and multi-parent tables remain restricted to macOS
+Manager Practice. Native Windows validation is a separate release gate.
 
 The primary macOS Manager Practice window offers [single-commit patch export](../desktop/tauri/README.md#save-one-committed-patch-on-macos)
 for examples only. Manual validation of the native Save panel is pending.

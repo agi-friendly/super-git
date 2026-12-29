@@ -1,5 +1,15 @@
 // Every trial has its own launch protocol, permissions and profile scope.
 #[cfg(any(
+    all(
+        feature = "primary-logs",
+        any(
+            feature = "workspace-write-lab",
+            feature = "fetch-practice",
+            feature = "manager-branches",
+            feature = "organizer-changes",
+            feature = "selected-files-lab"
+        )
+    ),
     all(feature = "workspace-write-lab", feature = "fetch-practice"),
     all(
         feature = "manager-branches",
@@ -26,6 +36,17 @@
 compile_error!("Build each isolated trial separately.");
 
 fn main() {
+    #[cfg(feature = "primary-logs")]
+    {
+        println!("cargo:rerun-if-env-changed=TAURI_CONFIG");
+        println!("cargo:rerun-if-changed=primary-logs-config.json");
+        assert_eq!(std::env::var("CARGO_CFG_TARGET_OS").as_deref(), Ok("macos"));
+        assert_eq!(
+            std::env::var("TAURI_CONFIG").unwrap_or_default().trim(),
+            include_str!("primary-logs-config.json").trim(),
+            "Use the isolated Primary Logs configuration."
+        );
+    }
     // A reused target directory must not carry another role's IPC grants.
     #[cfg(any(feature = "manager-branches", feature = "organizer-changes"))]
     println!("cargo:rerun-if-env-changed=TAURI_CONFIG");
@@ -53,6 +74,7 @@ fn main() {
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         build_panel("src/patch_export/picker.m", "patch-save.o");
+        build_panel("native/MainPicker.m", "main-picker.o");
         if cfg!(feature = "fetch-practice") {
             build_panel("native/FetchConsent.m", "fetch-consent.o");
         }

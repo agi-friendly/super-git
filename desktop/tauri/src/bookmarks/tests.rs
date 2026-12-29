@@ -424,6 +424,7 @@ fn no_profile_authority_in_other_roles_or_secondary_window() {
     };
     assert_eq!(permitted(&standard), vec![serde_json::json!(["primary"])]);
     for config in [
+        include_str!("../../primary-logs-config.json"),
         include_str!("../../branch-manager-config.json"),
         include_str!("../../fetch-config.json"),
         include_str!("../../selected-config.json"),
@@ -436,6 +437,7 @@ fn no_profile_authority_in_other_roles_or_secondary_window() {
         crate::BOOKMARKS,
         !cfg!(any(
             feature = "manager-branches",
+            feature = "primary-logs",
             feature = "fetch-practice",
             feature = "selected-files-lab",
             feature = "organizer-changes",

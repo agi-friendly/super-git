@@ -29,6 +29,11 @@ description = "Inspect selected rows in the primary window of Selected Practice 
 commands.allow = ["selected_files"]
 
 [[permission]]
+identifier = "primary-logs"
+description = "Review a main-only registration and request a page in its separate read-only window."
+commands.allow = ["catalog", "organize", "dismiss", "report"]
+
+[[permission]]
 identifier = "sealed-work-changes"
 description = "Review the sealed example pin and its existing Organizer session only."
 commands.allow = ["catalog", "history", "cancel", "report", "cancel_panel", "organize", "dismiss", "remember", "inspect_changes", "save_columns", "draft", "stop_review"]

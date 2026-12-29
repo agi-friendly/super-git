@@ -151,6 +151,7 @@ async function runChecks(app: LogApp): Promise<void> {
     const actions = app.info.selected_files ? null : checkActionPalette(app, "multi");
     stage = "context preview " + repo;
     const context = app.info.selected_files ? null : checkContextPreview(app);
+    const multi = size === 100000 ? await checkMultiBoundary(app, name => { stage = name; }) : null;
     stage = "oldest " + repo;
     scroll(2107);
     const saved = app.evidence();
@@ -252,7 +253,7 @@ async function runChecks(app: LogApp): Promise<void> {
     expect(h.refs.some(r => r.name === "refs/tags/review-v1" && r.tip === tag && r.object !== tag));
     expect(tag === head && await scope("refs/heads/main") === head && await scope("HEAD") === head);
     return {
-      repo, head, edge, actions, context, last: oldest.sha, lastParents: oldest.parents, total: size, previousOffset,
+      repo, head, edge, actions, context, multi, last: oldest.sha, lastParents: oldest.parents, total: size, previousOffset,
       selected: restored.selected, topSha, previousTop, boundary, first: saved.first, pixel: saved.pixel, returnFirst: restored.first,
       returnPixel: restored.pixel, querySha: hit.sha, queryIndex: 237, remote, tag, all, openMs, oldestMs,
     };
@@ -266,6 +267,8 @@ async function runChecks(app: LogApp): Promise<void> {
     expect(active(0).sha === app.info.repos[0].head);
     if (app.info.secondary) {
       stage = "independent selection";
+      expect(!app.info.single_files && !app.singleFollow && !ui("follow-changes"));
+      expect(!app.info.multi_files && !app.ordinarySelected && !ui("selected-open"));
       tab(1);
       await ready();
       const head = active(0).sha;
@@ -290,13 +293,26 @@ async function runChecks(app: LogApp): Promise<void> {
     expect(h.busy && !ui("cancel").hidden);
     ui("cancel").click();
     expect(!h.busy && active(0).sha === samples[2].head);
+    stage = "cancel selected viewer on switch";
+    const viewer = app.ordinarySelected;
+    expect(viewer && app.singleFollow);
+    row(1).dispatchEvent(new MouseEvent("click", {bubbles:true, ctrlKey:true}));
+    ui("selected-open").click();
+    expect(viewer.isOpen && ui("selected-open").textContent === "Cancel Selected Files");
+    const previous = viewer.pending;
     tab(1);
     const superseded = app.action;
     tab(0);
-    await Promise.all([canceled, superseded, app.settled()]);
+    await Promise.all([canceled, superseded, previous, app.settled()]);
     await ready();
     expect(h.repo?.id === 0 && active(0).sha === samples[0].head && h.selected.size === 1);
-    return { ok: true, firstReadyMs, samples, canceled: true, literal: true, simulatedIme: true };
+    await app.singleFollow.settled();
+    expect(!viewer.isOpen && ui("selected-panel").hidden && !ui("selected-notice").textContent &&
+      ui("follow-changes").dataset.commits === samples[0].head && ui("follow-changes").dataset.state === "ready");
+    stage = "single changed files";
+    const single = await checkSingleSelection(app, name => { stage = name; });
+    expect(active(0).sha === samples[0].head && h.selected.size === 1);
+    return { ok: true, firstReadyMs, samples, canceled: true, literal: true, simulatedIme: true, single };
   }
 
   // Never include a commit message, an error from IPC or a path in the proof.

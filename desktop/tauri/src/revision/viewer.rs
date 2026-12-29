@@ -262,6 +262,8 @@ impl Viewer {
         }
 
         let view = match output.body {
+            // The lower panel never produces a navigable Details ticket.
+            Body::Paths(_) => return Err(INVALID.into()),
             Body::Trace(result) => {
                 self.blob
                     .as_ref()
@@ -382,9 +384,10 @@ impl Viewer {
                         "blob"
                     }
                     Action::Diff { .. } => "diff",
-                    Action::Details | Action::Blame { .. } | Action::Trace { .. } => {
-                        return Err(INVALID.into())
-                    }
+                    Action::Details
+                    | Action::Paths
+                    | Action::Blame { .. }
+                    | Action::Trace { .. } => return Err(INVALID.into()),
                 };
                 View::Files {
                     action,

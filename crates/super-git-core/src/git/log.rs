@@ -29,6 +29,8 @@ pub mod files;
 pub(crate) mod filters;
 pub mod locate;
 pub mod overview;
+#[cfg(all(target_os = "macos", feature = "primary-logs"))]
+pub mod primary_page;
 pub mod refs;
 #[cfg(all(windows, feature = "changes-practice"))]
 pub mod sample_handle;
@@ -90,6 +92,10 @@ pub struct LogPage {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(
+    all(target_os = "macos", feature = "primary-logs"),
+    derive(Deserialize)
+)]
 pub struct LogCommit {
     pub sha: String,
     pub parents: Vec<String>,

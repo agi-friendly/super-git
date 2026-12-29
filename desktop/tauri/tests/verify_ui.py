@@ -70,9 +70,35 @@ def verify(report):
             assert window["previousTop"] == all_rows[-101]
             assert window["last"] == window["selected"] == all_rows[-1]
             assert window["newest"] == all_rows[0] == sample["remote"]
+            if index == 0:
+                # The UI reports only the root, its neighbor and measured line
+                # counts. Derive all arguments from this independent checkout.
+                origin, = rows[-1].split()
+                adjacent = rows[-2].split()[0]
+                def numstat(sha):
+                    return git("diff-tree", "--root", "--no-commit-id", "--no-renames",
+                               "--no-ext-diff", "--no-textconv", "-r", "--numstat", sha, "--")
+
+                added, removed, path = numstat(origin).split("\t")
+                assert path == "map.txt" and not numstat(adjacent)
+                assert primary["single"] == {"root": origin, "adjacent": adjacent,
+                                             "added": int(added), "removed": int(removed)}
             if index == 1:
                 assert secondary["head"] == sample["head"]
                 assert secondary["selected"] == secondary["context"] == [rows[5].split()[0]]
+            if count == 100000:
+                multi = sample["multi"]
+                # Verify each selected edge independently. A clean endpoint
+                # comparison alone would also pass on two opposite edits.
+                assert multi["selected"] == [rows[i].split()[0] for i in (99, 100)]
+                for i in (99, 100):
+                    commit, parent, *_ = rows[i].split()
+                    assert not git("diff", "--name-only", "--no-ext-diff", "--no-textconv",
+                                   "--no-renames", parent, commit, "--")
+                assert multi["paths"] == 0 and multi["requests"] == 1 and multi["comparisons"] == 0
+                assert multi["restored"] is True
+                assert type(multi["gestureMs"]) is int and type(multi["readyMs"]) is int
+                assert 0 <= multi["gestureMs"] <= multi["readyMs"]
 
 
 if __name__ == "__main__":

@@ -1,3 +1,6 @@
+mod ordinary_cases;
+mod ordinary_diff;
+
 use super::*;
 use crate::git::log::{read_desktop_log, refs::Scope, LogRequest};
 use std::fs;

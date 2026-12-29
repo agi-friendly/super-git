@@ -10,6 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Instant;
 
+mod ordinary;
+pub use ordinary::read_log_row;
+
 const MAX_RAW: u64 = 4 * 1024 * 1024;
 const MAX_PATCH: usize = 1024 * 1024;
 // Git's canonical empty tree object IDs for each storage format. Git treats
@@ -160,12 +163,13 @@ fn proof(
     width: usize,
     path: &[u8],
     counterpart: Option<&[u8]>,
+    expected: Option<Kind>,
 ) -> Result<Option<Vec<u8>>> {
     let events = parse(raw, width)?;
     let Some(event) = events.iter().find(|event| event.path == path) else {
         return Ok(None);
     };
-    if event.counterpart != counterpart {
+    if event.counterpart != counterpart || expected.is_some_and(|kind| kind != event.kind) {
         return Err(invalid(INVALID).into());
     }
     let raw = raw.strip_suffix(&[0]).ok_or_else(|| invalid(INVALID))?;
@@ -203,6 +207,7 @@ struct Comparison<'a> {
     path: &'a [u8],
     counterpart: Option<&'a [u8]>,
     renames: bool,
+    expected: Option<Kind>,
 }
 
 fn patch(
@@ -232,6 +237,7 @@ fn patch(
         compare.revision.len(),
         compare.path,
         compare.counterpart,
+        compare.expected,
     )?
     else {
         return Ok((false, None));
@@ -288,15 +294,26 @@ fn empty(width: usize) -> Result<&'static str> {
     }
 }
 
+// The example pairs R100 paths. Ordinary logs retain separate deletion
+// and addition records, and must reproduce that exact status in each edge.
+enum EdgePath<'a> {
+    Paired(&'a [u8]),
+    Literal(&'a [u8]),
+}
+
 fn separate(
     input: &Query,
     row: &Row,
     report: &Report,
-    path: &[u8],
+    path: EdgePath<'_>,
     reason: &'static str,
     budget: &mut Budget,
     cancelled: &impl Fn() -> bool,
 ) -> Result<View> {
+    let (path, renames) = match path {
+        EdgePath::Paired(path) => (path, true),
+        EdgePath::Literal(path) => (path, false),
+    };
     let mut edges = Vec::new();
     for event in &row.changes {
         let commit = report
@@ -311,7 +328,8 @@ fn separate(
                 parent: commit.parent.as_deref().unwrap_or("--root"),
                 path,
                 counterpart: counterpart.as_deref(),
-                renames: true,
+                renames,
+                expected: (!renames).then_some(event.kind),
             },
             budget,
             cancelled,
@@ -361,7 +379,7 @@ pub fn read(input: Query, cancelled: impl Fn() -> bool) -> Result<View> {
             &input,
             row,
             &report,
-            &path,
+            EdgePath::Paired(&path),
             "Renamed path: individual selected comparisons.",
             &mut budget,
             &cancelled,
@@ -373,13 +391,25 @@ pub fn read(input: Query, cancelled: impl Fn() -> bool) -> Result<View> {
             &input,
             row,
             &report,
-            &path,
+            EdgePath::Paired(&path),
             "Selected commits are not one contiguous first-parent chain.",
             &mut budget,
             &cancelled,
         )?;
         return finish(result, &input, &report, &budget, &cancelled);
     };
+    let result = accumulated(&input, row, &path, selected, &mut budget, &cancelled)?;
+    finish(result, &input, &report, &budget, &cancelled)
+}
+
+fn accumulated(
+    input: &Query,
+    row: &Row,
+    path: &[u8],
+    selected: Vec<SelectedCommit>,
+    budget: &mut Budget,
+    cancelled: &impl Fn() -> bool,
+) -> Result<View> {
     let oldest = selected.first().ok_or_else(|| invalid(INVALID))?;
     let newest = selected.last().ok_or_else(|| invalid(INVALID))?;
     let base = oldest.parent.clone();
@@ -389,17 +419,18 @@ pub fn read(input: Query, cancelled: impl Fn() -> bool) -> Result<View> {
     let parent = base.as_deref().unwrap_or(empty(revision.len())?);
     let (found, text) = patch(
         Comparison {
-            repo: repo(&input, newest)?,
+            repo: repo(input, newest)?,
             revision: &revision,
             parent,
-            path: &path,
+            path,
             counterpart: None,
             renames: false,
+            expected: None,
         },
-        &mut budget,
-        &cancelled,
+        budget,
+        cancelled,
     )?;
-    let result = View::Accumulated {
+    Ok(View::Accumulated {
         source: row.source,
         token: row.token.clone(),
         base,
@@ -407,8 +438,7 @@ pub fn read(input: Query, cancelled: impl Fn() -> bool) -> Result<View> {
         selected,
         no_net_changes: !found,
         text,
-    };
-    finish(result, &input, &report, &budget, &cancelled)
+    })
 }
 
 fn finish(

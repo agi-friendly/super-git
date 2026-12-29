@@ -4,6 +4,12 @@
 pub(crate) mod direct_review;
 #[cfg(windows)]
 mod finder;
+#[cfg(target_os = "macos")]
+mod main_only;
+#[cfg(feature = "primary-logs")]
+pub(crate) mod primary;
+#[cfg(target_os = "macos")]
+mod primary_common;
 mod proposal;
 use crate::{
     reader::{Checkout, Repository},
@@ -40,6 +46,8 @@ pub struct Organizer {
     // unread reply for a subsequent user choice after cancellation.
     picker: Mutex<()>,
     examples: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
+    main_mode: Option<main_only::Mode>,
     #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
     pub(crate) writer_profile: Option<PathBuf>,
 }
@@ -47,6 +55,10 @@ pub struct Organizer {
 struct State {
     model: Workspace,
     pending: Option<Proposal>,
+    #[cfg(feature = "primary-logs")]
+    primary: Option<primary::Pending>,
+    #[cfg(target_os = "macos")]
+    direct: Option<Box<main_only::Session>>,
     #[cfg(windows)]
     finder: Option<Box<finder::Session>>,
     active: Option<Arc<AtomicBool>>,
@@ -116,6 +128,14 @@ impl Check {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Request {
+    #[cfg(target_os = "macos")]
+    MainOnly {
+        action: main_only::Action,
+    },
+    #[cfg(feature = "primary-logs")]
+    Primary {
+        action: primary::Action,
+    },
     Layout {
         action: Action,
     },
@@ -149,6 +169,11 @@ pub enum Request {
 pub struct Response {
     workspace: Snapshot,
     proposal: Option<Review>,
+    #[cfg(feature = "primary-logs")]
+    primary: Option<primary::Display>,
+    #[cfg(target_os = "macos")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    direct: Option<main_only::Display>,
     #[cfg(windows)]
     finder: Option<direct_review::FinderReview>,
 }
@@ -198,6 +223,10 @@ impl State {
         Ok(Response {
             workspace: self.snapshot(),
             proposal: self.pending.as_ref().map(|p| p.review(&self.model)),
+            #[cfg(feature = "primary-logs")]
+            primary: None,
+            #[cfg(target_os = "macos")]
+            direct: None,
             #[cfg(windows)]
             finder: self.finder.as_ref().map(|f| f.review(owner)).transpose()?,
         })
@@ -211,6 +240,16 @@ impl Organizer {
         let name = base.file_name().and_then(|s| s.to_str()).ok_or(INVALID)?;
         // A synthetic catalog is not interchangeable with the ordinary
         // Manager profile even when both use the same layout schema.
+        if !crate::PRIMARY_LOGS
+            && base.parent().is_some_and(|p| {
+                p.ends_with("primary-logs/organizer/v1")
+                    || p.ends_with("primary-quarantine/organizer/v1")
+                    || p.ends_with("primary-refs/organizer/v1")
+                    || p.ends_with("primary-refs-large/organizer/v1")
+            })
+        {
+            return Err(INVALID.into());
+        }
         if !crate::BRANCH_TRIAL && branch_profile(dir) {
             return Err(INVALID.into());
         }
@@ -229,7 +268,11 @@ impl Organizer {
         {
             return Err(INVALID.into());
         }
+        #[cfg(target_os = "macos")]
+        let main_mode = main_only::Mode::for_profile(dir, practice, check)?;
         let allowed = match (practice, check) {
+            #[cfg(target_os = "macos")]
+            (false, true) if matches!(main_mode, Some(main_only::Mode::Check(_))) => "main-check",
             (true, true) => "practice-check",
             (true, false) => "practice-v1",
             (false, false) => "local",
@@ -243,7 +286,7 @@ impl Organizer {
             return Err(INVALID.into());
         }
         #[cfg(target_os = "macos")]
-        if !practice {
+        if !practice && !matches!(main_mode, Some(main_only::Mode::Check(_))) {
             let fixture =
                 std::env::var_os("SG_CHANGES_MODE").as_deref() == Some("fixture".as_ref());
             if fixture != check
@@ -259,13 +302,23 @@ impl Organizer {
             }
         }
         let model = Workspace::open(dir).map_err(|e| format!("{INVALID} {e}"))?;
+        #[cfg(target_os = "macos")]
+        if let Some(main_only::Mode::Check(path)) = &main_mode {
+            model.verify_main_check(path)?;
+        }
         let examples = practice.then(|| base.join("repos"));
-        Self::from_model(
+        let result = Self::from_model(
             model,
             examples,
             #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
             is_writer.then(|| dir.to_owned()),
-        )
+        )?;
+        #[cfg(target_os = "macos")]
+        let result = Self {
+            main_mode,
+            ..result
+        };
+        Ok(result)
     }
 
     #[cfg(feature = "organizer-changes")]
@@ -283,6 +336,8 @@ impl Organizer {
         >,
     ) -> Result<Self, String> {
         let result = Self {
+            #[cfg(target_os = "macos")]
+            main_mode: None,
             picker: Mutex::new(()),
             examples,
             #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
@@ -290,6 +345,10 @@ impl Organizer {
             state: Mutex::new(State {
                 model,
                 pending: None,
+                #[cfg(feature = "primary-logs")]
+                primary: None,
+                #[cfg(target_os = "macos")]
+                direct: None,
                 #[cfg(windows)]
                 finder: None,
                 active: None,
@@ -712,6 +771,14 @@ impl Organizer {
             job.store(true, Ordering::Release);
         }
         state.pending = None;
+        #[cfg(target_os = "macos")]
+        {
+            state.direct = None;
+        }
+        #[cfg(feature = "primary-logs")]
+        {
+            state.primary = None;
+        }
         #[cfg(windows)]
         {
             state.finder = None;
@@ -733,6 +800,14 @@ impl Organizer {
                 job.store(true, Ordering::Release);
             }
             state.pending = None;
+            #[cfg(target_os = "macos")]
+            {
+                state.direct = None;
+            }
+            #[cfg(feature = "primary-logs")]
+            {
+                state.primary = None;
+            }
             #[cfg(windows)]
             {
                 state.finder = None;
@@ -761,10 +836,12 @@ impl Organizer {
         revision: u64,
         generation: u64,
         request: Request,
-        #[cfg(windows)] window: Option<&tauri::WebviewWindow>,
+        #[cfg(any(windows, target_os = "macos"))] window: Option<&tauri::WebviewWindow>,
     ) -> Result<Response, String> {
         #[cfg(windows)]
         let finder;
+        #[cfg(target_os = "macos")]
+        let direct;
         let cancel = Arc::new(AtomicBool::new(false));
         let mut pending = {
             let mut state = self.lock()?;
@@ -784,10 +861,22 @@ impl Organizer {
                 return Err(STALE.into());
             }
             state.generation = generation;
+            // Transfer the ticket exactly once under the generation lock.
+            // Any other action, stale profile or conflicting request retires it.
+            #[cfg(target_os = "macos")]
+            {
+                direct = state.direct.take();
+            }
             if let Some(previous) = &state.active {
                 // A newer request invalidates the job even if the caller
                 // must wait for the old native picker or worker to finish.
                 previous.store(true, Ordering::Release);
+                #[cfg(feature = "primary-logs")]
+                {
+                    // The superseded request might still be waiting to take
+                    // the current index. Never leave its ticket replayable.
+                    state.primary = None;
+                }
                 return Err(BUSY.into());
             }
             #[cfg(windows)]
@@ -795,16 +884,37 @@ impl Organizer {
                 finder = state.finder.take();
             }
             if state.model.snapshot().revision != revision {
+                #[cfg(feature = "primary-logs")]
+                {
+                    state.primary = None;
+                }
                 return Err(STALE.into());
             }
             state.active = Some(cancel.clone());
             state.pending.take()
         };
         // No blocking picker, Git process or filesystem walk holds the catalog lock.
+        #[cfg(target_os = "macos")]
+        let outcome = match &request {
+            Request::MainOnly { action } => {
+                self.prepare_direct(action, direct, &cancel, key, revision, window)
+            }
+            _ if self.direct_check() => Err(INVALID.into()),
+            _ => self.prepare(
+                &request,
+                &mut pending,
+                &cancel,
+                #[cfg(feature = "primary-logs")]
+                key,
+            ),
+        };
+        #[cfg(not(target_os = "macos"))]
         let outcome = self.prepare(
             &request,
             &mut pending,
             &cancel,
+            #[cfg(feature = "primary-logs")]
+            key,
             #[cfg(windows)]
             finder::Job {
                 window,
@@ -833,6 +943,8 @@ impl Organizer {
             return Err(STALE.into());
         }
         match prepared {
+            #[cfg(target_os = "macos")]
+            Prepared::Direct(read) => return main_only::publish(&mut state, key, *read),
             #[cfg(windows)]
             Prepared::Dismissed => (),
             #[cfg(windows)]
@@ -844,6 +956,8 @@ impl Organizer {
                 }
                 state.pending = Some(*proposal);
             }
+            #[cfg(feature = "primary-logs")]
+            Prepared::Primary(read) => return primary::publish(&mut state, key, *read),
             Prepared::Review => state.pending = pending,
             Prepared::FailedCheck(id, reason) => {
                 if let Some(Ok(check)) = state.checks.get_mut(&id) {
@@ -912,6 +1026,7 @@ impl Organizer {
         request: &Request,
         pending: &mut Option<Proposal>,
         cancel: &AtomicBool,
+        #[cfg(feature = "primary-logs")] owner: &str,
         #[cfg(windows)] finder: finder::Job<'_>,
     ) -> Result<Prepared, String> {
         #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
@@ -924,6 +1039,10 @@ impl Organizer {
             return Err(INVALID.into());
         }
         match request {
+            #[cfg(target_os = "macos")]
+            Request::MainOnly { .. } => return Err(INVALID.into()),
+            #[cfg(feature = "primary-logs")]
+            Request::Primary { action } => return self.prepare_primary(action, cancel, owner),
             #[cfg(windows)]
             Request::Find {} | Request::FindMore { .. } | Request::ReviewDirect { .. } => {
                 return finder.prepare(self, request, cancel);
@@ -1033,6 +1152,10 @@ impl Organizer {
 }
 
 enum Prepared {
+    #[cfg(target_os = "macos")]
+    Direct(Box<main_only::PreparedRead>),
+    #[cfg(feature = "primary-logs")]
+    Primary(Box<primary::PreparedRead>),
     #[cfg(windows)]
     Dismissed,
     #[cfg(windows)]
@@ -1077,7 +1200,7 @@ mod tests {
                 0,
                 generation,
                 Request::Verify {},
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos"))]
                 None,
             )
         };

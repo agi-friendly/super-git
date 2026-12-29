@@ -1,0 +1,245 @@
+// A main-only record never identifies a Workspace entry. The approved
+// path is supplied exclusively by the native picker, including on reopen.
+type MainAction = Exclude<PrimaryAction, {kind: "open"}> | { kind: "forget" };
+interface MainResult {
+  saved: PrimaryItem | null;
+  review: { item: PrimaryItem; token: string; remainingMs: number } | null;
+  expired?: boolean;
+  offer: NonNullable<PrimaryResult["offer"]> | null;
+  log: (NonNullable<PrimaryResult["log"]> & { total: number }) | null;
+}
+type MainSend = (action: MainAction) => Promise<MainResult>;
+
+function canReadMain(info: AppInfo) {
+  return info.direct_main === true && !!info.workspace && !info.practice && !info.secondary &&
+    !info.primary_logs && !info.workspace_writer && !info.fetch_example && !info.sealed_changes &&
+    !info.manager_branches && !info.selected_example;
+}
+
+function sameMain(a: PrimaryItem | null, b: PrimaryItem | null) {
+  return a && b ? a.path === b.path && a.id === b.id && a.branch === b.branch && a.head === b.head : a === b;
+}
+
+// Only native checks grant access. These checks keep late, mixed or
+// partial replies from presenting another checkout as the selected one.
+function mainReply(action: MainAction, prior: MainResult | undefined, result: MainResult) {
+  const { saved, review, offer, log } = result;
+  const old = prior?.saved ?? null;
+  // A save can finish after the authorized read ends. This is a receipt
+  // for the reviewed folder only, never a new offer or a usable ticket.
+  if (result.expired) return result.expired === true && action.kind === "register" &&
+    !review && !log && !offer && !!saved && !!prior?.review && sameMain(saved, prior.review.item);
+  if (review) return !old && !saved && !offer && !log && action.kind === "pick" && !!review.token;
+  if (!offer && !log) return action.kind === "list" ||
+    (action.kind === "pick" && sameMain(saved, old)) || (action.kind === "forget" && !saved);
+  const expected = action.kind === "register" ? prior?.review?.item : old;
+  if (!saved || !expected || !sameMain(saved, expected)) return false;
+  const starting = action.kind === "pick" || action.kind === "register";
+  if (offer) return starting && !log && !!offer.token && sameMain(offer.item, saved) &&
+    Number.isSafeInteger(offer.total) && offer.total > 10_000;
+  if (!log || !sameMain(log.item, saved) || !log.ticket) return false;
+  const { offset, total, commits } = log;
+  if (!Number.isSafeInteger(total) || total <= 0 || !Number.isSafeInteger(offset) ||
+      offset < 0 || offset >= total || offset % 100 || commits.length !== Math.min(100, total - offset) ||
+      log.more !== (offset + commits.length < total) ||
+      log.mode !== (total > 10_000 ? "paged" : "indexed") ||
+      (!offset && commits[0].sha !== saved.head)) return false;
+  if (starting) return !offset && log.mode === "indexed";
+  if (action.kind === "paged") return !offset && prior?.offer?.total === total && log.mode === "paged";
+  if (action.kind !== "page" || prior?.log?.total !== total) return false;
+  const from = prior.log.offset;
+  return offset === { first: 0, previous: from - 100, next: from + 100,
+    oldest: Math.floor((total - 1) / 100) * 100 }[action.direction];
+}
+
+class MainOnly {
+  private readonly dialog = managerNode("dialog", "mgr-dialog primary-logs");
+  private trigger?: HTMLButtonElement;
+  private generation = 0;
+  private state?: MainResult;
+  private pending?: MainAction["kind"] | "dismiss";
+  private timer?: number;
+  private lifetime?: { elapsed: () => number; until: number };
+  settled = Promise.resolve();
+
+  constructor(private readonly send: MainSend, private readonly cancel: () => Promise<void>) {
+    this.dialog.id = "main-only";
+    this.dialog.setAttribute("aria-label", "Read Main Only");
+    this.dialog.oncancel = event => {
+      event.preventDefault();
+      this.close();
+    };
+    this.dialog.onkeydown = event => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      if (!event.repeat && !event.isComposing && event.keyCode !== 229) this.close();
+    };
+    // Recheck a sleeping window before the next page or an old confirmation.
+    document.addEventListener("visibilitychange", this.expired);
+    window.addEventListener("pageshow", this.expired);
+    document.body.append(this.dialog);
+  }
+
+  get active() { return this.dialog.open; }
+
+  open(trigger: HTMLButtonElement) {
+    if (this.active || document.querySelector("dialog[open]")) return;
+    this.trigger = trigger;
+    this.dialog.showModal();
+    this.run({kind: "list"});
+  }
+
+  private get saving() { return this.pending === "register" || this.pending === "forget"; }
+
+  close() {
+    // Never race a profile save with a dismissal. All other operations
+    // can be discarded even when the native response has yet to arrive.
+    if (!this.active || this.saving || this.pending === "dismiss") return;
+    const prior = this.settled;
+    ++this.generation;
+    this.clearLifetime();
+    this.pending = "dismiss";
+    this.state = undefined;
+    this.render();
+    // Even a failed cancel can return before the native sheet has retired.
+    // Keep retry locked until both replies arrive, and discard the old choice.
+    this.settled = Promise.allSettled([this.cancel(), prior]).then(results => {
+      this.pending = undefined;
+      if (results.some(result => result.status === "rejected")) {
+        this.render("Could not confirm cancellation. Close again or restart Organizer.");
+        return;
+      }
+      this.dialog.close();
+      this.dialog.replaceChildren();
+      if (this.trigger?.isConnected) this.trigger.focus({ preventScroll: true });
+      this.trigger = undefined;
+    });
+  }
+
+  private clearLifetime() {
+    window.clearTimeout(this.timer);
+    this.lifetime = undefined;
+  }
+
+  private expired = () => {
+    if (!this.lifetime) return false;
+    window.clearTimeout(this.timer);
+    const ms = this.lifetime.until - this.lifetime.elapsed();
+    if (!(ms > 0)) {
+      this.close();
+      return true;
+    }
+    this.timer = window.setTimeout(this.expired, ms);
+    return false;
+  };
+
+  private run(action: MainAction) {
+    if (!this.active || this.pending || this.expired()) return;
+    const prior = this.lifetime;
+    if (action.kind !== "page" && action.kind !== "paged") this.clearLifetime();
+    const generation = ++this.generation;
+    this.pending = action.kind;
+    this.render();
+    this.settled = this.send(action).then(reply => {
+      if (generation !== this.generation) return;
+      if (!mainReply(action, this.state, reply)) throw Error();
+      this.pending = undefined;
+      const timed = reply.review ?? reply.offer ?? reply.log;
+      if (timed) {
+        const ms = timed.remainingMs;
+        if (!Number.isInteger(ms) || ms <= 0 || ms > 300_000) throw Error();
+        // The OS picker has a separate deadline before consent. Start
+        // the display clock on the first native reply, then only shorten it.
+        const elapsed = prior?.elapsed ?? bookmarkTimer();
+        const now = elapsed();
+        const until = Math.min(prior?.until ?? Infinity, now + ms);
+        if (action.kind === "register" && !(now < until)) {
+          this.state = {saved: reply.saved, expired: true, review: null, log: null, offer: null};
+          this.render();
+          return;
+        }
+        this.lifetime = {elapsed, until};
+        if (this.expired()) return;
+      }
+      this.state = reply;
+      this.render();
+    }).catch(error => {
+      if (generation !== this.generation) return;
+      this.pending = undefined;
+      this.state = undefined;
+      this.clearLifetime();
+      this.render(typeof error === "string" && error ? error :
+        "Could not verify the main checkout. Close and try again.");
+    });
+  }
+
+  private render(error?: string) {
+    const generation = this.generation;
+    const button = (id: string, label: string, action: () => void) =>
+      managerButton(label, () => {
+        if (this.active && generation === this.generation) action();
+      }, "", "main-only-" + id);
+    const close = button("close", this.pending ? "Cancel" : "Close", () => this.close());
+    close.disabled = this.saving || this.pending === "dismiss";
+    const heading = managerNode("div", "mgr-actions");
+    heading.append(managerNode("h2", "", "Read Main Only"), close);
+    const panel = managerNode("section", "mgr-panel");
+    const { saved, review, offer, log } = this.state ?? {};
+    if (this.pending) {
+      const status = managerNode("p", "mgr-note", {
+        list: "Reading local registration…", pick: "Waiting for the folder choice and checkout verification…",
+        register: "Verifying HEAD and saving the registration…", forget: "Removing local registration…",
+        paged: "Checking the full object store…", page: "Verifying the selected page…", dismiss: "Closing…",
+      }[this.pending]);
+      status.setAttribute("role", "status");
+      panel.append(status);
+    } else if (error) {
+      const message = managerNode("div", "mgr-alert", error);
+      message.setAttribute("role", "alert");
+      panel.append(message);
+    } else if (log) {
+      const body = managerNode("div", "mgr-body");
+      const side = managerNode("aside", "mgr-side");
+      side.append(primarySummary(log.item));
+      const rows = managerNode("section", "mgr-panel");
+      rows.append(managerNode("span", "mgr-muted", "HEAD only · " + (log.mode === "paged"
+        ? "Full verification per page" : "In-memory index") + " · Expires after five minutes"));
+      primaryPage(rows, log, (label, direction) => button(direction, label, () =>
+        this.run({ kind: "page", ticket: log.ticket, direction })));
+      body.append(side, rows);
+      panel.append(body);
+    } else {
+      const actions = managerNode("div", "mgr-actions");
+      if (offer) {
+        panel.append(managerNode("p", "", offer.total.toLocaleString("en-US") +
+          " commits exceed the 10,000-row index. Each page copies and verifies the full store again. " +
+          "This is slower. The 128 MiB limit still applies."), primarySummary(offer.item));
+        actions.append(button("paged", "Read 100 at a time", () => this.run({ kind: "paged", token: offer.token })));
+      } else if (review) {
+        panel.append(managerNode("p", "", "Register only this main checkout and open its HEAD history. " +
+          "Linked folders remain unverified. This does not add a Work tab or change the Work Target."),
+          primarySummary(review.item));
+        actions.append(button("register", "Register Main Only", () =>
+          this.run({ kind: "register", token: review.token })));
+      } else {
+        panel.append(managerNode("p", "", "Choose one main checkout and approve reading its local Git metadata " +
+          "and objects. Only HEAD history opens here. Linked folders stay outside this review."));
+        if (saved) {
+          const notice = this.state?.expired
+            ? "Registration saved. The reading session expired. Choose Reopen Main Folder to verify it again."
+            : "Saved snapshot · Choose the same folder to verify it again.";
+          const summary = managerNode("p", this.state?.expired ? "mgr-review" : "mgr-muted", notice);
+          summary.setAttribute("role", "status");
+          panel.append(summary, primarySummary(saved),
+            managerNode("p", "mgr-muted", "Forgetting only removes this local record. Files stay on disk."));
+          actions.append(button("forget", "Forget main-only entry", () => this.run({kind: "forget"})));
+        }
+        actions.append(button("pick", saved ? "Reopen Main Folder…" : "Choose Main Folder…", () => this.run({kind: "pick"})));
+      }
+      panel.append(actions);
+    }
+    this.dialog.replaceChildren(heading, panel);
+    const focus = this.dialog.querySelector<HTMLElement>(".primary-list, #main-only-pick");
+    if (!document.hidden) (focus ?? close).focus();
+  }
+}

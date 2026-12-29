@@ -160,3 +160,24 @@ fn revocation_is_ordered_and_local_even_on_reopen() {
     drop(pending);
     assert!(read(&fresh, 9).is_ok());
 }
+
+#[test]
+fn single_path_projection_checks_live_page_and_rejects_shallow_boundary() {
+    let mut nav = Navigation::default();
+    let ticket = start(&mut nav);
+    let anchor = nav.single_anchor(&ticket, 99).unwrap();
+    assert_eq!(anchor.selection, format!("{:040x}", 99));
+    assert!(nav.single_anchor(&ticket, 100).is_err());
+    let peer = start(&mut Navigation::default());
+    assert!(nav.single_anchor(&peer, 0).is_err());
+    let new_ticket = start(&mut nav);
+    assert!(nav.single_anchor(&ticket, 99).is_err());
+    assert_eq!(anchor, nav.single_anchor(&new_ticket, 99).unwrap());
+    let mut boundary = page(0);
+    boundary.shallow = true;
+    let req = nav.plan(&open("HEAD"), &catalog()).unwrap();
+    let latest = nav
+        .publish(&req, boundary, &catalog()[0], "public")
+        .unwrap();
+    assert!(nav.single_anchor(&latest.ticket, 0).is_err());
+}

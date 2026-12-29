@@ -14,6 +14,11 @@ dates, worktree status and reachability without opening an existing folder.
 existing Manager for a separate set of generated macOS examples. Pick a
 local comparison base without moving a tab, checkout or Work Target.
 
+[Primary Refs](PRIMARY-LOGS.md) demonstrates isolated macOS registration
+and HEAD history with mixed loose and packed refs. Tags and tracking
+tips are checked for integrity. Only the generated main is readable.
+Linked destinations stay unverified. Ordinary family registration is unchanged.
+
 [Changes Practice](changes-practice/README.md) is an isolated trial for
 comparing one generated checkout's HEAD, index and working files.
 The ordinary Windows capability remains unavailable.
@@ -208,11 +213,86 @@ rollback. Pinning adds an identity to the saved draft. Older builds can
 refuse the **entire profile**, even after the last pin is removed. Keep
 the two profiles separate.
 
+## Follow one commit
+
+In the primary window of the standard **Workspace**, **Organizer** Work
+log or standalone **Practice**, select one commit. The bottom **Changed
+files** list follows that row. It waits briefly while you move through
+the log and asks for paths and status only. The selected checkout may
+differ from the pinned Work Target.
+
+- **Tree** groups folders. **List** shows basenames and distinguishes
+  duplicates. Double-click a path to open the matching Details section.
+- **Table** requests the selected commit's patch on demand. Sort by
+  **Lines added** or **Lines removed**. If you select another row while
+  Table stays open, choose **Count patch lines** or Table again to count
+  the new row. No patch is prefetched by the list.
+- With the log focused, tap **Space** to pin the current commit in a
+  separate floating viewer. Another tap or Escape closes it. Hold Space
+  for 300 ms for a temporary preview and release to dismiss it. The
+  context menu and **Open in separate viewer** also pin the snapshot.
+  Continue through the same log to compare the live list with the pin.
+  A new source or scope closes the old preview.
+- **Patch lines** count verified text additions and removals in the
+  displayed comparison. A merge uses parent 1. A root uses the empty
+  tree. A move appears as deletion and addition. Unknown counts sort
+  after numbers. An em dash covers binary data, submodules, symlinks,
+  mode-only changes, unsupported names and unverified hunks. A real zero
+  on one side is distinct from an unknown count.
+- The path list requires a complete non-shallow comparison, up to 4,096
+  UTF-8 paths and 1 MiB. Details has its own 1 MiB limit. An unavailable
+  patch can leave the list without counts. Use **Retry file list** for
+  a fresh path check after an error. The patch reader also caps numbered
+  rendering at 8,000 rows and 16,384 characters per line.
+
+Select two or more commits for the [union view](#compare-selected-commits).
+Combined, Read Main Only and secondary windows do not grant these
+inspections. No index or working version contributes to the list.
+
+## Compare selected commits
+
+In the standard primary Workspace, Organizer Work log or standalone
+Practice, select 2–32 commits from one history. Use Shift for a range or
+the platform's additive selection gesture for individual rows. **Changed
+files** lists each path touched by any selected commit. If a later
+selection undoes an edit, the path stays in the list. Tree, List and
+Table share the selection. Only single-commit Table can show line counts.
+
+Double-click a path or press Enter to compare it. **Back to files**
+returns to the list. Choose **Selected Files…**, use **Open in separate
+viewer** in the lower panel or the context menu, or press Space with
+the log focused. A pinned snapshot stays on its original commits while
+the lower list follows a new selection in this log. Hold Space for a
+temporary preview. Changing checkout or scope dismisses the snapshot.
+
+- **Accumulated Diff** requires the entire selection to form one
+  consecutive chain with no merges. It compares the oldest selected
+  commit's parent with the newest commit. A root starts at the empty
+  tree. **No changes** means the endpoints match for a touched path.
+- **By Commit** shows just the selected commits that touched this path.
+  Gaps, forks and merges cannot pull an intervening commit into a range.
+  A merge uses parent 1. Changes that may be moves are shown as separate
+  additions and deletions. Reused paths and type changes use individual
+  comparisons. The reader refuses ambiguous file and directory prefixes.
+- A changed checkout or page, shallow history, unsupported path or
+  exceeded limit can make a list or comparison unavailable. Back after a
+  failed comparison requests a fresh list. A missing patch is never a
+  verified empty difference. Unrepresentable Windows names, device names
+  and short-name aliases cannot authorize a comparison.
+
+Each list covers at most 16 verified pages, 4,096 distinct UTF-8 paths
+and 8,192 touches. The path output per commit is bounded to 1 MiB and
+the total raw path output to 4 MiB. The report is limited to 2 MiB.
+A comparison has a shared 1 MiB patch budget across its edges. Rapid
+changes coalesce for 180 ms before starting a list. Scrolling can cancel
+a pending automatic request. No patch is requested just for scrolling.
+
 ## Selected Files in macOS Practice
 
-This opt-in build supports the primary Practice and Manager Practice logs.
-The default build, Workspace, secondary windows, Combined HEADs and
-Windows do not offer this action. Build just one trial at a time. Each
+The earlier opt-in build keeps its own primary Practice and Manager
+Practice logs, exact-rename pairing, sample data and comparison rules.
+Its separate command remains unavailable in the standard build and on
+Windows. Use the standard comparison above for ordinary checkouts. Build just one trial at a time. Each
 has a separate app identifier, release directory and launcher. With the
 same locked dependencies as above, run
 
@@ -359,6 +439,60 @@ profile with two linked families and one standalone checkout. The hidden
 run bypasses the OS picker and uses the same proposal and registration
 controls. Test the real picker, IME, accessibility and native dragging
 separately. No AppKit data is required.
+
+### Read Main Only on macOS
+
+In the standard **Organizer** window, use **Read Main Only…** beside
+**Add Folder…** when you need the main checkout's HEAD history and cannot
+verify a linked folder. A failed family check never starts this operation.
+
+1. Choose **Choose Main Folder…** and select the main checkout itself.
+   The chooser opens in the active Organizer window. Check the exact
+   directory and scope in the separate macOS confirmation sheet. Return
+   cancels by default. Each sheet has a five-minute deadline. If you close
+   a pending review, wait for dismissal before retrying. The selection and
+   directory handle must still agree when you choose **Read Main Only**.
+2. Check the name, path, branch and full HEAD. Each linked admin name
+   is marked **⚠ Unverified**. A lock marker can protect an offline
+   checkout. No linked folder is opened or diagnosed.
+3. Use **Register Main Only** to save one local record and inspect HEAD.
+   Histories through 10,000 commits must fit a verified 4 MiB memory
+   index. Longer histories require **Read 100 at a time**. Each page
+   repeats the full private object check and can be slow. Use Left and
+   Right, Home and End in the list. The last page can have fewer rows.
+4. Close with Escape. To reopen, choose the same folder and confirm again.
+   The five-minute read is never restored. If a checkout, HEAD, ref or
+   linked record changed, review the folder again after using **Forget
+   main-only entry**. This removes only that local record. It cannot
+   delete files or repair worktrees.
+
+The record is separate from the full catalog, Work tabs, saved spaces,
+working status, Work Target and draft. There is no automatic opening on
+restart. This route cannot authorize any other operation. Try a fresh
+profile with `./Organizer.command --fresh`. Older versions may refuse
+the optional profile field. Forget the entry in this build before
+downgrading, or keep the original closed profile separate.
+
+This first scope requires a local SHA-1 main with a symbolic branch,
+1–99 supported linked admin records and the [bounded ref and object
+layout](PRIMARY-LOGS.md#proof-boundary). Store limits include 128 MiB
+on disk, 200,000 objects and 256 MiB expanded. The 64 KiB private request
+limit may reject a large ref inventory sooner. A short history exceeding
+the index budget, unsupported settings, a lock or a damaged shared store
+will stop the read. Never interpret an unavailable record as a cleanup
+recommendation. Windows, example builds and copied AppKit profiles do
+not provide this action.
+
+From this directory use a new private external test root and a locked
+standard macOS package. The two checks script only the picker and decision.
+They exercise the real hidden app, Git readers, cancellation and restart.
+Test the visible macOS dialogs separately with a disposable checkout.
+
+```sh
+python3 -IB tests/verify_primary_picker.py
+./Organizer.command --check-primary
+./Organizer.command --check-primary --large
+```
 
 ### Compare registered worktree HEADs
 
@@ -743,7 +877,9 @@ Double-click one log row. **Tree** groups the changed paths by folder.
 the full path. Selecting a file jumps to its section when the first-parent
 patch can be matched. The view preference lasts for this window.
 
-Line counts are available in **Table** in the primary macOS Manager Practice window.
+In the standard single-commit inspector, **Table** shows
+[patch line counts](#follow-one-commit). The separate primary macOS
+Manager Practice window also offers a Git statistics comparison.
 The standalone selection trial can also view Table without counts. Select **Lines added** or **Lines
 removed** to sort numerically, then select again to reverse. A zero is a
 real count. An em dash means Git supplied no text count or the row is a
@@ -751,7 +887,7 @@ submodule. Large counts alone cannot establish an encoding or line-ending
 change. A verified identical move appears as one R100 row, while the
 patch, Tree and List retain the deletion and addition.
 
-For a merge, explicitly select the parent in Table. Only rows for
+In Manager Practice, explicitly select the merge parent in Table. Only rows for
 parent 1 can jump to the adjacent first-parent patch. The comparison is
 empty tree to commit for a root. Details still requires a UTF-8 patch
 within 1 MiB. The statistics worker limits the table to 4,096 rows, 8 MiB
@@ -1063,6 +1199,8 @@ python3 -I -B tests/verify_ref_review.py
 python3 -I -B tests/verify_reader.py
 python3 -I -B tests/verify_blame.py
 python3 -I -B tests/verify_file_investigation.py
+python3 -I -B tests/verify_single_files.py
+python3 -I -B tests/verify_log_union.py
 python3 -I -B tests/verify_unified_patch.py --binary "target/release/bundle/macos/Super Git Log.app/Contents/MacOS/super-git-log"
 python3 -I -B tests/verify_selection_origins.py
 ./ManagerPractice.command --check
@@ -1083,6 +1221,8 @@ py -3 -I -B tests/verify_ref_review.py
 py -3 -I -B tests/verify_reader.py
 py -3 -I -B tests/verify_blame.py
 py -3 -I -B tests/verify_file_investigation.py
+py -3 -I -B tests/verify_single_files.py
+py -3 -I -B tests/verify_log_union.py
 py -3 -I -B tests/verify_unified_patch.py --binary target/release/super-git-log.exe
 py -3 -I -B tests/verify_selection_origins.py
 .\ManagerPractice.cmd --check

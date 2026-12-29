@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 use crate::reader::Checkout;
 
 mod columns;
+#[cfg(target_os = "macos")]
+mod direct;
+#[cfg(target_os = "macos")]
+pub(crate) use direct::{main_profile, valid_main_path, MainRecord};
 mod drafts;
 pub use columns::ColumnLayout;
 pub use drafts::{DraftRequest, DraftView};
@@ -187,6 +191,10 @@ impl Workspace {
             store.verify_copy(&state)?;
         }
         state.validate()?;
+        #[cfg(target_os = "macos")]
+        if state.main_record.is_some() && !main_profile(store.verified_directory()?) {
+            return Err(INVALID.into());
+        }
         Ok(Self {
             store,
             state,
@@ -237,6 +245,31 @@ impl Workspace {
             return Err(STALE.into());
         }
         Ok((model, restart))
+    }
+
+    #[cfg(feature = "primary-logs")]
+    pub(crate) fn primary_logs(
+        &self,
+    ) -> Result<&[super_git_core::git::log::catalog::Primary], String> {
+        self.store.verified_generation()?;
+        if !self.state.only_primary() {
+            return Err(INVALID.into());
+        }
+        Ok(&self.state.primary_logs)
+    }
+
+    #[cfg(feature = "primary-logs")]
+    pub(crate) fn register_primary(
+        &mut self,
+        grant: super_git_core::git::log::catalog::Primary,
+    ) -> Result<(), String> {
+        if !self.primary_logs()?.is_empty() {
+            return Err(STALE.into());
+        }
+        self.change(0, |state| {
+            state.primary_logs.push(grant);
+            Ok(())
+        })
     }
 
     pub fn snapshot(&self) -> Snapshot {

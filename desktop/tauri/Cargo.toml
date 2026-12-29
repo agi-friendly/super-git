@@ -9,6 +9,7 @@ publish = false
 [workspace]
 
 [features]
+primary-logs = ["super-git-core/primary-logs"]
 # Multi-commit inspection is available only to explicit Practice builds.
 selected-files-lab = []
 manager-branches = ["super-git-core/branch-practice"]
@@ -31,6 +32,11 @@ serde = { version = "=1.0.230", features = ["derive"] }
 sha2 = "0.10"
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
+
+# The standard macOS Organizer can verify a directly selected local main.
+# The separate Tauri primary-logs feature still selects only the sealed demo.
+[target.'cfg(target_os = "macos")'.dependencies]
+super-git-core = { path = "../../crates/super-git-core", features = ["primary-logs"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs", "process"] }

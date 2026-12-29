@@ -47,6 +47,7 @@ interface ChangedFilesContext {
   details: RevisionDetails;
   available: boolean;
   plainTable?: boolean;
+  displayedCounts?: boolean;
   preference: { mode: ChangedFilesMode };
   current(): boolean;
   copyFiles?(files: FileContextSelection): void;
@@ -68,15 +69,20 @@ class ChangedFiles {
   private descending = false;
   private request?: AbortController;
   private stats?: FileStatistics;
+  private patchRows?: FileStatistic[];
   private choices?: FileContextChoices;
   pending = Promise.resolve();
 
+  private get canShowTable() {
+    return this.context.available || this.context.plainTable || this.context.displayedCounts;
+  }
+
   constructor(private readonly context: ChangedFilesContext) {
-    const { details, available, filter, preference } = context;
+    const { details, filter, preference } = context;
     for (const mode of ["tree", "list", "table"] as const) {
       const button = revisionButton(mode[0].toUpperCase() + mode.slice(1),
         () => this.show(mode), "revision-" + mode + "-mode");
-      if (mode === "table" && !available && !context.plainTable) {
+      if (mode === "table" && !this.canShowTable) {
         button.disabled = true;
         button.title = "Line counts require the main macOS Manager Practice window.";
       }
@@ -92,7 +98,7 @@ class ChangedFiles {
     this.status.setAttribute("role", "status");
     filter.before(this.controls, this.parent);
     filter.after(this.status, this.retry);
-    this.show(preference.mode === "table" && !available && !context.plainTable ? "tree" : preference.mode);
+    this.show(preference.mode === "table" && !this.canShowTable ? "tree" : preference.mode);
   }
 
   close() {
@@ -108,12 +114,24 @@ class ChangedFiles {
 
   private show(mode: ChangedFilesMode) {
     const { list, preference, details, available } = this.context;
-    if (list.dataset.mode === mode || (mode === "table" && !available && !this.context.plainTable)) return;
+    if (list.dataset.mode === mode || (mode === "table" && !this.canShowTable)) return;
     this.request?.abort();
     this.stats = undefined;
-    this.status.textContent = available ? "" : this.context.plainTable ?
-      (mode === "table" ? "Path and status only. Open Space Manager for line counts." : "") :
-      "Table requires the main macOS Manager Practice window.";
+    this.status.textContent = this.canShowTable ? "" : "Table requires the main macOS Manager Practice window.";
+    if (mode === "table" && !available) {
+      if (this.context.displayedCounts) {
+        // The visible patch already proves this first-parent comparison.
+        // Sorting and filtering must never request another parent or Git read.
+        const base = details.parents.length > 1 ? "parent 1" : details.parents.length ? "parent" : "empty tree";
+        this.status.textContent = "Patch lines · " + base + " → commit · — unavailable";
+        if (!this.patchRows) {
+          const counts = displayedPatchCounts(details);
+          this.patchRows = details.files.map((file, index) => ({
+            index, label: changeLabel(file.path), status: file.status, original_label: null, original_index: null, ...counts[index],
+          }));
+        }
+      } else this.status.textContent = "Path and status only. Open Space Manager for line counts.";
+    }
     this.retry.hidden = true;
     list.dataset.mode = preference.mode = mode;
     for (const button of this.controls.querySelectorAll("button")) {
@@ -175,6 +193,7 @@ class ChangedFiles {
     count.textContent = "";
     if (preference.mode === "table") {
       if (this.stats) this.table(this.stats.rows, key);
+      else if (this.patchRows) this.table(this.patchRows, key);
       // The standalone log has a first-parent path list, but no count grant.
       else if (!this.context.available && this.context.plainTable) {
         this.table(this.context.details.files.map((file, index) => ({
@@ -202,6 +221,14 @@ class ChangedFiles {
   focus() {
     if (this.focusRow && !this.focusRow.closest("details:not([open])")) this.focusRow.focus();
     else (this.buttons.find(row => !row.closest("details:not([open])")) ?? this.context.list).focus();
+  }
+
+  reveal(index: number) {
+    const row = this.buttons.find(button => button.dataset.revisionEntry === String(index));
+    if (!row) return;
+    row.click();
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "nearest" });
   }
 
   private paths(key: string, mode: "tree" | "list") {
@@ -265,7 +292,7 @@ class ChangedFiles {
       const th = revisionNode("th");
       const active = this.sort === column;
       const text = "Lines " + column + (active ? (this.descending ? " ↓" : " ↑") : "");
-      if (!this.context.available) {
+      if (!this.context.available && !this.patchRows) {
         th.textContent = text;
         head.append(th);
         continue;

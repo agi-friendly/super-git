@@ -261,7 +261,10 @@ def choose(scan, profile, demo, home):
     return profile.parent / "repos" if scan else members(profile)[int(answer) - 1]
 
 
-def broker(child, profile, expected, check, home):
+def broker(child, profile, expected, check, home, *, primary=None):
+    # The direct reader never borrows the ordinary picker or a search root.
+    # A selection is good for one immediately following confirmation only.
+    waiting = False
     pending = iter(members(profile))
     report = None
     while True:
@@ -271,7 +274,34 @@ def broker(child, profile, expected, check, home):
         if report is not None or len(line) > REPORT_LIMIT or not line.endswith(b"\n"):
             raise ValueError("Invalid launcher message.")
         message = line[:-1].removesuffix(b"\r")
-        if message == b"SG_VERIFY sample":
+        pending_confirmation, waiting = waiting, False
+        alternate = b"SG_CONFIRM primary-spelling "
+        if message in (b"SG_PICK primary", b"SG_CONFIRM primary") or message.startswith(alternate):
+            if primary is None or expected is not None or sys.platform != "darwin":
+                raise ValueError("This launcher cannot review a main checkout.")
+            import primary_picker
+            try:
+                if message == b"SG_PICK primary":
+                    folder = primary.pick()
+                    waiting = folder is not None
+                    reply = {"path": str(folder) if waiting else None}
+                else:
+                    if not pending_confirmation:
+                        raise ValueError("No pending main checkout selection.")
+                    if message.startswith(alternate):
+                        spelling = json.loads(message[len(alternate):])
+                        if not isinstance(spelling, str):
+                            raise ValueError("Invalid native spelling.")
+                        reply = {"confirmed": primary.confirm(spelling)}
+                    else:
+                        reply = {"confirmed": primary.confirm()}
+            except primary_picker.DialogFailure:
+                # The strict Rust request decoder treats this as a picker
+                # failure. The app stays open and the owner can try again.
+                reply = {"failed": True}
+            child.stdin.write(json.dumps(reply, ensure_ascii=True).encode("ascii") + b"\n")
+            child.stdin.flush()
+        elif message == b"SG_VERIFY sample":
             if expected is None:
                 raise ValueError("A workspace cannot request fixture verification.")
             try:
@@ -281,6 +311,8 @@ def broker(child, profile, expected, check, home):
             child.stdin.write(b'{"intact":true}\n' if valid else b'{"intact":false}\n')
             child.stdin.flush()
         elif message in (b"SG_PICK root", b"SG_PICK folder"):
+            if check and primary is not None:
+                raise ValueError("A main-only check cannot ask for a family or root.")
             scan = message == b"SG_PICK root"
             if check:
                 folder = profile.parent / "repos" if scan else next(pending, None)
@@ -333,7 +365,10 @@ def workspace_check(base):
         path.mkdir(mode=0o700)
     env = practice.isolated(home)
     examples(profile, env)
-    main, _, _, linked, _, filtered = members(profile)
+    main, north, _, linked, _, filtered = members(profile)
+    # Exercise the ordinary log against a reversible pair and a real merge
+    # without changing the HEAD, index or staged fixture used by Changes.
+    statistics_history(north, env, tour=True)
     (main / "ghost.ignore").write_text("Ignored through XDG\n", encoding="utf-8")
     (linked / "garden.txt").write_bytes(b"Linked index\n")
     subprocess.run([practice.git_executable(env["PATH"]), "add", "--", "garden.txt"],
@@ -348,7 +383,7 @@ def workspace_check(base):
     return profile
 
 
-def launch(profile, expected, check, home, app, *, timing=False):
+def launch(profile, expected, check, home, app, *, timing=False, fixture=None, restart=False):
     mode = "--manager-practice" if expected is not None else "--organizer"
     if app == BRANCH_APP:
         if expected is None:
@@ -356,7 +391,17 @@ def launch(profile, expected, check, home, app, *, timing=False):
         mode = "--manager-branches"
     flags = ["--check"] if check else []
     env = practice.isolated(home)
-    if sys.platform == "darwin" and expected is None:
+    primary = None
+    if fixture is not None:
+        if (not check or sys.platform != "darwin" or expected is not None or app != practice.APP
+                or profile != fixture.profile or home != profile.parent / "home"
+                or not profile.parent.name.startswith("main-check-")
+                or fixture.tree != profile.parent / "repos" / (
+                    "Atlas 별빛" if profile.parent.name.startswith("main-check-large-") else "Atlas")):
+            raise ValueError("Invalid main-only test profile.")
+        import primary_picker
+        primary = primary_picker.CheckPicker(fixture, restart)
+    elif sys.platform == "darwin" and expected is None:
         if check:
             env.update(SG_CHANGES_MODE="fixture", SG_CHANGES_HOME=str(profile.parent / "home"),
                        SG_CHANGES_XDG=str(profile.parent / "xdg"))
@@ -373,11 +418,18 @@ def launch(profile, expected, check, home, app, *, timing=False):
         try:
             # Keep the stdout picker and final report protocol unchanged.
             with manager_timing.capture(child, profile.parent.parent) if timing else nullcontext():
-                report = broker(child, profile, expected, check, home)
+                report = broker(child, profile, expected, check, home, primary=primary)
                 code = child.wait()
         except BaseException:
             child.kill()
             raise
+    if fixture is not None:
+        if code or report is None or primary.steps:
+            raise ValueError("Incomplete main-only check.")
+        result = json.loads(report)
+        if not result.get("ok") or result.get("secondary") is not None:
+            raise ValueError("Unexpected main-only check result.")
+        return fixture.verify(result.get("primary"), restart)
     if report is not None:
         if app == BRANCH_APP and code == 0 and json.loads(report)["ok"]:
             import manager_branches
@@ -415,6 +467,10 @@ def main():
     parser.add_argument("--timing", action="store_true", help="Keep a private timing trace of --check")
     parser.add_argument("--check-changes", action="store_true",
                         help="Test an empty macOS Organizer on new synthetic checkouts")
+    parser.add_argument("--check-primary", action="store_true",
+                        help="Verify main-only history and restart on a new synthetic macOS checkout")
+    parser.add_argument("--large", action="store_true",
+                        help="Exercise --check-primary with a paged 10,001-commit checkout")
     parser.add_argument("--branches", action="store_true",
                         help="Use the macOS Branch Manager practice build and its own examples")
     parser.add_argument("--selected-files", action="store_true",
@@ -425,6 +481,12 @@ def main():
     copies.add_argument("--copied", metavar="ID", help="Open a previously verified copy on this Mac")
     args = parser.parse_args()
     demo = args.mode == "practice"
+    if args.large and not args.check_primary:
+        parser.error("--large requires --check-primary.")
+    if args.check_primary and (demo or sys.platform != "darwin" or args.fresh or args.setup_only
+                               or args.check or args.check_changes or args.timing or args.branches
+                               or args.selected_files or args.copy_appkit is not None or args.copied is not None):
+        parser.error("--check-primary requires its own disposable macOS Organizer profile.")
     if args.timing and (not demo or not args.check or args.branches or args.selected_files or args.setup_only or args.check_changes):
         parser.error("--timing requires a standard hidden Manager Practice check.")
     app = practice.APP
@@ -470,6 +532,13 @@ def main():
     if args.copied is None:
         base.mkdir(mode=0o700, parents=True, exist_ok=True)
     private(base)
+    if args.check_primary:
+        import primary_check
+        fixture = primary_check.prepare(base, args.large)
+        runs = [launch(fixture.profile, None, True, fixture.profile.parent / "home", app,
+                       fixture=fixture, restart=restart) for restart in (False, True)]
+        print(json.dumps(dict(ok=True, evidence=fixture.profile.parent.name, runs=runs)))
+        return 0
     if args.copy_appkit is not None:
         with tempfile.TemporaryDirectory(dir=base) as home:
             return subprocess.call([practice.APP, "--copy-appkit", source, base],

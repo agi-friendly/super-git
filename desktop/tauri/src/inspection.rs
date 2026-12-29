@@ -3,15 +3,52 @@
 use crate::{changes, index, revision, Host, DENIED};
 use tauri::{State, WebviewWindow};
 
+// Keep the existing command and permissions. The two request shapes
+// have disjoint tags and neither can supply a Git object or path.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub enum InspectionRequest {
+    Viewer(revision::Request),
+    Single(crate::session::single::Request),
+    Multi(crate::session::selected::MultiRequest),
+}
+
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+pub enum InspectionReply {
+    Viewer(Box<revision::Reply>),
+    Single(Option<revision::SingleFiles>),
+    Multi(Option<crate::session::selected::Reply>),
+}
+
 #[tauri::command]
 pub async fn inspect_revision(
     window: WebviewWindow,
     host: State<'_, Host>,
     session: String,
     generation: u64,
-    request: revision::Request,
-) -> Result<revision::Reply, String> {
+    request: InspectionRequest,
+) -> Result<InspectionReply, String> {
     let i = index(window.label())?;
+    let request = match request {
+        InspectionRequest::Viewer(request) => request,
+        InspectionRequest::Multi(request) => {
+            if !host.can_read_multi(i) {
+                return Err(DENIED.into());
+            }
+            return crate::session::selected::project(&host, &session, generation, request)
+                .await
+                .map(InspectionReply::Multi);
+        }
+        InspectionRequest::Single(request) => {
+            if !host.can_read_single(i) {
+                return Err(DENIED.into());
+            }
+            return crate::session::single::project(&host, &session, generation, request)
+                .await
+                .map(InspectionReply::Single);
+        }
+    };
     let view = host.views[i].clone();
     let inspection = view.inspect(&session, generation, request)?;
     let anchor = inspection.anchor();
@@ -41,7 +78,7 @@ pub async fn inspect_revision(
             manager.current(id, &identity, i == 0)?;
         }
         view.authorize(&session)?;
-        Ok(reply)
+        Ok(InspectionReply::Viewer(Box::new(reply)))
     })
     .await
     .map_err(|_| DENIED)?

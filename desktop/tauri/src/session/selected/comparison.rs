@@ -1,5 +1,7 @@
 //! Isolated worker data. Display labels are never used as Git paths.
-use super::{counts, Action, Anchor, Feed, FAILED, INVALID};
+#[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+use super::Feed;
+use super::{counts, Action, Anchor, FAILED, INVALID};
 use crate::reader::{Library, ReadRequest};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -146,6 +148,7 @@ fn grants(library: &Library, anchors: &[Anchor]) -> Result<selected::Request, St
 
 // Called only inside the process-tree-bounded worker. Raw Git paths stay
 // native, including exact rename pairs and visually colliding filenames.
+#[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
 pub fn inspect(
     library: &Library,
     anchors: &[Anchor],
@@ -200,42 +203,113 @@ pub fn inspect(
         if library.location(first.repo)? != checkout {
             return Err(FAILED.into());
         }
-        let diff = match result {
-            selected::diff::View::Accumulated {
-                source,
-                token,
-                base,
-                revision,
-                selected,
-                no_net_changes,
-                text,
-            } if source == row.source && token == row.token => Diff::Accumulated {
+        return format_diff(result, row.source, Some(&row.token));
+    }
+    let label = checkout.path.to_str().ok_or(FAILED)?.to_owned();
+    display_report(output, digest, anchors, checkout, label)
+}
+
+// The ordinary comparison is derived from numbered rows of the current
+// native report. There is no path, ref expression, or statistics request.
+pub fn inspect_union(
+    library: &Library,
+    anchors: &[Anchor],
+    action: Action,
+) -> Result<Output, String> {
+    if !(2..=selected::MAX_COMMITS).contains(&anchors.len())
+        || matches!(action, Action::Stats { .. })
+    {
+        return Err(INVALID.into());
+    }
+    let first = &anchors[0];
+    let request = grants(library, anchors)?;
+    let member = request.selected[0].member_id.clone();
+    let recheck = || {
+        let checkout = library.location(first.repo)?;
+        if checkout.identity != first.identity || checkout.member_id != member {
+            return Err(FAILED.to_owned());
+        }
+        Ok(checkout)
+    };
+    if let Action::Diff(choice) = action {
+        // The core rederives both the selected set and this exact path by
+        // ordinal, checking the original digest before any patch is read.
+        let result = selected::diff::read_log_row(request, choice.digest, choice.row, || false)
+            .map_err(|_| FAILED)?;
+        recheck()?;
+        return format_diff(result, first.repo, None);
+    }
+    let output = selected::inspect_log(request, || false).map_err(|_| FAILED)?;
+    let checkout = recheck()?;
+    if output
+        .selected
+        .iter()
+        .any(|c| c.member_id != member || c.source != first.repo)
+        || output
+            .rows
+            .iter()
+            .any(|row| row.member_id != member || row.source != first.repo)
+    {
+        return Err(FAILED.into());
+    }
+    let digest = Sha256::digest(serde_json::to_vec(&output).map_err(|_| FAILED)?).into();
+    // The example shows its own fixture path. The ordinary log needs only
+    // the already visible scoped label, never native checkout coordinates.
+    display_report(output, digest, anchors, checkout, first.scope.clone())
+}
+
+fn format_diff(
+    result: selected::diff::View,
+    expected: usize,
+    expected_token: Option<&str>,
+) -> Result<Output, String> {
+    let diff = match result {
+        selected::diff::View::Accumulated {
+            source,
+            token,
+            base,
+            revision,
+            selected,
+            no_net_changes,
+            text,
+        } if source == expected && expected_token.is_none_or(|id| id == token) => {
+            Diff::Accumulated {
                 base,
                 revision,
                 selected: selected.into_iter().map(|c| c.commit).collect(),
                 no_net_changes,
                 text,
-            },
-            selected::diff::View::Separate {
-                source,
-                token,
-                reason,
-                edges,
-            } if source == row.source && token == row.token => Diff::Separate {
-                reason: reason.to_owned(),
-                edges: edges
-                    .into_iter()
-                    .map(|edge| Edge {
-                        commit: edge.commit.commit,
-                        parent: edge.commit.parent,
-                        text: edge.text,
-                    })
-                    .collect(),
-            },
-            _ => return Err(FAILED.into()),
-        };
-        return Ok(Output::Diff(diff));
-    }
+            }
+        }
+        selected::diff::View::Separate {
+            source,
+            token,
+            reason,
+            edges,
+        } if source == expected && expected_token.is_none_or(|id| id == token) => Diff::Separate {
+            reason: reason.to_owned(),
+            edges: edges
+                .into_iter()
+                .map(|edge| Edge {
+                    commit: edge.commit.commit,
+                    parent: edge.commit.parent,
+                    text: edge.text,
+                })
+                .collect(),
+        },
+        _ => return Err(FAILED.into()),
+    };
+    Ok(Output::Diff(diff))
+}
+
+fn display_report(
+    output: selected::Report,
+    digest: [u8; 32],
+    anchors: &[Anchor],
+    checkout: crate::reader::Checkout,
+    source_label: String,
+) -> Result<Output, String> {
+    let first = anchors.first().ok_or(FAILED)?;
     let selected = output
         .selected
         .into_iter()
@@ -294,7 +368,7 @@ pub fn inspect(
         sources: vec![Source {
             source: first.repo,
             name: checkout.name,
-            path: checkout.path.to_str().ok_or(FAILED)?.to_owned(),
+            path: source_label,
         }],
         selected,
         rows,
