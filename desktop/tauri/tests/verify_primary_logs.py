@@ -477,7 +477,8 @@ def verify(standard, *, large=False, all_pages=False):
         (healthy.slots / "opaque/gitdir").write_bytes(os.fsencode(healthy.opaque / ".git") + b"\n")
         prior = healthy.state()
         reason = healthy.worker(full, binary=standard, deny=True)
-        assert reason == "Cannot verify the selected checkout, linked worktree records or Git settings."
+        assert reason == ("Cannot verify a linked worktree folder. It may be missing, moved, unreadable "
+                          "or redirected. Check the family in a trusted Git tool.")
         refusals.append("ordinary-missing")
         assert healthy.state() == prior
         healthy.restore_endpoints()

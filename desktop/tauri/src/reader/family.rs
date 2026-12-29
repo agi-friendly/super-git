@@ -107,6 +107,26 @@ impl Checkout {
     }
 }
 
+// The core returns fixed, static reasons. Translate only known categories;
+// never expose arbitrary errors or perform another read to guess a cause.
+fn registration_refusal(reason: &'static str) -> &'static str {
+    match reason {
+        "Unsupported or invalid Git settings. Check the local configuration in a trusted tool."
+        | "Unsupported per-worktree Git settings. Discovery accepts only local user names and email addresses."
+        | "Git settings include another file. Check the configuration in a trusted tool."
+        | "Git settings can run hooks, helpers or external commands. Check the configuration in a trusted tool."
+        | "Unknown local metadata settings. Review this checkout before registering it."
+        | "Family tracking requires supported settings on every worktree. Review individual checkouts instead." =>
+            "Unsupported or unsafe Git settings prevented verification. Review the family settings in a trusted Git tool.",
+        "Invalid linked gitfile. Check its pointer and the original worktree location."
+        | "Linked worktree gitfile and return path disagree. Check the exact folder spelling and Git metadata." =>
+            "Cannot verify matching linked worktree pointers. Check the family in a trusted Git tool.",
+        "Linked worktree metadata is missing. Reconnect the original folder or check its gitfile in Git." =>
+            "Linked worktree metadata is missing. Check the original worktree in a trusted Git tool.",
+        _ => BLOCKED,
+    }
+}
+
 // Validate the full inventory before Git can consult any sibling. The Unix
 // core's family query checks HEAD, config, slots and reciprocal pointers
 // before worktree list. Windows makes that check in the checkout reader.
@@ -115,7 +135,7 @@ fn preflight(layout: &guard::Layout) -> Result<(), String> {
     #[cfg(unix)]
     {
         let main = layout.common.parent().ok_or(BLOCKED)?;
-        let primary = catalog::discover(main, main).map_err(|_| BLOCKED)?;
+        let primary = catalog::discover(main, main).map_err(registration_refusal)?;
         let [entry] = primary.entries.as_slice() else {
             return Err(BLOCKED.into());
         };
@@ -134,7 +154,7 @@ fn preflight(layout: &guard::Layout) -> Result<(), String> {
             "family": entry.family, "instance": entry.instance, "roots": roots,
         }))
         .map_err(|_| BLOCKED)?;
-        catalog::inspect_family(query).map_err(|_| BLOCKED)?;
+        catalog::inspect_family(query).map_err(registration_refusal)?;
     }
     Ok(())
 }
@@ -176,7 +196,7 @@ impl Library {
         let layout = guard::Layout::inspect(&path, None, None, true, root.as_deref())?;
         preflight(&layout)?;
         let registered = catalog::register(catalog::CatalogRequest { path: path.clone() })
-            .map_err(|_| BLOCKED)?;
+            .map_err(registration_refusal)?;
         if registered.selected.as_os_str() != path.as_os_str()
             || registered.entries.len() != layout.paths.len()
             || !registered
@@ -256,5 +276,26 @@ impl Library {
         };
         let slot = Slot::metadata(id, checkout.clone(), grant)?;
         Ok(Self(vec![slot]))
+    }
+}
+
+#[cfg(test)]
+mod diagnostics_tests {
+    use super::*;
+
+    #[test]
+    fn known_registration_errors_are_sanitized_and_unknowns_stay_generic() {
+        assert!(registration_refusal(
+            "Git settings include another file. Check the configuration in a trusted tool."
+        )
+        .starts_with("Unsupported or unsafe Git settings"));
+        assert!(registration_refusal("Linked worktree metadata is missing. Reconnect the original folder or check its gitfile in Git.")
+            .starts_with("Linked worktree metadata is missing."));
+        assert!(registration_refusal("Linked worktree gitfile and return path disagree. Check the exact folder spelling and Git metadata.")
+            .starts_with("Cannot verify matching linked worktree pointers"));
+        assert_eq!(
+            registration_refusal("private path or configuration value"),
+            BLOCKED
+        );
     }
 }
