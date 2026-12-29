@@ -10,6 +10,12 @@ mod guard;
 mod wire;
 
 pub use family::{Checkout, Scope};
+
+#[cfg(target_os = "macos")]
+pub(crate) fn main_hint(reason: &str) -> bool {
+    guard::Layout::main_hint(reason)
+}
+
 pub use wire::{Page, ReadRequest, Repository};
 
 const PRACTICE: [&str; 3] = ["Map 1k", "Harbor 10k", "Routes 100k"];

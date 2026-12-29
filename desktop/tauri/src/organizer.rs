@@ -866,6 +866,18 @@ impl Organizer {
             {
                 return Err(finder::PRACTICE_ONLY.into());
             }
+            // Reject a hidden-only action before it can cancel a live
+            // choice, consume a pending family or move the generation.
+            #[cfg(target_os = "macos")]
+            if matches!(
+                request,
+                Request::MainOnly {
+                    action: main_only::Action::ReadOnce {}
+                }
+            ) && (!self.direct_check() || revision != 0 || state.model.snapshot().revision != 0)
+            {
+                return Err(INVALID.into());
+            }
             if generation <= state.generation {
                 return Err(STALE.into());
             }
@@ -1093,7 +1105,10 @@ impl Organizer {
                     if *scan {
                         Some(Proposal::scan(worker::scan(path, None, None, cancel)?)?)
                     } else {
-                        let entries = worker::family(path.clone(), self.family_root(), cancel)?;
+                        let result = worker::family(path.clone(), self.family_root(), cancel);
+                        #[cfg(target_os = "macos")]
+                        let result = result.map_err(|reason| self.add_folder_notice(reason));
+                        let entries = result?;
                         for entry in &entries {
                             self.allow_checkout(entry)?;
                         }

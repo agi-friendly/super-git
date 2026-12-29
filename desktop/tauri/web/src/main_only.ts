@@ -1,10 +1,11 @@
 // A main-only record never identifies a Workspace entry. The approved
 // path is supplied exclusively by the native picker, including on reopen.
-type MainAction = Exclude<PrimaryAction, {kind: "open"}> | { kind: "forget" };
+type MainAction = Exclude<PrimaryAction, {kind: "open"}> | { kind: "forget" } | { kind: "readOnce" };
 interface MainResult {
   saved: PrimaryItem | null;
   review: { item: PrimaryItem; token: string; remainingMs: number } | null;
   expired?: boolean;
+  temporary?: boolean;
   offer: NonNullable<PrimaryResult["offer"]> | null;
   log: (NonNullable<PrimaryResult["log"]> & { total: number }) | null;
 }
@@ -20,10 +21,51 @@ function sameMain(a: PrimaryItem | null, b: PrimaryItem | null) {
   return a && b ? a.path === b.path && a.id === b.id && a.branch === b.branch && a.head === b.head : a === b;
 }
 
+// A temporary observation has no saved anchor. Keep the first picker
+// result, including its inert warnings, bound to each continuation.
+function temporaryItem(result: MainResult): PrimaryItem | undefined {
+  const { saved, review, offer, log } = result;
+  if (result.temporary !== true || result.expired || saved !== null || review !== null ||
+      (offer === null) === (log === null)) return;
+  const item = (offer ?? log)?.item;
+  const token = offer?.token ?? log?.ticket;
+  if (!item || typeof token !== "string" || !token || !Number.isSafeInteger(item.id) || item.id < 0 ||
+      ![item.name, item.path, item.branch, item.head].every(value => typeof value === "string" && !!value) ||
+      !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(item.head) || /^0+$/.test(item.head) ||
+      !Array.isArray(item.slots) || item.slots.some(slot => !slot || typeof slot.name !== "string" ||
+        !slot.name || /[/\\]/.test(slot.name) || typeof slot.locked !== "boolean")) return;
+  return item;
+}
+
+function readOnceReply(action: MainAction, prior: MainResult | undefined, result: MainResult) {
+  if (action.kind === "readOnce") {
+    if (prior) return false;
+    // Declining either native sheet returns an empty response. Never use
+    // a saved entry or prompt for a second choice on this path.
+    if (!result.temporary) return !result.expired && result.saved === null && result.review === null &&
+      result.log === null && result.offer === null;
+  } else if (action.kind !== "page" && action.kind !== "paged") return false;
+
+  const item = temporaryItem(result);
+  if (!item) return false;
+  if (prior) {
+    const before = temporaryItem(prior);
+    if (!before || !sameMain(before, item) || before.name !== item.name ||
+        before.slots.length !== item.slots.length || before.slots.some((slot, i) =>
+          slot.name !== item.slots[i].name || slot.locked !== item.slots[i].locked)) return false;
+    const spent = action.kind === "page" ? action.ticket : action.kind === "paged" ? action.token : undefined;
+    if (!spent || spent !== (prior.log?.ticket ?? prior.offer?.token) || spent === result.log?.ticket) return false;
+  }
+  return mainHistoryReply(action, prior, item, result);
+}
+
 // Only native checks grant access. These checks keep late, mixed or
 // partial replies from presenting another checkout as the selected one.
 function mainReply(action: MainAction, prior: MainResult | undefined, result: MainResult) {
   const { saved, review, offer, log } = result;
+  if (result.temporary !== undefined && typeof result.temporary !== "boolean") return false;
+  if (action.kind === "readOnce" || prior?.temporary) return readOnceReply(action, prior, result);
+  if (result.temporary) return false;
   const old = prior?.saved ?? null;
   // A save can finish after the authorized read ends. This is a receipt
   // for the reviewed folder only, never a new offer or a usable ticket.
@@ -34,16 +76,21 @@ function mainReply(action: MainAction, prior: MainResult | undefined, result: Ma
     (action.kind === "pick" && sameMain(saved, old)) || (action.kind === "forget" && !saved);
   const expected = action.kind === "register" ? prior?.review?.item : old;
   if (!saved || !expected || !sameMain(saved, expected)) return false;
-  const starting = action.kind === "pick" || action.kind === "register";
-  if (offer) return starting && !log && !!offer.token && sameMain(offer.item, saved) &&
+  return mainHistoryReply(action, prior, saved, result);
+}
+
+function mainHistoryReply(action: MainAction, prior: MainResult | undefined, anchor: PrimaryItem, result: MainResult) {
+  const { offer, log } = result;
+  const starting = action.kind === "pick" || action.kind === "register" || action.kind === "readOnce";
+  if (offer) return starting && !log && !!offer.token && sameMain(offer.item, anchor) &&
     Number.isSafeInteger(offer.total) && offer.total > 10_000;
-  if (!log || !sameMain(log.item, saved) || !log.ticket) return false;
+  if (!log || !sameMain(log.item, anchor) || !log.ticket || !Array.isArray(log.commits)) return false;
   const { offset, total, commits } = log;
   if (!Number.isSafeInteger(total) || total <= 0 || !Number.isSafeInteger(offset) ||
       offset < 0 || offset >= total || offset % 100 || commits.length !== Math.min(100, total - offset) ||
       log.more !== (offset + commits.length < total) ||
       log.mode !== (total > 10_000 ? "paged" : "indexed") ||
-      (!offset && commits[0].sha !== saved.head)) return false;
+      (!offset && commits[0]?.sha !== anchor.head)) return false;
   if (starting) return !offset && log.mode === "indexed";
   if (action.kind === "paged") return !offset && prior?.offer?.total === total && log.mode === "paged";
   if (action.kind !== "page" || prior?.log?.total !== total) return false;
@@ -55,6 +102,7 @@ function mainReply(action: MainAction, prior: MainResult | undefined, result: Ma
 class MainOnly {
   private readonly dialog = managerNode("dialog", "mgr-dialog primary-logs");
   private trigger?: HTMLButtonElement;
+  private once = false;
   private generation = 0;
   private state?: MainResult;
   private pending?: MainAction["kind"] | "dismiss";
@@ -62,7 +110,8 @@ class MainOnly {
   private lifetime?: { elapsed: () => number; until: number };
   settled = Promise.resolve();
 
-  constructor(private readonly send: MainSend, private readonly cancel: () => Promise<void>) {
+  constructor(private readonly send: MainSend, private readonly cancel: () => Promise<void>,
+              private readonly allowOnce = false) {
     this.dialog.id = "main-only";
     this.dialog.setAttribute("aria-label", "Read Main Only");
     this.dialog.oncancel = event => {
@@ -83,10 +132,20 @@ class MainOnly {
   get active() { return this.dialog.open; }
 
   open(trigger: HTMLButtonElement) {
+    this.begin(trigger, false);
+  }
+
+  openOnce(trigger: HTMLButtonElement) {
+    if (this.allowOnce === true) this.begin(trigger, true);
+  }
+
+  private begin(trigger: HTMLButtonElement, once: boolean) {
     if (this.active || document.querySelector("dialog[open]")) return;
     this.trigger = trigger;
+    this.once = once;
+    this.dialog.setAttribute("aria-label", once ? "Read once · Not saved" : "Read Main Only");
     this.dialog.showModal();
-    this.run({kind: "list"});
+    this.run(once ? {kind: "readOnce"} : {kind: "list"});
   }
 
   private get saving() { return this.pending === "register" || this.pending === "forget"; }
@@ -109,6 +168,7 @@ class MainOnly {
         this.render("Could not confirm cancellation. Close again or restart Organizer.");
         return;
       }
+      this.once = false;
       this.dialog.close();
       this.dialog.replaceChildren();
       if (this.trigger?.isConnected) this.trigger.focus({ preventScroll: true });
@@ -135,6 +195,8 @@ class MainOnly {
 
   private run(action: MainAction) {
     if (!this.active || this.pending || this.expired()) return;
+    if (this.once && action.kind !== "readOnce" && action.kind !== "page" && action.kind !== "paged") return;
+    if (action.kind === "readOnce" && (!this.once || this.state)) return;
     const prior = this.lifetime;
     if (action.kind !== "page" && action.kind !== "paged") this.clearLifetime();
     const generation = ++this.generation;
@@ -168,7 +230,8 @@ class MainOnly {
       this.pending = undefined;
       this.state = undefined;
       this.clearLifetime();
-      this.render(typeof error === "string" && error ? error :
+      this.render(this.once ? "Could not verify this checkout. Close and try again." :
+        typeof error === "string" && error ? error :
         "Could not verify the main checkout. Close and try again.");
     });
   }
@@ -182,12 +245,13 @@ class MainOnly {
     const close = button("close", this.pending ? "Cancel" : "Close", () => this.close());
     close.disabled = this.saving || this.pending === "dismiss";
     const heading = managerNode("div", "mgr-actions");
-    heading.append(managerNode("h2", "", "Read Main Only"), close);
+    heading.append(managerNode("h2", "", this.once ? "Read once · Not saved" : "Read Main Only"), close);
     const panel = managerNode("section", "mgr-panel");
     const { saved, review, offer, log } = this.state ?? {};
     if (this.pending) {
       const status = managerNode("p", "mgr-note", {
         list: "Reading local registration…", pick: "Waiting for the folder choice and checkout verification…",
+        readOnce: "Waiting for folder selection and confirmation in macOS…",
         register: "Verifying HEAD and saving the registration…", forget: "Removing local registration…",
         paged: "Checking the full object store…", page: "Verifying the selected page…", dismiss: "Closing…",
       }[this.pending]);
@@ -215,6 +279,11 @@ class MainOnly {
           " commits exceed the 10,000-row index. Each page copies and verifies the full store again. " +
           "This is slower. The 128 MiB limit still applies."), primarySummary(offer.item));
         actions.append(button("paged", "Read 100 at a time", () => this.run({ kind: "paged", token: offer.token })));
+      } else if (this.once) {
+        const cancelled = managerNode("p", "mgr-note", "Cancelled. No history was opened.");
+        cancelled.id = "main-only-cancelled";
+        cancelled.setAttribute("role", "status");
+        panel.append(cancelled);
       } else if (review) {
         panel.append(managerNode("p", "", "Register only this main checkout and open its HEAD history. " +
           "Linked folders remain unverified. This does not add a Work tab or change the Work Target."),

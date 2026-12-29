@@ -88,6 +88,7 @@ interface FinderReview {
 interface ManagerHost {
   heads?: WorktreeHeads;
   mainOnly?: MainSend;
+  allowReadOnce?: boolean;
   finder?: {
     search(): Promise<FinderReview | null>;
     more(token: string): Promise<FinderReview | null>;
@@ -316,7 +317,7 @@ class RepoManager {
 
   constructor(private state: WorkspaceSnapshot, private readonly host: ManagerHost) {
     if (host.heads) this.heads = new WorktreeTable();
-    if (host.mainOnly && !host.fixedExamples) this.mainOnly = new MainOnly(host.mainOnly, host.cancel);
+    if (host.mainOnly && !host.fixedExamples) this.mainOnly = new MainOnly(host.mainOnly, host.cancel, host.allowReadOnce);
     if (host.branches) this.branches = new BranchPane(host.branches);
     if (host.tracking) this.tracking = new TrackingPane(() => this.state, host.tracking, snapshot => this.refresh(snapshot));
     this.alert.id = "manager-alert";
@@ -844,6 +845,15 @@ class RepoManager {
         main.setAttribute("aria-haspopup", "dialog");
         main.disabled = this.checking;
         actions.append(main);
+        if (this.host.allowReadOnce && s.revision === 0) {
+          const once = managerButton("Open Main Once…", () => {
+            if (!this.visible || this.inFlight || this.state !== s || s.revision !== 0 || !once.isConnected) return;
+            this.mainOnly?.openOnce(once);
+          }, "Read HEAD for this session without registering the checkout", "manager-read-once");
+          once.setAttribute("aria-haspopup", "dialog");
+          once.disabled = this.checking;
+          actions.append(once);
+        }
       }
       const finder = this.host.finder;
       if (finder) {

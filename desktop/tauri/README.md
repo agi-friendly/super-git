@@ -453,7 +453,11 @@ separately. No AppKit data is required.
 
 In the standard **Organizer** window, use **Read Main Only…** beside
 **Add Folder…** when you need the main checkout's HEAD history and cannot
-verify a linked folder. A failed family check never starts this operation.
+verify a linked folder. Some family errors suggest this route. The
+suggestion cannot reopen the last selection, diagnose a particular
+sibling or start a read. Select the main folder again and confirm its
+separate scope. A successful search preview does not establish that a
+family-wide read is safe.
 
 1. Choose **Choose Main Folder…** and select the main checkout itself.
    The chooser opens in the active Organizer window. Check the exact
@@ -502,6 +506,11 @@ python3 -IB tests/verify_primary_picker.py
 ./Organizer.command --check-primary
 ./Organizer.command --check-primary --large
 ```
+
+The [single-checkout transition check](SELECTED-CHECKOUT.md) exercises
+an unsaved HEAD read on generated examples in the same Organizer. **Open
+Main Once…** is restricted to the hidden check. It is unavailable in
+ordinary windows.
 
 ### Compare registered worktree HEADs
 

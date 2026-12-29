@@ -428,14 +428,17 @@ class LogApp {
       if (!this.proposal) throw new ManagerNotice("Select a folder to start a review.");
       return this.proposal;
     };
+    const allowReadOnce = canReadMain(this.info) && this.info.check && this.info.direct_check === true;
     return {
       heads: this.heads,
+      allowReadOnce,
       mainOnly: canReadMain(this.info) ? async action => {
         // A saved main-only record changes only the profile revision. Preserve
         // the mounted log, reading hints and the identities of cached rows.
         const state = this.workspace;
         if (!state || !this.manager?.visible || this.proposal || this.finder) throw Error();
         const revision = state.revision;
+        if (action.kind === "readOnce" && (!allowReadOnce || revision !== 0)) throw Error();
         const job = ++this.managerJob;
         await this.saving;
         if (job !== this.managerJob || state !== this.workspace || revision !== state.revision) throw Error();
@@ -443,8 +446,10 @@ class LogApp {
         const changed = action.kind === "register" || action.kind === "forget";
         if (job !== this.managerJob || state !== this.workspace || revision !== state.revision ||
             reply.workspace.revision !== revision + Number(changed) || !reply.direct ||
-            reply.proposal || reply.finder || reply.primary) throw Error();
+            reply.proposal || reply.finder || reply.primary ||
+            (reply.direct.temporary && (!allowReadOnce || revision !== 0))) throw Error();
         state.revision = reply.workspace.revision;
+        if (allowReadOnce && state.revision !== 0) document.getElementById("manager-read-once")?.remove();
         return reply.direct;
       } : undefined,
       branches: this.info.manager_branches && this.info.practice && !this.info.secondary

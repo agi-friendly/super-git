@@ -121,6 +121,7 @@ impl Mode {
 pub enum Action {
     List {},
     Pick {},
+    ReadOnce {},
     Register {
         token: String,
     },
@@ -136,6 +137,8 @@ pub enum Action {
 
 #[derive(Serialize, Default)]
 pub(super) struct Display {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    temporary: bool,
     expired: bool,
     saved: Option<Item>,
     review: Option<Review>,
@@ -159,6 +162,7 @@ impl From<&MainRecord> for Item {
 // Only the native session carries the verified scope. A receipt is inert
 // after restart until the owner selects and confirms the same directory.
 pub(super) struct Session {
+    scope: Scope,
     owner: String,
     profile: String,
     revision: u64,
@@ -169,6 +173,13 @@ pub(super) struct Session {
     source: Witness,
     phase: Phase,
     index: Option<Expiring<Index>>,
+}
+
+// A one-time ticket must never satisfy a registration or a saved reopen.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Scope {
+    Registration,
+    Once,
 }
 
 enum Phase {
@@ -209,12 +220,52 @@ fn still_selected(path: &Path, held: &File) -> Result<(), String> {
     Ok(())
 }
 
+// Only the existing hidden examples qualify. Showing an action in a
+// renderer never establishes either the profile role or its Git source.
+fn check_example(grant: &Primary) -> bool {
+    let head = match grant.name.as_str() {
+        "Atlas" => "d147d4843aa8305cdfacf32da0c6d25e728eeb7b",
+        "Atlas 별빛" => "0c58f353207b03abe470cae0e457b1e10c86aa07",
+        _ => return false,
+    };
+    if grant.head != head || grant.branch != "trunk" {
+        return false;
+    }
+    let slots = grant.slots.iter().map(|s| (s.name.as_str(), s.locked));
+    slots.clone().eq([
+        ("active", false),
+        ("missing", false),
+        ("offline", true),
+        ("opaque", false),
+    ]) || (grant.name == "Atlas"
+        && slots.eq([
+            ("absent", false),
+            ("healthy", false),
+            ("locked", true),
+            ("marker", false),
+            ("moved", false),
+            ("offline", true),
+        ]))
+}
+
 impl Organizer {
     pub(crate) fn direct_main(&self) -> bool {
         crate::STANDARD_ORGANIZER && !self.practice() && self.main_mode.is_some()
     }
     pub(crate) fn direct_check(&self) -> bool {
         self.direct_main() && matches!(self.main_mode, Some(Mode::Check(_)))
+    }
+
+    pub(super) fn add_folder_notice(&self, reason: String) -> String {
+        if self.direct_main() && !self.direct_check() && crate::reader::main_hint(&reason) {
+            format!("{reason} If this is the main checkout, choose Read Main Only… in Manager to review its HEAD history separately.")
+        } else {
+            reason
+        }
+    }
+
+    fn temporary_allowed(&self, revision: u64, saved: Option<&MainRecord>) -> bool {
+        self.direct_check() && revision == 0 && saved.is_none()
     }
 
     fn pick_main(
@@ -289,7 +340,11 @@ impl Organizer {
         match action {
             Action::List {} => return finish(PreparedRead::List),
             Action::Forget {} if saved.is_some() => return finish(PreparedRead::Forget),
-            Action::Pick {} => {
+            Action::Pick {} | Action::ReadOnce {} => {
+                let once = matches!(action, Action::ReadOnce {});
+                if once && !self.temporary_allowed(revision, saved.as_ref()) {
+                    return Err(INVALID.into());
+                }
                 drop(prior);
                 let Some((path, held)) = self.pick_main(saved.as_ref(), cancel, window)? else {
                     return finish(PreparedRead::List);
@@ -298,12 +353,20 @@ impl Organizer {
                 let read = bounded(cancel, expires, || {
                     let grant = worker::main_inspect(&path, cancel)?;
                     still_selected(&path, &held)?;
+                    if once && !check_example(&grant) {
+                        return Err(INVALID.into());
+                    }
                     if saved.as_ref().is_some_and(|record| !record.matches(&grant)) {
                         return Err(CHANGED.into());
                     }
                     let source = worker::main_proof(&grant, cancel)?;
                     let total = worker::main_count(&grant, cancel)?;
                     let mut session = Box::new(Session {
+                        scope: if once {
+                            Scope::Once
+                        } else {
+                            Scope::Registration
+                        },
                         owner: owner.to_owned(),
                         profile,
                         revision,
@@ -317,8 +380,9 @@ impl Organizer {
                     });
                     session.verify(cancel)?;
                     still_selected(&path, &held)?;
-                    if saved.is_some() {
+                    if once || saved.is_some() {
                         let page = session.start(cancel)?;
+                        still_selected(&path, &held)?;
                         Ok(PreparedRead::Open {
                             session,
                             save: false,
@@ -335,8 +399,7 @@ impl Organizer {
         let mut session = prior.ok_or(EXPIRED)?;
         session.check(owner, &profile, revision)?;
         let save = matches!(action, Action::Register { .. });
-        if (save && saved.is_some()) || (!save && !saved.is_some_and(|s| s.matches(&session.grant)))
-        {
+        if !session.can_continue(action, saved.as_ref(), self.direct_check()) {
             return Err(STALE.into());
         }
         let page = bounded(cancel, session.expires, || match (action, &session.phase) {
@@ -365,6 +428,21 @@ impl Organizer {
 }
 
 impl Session {
+    // Neither knowing a ticket nor matching a SHA can change the purpose
+    // of an earlier decision. Check the operation before starting a worker.
+    fn can_continue(&self, action: &Action, saved: Option<&MainRecord>, check: bool) -> bool {
+        match self.scope {
+            Scope::Once => {
+                check
+                    && self.revision == 0
+                    && saved.is_none()
+                    && matches!(action, Action::Paged { .. } | Action::Page { .. })
+            }
+            Scope::Registration if matches!(action, Action::Register { .. }) => saved.is_none(),
+            Scope::Registration => saved.is_some_and(|record| record.matches(&self.grant)),
+        }
+    }
+
     fn remaining(&self) -> Result<u64, String> {
         let ms = self
             .expires
@@ -477,7 +555,7 @@ pub(super) fn publish(
         PreparedRead::Forget => state.model.forget_main()?,
         PreparedRead::Review(mut session) => {
             check(&session)?;
-            if state.model.main_record()?.is_some() {
+            if session.scope != Scope::Registration || state.model.main_record()?.is_some() {
                 return Err(STALE.into());
             }
             session.token = token.clone();
@@ -524,7 +602,15 @@ pub(super) fn publish(
             }
             // The caller holds the same generation fence as normal Manager
             // registration. No action here can create a Workspace member.
-            if save {
+            if session.scope == Scope::Once {
+                // No local receipt. Recheck the original empty profile
+                // under the publication lock, including every continuation.
+                if save || session.revision != 0 || !check_example(&session.grant) {
+                    return Err(STALE.into());
+                }
+                state.model.verify_main_check(&session.grant.path)?;
+                display.temporary = true;
+            } else if save {
                 state.model.save_main(&session.grant)?;
                 session.revision = state.model.snapshot().revision;
             } else if !state

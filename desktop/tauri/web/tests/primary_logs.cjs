@@ -88,11 +88,11 @@ function harness() {
   const reply = (primary = {}, revision = 1) => responses.push(() => ({
     workspace: { revision }, proposal: null, primary: { saved: [], review: null, log: null, ...primary },
   }));
-  function direct(dismiss = sg.dismiss) {
+  function direct(dismiss = sg.dismiss, allowOnce = false) {
     return new MainOnly(action => {
       calls.push(JSON.parse(JSON.stringify(action)));
       return Promise.resolve().then(responses.shift());
-    }, dismiss);
+    }, dismiss, allowOnce);
   }
   const host = state => LogApp.prototype.managerHost.call(state);
   return { calls, responses, document, root, find, reply, advance, events, timers, direct, canReadMain, mainReply, host,
@@ -775,4 +775,163 @@ test("a post-save expiry cannot carry rows, a fresh offer, a different identity 
     assert.equal(mainReply({kind:"register"}, prior, {...expired, ...wrong}), false);
   }
   assert.equal(mainReply({kind:"pick"}, mainRecord, expired), false);
+});
+
+const readOnce = {kind:"readOnce"};
+const onceLog = {...emptyMain, temporary:true, log:initialMain.log};
+const onceOffer = {...emptyMain, temporary:true, offer:{...offer, item, total:10_001, remainingMs:100}};
+const firstHundred = Array.from({length:100}, (_, i) =>
+  i ? {...commit, sha:i.toString(16).padStart(40, "0")} : commit);
+const oncePage = {...onceLog, log:{...page, commits:firstHundred, total:101}};
+const onceTail = {...onceLog, log:{...page, commits:[{...commit, sha:"d".repeat(40)}], total:101,
+  offset:100, more:false, ticket:"tail"}};
+
+test("read once requires an explicit capability and never falls through to registration after cancel", async () => {
+  const h = harness();
+  const trigger = h.document.createElement("button");
+  trigger.isConnected = true;
+  const ordinary = harness();
+  ordinary.direct().openOnce(trigger);
+  assert.deepEqual(ordinary.calls, []);
+  const app = h.direct(undefined, true);
+  h.responses.push(() => emptyMain, () => onceLog, () => mainRecord);
+  app.openOnce(trigger);
+  await app.settled;
+  assert.match(h.find("#main-only-cancelled").textContent, /Cancelled/);
+  assert.equal(h.find("#main-only-pick, #main-only-register, #main-only-forget, .primary-list"), undefined);
+  app.openOnce(trigger);
+  app.open(trigger);
+  assert.deepEqual(h.calls, [readOnce]);
+  h.find("#main-only").onkeydown({key:"Escape", preventDefault(){}});
+  await app.settled;
+  assert.equal(h.document.activeElement, trigger);
+  app.openOnce(trigger);
+  await app.settled;
+  assert.equal(h.find("#main-only").attributes["aria-label"], "Read once · Not saved");
+  assert.ok(h.find(".primary-list"));
+  assert.equal(h.find("#main-only-pick, #main-only-register, #main-only-forget"), undefined);
+  assert.equal(h.find(".primary-warning").onclick, undefined);
+  h.find("#main-only-close").click();
+  await app.settled;
+  app.open(trigger);
+  await app.settled;
+  assert.equal(h.find("#main-only").attributes["aria-label"], "Read Main Only");
+  assert.equal(h.find("#main-only-pick").textContent, "Reopen Main Folder…");
+  assert.equal(h.find(".primary-list"), undefined);
+  assert.deepEqual(h.calls, [readOnce, "dismiss", readOnce, "dismiss", {kind:"list"}]);
+});
+
+test("temporary and saved observations cannot be interchanged, including offers, receipts and canceled reads", () => {
+  const {mainReply} = harness();
+  for (const valid of [emptyMain, onceLog, onceOffer]) {
+    assert.equal(mainReply(readOnce, undefined, valid), true);
+    for (const old of [emptyMain, mainRecord, onceLog, onceOffer]) {
+      assert.equal(mainReply(readOnce, old, valid), false);
+    }
+  }
+  for (const invalid of [initialMain, mainRecord, {...emptyMain, temporary:true},
+    {...emptyMain, review:{item, token:"save"}}, {...onceOffer, saved:item}, {...onceOffer, log:page},
+    {...onceLog, temporary:false}, {...onceLog, temporary:1}, {...onceLog, expired:true},
+    {...onceLog, review:{item, token:"save"}}, {...onceLog, saved:item},
+    {...onceLog, log:{...onceLog.log, item:{...item, slots:[{name:"/other",locked:false}]}}},
+    {...onceLog, log:{...onceLog.log, item:{...item, head:"f".repeat(40)}}}]) {
+    assert.equal(mainReply(readOnce, undefined, invalid), false);
+  }
+  for (const action of [{kind:"list"}, {kind:"pick"}, {kind:"register",token:"save"}, {kind:"forget"}]) {
+    assert.equal(mainReply(action, onceLog, mainRecord), false);
+    assert.equal(mainReply(action, mainRecord, onceLog), false);
+  }
+});
+
+test("paging a temporary read retains its own ticket, snapshot and exact warning labels", () => {
+  const {mainReply} = harness();
+  const next = {kind:"page", direction:"next", ticket:oncePage.log.ticket};
+  assert.equal(mainReply(next, oncePage, onceTail), true);
+  assert.equal(mainReply({...next,ticket:"stale"}, oncePage, onceTail), false);
+  assert.equal(mainReply(next, oncePage, {...onceTail, temporary:false, saved:item}), false);
+  assert.equal(mainReply(next, {...oncePage, temporary:false, saved:item}, onceTail), false);
+  assert.equal(mainReply(next, {...oncePage, saved:item}, onceTail), false);
+  for (const drift of [{id:0}, {name:"other"}, {branch:"other"}, {path:"/other"}, {head:"b".repeat(40)},
+      {slots:[]}, {slots:item.slots.slice().reverse()}, {slots:[item.slots[0], {...item.slots[1],locked:false}]}]) {
+    assert.equal(mainReply(next, oncePage, {...onceTail, log:{...onceTail.log, item:{...item, ...drift}}}), false);
+  }
+  for (const drift of [{offset:0}, {ticket:"one"}, {ticket:""}, {mode:"paged"}, {total:102}, {more:true}]) {
+    assert.equal(mainReply(next, oncePage, {...onceTail, log:{...onceTail.log, ...drift}}), false);
+  }
+});
+
+test("the temporary size offer and subsequent pages share the first deadline without extending it", async () => {
+  const h = harness();
+  const app = h.direct(undefined, true);
+  const offered = {...oncePage, log:{...oncePage.log, total:10_001, mode:"paged"}};
+  const last = {...onceTail, log:{...onceTail.log, total:10_001, offset:10_000, mode:"paged"}};
+  assert.equal(h.mainReply({kind:"paged", token:"old"}, onceOffer, offered), false);
+  assert.equal(h.mainReply({kind:"paged", token:offer.token}, onceOffer, {...offered, temporary:false}), false);
+  h.responses.push(() => onceOffer, () => offered, () => last);
+  app.openOnce(h.document.createElement("button"));
+  await app.settled;
+  assert.equal(h.find(".primary-list, #main-only-register, #main-only-pick"), undefined);
+  h.advance(50);
+  h.find("#main-only-paged").click();
+  await app.settled;
+  const detached = h.find("#main-only-oldest");
+  h.advance(49);
+  detached.click();
+  await app.settled;
+  assert.equal(h.find("#main-only-next").disabled, true);
+  detached.click();
+  h.advance(1);
+  await app.settled;
+  assert.equal(app.active, false);
+  assert.equal(h.find(".primary-list"), undefined);
+  assert.deepEqual(h.calls, [readOnce, {kind:"paged", token:offer.token},
+    {kind:"page", ticket:"one", direction:"oldest"}, "dismiss"]);
+});
+
+test("a retired temporary picker cannot publish or race a new dialog and errors stay local", async () => {
+  const h = harness();
+  const app = h.direct(undefined, true);
+  const trigger = h.document.createElement("button");
+  let finish;
+  h.responses.push(() => new Promise(resolve => { finish = resolve; }),
+    () => Promise.reject("private diagnostic"));
+  app.openOnce(trigger);
+  await Promise.resolve();
+  app.close();
+  app.open(trigger);
+  app.openOnce(trigger);
+  finish(oncePage);
+  await app.settled;
+  assert.equal(app.active, false);
+  assert.equal(h.find(".primary-list"), undefined);
+  app.openOnce(trigger);
+  await app.settled;
+  assert.doesNotMatch(h.find(".mgr-alert").textContent, /private diagnostic/);
+  assert.equal(h.find("#main-only-pick, #main-only-register, #main-only-forget, .primary-list"), undefined);
+  assert.deepEqual(h.calls, [readOnce, "dismiss", readOnce]);
+});
+
+test("the Organizer refuses read once before native dispatch outside a fresh hidden check", async () => {
+  for (const [check, direct_check, revision] of [[false,false,0], [true,false,0], [false,true,0], [true,true,1]]) {
+    const h = harness();
+    const workspace = {revision, entries:[], tabs:[], spaces:[], target:null, viewing:null};
+    const app = {workspace, manager:{visible:true}, managerJob:0, saving:Promise.resolve(),
+      info:{direct_main:true, check, direct_check, workspace}};
+    const host = h.host(app);
+    await assert.rejects(host.mainOnly(readOnce));
+    assert.deepEqual(h.calls, []);
+    assert.equal(workspace.revision, revision);
+  }
+
+  const h = harness();
+  const workspace = {revision:0, entries:[], tabs:[], spaces:[], target:null, viewing:null};
+  const app = {workspace, manager:{visible:true}, managerJob:0, saving:Promise.resolve(),
+    info:{direct_main:true, check:true, direct_check:true, workspace}};
+  const host = h.host(app);
+  h.responses.push(() => ({workspace:{revision:0}, direct:onceLog}));
+  assert.equal(await host.mainOnly(readOnce), onceLog);
+  assert.equal(workspace.revision, 0);
+  workspace.revision = 1;
+  await assert.rejects(host.mainOnly(readOnce));
+  assert.deepEqual(h.calls, [{revision:0, kind:"mainOnly", action:readOnce}]);
 });
