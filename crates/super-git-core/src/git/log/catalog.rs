@@ -15,10 +15,18 @@ use crate::Result;
 
 #[cfg(any(unix, windows))]
 mod discovery;
+#[cfg(all(test, target_os = "macos", feature = "primary-logs"))]
+pub(crate) use discovery::audit_paths;
 #[cfg(unix)]
 pub use discovery::{
     assess, discover, inspect_family, register, Assessment, FamilyQuery, FamilyResult,
 };
+#[cfg(all(
+    target_os = "macos",
+    feature = "primary-logs",
+    any(test, feature = "partial-practice")
+))]
+pub(crate) use discovery::{inspect_partial, Partial};
 #[cfg(all(target_os = "macos", feature = "primary-logs"))]
 pub use discovery::{inspect_primary, Primary, QuarantinedSlot, TagTip};
 

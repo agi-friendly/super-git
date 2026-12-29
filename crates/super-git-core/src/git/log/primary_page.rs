@@ -23,6 +23,10 @@ mod bench;
 mod count_tests;
 #[cfg(test)]
 mod index_tests;
+#[cfg(any(test, feature = "partial-practice"))]
+mod partial;
+#[cfg(feature = "partial-practice")]
+pub use partial::sample;
 #[cfg(test)]
 mod tag_tests;
 

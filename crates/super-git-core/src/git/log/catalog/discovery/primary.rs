@@ -19,6 +19,10 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 mod packed;
+#[cfg(any(test, feature = "partial-practice"))]
+mod partial;
+#[cfg(any(test, feature = "partial-practice"))]
+pub(crate) use partial::{inspect_partial, Partial};
 
 const MNT_LOCAL: u32 = 0x1000;
 const DIRECTORY: OFlags = OFlags::RDONLY
@@ -65,6 +69,29 @@ pub struct QuarantinedSlot {
     pub locked: bool,
 }
 
+// Observe the native metadata boundary in the synthetic reader. Fixture
+// preparation and the independent filesystem oracle run outside this scope.
+#[cfg(test)]
+thread_local! {
+    static PATHS: std::cell::RefCell<Option<BTreeSet<PathBuf>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn observe_path(path: &Path) {
+    PATHS.with_borrow_mut(|trace| {
+        if let Some(paths) = trace {
+            paths.insert(path.to_owned());
+        }
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn audit_paths<T>(read: impl FnOnce() -> T) -> (T, BTreeSet<PathBuf>) {
+    assert!(PATHS.replace(Some(BTreeSet::new())).is_none());
+    let result = read();
+    (result, PATHS.replace(None).unwrap())
+}
+
 struct Folder {
     path: PathBuf,
     file: File,
@@ -73,6 +100,8 @@ struct Folder {
 
 impl Folder {
     fn parent(path: &Path) -> Check<Self> {
+        #[cfg(test)]
+        observe_path(path);
         let literal = path.to_str().ok_or(PATH)?;
         if literal.len() >= 1024
             || !path.is_absolute()
@@ -101,6 +130,8 @@ impl Folder {
     }
 
     fn child(&self, name: &str) -> Check<Self> {
+        #[cfg(test)]
+        observe_path(&self.path.join(name));
         if name.contains('/') || matches!(name, "" | "." | "..") {
             return Err(PATH);
         }
@@ -140,6 +171,8 @@ impl Folder {
     }
 
     fn names(&self, limit: usize) -> Check<Vec<String>> {
+        #[cfg(test)]
+        observe_path(&self.path);
         // This helper must never become a way to discover endpoint names.
         if !self.path.iter().any(|v| v == ".git") {
             return Err(PATH);
@@ -166,6 +199,8 @@ impl Folder {
     // The only inputs are literal markers and exact child names from names().
     // Neither packed names nor symbolic targets may be passed to openat.
     fn read(&self, name: &str) -> Check<Option<String>> {
+        #[cfg(test)]
+        observe_path(&self.path.join(name));
         if name.contains('/') || matches!(name, "" | "." | "..") {
             return Err(PATH);
         }
@@ -319,6 +354,8 @@ fn loose_refs(common: &Folder, proof: &mut Sha256) -> Check<Loose> {
 // Bind the marker's local identity, not its contents. In particular, no
 // Git path from a linked record may participate in any filesystem operation.
 fn marker(slot: &Folder, name: &str, proof: &mut Sha256) -> Check<bool> {
+    #[cfg(test)]
+    observe_path(&slot.path.join(name));
     evidence(proof, name.as_bytes());
     let info = match statat(&slot.file, name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(info) => info,

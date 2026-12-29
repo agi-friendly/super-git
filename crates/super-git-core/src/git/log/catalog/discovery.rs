@@ -31,6 +31,14 @@ use crate::git::command::trace::TraceCommand;
 use crate::git::space_fetch::git_program;
 #[cfg(unix)]
 pub use family::{inspect_family, FamilyQuery, FamilyResult};
+#[cfg(all(test, target_os = "macos", feature = "primary-logs"))]
+pub(crate) use primary::audit_paths;
+#[cfg(all(
+    target_os = "macos",
+    feature = "primary-logs",
+    any(test, feature = "partial-practice")
+))]
+pub(crate) use primary::{inspect_partial, Partial};
 #[cfg(all(target_os = "macos", feature = "primary-logs"))]
 pub use primary::{inspect_primary, Primary, QuarantinedSlot, TagTip};
 pub use registration::register;
@@ -333,6 +341,8 @@ fn isolated_git(path: &Path) -> Check<Command> {
 
 #[cfg(unix)]
 fn non_link_metadata(path: &Path) -> Check<Option<fs::Metadata>> {
+    #[cfg(all(test, target_os = "macos", feature = "primary-logs"))]
+    primary::observe_path(path);
     match fs::symlink_metadata(path) {
         Ok(info) if info.is_symlink() => Err(LINK),
         Ok(info) => Ok(Some(info)),
