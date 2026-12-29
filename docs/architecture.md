@@ -108,6 +108,22 @@ before exposing section indexes. A comparison with any other parent
 returns a table without jump targets. Tree and List use the existing
 Details response without starting this worker.
 
+### Committed diff presentation
+
+The standard primary [patch reader](../desktop/tauri/README.md#read-a-unified-diff)
+can project the same verified unified patch into two columns. Each visual
+row refers to the original parsed indexes. Consecutive removals and
+additions align by position, with separate placeholders for missing sides.
+Context, hunk headers and file boundaries terminate a run. A missing
+newline note belongs to the preceding side. The projection never infers
+path relationships or computes line similarity.
+
+Split DOM nodes are created on the first request for that view. The
+original text stays in a separate element. Hunk navigation and file
+jumps use the same source indexes. An explicit jump replaces the previous
+scroll anchor even if the scroll surface was already at its limit.
+Changing a parent replaces that reader and starts in Unified again.
+
 ### Tauri committed patch export
 
 Only the primary macOS Manager Practice window can prepare an export

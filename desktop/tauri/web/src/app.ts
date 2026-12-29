@@ -63,7 +63,8 @@ class LogApp {
   private columnError = "";
   readonly revision = new RevisionPanel(this.history, (event, message) => this.columns.copyMessage(event, message),
     this.info.patch_export, this.info.file_statistics, this.info.selected_files, !this.info.sealed_changes,
-    supportsActionPalette(this.info) ? (selection, files) => this.columns.reviewFiles(selection, files) : undefined);
+    supportsActionPalette(this.info) ? (selection, files) => this.columns.reviewFiles(selection, files) : undefined,
+    !this.info.secondary && supportsActionPalette(this.info));
   readonly selectedFiles = this.info.selected_files ? new SelectedFiles(this.history) : null;
   readonly quickLook: LogPreview | null;
   readonly following: FollowChanges | null;

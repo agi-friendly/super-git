@@ -21,6 +21,11 @@ from existing registered checks and loaded logs. Family-wide branch
 inspection remains a separate macOS trial. The table never infers last
 use or whether removing a checkout would be safe.
 
+The standard primary Tauri window offers [Unified, Split and Raw](../desktop/tauri/README.md#read-a-unified-diff)
+for supported single-commit and Files history comparisons. The two columns
+align edits for reading. Hunk staging and inline similarity remain outside
+this scope.
+
 Tauri Organizer supports searchable local refs, per-scope reading hints
 and a macOS local history overview. It can inspect a second HEAD alongside the viewed checkout,
 reopen explicit local links, and annotate loaded rows. Path cues and saved

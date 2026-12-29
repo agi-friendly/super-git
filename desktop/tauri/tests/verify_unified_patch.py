@@ -1,4 +1,4 @@
-"""Compare the shared TypeScript patch reader with real Git objects.
+"""Compare the unified and split patch readers with real Git objects.
 
 Run python3 -IB tests/verify_unified_patch.py from desktop/tauri after npm ci
 in web. Add --binary <release executable> to also check the native Files route.
@@ -7,6 +7,7 @@ The printed folder can be opened with Workspace.command or Workspace.cmd --folde
 
 import argparse
 import hashlib
+from itertools import groupby, zip_longest
 import json
 import os
 from pathlib import Path
@@ -24,13 +25,21 @@ ROUTE = "해안 산책로.txt"
 PARSE = """
 const fs = require('node:fs');
 const ts = require('typescript');
-const source = fs.readFileSync('src/unified_patch.ts', 'utf8');
+const source = ['unified_patch', 'split_patch']
+  .map(name => fs.readFileSync('src/' + name + '.ts', 'utf8')).join('\\n');
 const js = ts.transpileModule(source, {
   compilerOptions: {target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.None},
 }).outputText;
-const parse = require('node:vm').runInNewContext(js + '\\nparseUnifiedPatch', {});
+const {parseUnifiedPatch, splitPatch} = require('node:vm').runInNewContext(
+  js + '\\n({parseUnifiedPatch, splitPatch})', {});
 const patches = JSON.parse(fs.readFileSync(0, 'utf8'));
-process.stdout.write(JSON.stringify(patches.map(parse)));
+process.stdout.write(JSON.stringify(patches.map(text => {
+  const view = parseUnifiedPatch(text);
+  const original = JSON.stringify(view);
+  const split = splitPatch(view);
+  if (original !== JSON.stringify(view)) throw new Error('Split changed the unified patch.');
+  return {...view, split};
+})));
 """
 
 
@@ -54,6 +63,7 @@ def fixture(tree, git):
     (tree / "previous.txt").unlink()
     (tree / "stations.txt").write_bytes(b"Landing\n" * 9000)
     (tree / "panorama.txt").write_bytes(b"x" * 17000 + b"\n")
+    (tree / "trailing.txt").write_bytes(b"source ends in CR\r")
     samples = commit("Replace map and add oversized samples", renamed)
 
     def revision(title, contents, *parents):
@@ -111,6 +121,44 @@ def check_rows(view, patch, before, after):
     return notes
 
 
+def check_split(view):
+    lines, split = view["lines"], view["split"]
+    if view["fallback"] or not view["hunks"]:
+        assert split is None
+        return
+
+    # The numbered rows were checked against the blobs. Compare the exact
+    # indices so even identical text at two positions cannot hide a swap.
+    def is_edit(index):
+        return lines[index]["kind"] in ("remove", "add")
+
+    notes = {i - 1: i for i, line in enumerate(lines) if line["kind"] == "note"}
+    indices = (i for i, line in enumerate(lines) if line["kind"] != "note")
+    expected = []
+    for edits, group in groupby(indices, key=is_edit):
+        if not edits:
+            for i in group:
+                if lines[i]["kind"] == "context":
+                    expected.append((None, i, i))
+                    if i in notes:
+                        expected.append((None, notes[i], notes[i]))
+                else:
+                    expected.append((i, None, None))
+            continue
+
+        # Every context line or header breaks alignment. An absent final LF
+        # belongs under its own line, never opposite a numbered cell.
+        run = list(group)
+        before = [i for i in run if lines[i]["kind"] == "remove"]
+        after = [i for i in run if lines[i]["kind"] == "add"]
+        assert run == before + after
+        for left, right in zip_longest(before, after):
+            expected.append((None, left, right))
+            if left in notes or right in notes:
+                expected.append((None, notes.get(left), notes.get(right)))
+    assert [(row["wide"], row["before"], row["after"]) for row in split] == expected
+
+
 def native_edges(qa, tree, head, comparisons):
     repo, = qa.probe("catalog", tree)
     page = qa.probe("history", tree, request(repo))
@@ -139,10 +187,10 @@ def verify(binary):
 
     root, renamed, samples, west, east, merged, head = fixture(tree, git)
     with qa.protect(tree, "unified patch"):
-        def patch(base, revision, *paths, quote=True):
+        def patch(base, revision, *paths, quote=True, context=3):
             return git("-c", f"core.quotePath={str(quote).lower()}",
                        "diff-tree", "-r", "--no-commit-id", "--no-ext-diff", "--no-textconv",
-                       "--no-color", "--full-index", "--find-renames=100%", "-p",
+                       "--no-color", "--full-index", "--find-renames=100%", "-p", f"--unified={context}",
                        base or "--root", revision, "--", *paths)
 
         edges = {
@@ -156,11 +204,17 @@ def verify(binary):
         }
         edges["unquoted"] = edges["three-hunks"]
         patches = {key: patch(*edge, quote=key != "unquoted") for key, edge in edges.items()}
+        edges["shared-note"] = edges["header-like"]
+        patches["shared-note"] = patch(*edges["shared-note"], context=32)
         assert ROUTE in patches["unquoted"] and ROUTE not in patches["three-hunks"]
         patches["multi"] = patch(None, root)
+        patches["mixed"] = patch(root, samples, "Route.txt", ROUTE, "map.bin", "previous.txt")
+        assert "rename from " in patches["mixed"] and "Binary files " in patches["mixed"]
         patches.update(rename=patch(root, renamed), binary=patch(renamed, samples, "map.bin"),
                        tall=patch(renamed, samples, "stations.txt"), wide=patch(renamed, samples, "panorama.txt"))
         patches["partial"] = patches["three-hunks"].split("+Harbor lights")[0]
+        patches["trailing-cr"] = patch(renamed, samples, "trailing.txt")
+        assert "+source ends in CR\r\n\\ No newline at end of file\n" in patches["trailing-cr"]
         assert patches["parent-1"] != patches["parent-2"] and "rename to " in patches["rename"]
         assert "Binary files " in patches["binary"] and patches["partial"] != patches["three-hunks"]
         node = shutil.which("node")
@@ -175,6 +229,8 @@ def verify(binary):
             notes = check_rows(views[key], patches[key], before, after)
             if key == "three-hunks":
                 assert notes == 2 and len(views[key]["hunks"]) == 3 and "\r\n" in patches[key]
+            if key == "shared-note":
+                assert notes == 1 and views[key]["lines"][-2]["kind"] == "context"
         multi = views["multi"]
         rows = multi["lines"]
         assert multi["fallback"] is None and "".join(row["text"] for row in rows) == patches["multi"]
@@ -188,15 +244,29 @@ def verify(binary):
             assert view["fallback"] or "".join(row["text"] for row in view["lines"]) == patches[key]
         for key in ("tall", "wide", "partial"):
             assert views[key]["fallback"] and not views[key]["hunks"] and not views[key]["lines"]
+        mixed = views["mixed"]
+        assert mixed["fallback"] is None and "".join(row["text"] for row in mixed["lines"]) == patches["mixed"]
+        assert len(mixed["files"]) == 3 and len(mixed["hunks"]) == 1
+        assert [row["old"] for row in mixed["lines"] if row["kind"] == "remove"] == [1]
+        for name, view in views.items():
+            if name == "trailing-cr":
+                assert view["split"] is None and "".join(row["text"] for row in view["lines"]) == patches[name]
+            else:
+                check_split(view)
+
+        # Use the same current-path ticket even for the initial filename.
         native = [(edges[key][0], edges[key][1], patches[key])
-                  for key in ("parent-1", "parent-2", "three-hunks")]
+                  for key in ("root", "parent-1", "parent-2", "three-hunks")]
+        native.append((root, renamed, patches["rename"]))
         if binary:
             native_edges(qa, tree, head, native)
 
     report = dict(head=head, merge=merged, native=len(native) if binary else 0, unchanged=qa.unchanged,
                   binary=hashlib.sha256(qa.binary.read_bytes()).hexdigest() if binary else None,
                   parser=hashlib.sha256((WEB / "src/unified_patch.ts").read_bytes()).hexdigest(),
+                  splitter=hashlib.sha256((WEB / "src/split_patch.ts").read_bytes()).hexdigest(),
                   patches={key: dict(sha256=hashlib.sha256(text.encode()).hexdigest(),
+                                    split_rows=len(views[key]["split"] or []),
                                     hunks=len(views[key]["hunks"]), fallback=views[key]["fallback"])
                            for key, text in patches.items()})
     (qa.root / "unified-patch.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
