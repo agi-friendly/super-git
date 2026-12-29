@@ -148,11 +148,24 @@ token and validates the anchor, scope, range and committed text again
 before rotating the ticket. A displayed origin ID never grants permission
 to browse a different object or change a checkout.
 
-Only the primary macOS Manager Practice window can request line counts.
+The standard primary log can [follow one commit](../desktop/tauri/README.md#follow-one-commit)
+through the existing revision inspection command. Resolve the ticket
+and row in that window. Reject shallow, stale, replaced, partial and
+foreign results. The list checks the same checkout, commit object, full
+parents and row membership as Details, and uses only the raw path/status
+comparison. It cannot supply a blob or export ticket. Table can request
+the existing first-parent patch for that exact row. Compare the digest
+of the ordered file list and parents before returning the patch.
+Treat a mismatched or unsupported patch section as unavailable. Only
+ordinary verified text hunks can supply the displayed numbers. A merge
+uses parent 1 and a move remains two endpoints. Never use this list to
+authorize another scope, path, target or action.
+
+Only the primary macOS Manager Practice window can request Git numstat counts.
 Use a live Details ticket with an explicit merge parent or a single-row
 live-list ticket bound to the current first-parent report. In the latter
 case a merge requires an explicit choice of parent 1. Neither tickets for
-multiple commits nor standalone Practice can authorize counts. Verify the exact example
+multiple commits nor standalone Practice can authorize that statistics worker. Verify the exact example
 grant, original page and ordered parents before enumerating object stores.
 Recheck the example, layout, session and row before publication. The
 worker uses the committed tree, isolated Git metadata and the same process

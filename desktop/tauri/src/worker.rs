@@ -164,7 +164,7 @@ impl Operation {
             Self::Statistics(_) => "statistics",
             Self::Revision { action, .. } => match action {
                 Revision::Head => "revision-head",
-                Revision::Details => "revision-details",
+                Revision::Details | Revision::Paths => "revision-details",
                 Revision::Tree(_) => "revision-tree",
                 Revision::Blob(_) => "revision-blob",
                 Revision::Blame { .. } => "revision-blame",
@@ -1240,6 +1240,18 @@ fn serve_request(
         #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
         Operation::Follow { rows, action } => inspect_rows(&source, Feed::Follow, &rows, action),
         Operation::Revision { anchor, action } => {
+            if matches!(action, crate::revision::Action::Paths)
+                && (!crate::STANDARD_ORGANIZER
+                    || matches!(
+                        source,
+                        Source::Member {
+                            boundary: Some(_),
+                            ..
+                        }
+                    ))
+            {
+                return Err(FAILED.into());
+            }
             let identity = anchor.identity.clone();
             // Revision inspection owns the final member check. Return
             // directly without doing more work on the checkout.

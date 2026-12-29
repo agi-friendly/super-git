@@ -38,6 +38,7 @@ pub(super) struct Reviews {
     pub(super) selected: super::selected::Panel,
     #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
     pub(super) follow: super::selected::Panel,
+    pub(super) single: super::single::Panel,
     preview: Inspector,
     #[cfg(target_os = "macos")]
     pub(super) statistics: Inspector,
@@ -60,6 +61,7 @@ impl Reviews {
             self.selected.revoke();
             self.follow.revoke();
         }
+        self.single.revoke();
         self.preview.stop();
         #[cfg(target_os = "macos")]
         self.statistics.stop();

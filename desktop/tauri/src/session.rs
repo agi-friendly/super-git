@@ -11,6 +11,7 @@ mod reviews;
 mod sealed;
 #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
 pub mod selected;
+pub(crate) mod single;
 pub mod tracking;
 use inspector::Inspector;
 pub use reviews::{LinkReply, Panel};

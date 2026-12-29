@@ -213,6 +213,43 @@ rollback. Pinning adds an identity to the saved draft. Older builds can
 refuse the **entire profile**, even after the last pin is removed. Keep
 the two profiles separate.
 
+## Follow one commit
+
+In the primary window of the standard **Workspace**, **Organizer** Work
+log or standalone **Practice**, select one commit. The bottom **Changed
+files** list follows that row. It waits briefly while you move through
+the log and asks for paths and status only. The selected checkout may
+differ from the pinned Work Target.
+
+- **Tree** groups folders. **List** shows basenames and distinguishes
+  duplicates. Double-click a path to open the matching Details section.
+- **Table** requests the selected commit's patch on demand. Sort by
+  **Lines added** or **Lines removed**. If you select another row while
+  Table stays open, choose **Count patch lines** or Table again to count
+  the new row. No patch is prefetched by the list.
+- With the log focused, tap **Space** to pin the current commit in a
+  separate floating viewer. Another tap or Escape closes it. Hold Space
+  for 300 ms for a temporary preview and release to dismiss it. The
+  context menu and **Open in separate viewer** also pin the snapshot.
+  Continue through the same log to compare the live list with the pin.
+  A new source or scope closes the old preview.
+- **Patch lines** count verified text additions and removals in the
+  displayed comparison. A merge uses parent 1. A root uses the empty
+  tree. A move appears as deletion and addition. Unknown counts sort
+  after numbers. An em dash covers binary data, submodules, symlinks,
+  mode-only changes, unsupported names and unverified hunks. A real zero
+  on one side is distinct from an unknown count.
+- The path list requires a complete non-shallow comparison, up to 4,096
+  UTF-8 paths and 1 MiB. Details has its own 1 MiB limit. An unavailable
+  patch can leave the list without counts. Use **Retry file list** for
+  a fresh path check after an error. The patch reader also caps numbered
+  rendering at 8,000 rows and 16,384 characters per line.
+
+The standard single-commit panel does not accept multiple commits,
+Combined, Read Main Only or secondary windows. The separate Manager
+Practice statistics, Selected Files union and export capabilities retain
+their original gates. No index or working version contributes to the list.
+
 ## Selected Files in macOS Practice
 
 This opt-in build supports the primary Practice and Manager Practice logs.
@@ -800,7 +837,9 @@ Double-click one log row. **Tree** groups the changed paths by folder.
 the full path. Selecting a file jumps to its section when the first-parent
 patch can be matched. The view preference lasts for this window.
 
-Line counts are available in **Table** in the primary macOS Manager Practice window.
+In the standard single-commit inspector, **Table** shows
+[patch line counts](#follow-one-commit). The separate primary macOS
+Manager Practice window also offers a Git statistics comparison.
 The standalone selection trial can also view Table without counts. Select **Lines added** or **Lines
 removed** to sort numerically, then select again to reverse. A zero is a
 real count. An em dash means Git supplied no text count or the row is a
@@ -808,7 +847,7 @@ submodule. Large counts alone cannot establish an encoding or line-ending
 change. A verified identical move appears as one R100 row, while the
 patch, Tree and List retain the deletion and addition.
 
-For a merge, explicitly select the parent in Table. Only rows for
+In Manager Practice, explicitly select the merge parent in Table. Only rows for
 parent 1 can jump to the adjacent first-parent patch. The comparison is
 empty tree to commit for a root. Details still requires a UTF-8 patch
 within 1 MiB. The statistics worker limits the table to 4,096 rows, 8 MiB
@@ -1120,6 +1159,7 @@ python3 -I -B tests/verify_ref_review.py
 python3 -I -B tests/verify_reader.py
 python3 -I -B tests/verify_blame.py
 python3 -I -B tests/verify_file_investigation.py
+python3 -I -B tests/verify_single_files.py
 python3 -I -B tests/verify_unified_patch.py --binary "target/release/bundle/macos/Super Git Log.app/Contents/MacOS/super-git-log"
 python3 -I -B tests/verify_selection_origins.py
 ./ManagerPractice.command --check
@@ -1140,6 +1180,7 @@ py -3 -I -B tests/verify_ref_review.py
 py -3 -I -B tests/verify_reader.py
 py -3 -I -B tests/verify_blame.py
 py -3 -I -B tests/verify_file_investigation.py
+py -3 -I -B tests/verify_single_files.py
 py -3 -I -B tests/verify_unified_patch.py --binary target/release/super-git-log.exe
 py -3 -I -B tests/verify_selection_origins.py
 .\ManagerPractice.cmd --check

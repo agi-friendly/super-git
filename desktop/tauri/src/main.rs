@@ -111,6 +111,22 @@ fn index(label: &str) -> Result<usize, String> {
 }
 
 impl Host {
+    // One ordinary log can project its own verified Details row. No
+    // family grant, example-only statistics or secondary window follows.
+    fn can_read_single(&self, i: usize) -> bool {
+        if i != 0 || !STANDARD_ORGANIZER {
+            return false;
+        }
+        if let Some(manager) = &self.organizer {
+            #[cfg(target_os = "macos")]
+            if manager.direct_check() {
+                return false;
+            }
+            return !manager.practice();
+        }
+        matches!(self.source, Some(Source::Folder(_) | Source::Practice(_)))
+    }
+
     fn can_read_changes(&self, i: usize) -> bool {
         i == 0
             && self.organizer.as_ref().is_some_and(|m| !m.practice())
@@ -153,6 +169,7 @@ struct AppInfo {
     manager_branches: bool,
     patch_export: bool,
     selected_files: bool,
+    single_files: bool,
     selected_example: bool,
     file_statistics: bool,
     fetch_review: bool,
@@ -213,6 +230,7 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
             && host.organizer.is_some()
             && cfg!(target_os = "macos"),
         selected_example: host.selected_example && i == 0,
+        single_files: host.can_read_single(i),
         selected_files: i == 0
             && host.practice()
             && cfg!(all(target_os = "macos", feature = "selected-files-lab")),

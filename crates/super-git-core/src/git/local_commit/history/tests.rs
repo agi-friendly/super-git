@@ -7,6 +7,7 @@ use crate::git::local_commit::{
 };
 
 mod incoming;
+mod path_list;
 
 fn git(path: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -191,6 +192,7 @@ fn member_history_requires_the_exact_generation_and_a_current_binding() {
     let index = fs::read(target.git_dir.join("index")).unwrap();
     let log = fs::read(target.git_dir.join("logs/HEAD")).unwrap();
 
+    assert!(changed_paths(target.clone()).is_err());
     let result = inspect_member(target.clone(), &member).unwrap();
     assert!(result.verified);
     assert_eq!(result.sha, receipt.commit);
@@ -376,10 +378,13 @@ fn ref_details_require_the_actual_page_even_if_the_commit_is_reachable() {
     git(path, &["update-ref", "refs/remotes/origin/other", &tip]);
     let mut page = displayed(path, Some("refs/remotes/origin/other"), &root);
     assert!(ref_detail::inspect(page.clone()).is_err());
+    assert!(ref_detail::changed_paths(page.clone()).is_err());
     page.offset = 100;
     assert_eq!(ref_detail::inspect(page.clone()).unwrap().sha, root);
+    assert_eq!(ref_detail::changed_paths(page.clone()).unwrap().sha, root);
     page.selection = Some(tip);
     assert!(ref_detail::inspect(page.clone()).is_err());
+    assert!(ref_detail::changed_paths(page.clone()).is_err());
     page.selection = None;
     assert!(ref_detail::inspect(page).is_err());
 }

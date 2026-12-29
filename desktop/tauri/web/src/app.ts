@@ -64,10 +64,11 @@ class LogApp {
   readonly revision = new RevisionPanel(this.history, (event, message) => this.columns.copyMessage(event, message),
     this.info.patch_export, this.info.file_statistics, this.info.selected_files, !this.info.sealed_changes,
     supportsActionPalette(this.info) ? (selection, files) => this.columns.reviewFiles(selection, files) : undefined,
-    !this.info.secondary && supportsActionPalette(this.info));
+    !this.info.secondary && supportsActionPalette(this.info), this.info.single_files);
   readonly selectedFiles = this.info.selected_files ? new SelectedFiles(this.history) : null;
   readonly quickLook: LogPreview | null;
   readonly following: FollowChanges | null;
+  readonly singleFollow: SingleFollow | null;
   readonly changes: ChangesPane | null;
   workspace: WorkspaceSnapshot | null;
   private proposal: CatalogProposal | null = null;
@@ -93,13 +94,16 @@ class LogApp {
     this.workHistory = info.workspace_writer && !info.secondary && this.workspace ?
       new WorkHistory(window.sg.workHistory, () => {void window.sg.closeWorkHistory().catch(() => {});}) : null;
     if (this.workHistory) ui("show-changes").before(this.workHistory.button);
-    this.quickLook = this.selectedFiles ? new LogPreview(this.history, this.grid, this.revision,
+    this.quickLook = this.selectedFiles || info.single_files ? new LogPreview(this.history, this.grid, this.revision,
       this.selectedFiles, () => this.composing(), info.check) : null;
-    this.following = this.quickLook ? new FollowChanges(this.history, info.file_statistics, () => {
+    const pinSelection = () => {
       if (this.composing() || !this.quickLook) return;
       this.grid.focus({preventScroll:true});
       this.quickLook.pin();
-    }) : null;
+    };
+    this.following = this.selectedFiles ? new FollowChanges(this.history, info.file_statistics, pinSelection) : null;
+    this.singleFollow = info.single_files ? new SingleFollow(this.history, pinSelection,
+      (sha, index, path, status) => this.revision.openChangedFile(sha, index, path, status)) : null;
     if (this.quickLook) {
       this.grid.setAttribute("aria-keyshortcuts", "Space Escape");
       this.grid.title = "Space pins changed files. Hold for a preview. Escape closes.";
@@ -111,6 +115,7 @@ class LogApp {
       repaint: () => { this.visible.clear(); this.space.replaceChildren(); this.paint(); },
       save: layout => this.saveColumns(layout),
       details: info.sealed_changes ? undefined : action => this.revision.openDetails(action === "message"),
+      pinSingleOnly: !this.selectedFiles,
       pinChangedFiles: this.quickLook ? () => this.quickLook?.pin() : undefined,
       // Only the standard Work views receive the extra review action.
       contextPreview: supportsActionPalette(info),
@@ -205,6 +210,7 @@ class LogApp {
       this.quickLook?.invalidate();
       this.selectedFiles?.close();
       this.following?.pause();
+      this.singleFollow?.pause();
       document.querySelector("main")!.inert = true;
       ui("repos").inert = true;
       this.bookmarks?.refresh();
@@ -287,7 +293,7 @@ class LogApp {
       if (this.scroll.scrollTop === 0 && h.hasPrevious && !h.busy && !h.error) this.run(h.previous());
     }, { passive: true });
     window.addEventListener("resize", () => this.paint());
-    if (this.selectedFiles) new ResizeObserver(() => this.paint()).observe(this.scroll);
+    if (this.selectedFiles || this.singleFollow) new ResizeObserver(() => this.paint()).observe(this.scroll);
   }
 
   private combinedMode(visible: boolean) {
@@ -299,8 +305,10 @@ class LogApp {
       this.quickLook?.invalidate();
       this.selectedFiles?.close();
       this.following?.pause();
+      this.singleFollow?.pause();
     } else {
       this.following?.resume();
+      this.singleFollow?.resume();
       this.grid.focus({ preventScroll: true });
       this.paint();
     }
@@ -313,6 +321,7 @@ class LogApp {
     ui<HTMLButtonElement>("manager-toggle").disabled = false;
     this.updateChanges();
     this.following?.resume();
+    this.singleFollow?.resume();
     this.grid.focus({ preventScroll: true });
     this.paint();
   }
@@ -466,9 +475,11 @@ class LogApp {
           this.quickLook?.invalidate();
           this.selectedFiles?.close();
           this.following?.pause();
+          this.singleFollow?.pause();
           this.record();
         } else {
           this.following?.resume();
+          this.singleFollow?.resume();
           this.grid.focus({ preventScroll: true });
           this.paint();
         }
@@ -813,6 +824,7 @@ class LogApp {
     this.palette?.refresh();
     this.selectedFiles?.refresh();
     this.following?.refresh();
+    this.singleFollow?.refresh();
     this.links?.refresh();
     this.signals.refresh();
     this.updateChanges();

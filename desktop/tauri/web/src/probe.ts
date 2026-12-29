@@ -266,6 +266,7 @@ async function runChecks(app: LogApp): Promise<void> {
     expect(active(0).sha === app.info.repos[0].head);
     if (app.info.secondary) {
       stage = "independent selection";
+      expect(!app.info.single_files && !app.singleFollow && !ui("follow-changes"));
       tab(1);
       await ready();
       const head = active(0).sha;
@@ -296,7 +297,10 @@ async function runChecks(app: LogApp): Promise<void> {
     await Promise.all([canceled, superseded, app.settled()]);
     await ready();
     expect(h.repo?.id === 0 && active(0).sha === samples[0].head && h.selected.size === 1);
-    return { ok: true, firstReadyMs, samples, canceled: true, literal: true, simulatedIme: true };
+    stage = "single changed files";
+    const single = await checkSingleSelection(app, name => { stage = name; });
+    expect(active(0).sha === samples[0].head && h.selected.size === 1);
+    return { ok: true, firstReadyMs, samples, canceled: true, literal: true, simulatedIme: true, single };
   }
 
   // Never include a commit message, an error from IPC or a path in the proof.

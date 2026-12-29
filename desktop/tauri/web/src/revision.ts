@@ -96,7 +96,7 @@ function revisionType(item: RevisionEntry) {
 // The core emits a single first-parent patch. A type change can have two
 // sections. If section counts disagree, keep the full patch without jumps.
 // Split on LF only. A Unicode line separator can be part of a file's content.
-function revisionSections(details: RevisionDetails): number[] {
+function revisionSections(details: Pick<RevisionDetails, "files" | "patch">): number[] {
   const offsets: number[] = [];
   if (details.patch.startsWith("diff --git ")) offsets.push(0);
   let line = details.patch.indexOf("\ndiff --git ");
@@ -111,6 +111,12 @@ function revisionSections(details: RevisionDetails): number[] {
     section += file.status === "T" ? 2 : 1;
   }
   return section === offsets.length ? starts : [];
+}
+
+interface ChangedFileFocus {
+  index: number;
+  path: string;
+  status: string;
 }
 
 class RevisionPanel {
@@ -156,7 +162,10 @@ class RevisionPanel {
       this.commit?.sha === selection.rows[0].sha && !!sameLogSelection(selection, this.anchor?.selection);
   }
   private pending = Promise.resolve();
-  private anchor?: { repo: number; scope: string; sha: string; selection?: LogSelection; forCopy: boolean };
+  private anchor?: {
+    repo: number; scope: string; sha: string; selection?: LogSelection;
+    forCopy: boolean; file?: ChangedFileFocus;
+  };
   private depth = 0;
   private selected = -1;
   private fileVersion = 0;
@@ -177,7 +186,8 @@ class RevisionPanel {
               private readonly showPlainTable = false,
               private readonly available = true,
               private readonly copyFiles?: (selection: LogSelection, files: FileContextSelection) => void,
-              private readonly split = false) {
+              private readonly split = false,
+              private readonly displayedCounts = false) {
     if (!available) return;
     const controls = revisionNode("div", "", "revision-controls");
     this.details.title = "View changed files, full message and first-parent patch for one selected commit";
@@ -335,7 +345,16 @@ class RevisionPanel {
     this.open("details", forCopy);
   }
 
-  private open(mode: RevisionMode, forCopy = false, preview?: QuickLookMode) {
+  openChangedFile(sha: string, index: number, path: string, status: string) {
+    const selection = logSelection(this.log);
+    if (!this.displayedCounts || !selection || selection.rows.length !== 1 || selection.rows[0].sha !== sha ||
+        this.log.rows[this.log.active] !== selection.rows[0] || !Number.isSafeInteger(index) || index < 0) return;
+    // The path only matches a returned row. IPC receives the same page and
+    // row as an explicit Details click, never a Git argument from this list.
+    this.open("details", false, undefined, {index, path, status});
+  }
+
+  private open(mode: RevisionMode, forCopy = false, preview?: QuickLookMode, file?: ChangedFileFocus) {
     if (this.available === false) return;
     if (!preview) this.beforeModal?.();
     const h = this.log;
@@ -347,7 +366,7 @@ class RevisionPanel {
     const selection = mode === "details" ? logSelection(h) : undefined;
     if (mode === "details" && !selection) return;
     this.reset();
-    this.anchor = { repo: h.repo.id, scope: atHead ? "HEAD" : h.scope, sha, selection, forCopy };
+    this.anchor = { repo: h.repo.id, scope: atHead ? "HEAD" : h.scope, sha, selection, forCopy, file };
     this.source.textContent = h.repo.name + " · " + sha;
     if (preview) {
       // Set open directly. Both show() and showModal() would move focus
@@ -441,10 +460,15 @@ class RevisionPanel {
       this.source.textContent = mode + " · " + result.source + " (#" + result.repo +
         ") · " + result.scope + " · " + result.selection;
       if (result.kind === "details") {
-        const {selection, forCopy} = this.anchor;
+        const {selection, forCopy, file} = this.anchor;
         if (!selection || result.details.sha !== result.selection || result.details.verified ||
             !sameLogSelection(selection, logSelection(this.log))) throw Error();
+        if (file) {
+          const entry = result.details.files[file.index];
+          if (!entry || entry.path !== file.path || entry.status !== file.status) throw Error();
+        }
         this.showDetails(result.details, selection, forCopy);
+        if (file) this.changed?.reveal(file.index);
       } else if (result.kind === "blame" || result.kind === "trace") {
         const container = revisionNode("div", "", "revision-attribution");
         if (result.kind === "trace") {
@@ -590,6 +614,7 @@ class RevisionPanel {
       const copyFiles = !this.previewMode && !forCopy && this.copyFiles;
       this.changed = new ChangedFiles({
         details, ticket, available: this.canReadStatistics, plainTable: this.showPlainTable,
+        displayedCounts: this.displayedCounts,
         copyFiles: copyFiles ? files => {
           if (this.filterIme.pending || this.patch?.open || !ticket) return;
           copyFiles(selection, { ...files, current: () =>

@@ -76,7 +76,15 @@ interface FileStatistics {
   rows: FileStatistic[];
 }
 
+interface SingleFilesReply {
+  sha: string;
+  parents: string[];
+  files: {path: string; status: string}[];
+  patch: string | null;
+}
+
 interface AppInfo {
+  single_files: boolean;
   repos: Repository[];
   practice: boolean;
   secondary: boolean;
@@ -115,6 +123,9 @@ interface Window {
     dismiss(): Promise<void>;
     remember(offset: number, first: number, pixel: number): Promise<WorkspaceReading>;
     revision(generation: number, request: RevisionRequest): Promise<RevisionReply>;
+    singleFiles(request: {offset: number; row: number; counts:boolean}, signal: AbortSignal): Promise<SingleFilesReply>;
+    singleReads(): number;
+    singleCounts(): number;
     selectedFiles(request: SelectedRequest, signal: AbortSignal): Promise<SelectedReply>;
     closeSelected(): Promise<void>;
     followFiles(request: FollowRequest, signal: AbortSignal): Promise<FollowReply>;

@@ -9,6 +9,7 @@
   let changesGeneration = 0, fetchGeneration = 0, writerGeneration = 0;
   let patchGeneration = 0, historyGeneration = 0;
   let selectedGeneration = 0;
+  let singleGeneration = 0, singleReads = 0, singleCounts = 0;
   let followGeneration = 0, followTicket, followSingle = false;
   let followReads = 0, followStats = 0;
   const counters = {tracking:0, branches:0, combined:0, statistics:0, links:0, bookmarks:0, overview:0, preview:0};
@@ -214,6 +215,33 @@
     },
     followRequests: () => followReads,
     followStatsRequests: () => followStats,
+    // This inspector is independent of the pinned Details viewer. Only a
+    // live page can supply the private row ticket for either projection.
+    async singleFiles(request, signal) {
+      const {offset, row, counts} = request ?? {};
+      if (signal.aborted || !request || typeof request !== "object" ||
+          Reflect.ownKeys(request).length !== 3 ||
+          !["offset","row","counts"].every(key => Object.prototype.hasOwnProperty.call(request, key)) ||
+          typeof counts !== "boolean" || !Number.isSafeInteger(offset) || offset < 0 || offset % 100 ||
+          !Number.isInteger(row) || row < 0 || row >= 100) throw Error("Choose one displayed commit.");
+      const ticket = ticketAt(offset);
+      if (row >= pages.get(offset).count) throw Error("Choose one displayed commit.");
+      const generation = ++singleGeneration, owner = session;
+      const send = request => invoke("inspect_revision", {session:owner, generation, request});
+      const cancel = () => void send({kind:"cancelsingle"}).catch(() => {});
+      signal.addEventListener("abort", cancel, {once:true});
+      if (counts) singleCounts++; else singleReads++;
+      try {
+        const reply = await send({kind:"single",ticket,row,counts});
+        if (signal.aborted || owner !== session || generation !== singleGeneration ||
+            pages.get(offset)?.ticket !== ticket) throw Error("Cancelled.");
+        return reply;
+      } finally {
+        signal.removeEventListener("abort", cancel);
+      }
+    },
+    singleReads: () => singleReads,
+    singleCounts: () => singleCounts,
     revision(generation, request) {
       if (request.kind === "open") {
         const {offset, ...rest} = request;

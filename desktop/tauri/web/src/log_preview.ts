@@ -9,7 +9,7 @@ class LogPreview implements QuickLookHost<LogSelection, boolean> {
     private readonly log: LogHistory,
     private readonly grid: HTMLElement,
     private readonly revision: RevisionPanel,
-    private readonly selected: SelectedFiles,
+    private readonly selected: SelectedFiles | null,
     private readonly composing: () => boolean,
     private readonly hiddenCheck: boolean,
   ) {
@@ -31,15 +31,17 @@ class LogPreview implements QuickLookHost<LogSelection, boolean> {
     window.addEventListener("blur", lose);
     document.addEventListener("visibilitychange", () => { if (document.hidden) lose(); });
     window.addEventListener("pagehide", () => this.invalidate());
-    revision.onPreviewClose = selected.onPreviewClose = () => this.invalidate();
-    revision.beforeModal = selected.beforeButtonOpen = () => this.invalidate();
-    // The existing button opens a real pin too. Adopt its verified
-    // report so a subsequent hold cannot replace an inspected diff.
-    selected.buttonOpened = () => { this.machine.pin(); };
+    revision.onPreviewClose = revision.beforeModal = () => this.invalidate();
+    if (selected) {
+      selected.onPreviewClose = selected.beforeButtonOpen = () => this.invalidate();
+      // The existing button opens a real pin too. Adopt its verified
+      // report so a subsequent hold cannot replace an inspected diff.
+      selected.buttonOpened = () => { this.machine.pin(); };
+    }
   }
 
   canHold() {
-    return (!this.selected.isOpen || !!this.visible) && document.activeElement === this.grid && !this.grid.closest("[hidden],[inert]") &&
+    return (!this.selected?.isOpen || !!this.visible) && document.activeElement === this.grid && !this.grid.closest("[hidden],[inert]") &&
       (this.hiddenCheck || !document.hidden) && !this.composing() &&
       !document.querySelector("dialog[open]:not([data-space])");
   }
@@ -47,7 +49,7 @@ class LogPreview implements QuickLookHost<LogSelection, boolean> {
   capture(): QuickLookCapture<LogSelection> | null {
     const h = this.log;
     const selection = logSelection(h);
-    if (!selection || selection.rows.length > 32 || (selection.rows.length > 1 && h.shallow) ||
+    if (!selection || selection.rows.length > 32 || (selection.rows.length > 1 && (!this.selected || h.shallow)) ||
         (selection.rows.length === 1 && h.rows[h.active] !== selection.rows[0])) return null;
     const key = JSON.stringify([selection.repo.identity, selection.repo.id, selection.scope,
       selection.snapshot, selection.revision, selection.head, selection.branch, h.offset,
@@ -71,19 +73,24 @@ class LogPreview implements QuickLookHost<LogSelection, boolean> {
   invalidate() { this.machine.invalidate(); }
 
   loading(panel: QuickLookPanel<LogSelection>) {
-    if (this.selected.isOpen && !this.selected.matchesPreview(panel.capture.anchor)) this.selected.close();
+    if (this.selected?.isOpen && !this.selected.matchesPreview(panel.capture.anchor)) this.selected.close();
     this.visible = panel;
   }
 
   load(panel: QuickLookPanel<LogSelection>, signal: AbortSignal) {
     if (signal.aborted || this.visible !== panel ||
         !sameLogSelection(panel.capture.anchor, logSelection(this.log))) return Promise.resolve(false);
-    const one = panel.capture.anchor.rows.length === 1;
-    if (one) this.revision.openFromLog(panel.mode);
-    else this.selected.openFromLog(panel.mode === "held");
-    // The two existing presenters already check the full SHA, member,
-    // snapshot and raw rows before rendering and have their own counters.
-    const read = one ? this.revision.previewReady() : this.selected.pending;
+    // Ordinary logs borrow the existing Details ticket for one commit.
+    // Only the selection trial has a native multi-commit inspector.
+    let read: Promise<void>;
+    if (panel.capture.anchor.rows.length === 1) {
+      this.revision.openFromLog(panel.mode);
+      read = this.revision.previewReady();
+    } else {
+      if (!this.selected) return Promise.resolve(false);
+      this.selected.openFromLog(panel.mode === "held");
+      read = this.selected.pending;
+    }
     this.pending = read.then(() => !signal.aborted && this.visible === panel);
     return this.pending;
   }
@@ -91,7 +98,7 @@ class LogPreview implements QuickLookHost<LogSelection, boolean> {
   accepts(panel: QuickLookPanel<LogSelection>, valid: boolean) {
     const source = panel.capture.anchor;
     return valid && this.visible === panel && sameLogSelection(source, logSelection(this.log)) === true &&
-      (source.rows.length === 1 ? this.revision.matchesPreview(source) : this.selected.matchesPreview(source));
+      (source.rows.length === 1 ? this.revision.matchesPreview(source) : !!this.selected?.matchesPreview(source));
   }
 
   show() { /* The validated presenter owns its own DOM and focus. */ }
@@ -101,7 +108,7 @@ class LogPreview implements QuickLookHost<LogSelection, boolean> {
     if (this.visible !== panel) return;
     this.visible = undefined;
     if (panel.capture.anchor.rows.length === 1) this.revision.closePreview();
-    else this.selected.close();
+    else this.selected?.close();
   }
 
   async settled() {

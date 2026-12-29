@@ -122,7 +122,17 @@ the saved draft after checking the original revision. The worker never
 receives its text. Verify the current authority
 again before publishing results. These operations do not invoke a writer.
 
-The [changed-file Table](../desktop/tauri/README.md#compare-changed-files-in-one-commit)
+The [single-commit list](../desktop/tauri/README.md#follow-one-commit)
+takes a row on the current native page through the existing revision
+command. A lower-panel generation shares the window worker budget with
+Details but has no viewer ticket. It checks the approved source, snapshot,
+layout and page before publishing. A raw first-parent comparison produces
+only path and status. Table explicitly asks for Details, then matches the
+ordered paths, parents and commit against the list digest. The webview
+counts only validated ordinary-file hunks. A floating Details viewer
+owns its own ticket and can retain its snapshot while the list advances.
+
+The [native statistics Table](../desktop/tauri/README.md#compare-changed-files-in-one-commit)
 uses a separate read inspector in the primary macOS Manager Practice
 window. The original Details ticket identifies the selected page and row.
 The native host matches raw Git path bytes against the first-parent patch

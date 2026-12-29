@@ -10,10 +10,12 @@ use super_git_core::git::{
 };
 
 mod blame;
+mod single;
 #[cfg(target_os = "macos")]
 pub mod statistics;
 #[cfg(test)]
 mod tests;
+pub(crate) use single::SingleFiles;
 mod viewer;
 pub use viewer::{Reply, Viewer};
 
@@ -84,6 +86,7 @@ pub struct Anchor {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub enum Action {
     Details,
+    Paths,
     Head,
     Tree(String),
     Blob(String),
@@ -106,7 +109,7 @@ pub enum Action {
 impl Action {
     fn token(&self) -> &str {
         match self {
-            Self::Details | Self::Head => "",
+            Self::Details | Self::Paths | Self::Head => "",
             Self::Tree(token)
             | Self::Blob(token)
             | Self::Blame { token, .. }
@@ -137,6 +140,7 @@ pub struct Output {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 enum Body {
     Details(Details),
+    Paths(single::Paths),
     Files(Files),
     Blame(Box<blame::WorkerOutput>),
     Trace(Box<range_trace::Trace>),
@@ -286,6 +290,8 @@ fn inspect_with_probe(
         })
         .map_err(|_| UNAVAILABLE)?;
         Body::Trace(Box::new(trace))
+    } else if matches!(action, Action::Paths) {
+        Body::Paths(single::paths(query)?)
     } else if matches!(action, Action::Details) {
         Body::Details(details(query)?)
     } else {
@@ -352,15 +358,7 @@ fn details(query: refs::RefRequest) -> Result<Details, String> {
         // The HEAD history reader establishes reachability. This viewer
         // additionally needs the exact page to survive the inspection.
         check_row(&query)?;
-        let result = history::inspect(history::HistoryRequest {
-            path: query.path.clone(),
-            git_dir: query.git_dir.clone(),
-            family: query.family.clone(),
-            instance: query.instance.clone(),
-            sha: query.selection.clone().ok_or(INVALID)?,
-            proof: None,
-        })
-        .map_err(|_| DETAILS)?;
+        let result = history::inspect(single::head_request(&query)?).map_err(|_| DETAILS)?;
         check_row(&query)?;
         result
     } else {
@@ -371,7 +369,9 @@ fn details(query: refs::RefRequest) -> Result<Details, String> {
 
 fn files_at(query: refs::RefRequest, member: &str, action: &Action) -> Result<Files, String> {
     let kind = match action {
-        Action::Details | Action::Blame { .. } | Action::Trace { .. } => return Err(INVALID.into()),
+        Action::Details | Action::Paths | Action::Blame { .. } | Action::Trace { .. } => {
+            return Err(INVALID.into())
+        }
         Action::Head | Action::Tree(_) => "tree",
         Action::Blob(_) => "blob",
         Action::History(_) => "history",

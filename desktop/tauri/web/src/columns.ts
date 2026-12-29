@@ -30,6 +30,7 @@ interface LogColumnsHost {
   save(layout: LogColumnLayout | null): void;
   details?(action: "details" | "message"): void;
   pinChangedFiles?(): void;
+  pinSingleOnly?: boolean;
   check: boolean;
   contextPreview: boolean;
 }
@@ -486,8 +487,9 @@ class LogColumns {
       add(single ? "Copy Worktree Path & Full SHA" : "Copy Worktree Paths & Full SHAs", "paths");
     }
     if (single && this.host.details) add("Details…", "details");
-    if (this.host.pinChangedFiles && selected.rows.length <= 32 &&
-        (single || !this.history.shallow) && event.type !== "click") {
+    const canPin = single ? selected.rows[0] === this.history.rows[this.history.active] :
+      !this.host.pinSingleOnly && !this.history.shallow && selected.rows.length <= 32;
+    if (this.host.pinChangedFiles && canPin && event.type !== "click") {
       const pin = columnButton("Open in separate viewer", () => {
         this.actions.close();
         this.grid.focus({preventScroll: true});

@@ -99,9 +99,11 @@ Windows and multi-source
 Combined selections need independent authority and validation.
 
 [Single-commit changed paths](../desktop/tauri/README.md#compare-changed-files-in-one-commit)
-support Tree and List views. Table-only line counts require the primary
-macOS Manager Practice window. Ordinary workspace and Windows statistics
-remain separate validation steps.
+follow the selected row in the standard primary log. Space pins the
+current Details snapshot. Tree and List need only the path comparison.
+Table can count verified first-parent patch lines on demand. Native
+Git statistics and multi-parent tables remain restricted to macOS
+Manager Practice. Native Windows validation is a separate release gate.
 
 The primary macOS Manager Practice window offers [single-commit patch export](../desktop/tauri/README.md#save-one-committed-patch-on-macos)
 for examples only. Manual validation of the native Save panel is pending.

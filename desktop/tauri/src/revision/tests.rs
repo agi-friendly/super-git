@@ -510,3 +510,61 @@ fn blame_rechecks_visible_text_source_and_range_then_rotates_the_ticket() {
     };
     assert!(viewer.plan(&repeat, None).is_ok());
 }
+
+#[test]
+fn lower_projection_does_not_mint_a_ticket_or_accept_receipt_metadata() {
+    let plan = SingleFiles::plan(source(), false);
+    let changed = json!({"sha":plan.anchor.selection,"parents":["d".repeat(40)],"files":[{"status":"M","path":"abc"}]});
+    let out = Output {
+        anchor: plan.anchor.clone(),
+        action: Action::Paths,
+        snapshot: plan.anchor.snapshot.clone(),
+        source: "display".into(),
+        body: Body::Paths(serde_json::from_value(changed.clone()).unwrap()),
+    };
+    let (paths, digest) = SingleFiles::project(&plan, out.clone()).unwrap();
+    let mut shown = changed;
+    shown["patch"] = Value::Null;
+    assert_eq!(serde_json::to_value(paths).unwrap(), shown);
+    let mut stale = out.clone();
+    stale.anchor.identity = "other member".into();
+    assert!(SingleFiles::project(&plan, stale).is_err());
+    let mut stale = out.clone();
+    stale.snapshot = "different".into();
+    assert!(SingleFiles::project(&plan, stale).is_err());
+    assert!(Viewer::default().publish(plan, out).is_err());
+
+    let plan = SingleFiles::plan(source(), true);
+    let details = |path: &str, verified: bool| Output {
+        anchor: plan.anchor.clone(),
+        snapshot: plan.anchor.snapshot.clone(),
+        action: Action::Details,
+        source: "example".into(),
+        body: Body::Details(Details {
+            sha: plan.anchor.selection.clone(),
+            subject: "title".into(),
+            tree: "a".repeat(40),
+            message: "not sent".into(),
+            author: "not sent".into(),
+            date: String::new(),
+            parents: vec!["d".repeat(40)],
+            files: vec![ChangedFile {
+                path: path.into(),
+                status: "M".into(),
+            }],
+            patch: "test".into(),
+            verified,
+        }),
+    };
+    let (table, proof) = SingleFiles::project(&plan, details("abc", false)).unwrap();
+    assert_eq!(digest, proof);
+    shown["patch"] = json!("test");
+    assert_eq!(serde_json::to_value(table).unwrap(), shown);
+    assert_ne!(
+        SingleFiles::project(&plan, details("ABC", false))
+            .unwrap()
+            .1,
+        digest
+    );
+    assert!(SingleFiles::project(&plan, details("abc", true)).is_err());
+}
