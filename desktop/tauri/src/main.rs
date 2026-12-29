@@ -108,6 +108,19 @@ fn index(label: &str) -> Result<usize, String> {
     }
 }
 
+impl Host {
+    fn can_read_changes(&self, i: usize) -> bool {
+        i == 0
+            && self.organizer.as_ref().is_some_and(|m| !m.practice())
+            && cfg!(target_os = "macos")
+            && env::var_os("SG_CHANGES_HOME").is_some()
+            && matches!(
+                (self.check, env::var("SG_CHANGES_MODE").as_deref()),
+                (true, Ok("fixture")) | (false, Ok("native"))
+            )
+    }
+}
+
 #[derive(Serialize)]
 struct AppInfo {
     key: String,
@@ -124,6 +137,7 @@ struct AppInfo {
     sealed_changes: bool,
     sealed_restart: bool,
     workspace_changes: bool,
+    workspace_candidate: bool,
     workspace_writer: bool,
     native_signals: bool,
     manager_branches: bool,
@@ -190,14 +204,8 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
         // regression may still exercise the existing cancel-only probe.
         patch_export: example && cfg!(target_os = "macos") && (!BRANCH_TRIAL || host.check),
         file_statistics: example && cfg!(target_os = "macos"),
-        workspace_changes: i == 0
-            && host.organizer.as_ref().is_some_and(|m| !m.practice())
-            && cfg!(target_os = "macos")
-            && env::var_os("SG_CHANGES_HOME").is_some()
-            && matches!(
-                (host.check, env::var("SG_CHANGES_MODE").as_deref()),
-                (true, Ok("fixture")) | (false, Ok("native"))
-            ),
+        workspace_changes: host.can_read_changes(i),
+        workspace_candidate: STANDARD_ORGANIZER && host.can_read_changes(i),
         sample_changes: example && cfg!(target_os = "macos"),
         key,
         repos,

@@ -31,8 +31,29 @@ interface StagedReply extends StagedReview {
   head: string | null;
   branch: string | null;
 }
-type ChangesRequest = { kind: "list" } | ChangeComparison | StagedReview;
-type ChangesReply = ChangeList | (ChangeComparison & { patch: string }) | StagedReply;
+interface CandidateRequest {
+  kind: "candidate";
+  snapshot: string;
+  row: number;
+}
+type CandidateReason = "boundary" | "draft" | "target" | "layout" | "files" | "evidence";
+interface CandidateContents {
+  state: "limited";
+  reason: "boundary";
+  blob: string;
+  patch: string;
+  remaining: string[];
+  excluded: string[];
+  excluded_patch: string;
+}
+interface CandidateReply extends CandidateRequest {
+  head: string | null;
+  branch: string | null;
+  message: string | null;
+  assessment: CandidateContents | { state: "blocked" | "unknown"; reason: CandidateReason };
+}
+type ChangesRequest = { kind: "list" } | ChangeComparison | StagedReview | CandidateRequest;
+type ChangesReply = ChangeList | (ChangeComparison & { patch: string }) | StagedReply | CandidateReply;
 type ChangesReader = (request: ChangesRequest, signal: AbortSignal) => Promise<ChangesReply>;
 
 type ChangesMode = "sample" | "workspace" | "sealed";
@@ -136,6 +157,7 @@ class ChangesPane {
     private readonly workspace: () => WorkspaceSnapshot | null,
     private readonly mode: ChangesMode,
     write?: WriterBridge,
+    checkCommit = false,
   ) {
     root.classList.add("changes-pane");
     root.setAttribute("aria-label", "Work target changes");
@@ -158,7 +180,7 @@ class ChangesPane {
     } else {
       this.preview = new PreviewDialog(mode === "sample"
         ? { mode, read: window.sg.preview }
-        : { mode, read, currentPin: () => this.currentPin() });
+        : { mode, read, currentPin: () => this.currentPin(), checkCommit: checkCommit && !write });
       heading.append(this.preview.button);
     }
     if (mode === "workspace" && write) {
@@ -181,6 +203,7 @@ class ChangesPane {
     this.search.addEventListener("keydown", event => event.stopPropagation());
     this.search.oninput = event => {
       if (mode === "sealed" && event && "isComposing" in event && event.isComposing) return;
+      this.preview?.filterChanged();
       this.renderFiles();
     };
     this.filter.setAttribute("aria-label", "Changes to show");
@@ -188,6 +211,7 @@ class ChangesPane {
       this.filter.append(new Option(name, name.toLowerCase()));
     }
     this.filter.onchange = () => {
+      this.preview?.filterChanged();
       this.clearSelection();
       this.renderFiles();
     };

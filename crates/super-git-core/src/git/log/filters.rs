@@ -196,6 +196,13 @@ impl<'a> WorktreeGit<'a> {
         })
     }
 
+    // A list captured earlier cannot authorize a comparison of a different
+    // index, even if every displayed name and status still matches.
+    pub(super) fn matches_index(&self, expected: &[u8; 32]) -> bool {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(self.index.bytes())[..] == expected[..]
+    }
+
     // A cached-only diff still needs Git's binary classification. Keep
     // that configuration and redirect only the verified index. Callers
     // must disable textconv and external diffs on those requests.

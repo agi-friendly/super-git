@@ -194,6 +194,23 @@ to an unchanged window generation, registered pin and saved draft revision.
 Only the host may append text. A failed check returns no partial review.
 This observation never makes a commit plan or prepares a new index.
 
+**Check Commit Contents** is restricted to one displayed staged modification
+in the primary standard macOS Organizer. Bind the list to that window,
+profile generation, layout revision, checkout, index and saved draft
+revision. Require those proofs again before publishing. Read both patches
+from one verified private index copy. Its digest must match the listing.
+For a mixed file, match the staged destination blob to the working patch
+base and recheck the selected working bytes. Report Git's object ID as
+metadata only. This check does not rehash the object store or guarantee
+that a future commit would use these bytes.
+
+Attach only a current saved draft in the host. The reader accepts no
+message, author, path, plan ID or consent from the webview. A cancellation
+or lost binding invalidates the result. Keep the existing settings and
+filter checks. The full local commit review can inspect hooks and unrelated
+working files, so it stays outside this route. Do not infer an identity,
+policy decision, clean state or permission to write from this comparison.
+
 Whole-file reviews in macOS Manager Practice require the fixed Map tip,
 the main branch, an ordinary private index, an unchanged launcher
 fingerprint and matching native metadata. Verify tracked file evidence

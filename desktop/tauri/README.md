@@ -932,6 +932,26 @@ Each patch is limited to 1 MiB, with 2 MiB of patch text per selection.
 This operation cannot determine commit eligibility, stage files or commit.
 It never grants a plan or calls the example preview.
 
+#### Check one staged modification
+
+In the primary macOS Organizer, save a nonblank draft for the pinned
+Work Target. Open **Changes → Review Staged…**, select one modified text
+file and choose **Check Commit Contents**. The viewed log can belong to
+another tab. The comparison shows the current parent, the staged blob ID
+reported by Git, the saved draft and the HEAD → Index patch. A second
+Index → Working tree patch on the same file shows excluded edits. Other
+staged paths stay staged. Other working paths appear by name only.
+
+The result is **Limited · Execution locked**. Author, committer, hooks
+and commit eligibility remain unverified. No confirmation or write follows.
+Use a directly registered main checkout on a branch with a commit. The
+selected file must be a tracked regular text modification with unchanged
+mode. Renames, conflicts and ambiguous lists block the check. Missing
+proof, binary data or incomplete comparisons cannot yield a positive
+result. After an edit to the draft or index, refresh Changes and reselect.
+The check is unavailable in secondary windows, Practice profiles, special
+builds and ordinary Windows sessions.
+
 #### Review the example
 
 In the macOS Manager Practice profile, pin **Map 1k**, open another log
@@ -1041,6 +1061,7 @@ python3 -I -B tests/verify_unified_patch.py --binary "target/release/bundle/maco
 python3 -I -B tests/verify_selection_origins.py
 ./ManagerPractice.command --check
 ./Organizer.command --check-changes
+python3 -I -B tests/verify_commit_contents.py
 python3 -I -B tests/verify_workspace_changes.py
 python3 -I -B tests/verify_index_checksum.py
 ```

@@ -2,6 +2,7 @@
 //! cancellation stay window-local, including when a closed window is reopened.
 #[cfg(all(target_os = "macos", feature = "manager-branches"))]
 pub mod branches;
+mod candidate;
 mod inspector;
 #[cfg(target_os = "macos")]
 pub mod patch;
@@ -30,6 +31,7 @@ struct Window {
     navigation: Navigation,
     files: Inspector,
     changes: Inspector,
+    candidate_list: Option<candidate::CandidateList>,
     #[cfg(feature = "organizer-changes")]
     sealed_list: Option<sealed::List>,
     viewer: crate::revision::Viewer,
@@ -45,6 +47,7 @@ impl Window {
         #[cfg(target_os = "macos")]
         self.patch.reset();
         self.changes.stop();
+        self.candidate_list = None;
         #[cfg(feature = "organizer-changes")]
         {
             self.sealed_list = None;

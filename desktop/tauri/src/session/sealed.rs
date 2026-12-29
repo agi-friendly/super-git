@@ -79,7 +79,7 @@ impl View {
                         .ok_or(STALE)?
                         .clone(),
                 ),
-                Request::Staged { .. } => return Err(STALE.into()),
+                Request::Staged { .. } | Request::Candidate { .. } => return Err(STALE.into()),
             };
             (job, previous)
         };
@@ -136,7 +136,7 @@ impl View {
                         None,
                     ))
                 }
-                Request::Staged { .. } => Err(STALE.into()),
+                Request::Staged { .. } | Request::Candidate { .. } => Err(STALE.into()),
             },
         );
         // Match the existing Organizer -> window lock order. A dismissed

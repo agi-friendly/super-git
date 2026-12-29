@@ -68,6 +68,25 @@ fn status(library: &Library, pin: &Repository, expected: &str) -> Result<Vec<Fil
 }
 
 pub(crate) fn selected(request: &Request, rows: &[FileChange]) -> Result<Vec<String>, String> {
+    validate_rows(rows)?;
+    if !(1..=128).contains(&request.rows.len()) {
+        return Err(SELECTION.into());
+    }
+    let mut paths = BTreeSet::new();
+    for &id in &request.rows {
+        let row = rows.get(id).ok_or(STALE)?;
+        let present = match request.version {
+            Version::Working => matches!(row.worktree, 'M' | 'D' | '?'),
+            Version::Staged => matches!(row.index, 'A' | 'M' | 'D'),
+        };
+        if !present || !paths.insert(row.path.clone()) {
+            return Err(SELECTION.into());
+        }
+    }
+    Ok(paths.into_iter().collect())
+}
+
+pub(crate) fn validate_rows(rows: &[FileChange]) -> Result<(), String> {
     // A status row can represent a rename or share a path with another
     // state. Never turn a partial choice into an implicit second path.
     let mut names = BTreeSet::new();
@@ -87,21 +106,7 @@ pub(crate) fn selected(request: &Request, rows: &[FileChange]) -> Result<Vec<Str
             return Err(UNSUPPORTED.into());
         }
     }
-    if !(1..=128).contains(&request.rows.len()) {
-        return Err(SELECTION.into());
-    }
-    let mut paths = BTreeSet::new();
-    for &id in &request.rows {
-        let row = rows.get(id).ok_or(STALE)?;
-        let present = match request.version {
-            Version::Working => matches!(row.worktree, 'M' | 'D' | '?'),
-            Version::Staged => matches!(row.index, 'A' | 'M' | 'D'),
-        };
-        if !present || !paths.insert(row.path.clone()) {
-            return Err(SELECTION.into());
-        }
-    }
-    Ok(paths.into_iter().collect())
+    Ok(())
 }
 
 pub fn inspect(

@@ -55,6 +55,11 @@ pub async fn inspect_changes(
     generation: u64,
     request: changes::Request,
 ) -> Result<changes::Reply, String> {
+    if matches!(request, changes::Request::Candidate { .. })
+        && (!crate::STANDARD_ORGANIZER || !host.can_read_changes(index(window.label())?))
+    {
+        return Err(DENIED.into());
+    }
     #[cfg(feature = "organizer-changes")]
     if crate::SEALED {
         let manager = host.manager(&window, &session)?;

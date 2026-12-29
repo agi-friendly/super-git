@@ -238,9 +238,25 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
       text(".preview-untracked").normalize("NFC").includes("notes/길 안내.txt") &&
       text(".preview-message") === message);
 
+    stage = "cancel the content check";
+    const check = "#staged-review-check";
+    control(check).click();
+    await click("#staged-review-stop");
+    expect(!text(".preview-result") && text(".preview-status").includes("Read cancelled."));
+    stage = "check one mixed file and the saved draft on the other tab";
+    await click(check);
+    // Git's blob ID for the staged fixture line, independent of the worker.
+    expect(text(".preview-status").startsWith("Limited · Execution locked") &&
+      text(".preview-author").includes("Unverified") && text(".preview-committer").includes("Unverified") &&
+      text(".preview-blob") === "9876d61cb0b5728c9918407c2770ec6cf1a85060" &&
+      text(".preview-parent") === head && text(".preview-message") === message &&
+      text(".preview-patch") === single[0] &&
+      text(".preview-excluded-patch").includes("-Staged trail\n+Working trail\n") &&
+      text(".preview-kept").includes("guide.md") && !text(".preview-result").includes("Landmarks") &&
+      !text(".preview-result").includes("+A note") && state().target === map.id && state().viewing !== map.id);
     stage = "cancel staged pair and reject late reply";
     await click(pick("guide.md"));
-    expect(!text(".preview-result"));
+    expect(!text(".preview-result") && ui<HTMLButtonElement>("staged-review-check").disabled);
     control(read).click();
     await click("#staged-review-stop");
     expect(!text(".preview-result") && text(".preview-status").includes("Read cancelled."));
@@ -312,6 +328,10 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
 
     stage = "linked checkout comparison";
     await pin(linked.id);
+    stage = "old list cannot follow the pin";
+    const stale = await window.sg.changes({ kind: "candidate", snapshot: list.snapshot, row }, signal)
+      .then(() => false, () => true);
+    expect(stale);
     stage = "linked draft";
     await click("#show-draft");
     expect(!control<HTMLTextAreaElement>("#draft-message").value && ui("draft-status").textContent === "No saved message");
@@ -347,6 +367,9 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
     expect(garden.length === 1 && garden[0].includes("-north\n+Linked index\n") &&
       !garden[0].includes("Linked disk") && text(".preview-excluded").includes("garden.txt") &&
       text(".preview-message") === "No saved draft." && !text(".preview-result").includes(message));
+    stage = "linked layout cannot authorize a content check";
+    await click("#staged-review-check");
+    expect(text(".preview-status").startsWith("Blocked") && !text(".preview-result"));
     await click(close);
     expect(patch() === working && control("#changes-unstaged").getAttribute("aria-pressed") === "true");
     await click("#hide-changes");
@@ -391,6 +414,7 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
       checkouts: entries.length, main: true, linked: true, ignored: true, clean: true, unknown: true,
       offlineFetch: true, cancelled: true, previewDenied: denied, draft: true, reading: true,
       stagedSubset: true, stagedPair: true, stagedCancelled: true, linkedReview: true,
+      commitContents: true, contentCancelled: true, linkedContentBlocked: true, staleContentDenied: stale,
     } };
   }
 

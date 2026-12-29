@@ -617,6 +617,41 @@ impl Organizer {
         f(&mut state.model)
     }
 
+    // A saved message and a Changes row may outlive both the previous
+    // panel and the checkout verification that produced them.
+    pub(crate) fn with_content_pin<T>(
+        &self,
+        revision: u64,
+        pin: &ReadGrant,
+        inspect: impl FnOnce(&mut Workspace) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut state = self.lock()?;
+        let Source::Member {
+            id,
+            checkout,
+            boundary: None,
+        } = &pin.source
+        else {
+            return Err(STALE.into());
+        };
+        let layout = state.model.snapshot();
+        if !crate::STANDARD_ORGANIZER
+            || self.practice()
+            || state.draft.is_some()
+            || state.active.is_some()
+            || state.pending.is_some()
+            || layout.revision != revision
+            || layout.target != Some(*id)
+            || pin.repo.id != *id
+            || matches!(state.checks.get(id), Some(Err(_)))
+            || state.model.entry(*id) != Some(checkout.as_ref())
+            || pin.repo.identity != checkout.identity
+        {
+            return Err(STALE.into());
+        }
+        inspect(&mut state.model)
+    }
+
     // A passive verification can mark a slot unavailable without
     // revising the tab layout. Fence both observations at publication.
     pub fn with_bookmark_row<T>(

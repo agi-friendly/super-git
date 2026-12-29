@@ -15,6 +15,9 @@
 }
 .preview-target { color: var(--ref-text); font-weight: 600; }
 .preview-note { color: var(--muted); font-size: 12px; margin: 4px 0 10px; }
+.preview-check-note { color: var(--muted); font-size: 12px; line-height: 1.4; }
+.preview-sidebar .preview-check-note { border-top: 1px solid var(--line); padding-top: 8px; }
+.preview-parent, .preview-blob { font: 12px/1.5 var(--mono); }
 .preview-body {
   display: grid; grid-template-columns: clamp(245px, 33%, 380px) minmax(0, 1fr);
   flex: 1; min-height: 0; border-block: 1px solid var(--line);

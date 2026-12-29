@@ -22,7 +22,7 @@ function node(tag) {
   };
 }
 
-const source = ["changes", "preview"].map(name =>
+const source = ["ime", "changes", "preview", "writer"].map(name =>
   readFileSync(join(__dirname, "..", "src", name + ".ts"), "utf8")
 ).join("\n");
 const { outputText } = ts.transpileModule(source, {
@@ -66,10 +66,10 @@ function choose(pane, title, checked = true) {
 
 // A real user's checkout can have the sample name. The pin can also be
 // outside Open Tabs while another checkout with the same name is visible.
-function changes(read, mode = "workspace") {
+function changes(read, mode = "workspace", checkCommit = false, writer) {
   const state = { revision: 8, target: 0, viewing: 1, tabs: [1],
     entries: [0, 1].map(id => ({ id, main: !id, name: "Map 1k", path: id + "/Map 1k" })) };
-  return { state, pane: new ChangesPane(node("section"), read, () => {}, () => state, mode) };
+  return { state, pane: new ChangesPane(node("section"), read, () => {}, () => state, mode, writer, checkCommit) };
 }
 
 const observed = { ...list, kind: "list", name: "Map 1k" };
@@ -497,4 +497,199 @@ test("a pending single diff cannot be superseded by clicking Review Staged", asy
     assert.equal(pane.patch.textContent, cancel ? "" : "checked");
     assert.doesNotMatch(pane.status.textContent, /Cannot verify/);
   }
+});
+
+const candidate = {
+  kind: "candidate", snapshot: observed.snapshot, row: 1, head: observed.head, branch: observed.branch, message,
+  assessment: { state: "limited", reason: "boundary",
+    blob: "7".repeat(40), patch: "-base\n+<staged>\n", remaining: ["docs/guide"],
+    excluded: ["docs/new", "map"], excluded_patch: "-<staged>\n+working\n" },
+};
+
+async function openCheck(read, data = observed) {
+  const { pane, state } = changes((query, signal) =>
+    query.kind === "list" ? Promise.resolve(data) : read(query, signal), "workspace", true);
+  await pane.open();
+  const review = pane.preview;
+  review.button.onclick();
+  return { pane, state, review };
+}
+
+test("a content check requires its own workspace grant and an explicit single staged pick", async () => {
+  for (const [mode, enabled, writer] of [
+    ["workspace", false], ["sample", true], ["sealed", true], ["workspace", true, () => assert.fail()],
+  ]) {
+    const { pane } = changes(async () => observed, mode, enabled, writer);
+    assert.equal(pane.preview?.check, undefined);
+    assert.ok(!pane.preview || !contents(pane.preview.dialog).some(node => node.id === "staged-review-check"));
+  }
+  const requests = [];
+  const { pane, state, review } = await openCheck(async request => {
+    requests.push({ ...request });
+    return request.kind === "staged" ? staged(request) : candidate;
+  });
+  const before = JSON.stringify(state);
+  assert.equal(review.check.id, "staged-review-check");
+  const note = contents(review.dialog).find(node => node.id === review.check.attrs["aria-describedby"]);
+  assert.match(note.textContent, /one modified text file.*saved draft.*pinned Work Target.*No identity lookup, approval, Git writes or network/);
+  assert.ok(review.check.disabled);
+  review.check.onclick();
+  choose(review, "All staged files");
+  assert.ok(review.check.disabled && !review.review.disabled);
+  review.check.onclick();
+  choose(review, "docs/guide", false);
+  assert.ok(!review.check.disabled && !review.review.disabled);
+  assert.deepEqual(requests, []);
+  review.check.onclick();
+  review.review.onclick();
+  review.check.onclick();
+  assert.ok(review.check.disabled && review.review.disabled);
+  await pane.settled();
+  assert.deepEqual(requests, [{ kind: "candidate", snapshot: list.snapshot, row: 1 }]);
+  assert.ok(!review.check.disabled && !review.review.disabled);
+  assert.match(review.target.textContent, /Work Target #0.*main/);
+  assert.match(review.status.textContent, /Limited.*Execution locked/);
+  const field = name => review.result.children.find(node => node.className === "preview-" + name);
+  assert.equal(field("parent").textContent, observed.head);
+  assert.equal(field("blob").textContent, candidate.assessment.blob);
+  assert.equal(field("message").textContent, message);
+  assert.match(field("blocked").textContent, /Git identity, commit policy and the entire checkout are outside this check/);
+  assert.equal(field("author").textContent, "Author · Unverified");
+  assert.equal(field("committer").textContent, "Committer · Unverified");
+  assert.equal(field("patch").textContent, candidate.assessment.patch);
+  assert.equal(field("excluded-patch").textContent, candidate.assessment.excluded_patch);
+  for (const [name, path] of [["included", "map"], ["excluded", "map"], ["kept", "docs/guide"], ["untracked", "docs/new"]]) {
+    assert.deepEqual(field(name).children.slice(1).map(node => node.textContent), [path]);
+  }
+  assert.ok(!contents(review.result).some(node => ["input", "button", "textarea"].includes(node.tag) || "innerHTML" in node));
+  review.review.onclick();
+  await pane.settled();
+  assert.deepEqual([...requests[1].rows], [1]);
+  assert.equal(requests[1].kind, "staged");
+  assert.equal(field("author"), undefined);
+  assert.equal(JSON.stringify(state), before);
+});
+
+test("limited evidence never claims identity or shows a different row's working patch", async () => {
+  let reply = { ...candidate, row: 0, assessment: {
+    ...candidate.assessment, remaining: ["map"], excluded_patch: "",
+  } };
+  const addition = await openCheck(async () => reply);
+  choose(addition.review, "docs/guide");
+  addition.review.check.onclick();
+  await addition.pane.settled();
+  assert.equal(addition.review.result.children.length, 0);
+  assert.match(addition.review.status.textContent, /Unknown/);
+  const modified = { ...observed, rows: [file("docs/guide", "M", " "), ...observed.rows.slice(1)] };
+  const { pane, review } = await openCheck(async () => reply, modified);
+  choose(review, "docs/guide");
+  review.check.onclick();
+  await pane.settled();
+  const nodes = contents(review.result);
+  assert.match(review.status.textContent, /Limited.*Execution locked/);
+  assert.ok(!nodes.some(item => item.className === "preview-excluded-patch"));
+  assert.ok(nodes.some(item => item.textContent === candidate.assessment.blob));
+  for (const invalid of [{ reason: "private" }, { reason: "draft" }, { excluded_patch: "+other-file-edit" }]) {
+    reply = { ...reply, assessment: { ...reply.assessment, reason: "boundary", ...invalid } };
+    review.check.onclick();
+    await pane.settled();
+    assert.equal(review.result.children.length, 0);
+    assert.match(review.status.textContent, /Unknown/);
+    assert.doesNotMatch(review.status.textContent, /private|other-file/);
+  }
+});
+
+test("blocked and unknown checks use only fixed explanations and never leak worker diagnostics", async () => {
+  let reply = candidate;
+  const { pane, review } = await openCheck(async () => {
+    if (!reply) throw Error("private diagnostic");
+    return reply;
+  });
+  choose(review, "map");
+  review.check.onclick();
+  await pane.settled();
+  assert.ok(review.result.children.length);
+  for (const state of ["blocked", "unknown"]) {
+    for (const reason of ["draft", "target", "layout", "files", "evidence", "boundary"]) {
+      reply = { ...candidate, message: null, assessment: { state, reason } };
+      review.check.onclick();
+      await pane.settled();
+      assert.match(review.status.textContent, state === "blocked" ? /Blocked/ : /Unknown/);
+      assert.match(review.status.textContent, /Execution locked/);
+      assert.doesNotMatch(review.status.textContent, /Cannot verify commit contents/);
+      assert.equal(review.result.children.length, 0);
+    }
+  }
+  for (reply of [null, { ...candidate, assessment: { state: "blocked", reason: "draft" } },
+    ...["private diagnostic", "toString", "__proto__", 4].map(reason =>
+      ({ ...candidate, message: null, assessment: { state: "unknown", reason } }))]) {
+    review.check.onclick();
+    await pane.settled();
+    assert.match(review.status.textContent, /Unknown.*Cannot verify commit contents/);
+    assert.doesNotMatch(review.status.textContent, /private|toString|__proto__/);
+    assert.equal(review.result.children.length, 0);
+  }
+});
+
+test("wrong origin, SHA, empty draft, unexpected identity or mismatched coverage withhold all details", async () => {
+  let reply;
+  const { pane, review } = await openCheck(async () => reply);
+  choose(review, "map");
+  for (const invalid of [
+    { snapshot: "7".repeat(64) }, { head: "a".repeat(64) }, { branch: "other" }, { row: 0 },
+    { kind: "staged" }, { message: null }, { message: " \n " }, { assessment: null },
+    ...[{ state: "ready" }, { state: "observed" }, { author: "private" }, { committer: "private" },
+      { blob: "abc" }, { blob: "7".repeat(64) }, { blob: "0".repeat(40) },
+      { patch: "" }, { remaining: ["map"] }, { excluded: ["docs/new"] }, { excluded: ["map", "map"] },
+      { excluded_patch: "" }].map(fields => ({ assessment: { ...candidate.assessment, ...fields } })),
+  ]) {
+    reply = { ...candidate, ...invalid };
+    review.check.onclick();
+    await pane.settled();
+    assert.equal(review.result.children.length, 0);
+    assert.match(review.status.textContent, /Unknown.*Execution locked/);
+  }
+});
+
+test("late content checks lose publication after cancellation, filter, reselection or changed pin", async () => {
+  for (const invalidate of [
+    ({ review }) => review.stop.onclick(),
+    ({ review }) => review.close(),
+    ({ review }) => choose(review, "docs/guide"),
+    ({ pane }) => pane.search.oninput(),
+    ({ pane }) => pane.filter.onchange(),
+    ({ pane }) => pane.refresh(),
+    ({ state }) => { state.target = 1; },
+    ({ state }) => { state.entries[0] = { ...state.entries[0] }; },
+    ({ state }) => { state.revision++; },
+  ]) {
+    let finish, pending;
+    const view = await openCheck((_, signal) => {
+      pending = signal;
+      return new Promise(resolve => { finish = () => resolve(candidate); });
+    });
+    choose(view.review, "map");
+    view.review.check.onclick();
+    invalidate(view);
+    finish();
+    await view.pane.settled();
+    assert.ok(pending.aborted);
+    assert.equal(view.review.result.children.length, 0);
+  }
+});
+
+test("a late candidate cannot overwrite a new staged comparison after cancel and retry", async () => {
+  let finish;
+  const { pane, review } = await openCheck(request => request.kind === "candidate"
+    ? new Promise(resolve => { finish = () => resolve(candidate); })
+    : Promise.resolve(staged(request)));
+  choose(review, "map");
+  review.check.onclick();
+  review.stop.onclick();
+  review.review.onclick();
+  finish();
+  await pane.settled();
+  assert.match(review.status.textContent, /Read-only review/);
+  assert.ok(!contents(review.result).some(node => node.className === "preview-blob"));
+  assert.equal(review.result.children.find(node => node.className === "preview-patch").textContent, "diff <script> map");
 });

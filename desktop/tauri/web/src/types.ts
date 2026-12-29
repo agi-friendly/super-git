@@ -90,6 +90,7 @@ interface AppInfo {
   fetch_review: boolean;
   fetch_example: boolean;
   workspace_changes: boolean;
+  workspace_candidate?: boolean;
   workspace_writer: boolean;
   native_signals: boolean;
   manager_branches?: boolean;

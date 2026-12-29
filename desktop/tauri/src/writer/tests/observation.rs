@@ -98,6 +98,52 @@ fn exercise(base: &Path) {
     assert!(commit.review.staged_diff.contains("-base\n+staged"));
     assert!(commit.review.unstaged_diff.contains("-staged\n+working"));
     assert!(!commit.review.unstaged_diff.contains("excluded content"));
+    assert_eq!(commit.review.author, "Reviewer <review@example.invalid>");
+    assert_eq!(commit.review.committer, commit.review.author);
+
+    // Only this sealed fixture may run both readers. The ordinary app
+    // has no policy or identity grant and must not call the plan builder.
+    let page = super_git_core::git::log::read_desktop_log_at(
+        super_git_core::git::log::LogRequest {
+            path: root.clone(),
+            family: Some(pair[0].family.clone()),
+            git_dir: Some(pair[0].git_dir.clone()),
+            cursor: None,
+            selection: None,
+            metadata_only: true,
+            include_changes: true,
+        },
+        &root,
+    )
+    .unwrap();
+    assert_eq!(page.head.as_ref(), Some(&commit.review.head));
+    assert_eq!(page.changes.as_ref(), Some(&rows));
+    let index = changes::settings::preflight(&pair[0]).unwrap().unwrap();
+    let changes::candidate::Assessment::Limited {
+        blob,
+        patch,
+        excluded_patch,
+        remaining,
+        excluded,
+        ..
+    } = changes::candidate::observe(&pair[0], &page, &rows, row, &index).unwrap()
+    else {
+        panic!("expected a bounded content comparison")
+    };
+    assert_eq!(
+        format!("{blob}\n").as_bytes(),
+        git(&root, &["rev-parse", ":map.txt"])
+    );
+    assert_eq!(remaining, commit.review.remaining_staged);
+    assert_eq!(excluded, commit.review.excluded);
+    assert!(patch.contains("-base\n+staged\n"));
+    assert!(excluded_patch.contains("-staged\n+working\n"));
+    assert!(!patch.contains("working"));
+    assert!(matches!(
+        changes::candidate::observe(&pair[0], &page, &rows, row, &[0; 32]).unwrap(),
+        changes::candidate::Assessment::Unknown { .. }
+    ));
+    eprintln!("Content-only review matches parent, staged blob and exclusions of the sealed policy oracle.");
     let working = observe(Version::Working).unwrap();
     let Comparison::Stage(stage) = working.compare(&manager, None, &cancel).unwrap() else {
         panic!()

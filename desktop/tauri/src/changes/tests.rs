@@ -36,10 +36,12 @@ fn launch_capability_cannot_come_from_the_renderer() {
     );
     let list = json!({"kind": "list"});
     let diff = json!({"kind": "diff", "row": 0, "snapshot": "b".repeat(64), "side": "unstaged"});
-    for input in [list, diff] {
+    let content = json!({"kind":"candidate", "row": 0, "snapshot": "b".repeat(64)});
+    for input in [list, diff, content] {
         assert!(serde_json::from_value::<Request>(input.clone()).is_ok());
         for key in [
-            "path", "repo", "identity", "git_dir", "scope", "pin", "command", "draft",
+            "path", "repo", "identity", "git_dir", "scope", "pin", "command", "draft", "message",
+            "author", "plan_id", "approved", "execute",
         ] {
             let mut forged = input.clone();
             forged[key] = "forged".into();
