@@ -1,4 +1,4 @@
-//! A test-only proof for one independently selected checkout. Shared
+//! A synthetic-only proof for one independently selected checkout. Shared
 //! back-pointers can veto a selection but can never supply a path to open.
 use super::*;
 
@@ -169,6 +169,7 @@ fn selected_root(path: &Path, device: u64, proof: &mut Sha256) -> Check<Folder> 
     }
     // Only fixed marker metadata at the explicitly authorized boundary.
     for name in [".git", "HEAD"] {
+        #[cfg(test)]
         observe_path(&parent.path.join(name));
         if !matches!(
             statat(&parent.file, name, AtFlags::SYMLINK_NOFOLLOW),

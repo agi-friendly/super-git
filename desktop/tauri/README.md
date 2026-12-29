@@ -10,6 +10,10 @@ Fetch Practice app can transfer only its generated examples.
 macOS inspector for a generated local family. It compares tip subjects,
 dates, worktree status and reachability without opening an existing folder.
 
+[Partial Family Practice](partial-practice/README.md) is a separate macOS
+app for two generated checkouts. Choose one HEAD to review. Other linked
+records are warnings only, including a locked offline example.
+
 [Branch Manager Practice](MANAGER-BRANCHES.md) brings the table into the
 existing Manager for a separate set of generated macOS examples. Pick a
 local comparison base without moving a tab, checkout or Work Target.

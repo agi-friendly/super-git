@@ -67,7 +67,7 @@ fn audited<T>(f: &Fixture, selected: &Path, read: impl FnOnce() -> T) -> T {
     output
 }
 
-fn linked<'a>(owner: &'a Owner, f: &Fixture) -> Result<Cursor<'a>> {
+fn linked(owner: &Owner, f: &Fixture) -> Result<Cursor> {
     owner
         .review(f, &f.linked, Some("linked"))?
         .decide(owner, true)

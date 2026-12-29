@@ -3,15 +3,22 @@
 use super::super::catalog::{inspect_partial, Partial};
 use super::*;
 use std::cell::Cell;
+use std::sync::Arc;
 
 mod fixture;
+#[cfg(feature = "partial-practice")]
+pub mod sample;
+#[cfg(test)]
 mod tests;
 
 #[derive(Default)]
-struct Owner(Cell<u64>);
+struct Owner {
+    identity: Arc<()>,
+    generation: Cell<u64>,
+}
 
-struct Review<'a> {
-    owner: &'a Owner,
+struct Review {
+    owner: Arc<()>,
     generation: u64,
     expires: Instant,
     boundary: PathBuf,
@@ -21,8 +28,8 @@ struct Review<'a> {
 
 // No IPC representation, persistence, or conversion to a family or writer.
 // Consuming the cursor also consumes the right to publish on any failure.
-struct Cursor<'a> {
-    review: Review<'a>,
+struct Cursor {
+    review: Review,
     store: Witness,
     offset: usize,
     first: String,
@@ -32,15 +39,21 @@ struct Cursor<'a> {
 
 impl Owner {
     fn invalidate(&self) {
-        self.0.set(self.0.get().checked_add(1).unwrap());
+        // A retained review must never be valid for a newly created owner.
+        self.generation.set(
+            self.generation
+                .get()
+                .checked_add(1)
+                .expect("selection generation exhausted"),
+        );
     }
 
-    fn review<'a>(
-        &'a self,
+    fn review(
+        &self,
         fixture: &fixture::Fixture,
         selected: &Path,
         slot: Option<&str>,
-    ) -> Result<Review<'a>> {
+    ) -> Result<Review> {
         self.invalidate();
         let expires = Instant::now() + Duration::from_secs(300);
         let boundary = fixture.root();
@@ -60,8 +73,8 @@ impl Owner {
         }
         let grant = inspect_partial(&fixture.main, selected, slot).map_err(invalid)?;
         Ok(Review {
-            owner: self,
-            generation: self.0.get(),
+            owner: Arc::clone(&self.identity),
+            generation: self.generation.get(),
             expires,
             boundary,
             held,
@@ -70,10 +83,11 @@ impl Owner {
     }
 }
 
-impl<'a> Review<'a> {
+impl Review {
     fn current(&self, caller: &Owner) -> Result<()> {
         check(self.expires)?;
-        if !std::ptr::eq(self.owner, caller) || self.generation != caller.0.get() {
+        if !Arc::ptr_eq(&self.owner, &caller.identity) || self.generation != caller.generation.get()
+        {
             return Err(invalid(UNAVAILABLE).into());
         }
         let held = self.held.metadata()?;
@@ -96,7 +110,7 @@ impl<'a> Review<'a> {
 
     // A synthetic decision, never a renderer-supplied approval. Review
     // alone may inspect markers but cannot start a history subprocess.
-    fn decide(self, caller: &Owner, allow: bool) -> Result<Cursor<'a>> {
+    fn decide(self, caller: &Owner, allow: bool) -> Result<Cursor> {
         if !allow {
             return Err(invalid(UNAVAILABLE).into());
         }
@@ -114,7 +128,7 @@ impl<'a> Review<'a> {
     }
 }
 
-impl Cursor<'_> {
+impl Cursor {
     fn verify(&self, caller: &Owner) -> Result<()> {
         self.review.verify(caller)?;
         if observe(&self.review.grant.primary)? != self.store {

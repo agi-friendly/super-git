@@ -32,7 +32,13 @@ use crate::git::space_fetch::git_program;
 #[cfg(unix)]
 pub use family::{inspect_family, FamilyQuery, FamilyResult};
 #[cfg(all(test, target_os = "macos", feature = "primary-logs"))]
-pub(crate) use primary::{audit_paths, inspect_partial, Partial};
+pub(crate) use primary::audit_paths;
+#[cfg(all(
+    target_os = "macos",
+    feature = "primary-logs",
+    any(test, feature = "partial-practice")
+))]
+pub(crate) use primary::{inspect_partial, Partial};
 #[cfg(all(target_os = "macos", feature = "primary-logs"))]
 pub use primary::{inspect_primary, Primary, QuarantinedSlot, TagTip};
 pub use registration::register;

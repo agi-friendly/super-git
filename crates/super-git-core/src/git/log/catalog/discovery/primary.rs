@@ -19,9 +19,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 mod packed;
-#[cfg(test)]
+#[cfg(any(test, feature = "partial-practice"))]
 mod partial;
-#[cfg(test)]
+#[cfg(any(test, feature = "partial-practice"))]
 pub(crate) use partial::{inspect_partial, Partial};
 
 const MNT_LOCAL: u32 = 0x1000;

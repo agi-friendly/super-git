@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Checkout history · Super Git Practice</title>
+  <link rel="stylesheet" href="app.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header>
+    <h1>Checkout history</h1>
+    <span class="badge">Practice · Read-only</span>
+  </header>
+  <div class="toolbar">
+    <div role="group" aria-label="Choose a generated checkout">
+      <button id="main" aria-pressed="false" disabled>Main · main</button>
+      <button id="linked" aria-pressed="false" disabled>Linked · topic</button>
+    </div>
+    <span id="status" role="status">Starting…</span>
+    <button id="clear" disabled>Clear</button>
+  </div>
+  <main id="content">
+    <section id="intro">
+      <h2>Read one checkout at a time</h2>
+      <p>Choose a generated example and confirm in macOS. History uses the selected checkout and Main’s shared Git metadata. Other linked folders stay closed.</p>
+    </section>
+    <div id="results" hidden>
+      <section class="history" aria-label="Selected history">
+        <div class="tip">
+          <span class="badge" id="branch"></span>
+          <code id="head"></code>
+        </div>
+        <div id="scroll" tabindex="0" role="region" aria-label="Commits in this page">
+          <table aria-label="HEAD commits">
+            <thead><tr><th scope="col">#</th><th scope="col">SHA</th><th scope="col">Subject</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+        <div class="pager">
+          <span id="count"></span>
+          <button id="next" disabled>Next page</button>
+        </div>
+      </section>
+      <aside aria-labelledby="warnings-title">
+        <h2 id="warnings-title">Other linked records</h2>
+        <p>Availability is unknown. A folder that returns needs a new review. Only the two examples above can be opened.</p>
+        <ul id="warnings"></ul>
+      </aside>
+    </div>
+  </main>
+  <footer>Local examples only · No registration, working file checks or Git changes</footer>
+</body>
+</html>

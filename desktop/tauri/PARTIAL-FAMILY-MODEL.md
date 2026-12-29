@@ -37,7 +37,12 @@ duplicate rejection and the existing strict validator's refusal. They
 use generated directory and marker files only and never access the
 product user's repositories, existing worktrees, profile or settings.
 
-## Selected HEAD experiment (macOS tests only)
+## Selected HEAD checks on macOS
+
+The ordinary app has no partial-family action. A separately built
+[Partial Family Practice](partial-practice/README.md) uses this bounded
+reader only with its own freshly generated example. The tests below
+continue to exercise the lower-level model independently of that UI.
 
 Run `python3 -IB tests/verify_partial_family.py` from `desktop/tauri` after
 building the regular web assets, with cached locked Cargo dependencies and
@@ -114,7 +119,7 @@ between checks.
 - Distinguish outside-root/inaccessible/otherwise unverified warnings
   without probing unapproved endpoints. Never derive an approval root
   from an admin pointer, or claim Git prunability from absence.
-- Provide an object/metadata read contract that does not consult
+- Before any general rollout, verify that the native product path never consults
   `git worktree list` or unapproved sibling paths, including when a
   missing endpoint reappears during a command. Only independently
   approved, individually revalidated members may become selectable

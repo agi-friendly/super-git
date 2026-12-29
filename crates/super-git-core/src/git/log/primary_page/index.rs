@@ -40,7 +40,7 @@ fn manifest(files: &BTreeMap<PathBuf, Stamp>) -> [u8; 32] {
     hash.finalize().into()
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "partial-practice"))]
 pub(super) fn confirms(expected: &Witness, files: &BTreeMap<PathBuf, Stamp>) -> bool {
     expected.manifest == manifest(files)
 }
