@@ -13,7 +13,7 @@ function renderPage(page: View | undefined) {
   el("intro").hidden = !!page;
   el("results").hidden = !page;
   el("head").textContent = page?.head ?? "";
-  el("branch").textContent = page ? "HEAD · " + page.branch : "";
+  el("branch").textContent = page ? (page.choice === "main" ? "Main" : "Linked") + " · HEAD · " + page.branch : "";
   el("count").textContent = page ?
     (page.offset + 1) + "–" + (page.offset + page.commits.length) + " of " + page.total : "";
   button("next").textContent = !page ? "Next page" : page.next === null ? "End of history" :
@@ -51,12 +51,9 @@ function renderPage(page: View | undefined) {
 function attachReader() {
   let task = Promise.resolve();
   const reader = new ExampleReader(window.__TAURI_INTERNALS__, render);
-  const choices: Choice[] = ["main", "linked"];
+  const choose = button("choose-folder");
   function render() {
-    for (const choice of choices) {
-      button(choice).disabled = !!reader.pending;
-      button(choice).setAttribute("aria-pressed", String(choice === reader.page?.choice));
-    }
+    choose.disabled = !!reader.pending;
     button("clear").textContent = reader.pending ? "Cancel" : "Clear";
     button("clear").disabled = reader.pending === "clear" || (!reader.pending && !reader.page);
     button("next").disabled = !!reader.pending || reader.page?.next == null;
@@ -65,9 +62,23 @@ function attachReader() {
     el("status").dataset.state = reader.state;
     if (reader.pending !== "next") renderPage(reader.page);
   }
-  for (const choice of choices) button(choice).onclick = () => { task = reader.read(choice); };
-  button("next").onclick = () => { task = reader.read(); };
-  button("clear").onclick = () => { task = reader.clear(); };
+  function bind(control: HTMLButtonElement, run: () => Promise<void>) {
+    control.onclick = () => {
+      const hadFocus = document.activeElement === control;
+      const current = run();
+      task = current;
+      // Disabling a keyboard-activated control can drop focus. A late
+      // picker response must never steal it back from another action.
+      if (hadFocus) void current.then(() => {
+        if (task === current && document.activeElement === document.body) {
+          (reader.page ? el("scroll") : choose).focus({ preventScroll: true });
+        }
+      });
+    };
+  }
+  bind(choose, () => reader.read("choose"));
+  bind(button("next"), () => reader.read("next"));
+  bind(button("clear"), () => reader.clear());
   render();
   return () => task;
 }

@@ -27,8 +27,8 @@ h2 { font-size: 14px; }
 button { font: inherit; color: inherit; border: 1px solid var(--line); background: var(--surface); padding: 5px 11px; border-radius: 6px; white-space: nowrap; cursor: pointer; }
 button:disabled { opacity: .6; cursor: default; }
 button:enabled:hover, tbody tr:hover { background: var(--faint); }
-[role=group] { display: flex; gap: 6px; }
-button[aria-pressed=true] { color: var(--blue); background: var(--selected); border-color: var(--blue); }
+#choose-folder { color: var(--blue); border-color: var(--blue); }
+#choose-folder:enabled:hover { background: var(--selected); }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 p, #status, footer, td:first-child { color: var(--muted); }
 #status[data-state=error], .warning { color: var(--alert); }

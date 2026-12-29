@@ -1,5 +1,5 @@
-//! Disposable macOS example only. No exported API accepts a path, slot,
-//! revision, cursor, profile or existing repository.
+//! Disposable macOS example only. The two sealed paths go to AppKit.
+//! A returned path is only an equality witness and is never opened.
 use super::fixture::Fixture;
 use super::*;
 use crate::git::log::catalog::QuarantinedSlot;
@@ -9,11 +9,61 @@ use crate::git::log::catalog::QuarantinedSlot;
 const MAIN: &str = "7ae39116b3d2f2fc0f21e591f72f69b7cdc741d5";
 const LINKED: &str = "3a16a3422b49f354765feeef50c2db501cf7ee27";
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Choice {
     Main,
     Linked,
+}
+
+// The renderer cannot receive this menu or nominate a checkout. Only
+// the current owner can spend its one native decision, even if a second
+// example has exactly the same tips and labels.
+pub struct FolderMenu {
+    main: PathBuf,
+    linked: PathBuf,
+    owner: Arc<()>,
+    generation: u64,
+    expires: Instant,
+}
+
+pub struct Selection {
+    menu: FolderMenu,
+    choice: Choice,
+}
+
+impl FolderMenu {
+    pub fn path(&self, choice: Choice) -> &[u8] {
+        let path = match choice {
+            Choice::Main => &self.main,
+            Choice::Linked => &self.linked,
+        };
+        path.as_os_str().as_encoded_bytes()
+    }
+
+    pub fn deadline(&self) -> Instant {
+        self.expires
+    }
+
+    // Compare the original spelling. Do not resolve, normalize or even
+    // stat an alternate URL returned by a native control.
+    pub fn select(self, choice: Choice, path: &[u8]) -> Result<Selection> {
+        check(self.expires)?;
+        if self.path(choice) != path {
+            return Err(invalid(UNAVAILABLE).into());
+        }
+        Ok(Selection { menu: self, choice })
+    }
+}
+
+impl Choice {
+    pub fn sealed_tip(self) -> &'static str {
+        match self {
+            Self::Main => MAIN,
+            Self::Linked => LINKED,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -88,26 +138,60 @@ impl Example {
         self.state = None;
     }
 
-    /// Return only the actual tip for the native review sheet. The UI
-    /// cannot supply that tip or consume this pending choice as a page.
-    pub fn prepare(&mut self, choice: Choice) -> Result<String> {
+    /// Use setup evidence for display. Do not inspect either endpoint
+    /// until the owner selects and confirms a single folder.
+    pub fn folders(&mut self) -> FolderMenu {
         self.clear();
+        FolderMenu {
+            main: self.main.selected.clone(),
+            linked: self.linked.selected.clone(),
+            owner: self.owner.identity.clone(),
+            generation: self.owner.generation.get(),
+            expires: Instant::now() + REVIEW_TTL,
+        }
+    }
+
+    pub fn open_selected(&mut self, selection: Selection) -> Result<View> {
+        self.accept(selection)?;
+        self.open_reviewed()
+    }
+
+    fn accept(&mut self, selection: Selection) -> Result<()> {
+        let Selection { menu, choice } = selection;
+        check(menu.expires)?;
+        if !Arc::ptr_eq(&menu.owner, &self.owner.identity)
+            || menu.generation != self.owner.generation.get()
+        {
+            return Err(invalid(UNAVAILABLE).into());
+        }
         let (selected, slot, expected) = match choice {
             Choice::Main => (&self.fixture.main, None, &self.main),
             Choice::Linked => (&self.fixture.linked, Some("linked"), &self.linked),
         };
-        let review = self.owner.review(&self.fixture, selected, slot)?;
-        if review.grant != *expected || observe(&expected.primary)? != self.store {
+        let mut review = self.owner.review(&self.fixture, selected, slot)?;
+        // Confirmation cannot reset the selection clock. This exact
+        // deadline stays attached to every continuation.
+        review.expires = review.expires.min(menu.expires);
+        if review.grant != *expected
+            || expected.head != choice.sealed_tip()
+            || observe(&expected.primary)? != self.store
+        {
             return Err(invalid(UNAVAILABLE).into());
         }
         review.verify(&self.owner)?;
         self.state = Some(State::Pending(review));
-        Ok(expected.head.clone())
+        Ok(())
     }
 
-    /// The native host consumes its own decision for the pending review.
-    /// There is no corresponding confirmation command in the webview.
-    pub fn open_reviewed(&mut self) -> Result<View> {
+    #[cfg(test)]
+    fn prepare(&mut self, choice: Choice) -> Result<String> {
+        let menu = self.folders();
+        let bytes = menu.path(choice).to_vec();
+        self.accept(menu.select(choice, &bytes)?)?;
+        Ok(choice.sealed_tip().to_owned())
+    }
+
+    fn open_reviewed(&mut self) -> Result<View> {
         let Some(State::Pending(review)) = self.state.take() else {
             return Err(invalid(UNAVAILABLE).into());
         };
@@ -137,6 +221,7 @@ impl Example {
         if cursor.review.grant != *source {
             return Err(invalid(UNAVAILABLE).into());
         }
+        let deadline = cursor.review.expires;
         let (rows, next) = cursor.read(&self.owner, || {})?;
         // Compare every page to the independent whole walk obtained at
         // setup, before any of the disposable siblings were disconnected.
@@ -169,6 +254,7 @@ impl Example {
                 .collect(),
         };
         check_encoded(&view)?;
+        check(deadline)?;
         self.state = next.map(State::Reading);
         Ok(view)
     }
@@ -177,6 +263,82 @@ impl Example {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pick(menu: FolderMenu, choice: Choice) -> Selection {
+        let bytes = menu.path(choice).to_owned();
+        menu.select(choice, &bytes).unwrap()
+    }
+
+    #[test]
+    fn only_the_selected_literal_url_can_use_the_original_owner_and_deadline() {
+        let mut sample = Example::fresh().unwrap();
+        let other = pick(sample.folders(), Choice::Linked);
+        let mut second = Example::fresh().unwrap();
+        let peer = second.folders();
+        assert_eq!(other.menu.generation, peer.generation);
+        assert!(second.open_selected(other).is_err());
+        let menu = sample.folders();
+        let linked = menu.path(Choice::Linked).to_vec();
+        assert!(menu.select(Choice::Main, &linked).is_err());
+        for bad in [
+            b"/outside".as_slice(),
+            &[linked.as_slice(), b"/."].concat(),
+            b"",
+        ] {
+            assert!(sample.folders().select(Choice::Linked, bad).is_err());
+        }
+        let expired = FolderMenu {
+            expires: Instant::now(),
+            ..sample.folders()
+        };
+        assert!(expired.select(Choice::Linked, &linked).is_err());
+        let mut late = pick(sample.folders(), Choice::Linked);
+        late.menu.expires = Instant::now();
+        assert!(sample.open_selected(late).is_err());
+        let old = pick(sample.folders(), Choice::Main);
+        let current = sample.folders();
+        assert!(sample.open_selected(old).is_err());
+        let expires = current.deadline();
+        let first = sample.open_selected(pick(current, Choice::Linked)).unwrap();
+        assert_eq!(first.head, LINKED);
+        let Some(State::Reading(cursor)) = &mut sample.state else {
+            panic!("missing cursor")
+        };
+        assert_eq!(cursor.review.expires, expires);
+        cursor.review.expires = Instant::now();
+        assert!(sample.continue_at(100).is_err());
+    }
+
+    #[test]
+    fn menu_and_cancel_do_not_probe_folders_and_review_opens_only_the_choice() {
+        use super::super::super::super::catalog::audit_paths;
+        let mut sample = Example::fresh().unwrap();
+        let before = sample.fixture.fingerprint();
+        let (cancelled, paths) = audit_paths(|| pick(sample.folders(), Choice::Linked));
+        assert!(paths.is_empty());
+        sample.clear();
+        assert!(sample.open_selected(cancelled).is_err());
+        let main = pick(sample.folders(), Choice::Main);
+        let (page, paths) = audit_paths(|| sample.open_selected(main).unwrap());
+        assert_eq!(page.choice, Choice::Main);
+        assert!(!paths
+            .iter()
+            .any(|path| path.starts_with(&sample.fixture.linked)));
+        assert_eq!(before, sample.fixture.fingerprint());
+    }
+
+    #[test]
+    fn returned_selected_folder_cannot_inherit_or_repair_the_approval() {
+        let mut sample = Example::fresh().unwrap();
+        let held = pick(sample.folders(), Choice::Linked);
+        let away = sample.fixture.root().join("away");
+        fs::rename(&sample.fixture.linked, &away).unwrap();
+        assert!(sample.open_selected(held).is_err());
+        fs::rename(&away, &sample.fixture.linked).unwrap();
+        assert!(sample.prepare(Choice::Linked).is_err());
+        let main = pick(sample.folders(), Choice::Main);
+        assert_eq!(sample.open_selected(main).unwrap().choice, Choice::Main);
+    }
 
     #[test]
     fn warnings_and_supplied_locations_are_never_choices() {

@@ -13,10 +13,11 @@ async function checkDisplay(settled: () => Promise<void>) {
   const empty = () => {
     expect(el("results").hidden && !el("intro").hidden && !el("head").textContent);
     expect(!rows.length && !warnings.length && button("clear").disabled && button("next").disabled);
-    expect(["main", "linked"].every(id => button(id).getAttribute("aria-pressed") === "false"));
+    expect(!el("branch").textContent && !button("choose-folder").disabled);
+    expect(!document.querySelector("#main, #linked, input, select"));
   };
   empty();
-  await click("main");
+  await click("choose-folder");
   expect(state() === "cancelled");
   empty();
 
@@ -27,15 +28,15 @@ async function checkDisplay(settled: () => Promise<void>) {
     const names = ["empty", "missing", "moved", "offline", "outside"];
     if (main) names.splice(1, 0, "linked");
     const seen = new Set<string>();
-    await click(choice);
+    await click("choose-folder");
     const head = el("head").textContent || "";
     expect(!!head && head !== mainHead);
     if (main) mainHead = head;
     for (const offset of [0, 100, 200]) {
       if (offset) await click("next");
       expect(state() === "ready" && !el("results").hidden && el("intro").hidden);
-      expect(button(choice).getAttribute("aria-pressed") === "true" && el("head").textContent === head);
-      expect(el("branch").textContent === (main ? "HEAD · main" : "HEAD · topic"));
+      expect(!button("choose-folder").disabled && el("head").textContent === head);
+      expect(el("branch").textContent === (main ? "Main · HEAD · main" : "Linked · HEAD · topic"));
       expect(names.length === warnings.length && names.every((name, i) =>
         warnings[i].firstChild?.textContent === name &&
         warnings[i].lastChild?.textContent === (name === "offline" ? "Unverified · Locked" : "Unverified")));

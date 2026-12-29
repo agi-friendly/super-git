@@ -9,7 +9,7 @@ fn main() {
     println!("cargo:rerun-if-changed=web/dist");
     let manifest = tauri_build::AppManifest::new().commands(&[
         "start",
-        "select_example",
+        "choose_folder",
         "next_page",
         "clear_example",
         "report",

@@ -16,7 +16,7 @@ interface View {
 interface Window {
   __TAURI_INTERNALS__: {
     invoke(command: "start"): Promise<{ check: boolean }>;
-    invoke(command: "select_example", data: { choice: Choice; generation: number }): Promise<View>;
+    invoke(command: "choose_folder", data: { generation: number }): Promise<View>;
     invoke(command: "next_page", data: { generation: number; offset: number }): Promise<View>;
     invoke(command: "clear_example", data: { generation: number }): Promise<void>;
     invoke(command: "report", data: { ok: boolean }): Promise<void>;
@@ -25,10 +25,10 @@ interface Window {
 
 // Native owns the grant and page seam. Never display a mismatched
 // checkout, a truncated page or a path in place of a record name.
-function matchesPage(page: View, choice: Choice, generation: number, prior?: View): boolean {
+function matchesPage(page: View, generation: number, prior?: View): boolean {
   const offset = prior ? prior.next : 0;
-  if (page.choice !== choice || page.generation !== generation ||
-      page.branch !== (choice === "main" ? "main" : "topic") || offset === null || page.offset !== offset ||
+  if ((page.choice !== "main" && page.choice !== "linked") || page.generation !== generation ||
+      page.branch !== (page.choice === "main" ? "main" : "topic") || offset === null || page.offset !== offset ||
       !Number.isSafeInteger(page.total) || page.total <= offset ||
       !Array.isArray(page.commits) || page.commits.length !== Math.min(100, page.total - offset) ||
       page.next !== (offset + 100 < page.total ? offset + 100 : null) ||
@@ -36,7 +36,7 @@ function matchesPage(page: View, choice: Choice, generation: number, prior?: Vie
         typeof entry.name === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(entry.name) &&
         typeof entry.locked === "boolean" && (!i || page.warnings[i - 1].name < entry.name))) return false;
 
-  if (prior && (prior.choice !== choice || prior.generation !== generation || page.head !== prior.head ||
+  if (prior && (prior.choice !== page.choice || prior.generation !== generation || page.head !== prior.head ||
       page.total !== prior.total || page.warnings.length !== prior.warnings.length ||
       page.warnings.some((item, i) => item.name !== prior.warnings[i].name || item.locked !== prior.warnings[i].locked))) {
     return false;
@@ -54,38 +54,39 @@ function matchesPage(page: View, choice: Choice, generation: number, prior?: Vie
 
 class ExampleReader {
   private generation = 0;
-  pending: "select" | "next" | "clear" | null = null;
+  pending: "choose" | "next" | "clear" | null = null;
   page?: View;
-  status = "Choose one example to inspect.";
+  status = "No checkout selected.";
   state = "idle";
 
   constructor(private readonly native: Window["__TAURI_INTERNALS__"], private readonly render: () => void) {}
 
-  async read(selected?: Choice) {
-    const prior = selected ? undefined : this.page;
-    const choice = selected ?? prior?.choice;
-    if (!choice || this.pending || prior?.next === null) return;
+  async read(action: "choose" | "next") {
+    const prior = action === "next" ? this.page : undefined;
+    if (this.pending || (action === "next" && prior?.next == null)) return;
+    // A new picker always retires the old selection. Only the native
+    // result can identify the checkout, even if the folder has returned.
     const generation = prior ? this.generation : ++this.generation;
     if (!prior) this.page = undefined;
-    this.pending = prior ? "next" : "select";
-    this.status = prior ? "Checking the next page…" : "Waiting for confirmation and checking HEAD…";
+    this.pending = action;
+    this.status = prior ? "Checking the next page…" : "Waiting for folder selection and review in macOS…";
     this.state = "busy";
     this.render();
     try {
       const page = prior ? await this.native.invoke("next_page", { generation, offset: prior.next! }) :
-        await this.native.invoke("select_example", { choice, generation });
+        await this.native.invoke("choose_folder", { generation });
       if (generation !== this.generation) return;
-      if (!matchesPage(page, choice, generation, prior)) throw Error();
+      if (!matchesPage(page, generation, prior)) throw Error();
       this.page = page;
       this.state = "ready";
-      this.status = (choice === "main" ? "Main" : "Linked") + " · " + page.total + " commits at HEAD";
+      this.status = (page.choice === "main" ? "Main" : "Linked") + " · " + page.total + " commits at HEAD";
     } catch (error) {
       if (generation !== this.generation) return;
       this.page = undefined;
       this.state = error === "cancelled" ? "cancelled" : "error";
       this.status = error === "cancelled" ? "Cancelled. No checkout selected." :
         error === "busy" ? "Reader busy. Choose an example again shortly." :
-        "History unavailable. Choose an example again to recheck it.";
+        "History unavailable. Choose again or start a fresh Practice session.";
     } finally {
       if (generation === this.generation) {
         this.pending = null;

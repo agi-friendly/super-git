@@ -92,7 +92,13 @@ cannot interrupt an already running Git process. The model does not
 provide atomic protection against another process changing a directory
 between checks.
 
-## Required product selection boundary
+## Practice chooser and product selection boundary
+
+The synthetic sheet shows two directory URLs from the fixture's initial
+seal and verifies only the explicit choice. AppKit does not offer system
+browsing. Real selection of an independently authorized shared root is
+still a future product decision. The application must preserve these
+conditions if the reader is ever promoted.
 
 - Show exactly one selected checkout and its resolved branch and full
   HEAD. For a linked checkout require separate confirmation of the

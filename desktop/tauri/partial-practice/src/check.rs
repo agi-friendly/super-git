@@ -5,6 +5,12 @@ use super::{Choice, View};
 use serde::Serialize;
 use std::io::{self, Write};
 
+#[derive(Debug, Eq, PartialEq)]
+pub enum Step {
+    Cancel,
+    Choose(Choice),
+}
+
 #[derive(Default)]
 pub struct Check {
     cancelled: bool,
@@ -13,14 +19,16 @@ pub struct Check {
 }
 
 impl Check {
-    pub fn decision(&mut self, generation: u32, choice: Choice) -> Option<bool> {
-        match (generation, choice) {
-            (1, Choice::Main) if !self.cancelled => {
+    pub fn step(&mut self, generation: u32) -> Option<Step> {
+        match generation {
+            1 if !self.cancelled => {
                 self.cancelled = true;
-                Some(false)
+                Some(Step::Cancel)
             }
-            (2, Choice::Main) if self.cancelled && self.main.is_empty() => Some(true),
-            (4, Choice::Linked) if self.main.len() == 208 && self.linked.is_empty() => Some(true),
+            2 if self.cancelled && self.main.is_empty() => Some(Step::Choose(Choice::Main)),
+            4 if self.main.len() == 208 && self.linked.is_empty() => {
+                Some(Step::Choose(Choice::Linked))
+            }
             _ => None,
         }
     }
@@ -80,12 +88,12 @@ mod tests {
     #[test]
     fn fixed_decisions_cannot_skip_or_replay_the_cancel() {
         let mut check = Check::default();
-        assert_eq!(check.decision(2, Choice::Main), None);
-        assert_eq!(check.decision(1, Choice::Linked), None);
-        assert_eq!(check.decision(1, Choice::Main), Some(false));
-        assert_eq!(check.decision(1, Choice::Main), None);
-        assert_eq!(check.decision(2, Choice::Main), Some(true));
-        assert_eq!(check.decision(4, Choice::Linked), None);
+        assert_eq!(check.step(2), None);
+        assert_eq!(check.step(4), None);
+        assert_eq!(check.step(1), Some(Step::Cancel));
+        assert_eq!(check.step(1), None);
+        assert_eq!(check.step(2), Some(Step::Choose(Choice::Main)));
+        assert_eq!(check.step(4), None);
         assert!(check.report(5).is_err());
     }
 }

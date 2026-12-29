@@ -11,6 +11,8 @@ pub mod sample;
 #[cfg(test)]
 mod tests;
 
+const REVIEW_TTL: Duration = Duration::from_secs(300);
+
 #[derive(Default)]
 struct Owner {
     identity: Arc<()>,
@@ -55,7 +57,7 @@ impl Owner {
         slot: Option<&str>,
     ) -> Result<Review> {
         self.invalidate();
-        let expires = Instant::now() + Duration::from_secs(300);
+        let expires = Instant::now() + REVIEW_TTL;
         let boundary = fixture.root();
         // Neither a selected path nor a gitfile can redefine the synthetic
         // sandbox. Only direct checkouts under its private groups qualify.

@@ -1,4 +1,4 @@
-//! Standalone macOS practice. No shared profile, picker, path argument,
+//! Standalone macOS practice. No shared profile, free-form path,
 //! shell, general reader or writer command belongs to this role.
 mod check;
 mod consent;
@@ -9,7 +9,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
     Arc, Mutex,
 };
-use super_git_core::git::log::primary_page::sample::{Choice, Example, View};
+use super_git_core::git::log::primary_page::sample::{Choice, Example, Selection, View};
 use tauri::{
     utils::config::BackgroundThrottlingPolicy,
     webview::{NewWindowResponse, PermissionResponse},
@@ -33,11 +33,7 @@ enum Permit {
 }
 
 impl Permit {
-    fn consume(&mut self, generation: u32, read: &Read) -> Reply<()> {
-        let expected = match read {
-            Read::Reviewed => Self::Review(generation),
-            Read::Next(offset) => Self::More(generation, *offset),
-        };
+    fn consume(&mut self, expected: Self) -> Reply<()> {
         if std::mem::take(self) == expected {
             Ok(())
         } else {
@@ -82,6 +78,20 @@ impl Session {
             .compare_exchange(value - 1, value, Ordering::AcqRel, Ordering::Acquire)
             .map(|_| ())
             .map_err(|_| CANCEL)
+    }
+
+    // Clear can arrive before the request it cancels. Retire both
+    // generations immediately so a late picker can never reach AppKit.
+    fn cancel_through(&self, value: u32) -> Reply<()> {
+        if value == CLOSED || value == 0 {
+            return Err(DENY);
+        }
+        let previous = self.generation.fetch_max(value, Ordering::AcqRel);
+        if value > previous {
+            Ok(())
+        } else {
+            Err(CANCEL)
+        }
     }
 
     fn live(&self, value: u32) -> Reply<()> {
@@ -145,16 +155,21 @@ fn start(window: WebviewWindow, session: State<'_, Arc<Session>>) -> Reply<serde
 }
 
 enum Read {
-    Reviewed,
+    Reviewed(Selection),
     Next(usize),
 }
 
 async fn publish(session: &Arc<Session>, generation: u32, read: Read) -> Reply<Response> {
     work(session, generation, move |reader| {
-        reader.permit.consume(generation, &read)?;
         let view = match read {
-            Read::Reviewed => reader.sample.open_reviewed(),
-            Read::Next(offset) => reader.sample.continue_at(offset),
+            Read::Reviewed(selection) => {
+                reader.permit.consume(Permit::Review(generation))?;
+                reader.sample.open_selected(selection)
+            }
+            Read::Next(offset) => {
+                reader.permit.consume(Permit::More(generation, offset))?;
+                reader.sample.continue_at(offset)
+            }
         }
         .map_err(|_| DENY)?;
         if reader
@@ -172,50 +187,66 @@ async fn publish(session: &Arc<Session>, generation: u32, read: Read) -> Reply<R
     .await
 }
 
+// Do not let an unknown field silently turn the old choice command
+// into a picker request. No path, folder ID or decision is accepted.
+fn picker_generation(body: &tauri::ipc::InvokeBody) -> Reply<u32> {
+    let tauri::ipc::InvokeBody::Json(serde_json::Value::Object(args)) = body else {
+        return Err(DENY);
+    };
+    if args.len() != 1 {
+        return Err(DENY);
+    }
+    let value = args
+        .get("generation")
+        .and_then(|v| v.as_u64())
+        .ok_or(DENY)?;
+    u32::try_from(value).map_err(|_| DENY)
+}
+
 #[tauri::command]
-async fn select_example(
+async fn choose_folder(
     window: WebviewWindow,
     session: State<'_, Arc<Session>>,
-    choice: Choice,
-    generation: u32,
+    request: tauri::ipc::Request<'_>,
 ) -> Reply<Response> {
     session.authorized(&window)?;
+    let generation = picker_generation(request.body())?;
     session.advance(generation)?;
-    let (head, scripted) = work(&session, generation, move |reader| {
-        reader.permit = Permit::None;
-        let head = reader.sample.prepare(choice).map_err(|_| DENY)?;
+    let (menu, scripted) = work(&session, generation, move |reader| {
+        let menu = reader.sample.folders();
         reader.permit = Permit::Review(generation);
-        let decision = reader
+        let step = reader
             .check
             .as_mut()
-            .map(|c| c.decision(generation, choice).ok_or(DENY))
+            .map(|c| c.step(generation).ok_or(DENY))
             .transpose()?;
-        Ok((head, decision))
+        Ok((menu, step))
     })
     .await?;
-    let approved = match (session.hidden, scripted) {
-        (true, Some(value)) => value,
-        (false, None) => {
-            consent::confirm(
-                window,
-                choice == Choice::Linked,
-                generation,
-                session.generation.clone(),
-                &head,
-            )
-            .await
-        }
-        _ => return Err(DENY),
-    };
-    if !approved {
-        work(&session, generation, |reader| {
-            reader.clear();
-            Ok(())
-        })
-        .await?;
-        return Err(CANCEL);
+    // Only a check process owns the fixed sequence. Native code also
+    // requires an invisible window and prohibited activation for the probe.
+    if session.hidden != scripted.is_some() {
+        return Err(DENY);
     }
-    publish(&session, generation, Read::Reviewed).await
+    let result = consent::choose(
+        window,
+        generation,
+        session.generation.clone(),
+        menu,
+        scripted,
+    )
+    .await;
+    match result {
+        Ok(selection) => publish(&session, generation, Read::Reviewed(selection)).await,
+        Err(reason) => {
+            work(&session, generation, |reader| {
+                reader.clear();
+                Ok(())
+            })
+            .await?;
+            Err(reason)
+        }
+    }
 }
 
 #[tauri::command]
@@ -236,7 +267,7 @@ async fn clear_example(
     generation: u32,
 ) -> Reply<()> {
     session.authorized(&window)?;
-    session.advance(generation)?;
+    session.cancel_through(generation)?;
     work(&session, generation, |reader| {
         reader.clear();
         Ok(())
@@ -289,7 +320,7 @@ fn run() -> Result<(), ()> {
         .manage(session.clone())
         .invoke_handler(tauri::generate_handler![
             start,
-            select_example,
+            choose_folder,
             next_page,
             clear_example,
             report
@@ -351,6 +382,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn renderer_cannot_name_or_approve_a_folder() {
+        use tauri::ipc::InvokeBody;
+        let valid = serde_json::json!({"generation":1});
+        assert_eq!(picker_generation(&InvokeBody::Json(valid.clone())), Ok(1));
+        for name in [
+            "choice", "path", "folder", "url", "approve", "head", "scope",
+        ] {
+            let mut body = valid.clone();
+            body[name] = serde_json::json!("linked");
+            assert_eq!(picker_generation(&InvokeBody::Json(body)), Err(DENY));
+        }
+        assert!(picker_generation(&InvokeBody::Raw(vec![1])).is_err());
+    }
+
+    #[test]
+    fn a_late_choice_cannot_undo_a_clear() {
+        let session = Session {
+            started: AtomicBool::new(true),
+            generation: Arc::new(AtomicU32::new(0)),
+            reader: Mutex::new(None),
+            hidden: true,
+        };
+        session.cancel_through(2).unwrap();
+        assert!(session.advance(1).is_err());
+        session.advance(3).unwrap();
+        assert!(session.cancel_through(2).is_err());
+        assert!(session.live(3).is_ok());
+        session.retire();
+        assert!(session.cancel_through(4).is_err());
+    }
+
+    #[test]
     fn a_switch_revokes_old_pages_even_when_cleanup_has_not_won_the_lock() {
         let session = Session {
             started: AtomicBool::new(true),
@@ -362,8 +425,8 @@ mod tests {
         session.advance(3).unwrap();
         assert!(session.live(2).is_err());
         session.live(3).unwrap();
-        assert!(permit.consume(3, &Read::Next(100)).is_err());
-        assert!(permit.consume(2, &Read::Next(100)).is_err());
+        assert!(permit.consume(Permit::More(3, 100)).is_err());
+        assert!(permit.consume(Permit::More(2, 100)).is_err());
         assert!(session.advance(3).is_err());
         session.retire();
         assert!(session.advance(4).is_err());
@@ -371,11 +434,11 @@ mod tests {
 
     #[test]
     fn no_offset_can_consume_pending_consent_or_a_different_page() {
-        assert!(Permit::Review(1).consume(1, &Read::Next(100)).is_err());
-        assert!(Permit::More(1, 100).consume(1, &Read::Reviewed).is_err());
-        assert!(Permit::More(1, 100).consume(1, &Read::Next(200)).is_err());
+        assert!(Permit::Review(1).consume(Permit::More(1, 100)).is_err());
+        assert!(Permit::More(1, 100).consume(Permit::Review(1)).is_err());
+        assert!(Permit::More(1, 100).consume(Permit::More(1, 200)).is_err());
         let mut permit = Permit::More(2, 100);
-        permit.consume(2, &Read::Next(100)).unwrap();
-        assert!(permit.consume(2, &Read::Next(100)).is_err());
+        permit.consume(Permit::More(2, 100)).unwrap();
+        assert!(permit.consume(Permit::More(2, 100)).is_err());
     }
 }
