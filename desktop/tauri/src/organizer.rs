@@ -279,7 +279,16 @@ impl Organizer {
             (false, true) if cfg!(target_os = "macos") => "workspace-check",
             _ => return Err(INVALID.into()),
         };
-        if dir.file_name() != Some("profile".as_ref())
+        let profile = dir.file_name() == Some("profile".as_ref());
+        // Only a generated Writer pair may have a second profile. Its
+        // launch and both directory bindings are checked before opening.
+        #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+        let profile = if is_writer {
+            crate::writer::paired_profile(dir, check)? || profile
+        } else {
+            profile
+        };
+        if !profile
             || !base.parent().is_some_and(|p| p.ends_with("organizer/v1"))
             || !(name == allowed || name.starts_with(&format!("{allowed}-")))
         {

@@ -1,6 +1,7 @@
 mod history;
 mod history_seed;
 mod observation;
+mod paired;
 mod profiles;
 mod stage_selection;
 

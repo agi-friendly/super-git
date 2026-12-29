@@ -84,6 +84,8 @@ execution in Tauri and automatic family tracking remain separate gates.
 The [macOS writer experiment](../desktop/tauri/WRITER-LAB.md) exercises
 selected Stage and Commit on generated local examples only. Its internal
 preflight can compare versions in a synthetic ordinary Workspace profile.
+A generated two-profile test covers reservation, non-dispatch, interrupted
+Stage recovery and a later approval in the other profile.
 Enabling general writes still requires native policy and owner confirmation,
 durable attempt recovery and independent platform verification.
 Committed Files and Details now use verified rows. Blame covers the

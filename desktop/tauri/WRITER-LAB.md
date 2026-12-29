@@ -189,47 +189,56 @@ is a test substitute. A physical owner sheet, general settings consent,
 cross-platform support and any future write require separate validation.
 Keep the ordinary Windows status and writer gates closed.
 
-## Staging across profiles · native tests only
+## Staging across profiles
 
-A valid installation can outlive its owner’s final profile save. The
-checkout can already contain a completed attempt receipt and no Git-side
-pending marker. A second profile with an empty journal still cannot infer
-that a new attempt is safe. The installed index alone cannot identify
-which review was applied.
+Two generated profiles can pin the same Atlas checkout while viewing
+Garden. Each has its own private workspace, lock, bootstrap marker, draft
+and journal. An enrollment marker binds the fixture directory, both
+profiles, their markers and both repository and admin directories.
+An invalid enrollment cannot fall back to the single-profile role.
 
-The macOS tests exercise a one-shot coordination record for one generated
-checkout. There is no new app role, profile migration, IPC command or
-approval mechanism. The ordinary Organizer keeps its read-only boundary.
-Even the packaged Writer Lab does not install or consult this record.
+The packaged Writer Lab accepts a pair only in the hidden check mode.
+It opens the two profiles separately, reviews their example changes
+and declines every decision. Only a native test binary can enter the
+paired installation path. No extra argument, renderer response or
+environment variable can approve an operation in a package. Ordinary
+Organizer and Windows retain their existing restrictions.
 
-1. Provision one private slot for the example. Opening it never creates
-   missing evidence. Bind the checkout and admin identity independently
-   of the branch, HEAD, selected files or current index. Both profiles
-   must arrive at the same slot.
-2. Lock the slot before the owner journal and model. Persist the owner
-   generation and journal identity, expected next Begin seal and policy
-   as digests. The expected seal covers the fresh attempt UUID, plan,
-   complete selection, previous index, branch and checkout generation.
-   No path, name, email, draft or callable token goes into the shared log.
-3. The test reserves before handing a synthetic decision to the existing
-   Lab writer. Interrupt the result after Git verification and before
-   journal completion. A new peer process observes **PeerPending** with
-   its own empty journal. It cannot review or finish the owner’s receipt.
-4. Reopen the owner. Use the existing **Check Record** operation to
-   verify the exact installed index and finish its original attempt.
-   No Stage retry is part of this check. The peer is still blocked.
-5. Recheck the matching journal, live member, index, policy, object
-   store, backup and receipt before closing the reservation. A changed
-   pin, cancellation, lock, missing receipt or unavailable proof stops
-   publication. A verified terminal record spends the slot. It cannot
-   be used to start another operation.
+### Shared admission
 
-This tests process handoff and an injected missing result. It does not
-simulate power loss or certify two simultaneous writers. A reservation
-without a proven Stage completion stays blocked, including one made
-before Begin or followed by a cancellation. No timeout removes a hold.
-The private record and its companion seals detect mismatched evidence.
-They cannot detect rollback of every related file by the same user.
+1. The first generated primary profile provisions one private ledger for
+   Atlas. Reopening or opening the peer never recreates missing evidence.
+   A reservation binds the checkout generation independently of HEAD.
+   Only digests of owner and journal identity, the expected Begin seal,
+   settings and final evidence are shared. No file names, paths, drafts,
+   account details, decision tokens or raw attempt IDs are shared.
+2. A fresh review remembers the current shared seal and layout revision.
+   The shared lock is dropped before asking the owner. A cancellation at
+   this point leaves both journals and Git unchanged. The existing native
+   sheet defaults to Cancel and an MM replacement requires both answers.
+3. After a positive test decision, reacquire the exact enrollment, rebuild
+   the plan and persist the reservation before the profile Begin. Verify
+   the reservation, membership and remaining lifetime before dispatch.
+   The existing Stage executor revalidates under Git locks. A competing
+   profile cannot apply a review from an older epoch, even if a cancelled
+   attempt left the index unchanged.
+4. A live writer that proves it never called the executor can record
+   NotApplied and release its reservation. Check the same journal, initial
+   index and absence of an issued attempt or completion. If release fails,
+   keep both profiles blocked. A missing receipt after dispatch is unknown.
+5. A verified installation requires its exact issued claim, backup,
+   installed index, unchanged pin, policy, object checks and owner Finish.
+   If Git finished but the profile did not, the owner reopens **Check
+   Record**. Verification may finish the saved attempt without repeating
+   Git. The peer cannot take over. A new attempt requires separate review
+   and consent after shared settlement.
+
+The paired ledger supports at most eight attempts. No timeout, missing
+marker or identical index can clear a hold. Tests cover an injected
+interruption, separate processes, changes during a decision and restart.
+They do not simulate power loss or protect against the same user rolling
+back every related file. The earlier one-shot fixture still checks a
+read-only peer and a permanently spent slot.
 
 A separate test checks one displayed working modification against a
 single explicit policy-read decision. It reuses the existing native
@@ -241,13 +250,11 @@ A fresh request needs a fresh decision. A commit needs its own identity
 check. This experiment still rejects wider global or system policy,
 includes, hook paths, hook files and unsupported layouts.
 
-A general writer would need trusted shared storage and enrollment for
-all participating profiles, a durable way to admit a new attempt after
-resolution, a fenced path for proven non-dispatch, and recovery for a
-missing owner. Place reservation after actual native consent and final
-revalidation, before durable Begin, without holding a lock across an
-interactive sheet. Require every executor to honor the same reservation.
-Keep unknown outcomes blocked and preserve newer drafts.
+A general writer would need trusted shared enrollment for every relevant
+profile and execution path, verified real settings and a decision about
+an unavailable owner. Reserving before a lost Begin or losing a release
+after NotApplied still requires manual investigation. Keep such work
+blocked. The experiments do not provide a repair or reset command.
 
 From this directory, use the isolated build prerequisites and private
 external test root below. The Python oracle takes no repository or
@@ -256,6 +263,7 @@ indexes, selected blobs, receipt binding, both journals and both drafts.
 
 ```sh
 python3 -IB tests/verify_stage_recovery.py
+python3 -IB tests/verify_paired_writer.py
 TAURI_CONFIG="$(cat writer-config.json)" cargo test --offline --release --locked --features workspace-write-lab --target-dir ../../target/workspace-writer-build policy_read_ -- --nocapture
 ```
 

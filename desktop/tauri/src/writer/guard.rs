@@ -149,9 +149,7 @@ impl Guard {
         Ok(())
     }
 
-    // Test-only binding for the narrow staging policy. Never send local
-    // settings or identities to the other profile.
-    #[cfg(test)]
+    // Bind the policy without sending settings or identities to the peer.
     pub(super) fn config_digest(&self) -> Result<[u8; 32], String> {
         self.config.ok_or_else(|| CONFIG.to_owned())
     }

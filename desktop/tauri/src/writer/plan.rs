@@ -12,6 +12,7 @@ const LIMIT: &str = "Choose a smaller review with ordinary text paths and no hid
 
 pub(super) struct Review {
     pub intent: Intent,
+    pub stamp: Option<Stamp>,
     pub preview: Preview,
     observed: Observation,
     issued: Instant,
@@ -109,6 +110,7 @@ impl Review {
             return Err(STALE.into());
         }
         let proposal = Self {
+            stamp: None,
             intent,
             preview,
             observed,
@@ -187,13 +189,24 @@ impl Review {
         manager: &Organizer,
         job: &Job<'_>,
         journal: &mut Journal,
+        mut slot: Option<&mut Slot>,
     ) -> Result<Reply, String> {
         // Hold the model stable across the final dispatch, never across
         // the system dialog. The core rebuilds the plan under Git locks.
         manager.with_write_pin(|m| {
             self.matches(writer, m)?;
             job.current()?;
-            journal.begin(&self.intent)?;
+            if let Some(shared) = slot.as_deref_mut() {
+                shared.start(writer, m, journal, &self.intent, self.stamp.ok_or(STALE)?)?;
+            } else if self.stamp.is_some() {
+                return Err(STALE.into());
+            }
+            if let Err(error) = journal.begin(&self.intent) {
+                if slot.is_some() {
+                    return Ok(Reply::Unknown { reason: UNKNOWN });
+                }
+                return Err(error);
+            }
             #[cfg(test)]
             if writer.cancel_after_intent.swap(false, Ordering::AcqRel) {
                 job.stop.store(true, Ordering::Release);
@@ -203,6 +216,14 @@ impl Review {
                 // Only this side of dispatch can prove no executor was called.
                 m.verify_current()?;
                 if self.matches(writer, m).is_err() || job.current().is_err() {
+                    return Ok(Proof::NotApplied);
+                }
+                if let Some(shared) = &slot {
+                    shared.owned(writer, m, journal, &self.intent)?;
+                }
+                // Evidence and fsync can consume the last of the review TTL.
+                // This is the last point where non-dispatch is certain.
+                if job.current().is_err() || self.issued.elapsed() >= TTL {
                     return Ok(Proof::NotApplied);
                 }
                 let result = self.intent.execute(&self.preview)?;
@@ -226,6 +247,21 @@ impl Review {
             };
             if journal.finish(&self.intent.id, &result).is_err() {
                 return Ok(Reply::Unknown { reason: UNKNOWN });
+            }
+            #[cfg(test)]
+            if writer.interrupt_after_finish.swap(false, Ordering::AcqRel) {
+                return Ok(Reply::Unknown { reason: UNKNOWN });
+            }
+            if let Some(shared) = slot {
+                // Only a live Stage that never reached execute can report
+                // NotApplied. An installation error always stays unknown.
+                if result.proof == Proof::NotApplied
+                    && shared
+                        .release_unstarted(writer, m, journal, &self.intent)
+                        .is_err()
+                {
+                    return Ok(Reply::Unknown { reason: UNKNOWN });
+                }
             }
             record(&self.intent, Some(&result.proof), None, true)
         })

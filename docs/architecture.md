@@ -335,6 +335,14 @@ snapshot. Only the lab's independent grant can create an intent and ask
 for confirmation. The ordinary application has no route to that planner
 or executor.
 
+For [generated pairs](../desktop/tauri/WRITER-LAB.md#staging-across-profiles),
+the native profile enrollment fixes one Atlas checkout for both owners.
+The epoch stays in the native review. After consent, the writer compares
+the seal again and keeps the reservation through local journal publication
+and shared settlement. A peer checks its own journal against the shared
+chain without opening the owner's journal. Only the native test can
+supply an affirmative paired decision. Hidden packaged checks always cancel.
+
 ### Writer Lab history
 
 The optional Writer Lab reads its existing version 1 journal in newest-first

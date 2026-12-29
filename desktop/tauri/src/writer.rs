@@ -11,7 +11,8 @@ mod prompt;
 mod tests;
 
 use crate::{organizer::Organizer, reader::Checkout, session::View, Host, DENIED};
-pub(crate) use environment::{prepare, validate_location};
+pub(crate) use environment::{paired_profile, prepare, validate_location};
+use journal::shared::{Pair, Slot, Stamp, State as Reservation};
 use journal::{Attempt, Journal};
 use plan::Review;
 use serde::{Deserialize, Serialize};
@@ -174,6 +175,7 @@ fn record(
 }
 
 struct Check {
+    stamp: Option<Stamp>,
     token: String,
     id: String,
     issued: Instant,
@@ -191,6 +193,7 @@ struct Owner {
 pub struct Writer {
     profile: PathBuf,
     journal: Mutex<Journal>,
+    pair: Option<Pair>,
     history: history::Browser,
     owner: Mutex<Owner>,
     busy: AtomicBool,
@@ -199,6 +202,8 @@ pub struct Writer {
     interrupt_after_git: AtomicBool,
     #[cfg(test)]
     cancel_after_intent: AtomicBool,
+    #[cfg(test)]
+    interrupt_after_finish: AtomicBool,
 }
 
 struct Job<'a> {
@@ -228,10 +233,15 @@ impl Writer {
     pub fn open(manager: &Organizer, check: bool) -> Result<Self, String> {
         let profile = environment::profile_of(manager)?;
         environment::context(&profile, check)?;
-        let journal =
-            manager.with_write_pin(|_| Journal::open(&profile, environment::fresh(&profile)?))?;
+        let (journal, pair) = manager.with_write_pin(|_| {
+            let fresh = environment::fresh(&profile)?;
+            let journal = Journal::open(&profile, fresh)?;
+            let pair = Pair::open(&profile, check, fresh)?;
+            Ok((journal, pair))
+        })?;
         Ok(Self {
             profile,
+            pair,
             journal: Mutex::new(journal),
             history: history::Browser::default(),
             owner: Mutex::default(),
@@ -240,8 +250,32 @@ impl Writer {
             interrupt_after_git: AtomicBool::new(false),
             #[cfg(test)]
             cancel_after_intent: AtomicBool::new(false),
+            #[cfg(test)]
+            interrupt_after_finish: AtomicBool::new(false),
             check,
         })
+    }
+
+    // Always lock in profile journal → shared slot → model order.
+    // No shared lock survives a user decision. The ledger seal catches
+    // a competing approval even when it left every Git byte unchanged.
+    fn slot(&self) -> Result<Option<Slot>, String> {
+        self.pair.as_ref().map(|pair| pair.lock(self)).transpose()
+    }
+
+    fn review_stamp(
+        &self,
+        manager: &Organizer,
+        journal: &Journal,
+        action: Kind,
+    ) -> Result<Option<Stamp>, String> {
+        let Some(slot) = self.slot()? else {
+            return Ok(None);
+        };
+        if action != Kind::Stage && !self.check {
+            return Err(DENIED.into());
+        }
+        manager.with_write_pin(|m| slot.ready(m, journal)).map(Some)
     }
 
     fn cancellation(&self) -> Result<Arc<AtomicBool>, String> {
@@ -326,6 +360,27 @@ impl Writer {
         let last = journal.latest()?;
         match request {
             Request::State {} => {
+                let stamp = if let Some(slot) = self.slot()? {
+                    let (stamp, state) = manager.with_write_pin(|m| slot.stamp(m, &journal))?;
+                    if state == Reservation::PeerPending {
+                        return Ok(Reply::Blocked {
+                            reason: "Another profile has an unresolved stage. Check it in the original profile.".into(),
+                        });
+                    }
+                    if state == Reservation::OwnerPending
+                        && last
+                            .as_ref()
+                            .and_then(|a| a.outcome.as_ref())
+                            .is_some_and(|r| r.proof == Proof::NotApplied)
+                    {
+                        return Ok(Reply::Blocked {
+                            reason: "Stage did not run, but the shared reservation remains unresolved. Do not retry.".into(),
+                        });
+                    }
+                    Some(stamp)
+                } else {
+                    None
+                };
                 let Some(last) = last else {
                     return Ok(Reply::Ready);
                 };
@@ -346,6 +401,7 @@ impl Writer {
                     let mut owner = self.owner.lock().map_err(|_| DENIED)?;
                     job.current()?;
                     owner.evidence = Some(Check {
+                        stamp,
                         token: token.clone(),
                         id: last.intent.id.clone(),
                         issued: Instant::now(),
@@ -366,7 +422,7 @@ impl Writer {
                     .filter(|c| c.token == token && c.issued.elapsed() < TTL)
                     .ok_or(STALE)?;
                 let attempt = last.filter(|a| a.intent.id == selection.id).ok_or(STALE)?;
-                self.verify(manager, &job, &mut journal, attempt)
+                self.verify(manager, &job, &mut journal, attempt, selection.stamp)
             }
             Request::Preview {
                 action,
@@ -376,7 +432,12 @@ impl Writer {
                 if last.is_some_and(|a| a.outcome.is_none()) {
                     return Err(UNKNOWN.into());
                 }
-                let ready = Review::new(self, manager, action, snapshot, rows)?;
+                let stamp = self.review_stamp(manager, &journal, action)?;
+                let mut ready = Review::new(self, manager, action, snapshot, rows)?;
+                if self.review_stamp(manager, &journal, action)? != stamp {
+                    return Err(STALE.into());
+                }
+                ready.stamp = stamp;
                 let answer = Reply::Preview(Box::new(ready.preview.clone()));
                 let mut owner = self.owner.lock().map_err(|_| DENIED)?;
                 job.current()?;
@@ -388,8 +449,14 @@ impl Writer {
                 if last.is_some_and(|a| a.outcome.is_none()) {
                     return Err(UNKNOWN.into());
                 }
+                if self.review_stamp(manager, &journal, review.intent.action)? != review.stamp {
+                    return Err(STALE.into());
+                }
                 review.validate(self, manager)?;
                 job.current()?;
+                if self.review_stamp(manager, &journal, review.intent.action)? != review.stamp {
+                    return Err(STALE.into());
+                }
                 if self.check
                     || !consent(
                         review.intent.action,
@@ -401,9 +468,33 @@ impl Writer {
                     return Ok(Reply::Cancelled);
                 }
                 job.current()?;
+                // Another profile could have acted while the sheet was open.
+                // Fence the rebuild as well as installation and publication.
+                let mut slot = self.slot()?;
+                if let Some(shared) = &slot {
+                    let stamp = manager.with_write_pin(|m| shared.ready(m, &journal))?;
+                    if Some(stamp) != review.stamp {
+                        return Err(STALE.into());
+                    }
+                }
                 review.validate(self, manager)?;
                 job.current()?;
-                review.dispatch(self, manager, &job, &mut journal)
+                let reply = review.dispatch(self, manager, &job, &mut journal, slot.as_mut())?;
+                if let Some(slot) = &mut slot {
+                    if matches!(
+                        reply,
+                        Reply::Record {
+                            outcome: "verified",
+                            ..
+                        }
+                    ) && slot
+                        .settle_locked(self, manager, &journal, &job.stop, review.stamp, || {})
+                        .is_err()
+                    {
+                        return Ok(Reply::Unknown { reason: UNKNOWN });
+                    }
+                }
+                Ok(reply)
             }
             Request::Cancel {} => unreachable!(),
         }
@@ -415,42 +506,71 @@ impl Writer {
         job: &Job<'_>,
         journal: &mut Journal,
         prior: Attempt,
+        expected: Option<Stamp>,
     ) -> Result<Reply, String> {
+        let mut slot = self.slot()?;
         let intent = &prior.intent;
-        let check = || {
-            manager.with_write_pin(|workspace| {
-                let pinned = workspace.snapshot().target.and_then(|i| workspace.entry(i));
-                if pinned != Some(&intent.checkout) {
+        let check = |model: &crate::workspace::Workspace, journal: &Journal| {
+            let pinned = model.snapshot().target.and_then(|i| model.entry(i));
+            if pinned != Some(&intent.checkout) {
+                return Err(STALE.into());
+            }
+            job.current()?;
+            if let Some(slot) = &slot {
+                let (stamp, state) = slot.stamp(model, journal)?;
+                if Some(stamp) != expected || state == Reservation::PeerPending {
                     return Err(STALE.into());
                 }
-                job.current()
-            })
+                if state == Reservation::OwnerPending {
+                    slot.owned(self, model, journal, intent)?;
+                    return Ok(true);
+                }
+                if prior.outcome.is_none() {
+                    return Err(UNKNOWN.into());
+                }
+            }
+            Ok(false)
         };
-        check()?;
+        let settling = manager.with_write_pin(|model| check(model, journal))?;
         let result = intent.evidence(self);
-        check()?;
-        if !matches!(journal.latest()?,Some(a) if a.intent==*intent && a.outcome==prior.outcome) {
-            return Err(UNKNOWN.into());
-        }
-        let Ok(proof) = result else {
+        let verified = manager.with_write_pin(|model| {
+            if check(model, journal)? != settling
+                || !matches!(journal.latest()?, Some(a) if a.intent == *intent && a.outcome == prior.outcome)
+            {
+                return Err(UNKNOWN.into());
+            }
+            let Ok(proof) = result else { return Ok(None) };
+            if prior.outcome.as_ref().is_some_and(|r| r.proof != proof) {
+                return Ok(None);
+            }
+            if settling {
+                let Proof::Staged { index } = &proof else { return Err(UNKNOWN.into()) };
+                if &preflight::index(&intent.checkout)? != index {
+                    return Err(UNKNOWN.into());
+                }
+            }
+            // Only owner verification may append a missing profile result.
+            // Neither this save nor shared settlement invokes an executor.
+            if prior.outcome.is_none() {
+                journal.finish(
+                    &intent.id,
+                    &ResultRecord { id: intent.id.clone(), proof: proof.clone() },
+                )?;
+                self.history.recovered(&intent.id);
+            }
+            Ok(Some(proof))
+        })?;
+        let Some(proof) = verified else {
             return record(intent, None, None, true);
         };
-        if prior.outcome.as_ref().is_some_and(|r| r.proof != proof) {
-            return record(intent, None, None, true);
-        }
-        // Recover only a matching completion. Retrying this save never
-        // invokes either executor or consumes the saved draft.
-        if prior.outcome.is_none() {
-            journal.finish(
-                &intent.id,
-                &ResultRecord {
-                    id: intent.id.clone(),
-                    proof: proof.clone(),
-                },
-            )?;
-            // The v1 journal did not distinguish recovery. Only label a
-            // completion we witnessed during this process.
-            self.history.recovered(&intent.id);
+        if settling {
+            let gate = slot.as_mut().ok_or(UNKNOWN)?;
+            if gate
+                .settle_locked(self, manager, journal, &job.stop, expected, || {})
+                .is_err()
+            {
+                return Ok(Reply::Unknown { reason: UNKNOWN });
+            }
         }
         record(intent, Some(&proof), None, true)
     }
