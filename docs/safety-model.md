@@ -53,6 +53,55 @@ and side. Repinning, replacing the list or closing the pane invalidates
 the ticket. Only practice session state can change. No live working-tree
 privilege or Git action is granted.
 
+The [Primary Refs prototype](../desktop/tauri/PRIMARY-LOGS.md)
+reads only its generated main checkout. Never enumerate the parent or
+follow a linked destination. Retain fixed ancestor and boundary metadata
+checks. Bind slot names and marker metadata without reading pointer
+bytes or lock reasons. A lock marker is not a freshness signal. An
+unverified record cannot authorize any family or Work operation, even
+after a folder reappears. Only the exact selected local branch supplies
+the walk. Verify every loose and packed record including shadowed tips,
+local tags and remote-tracking refs. Peel only validated IDs in the private
+store. A remote HEAD cannot resolve outside its tracking namespace.
+A full private copy and strict fsck precede a bounded, native-only index. Delete the private store before returning
+the index. A row is never proof of access. On each page, independently
+recheck the approved checkout, loose and packed refs and full object
+manifest before and after reading rows. Never reuse a prior observation
+as either check. Bind the index to one owner, profile and grant, discard
+it on failure or cancellation, and expire it after five minutes even when
+idle. For the separate 10,100-row example only, check the actual count
+and require a new explicit choice to read 100 rows at a time. Each page
+repeats full isolated verification and matches the source observed at
+the offer. No automatic retry on failed verification, persisted history
+index or automatic grant upgrade.
+
+The standard macOS [Read Main Only](../desktop/tauri/README.md#read-main-only-on-macos)
+action is independent of both the prototype and family review. Only the
+primary local Organizer can request it. The trusted launcher owns the
+native picker. Open a non-following local directory handle for the
+selected root, retain it across a separate default-cancel confirmation
+and compare the device, inode and literal kernel path. macOS may return
+a decomposed URL. The broker permits a different spelling for display
+only after case-sensitive Unicode canonical equivalence. Always confirm
+and use the kernel path. No normalized string authorizes another lookup.
+
+Only after confirmation, verify the actual checkout, isolated object
+store and HEAD count. Bind the review to its owner, revision, profile
+generation, original grant, source manifest and fixed lifetime. The
+private worker requires the same executable as its parent, owned pipes,
+an isolated process group and private local scratch. This assumes the
+launcher and installed binary are trusted. It is not code-signature
+authentication. The ordinary worker rejects these messages.
+
+Before registration or each page recheck the source. Only a verified
+count greater than 10,000 may offer slower full-copy pages. Never infer
+permission from an error, the selected folder's parent, a linked pointer
+or a stored path. Save one inert profile-bound receipt only after explicit
+registration. Reopening requires fresh native selection and confirmation.
+Expiry can withdraw rows while a completed profile save remains effective.
+The hidden check admits only its exact generated root and an empty profile
+or the original matching receipt. No working or network permission follows.
+
 The [Organizer](adr/0029-tauri-workspace.md) adds explicit local checkout
 and family review. The launcher handles native choices. The application
 revalidates scoped grants, their directory generations and selected

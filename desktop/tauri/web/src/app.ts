@@ -409,6 +409,23 @@ class LogApp {
     };
     return {
       heads: this.heads,
+      mainOnly: canReadMain(this.info) ? async action => {
+        // A saved main-only record changes only the profile revision. Preserve
+        // the mounted log, reading hints and the identities of cached rows.
+        const state = this.workspace;
+        if (!state || !this.manager?.visible || this.proposal || this.finder) throw Error();
+        const revision = state.revision;
+        const job = ++this.managerJob;
+        await this.saving;
+        if (job !== this.managerJob || state !== this.workspace || revision !== state.revision) throw Error();
+        const reply = await window.sg.organize(revision, { kind: "mainOnly", action });
+        const changed = action.kind === "register" || action.kind === "forget";
+        if (job !== this.managerJob || state !== this.workspace || revision !== state.revision ||
+            reply.workspace.revision !== revision + Number(changed) || !reply.direct ||
+            reply.proposal || reply.finder || reply.primary) throw Error();
+        state.revision = reply.workspace.revision;
+        return reply.direct;
+      } : undefined,
       branches: this.info.manager_branches && this.info.practice && !this.info.secondary
         ? window.sg.branches : undefined,
       tracking: this.info.native_signals && !this.info.workspace_writer ? async (request, signal) => {

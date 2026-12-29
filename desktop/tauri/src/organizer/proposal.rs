@@ -28,6 +28,36 @@ pub fn choose(scan: bool) -> Result<Option<PathBuf>, String> {
     } else {
         b"SG_PICK folder\n".as_slice()
     };
+    selected(prompt)
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn choose_main() -> Result<Option<PathBuf>, String> {
+    selected(b"SG_PICK primary\n")
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn confirm_main(spelling: Option<&Path>) -> Result<bool, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Confirmation {
+        confirmed: bool,
+    }
+    // The native picker may return decomposed Unicode. The broker must
+    // compare the held directory spelling before showing it for approval.
+    let line = if let Some(path) = spelling {
+        let mut request = b"SG_CONFIRM primary-spelling ".to_vec();
+        serde_json::to_writer(&mut request, path).map_err(|_| PICKER)?;
+        request.push(b'\n');
+        exchange(&request)?
+    } else {
+        exchange(b"SG_CONFIRM primary\n")?
+    };
+    let reply: Confirmation = serde_json::from_slice(&line).map_err(|_| PICKER)?;
+    Ok(reply.confirmed)
+}
+
+fn selected(prompt: &[u8]) -> Result<Option<PathBuf>, String> {
     let line = exchange(prompt)?;
     let answer: Pick = serde_json::from_slice(&line).map_err(|_| PICKER)?;
     if answer.path.as_ref().is_some_and(|p| !p.is_absolute()) {

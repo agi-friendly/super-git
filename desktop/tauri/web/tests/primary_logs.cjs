@@ -1,0 +1,741 @@
+// Delayed replies and detached UI controls are easier to exercise here
+// than in the packaged check, which compares the visible page to Git.
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const vm = require("node:vm");
+const ts = require("typescript");
+
+const source = ["manager", "app", "bookmarks", "primary_logs", "main_only"].map(name =>
+  readFileSync(join(__dirname, "../src", name + ".ts"), "utf8")).join("\n");
+const { outputText } = ts.transpileModule(source, {
+  compilerOptions: { target: ts.ScriptTarget.ES2021, module: ts.ModuleKind.None },
+});
+const script = new vm.Script(outputText + "\n({ PrimaryLogs, launchPrimaryLogs, MainOnly, canReadMain, mainReply, LogApp })");
+const item = {
+  id: 4, name: "Example", path: "/fixture/별빛 정원", head: "a".repeat(40),
+  branch: "main", slots: [
+    { name: "<garden>", locked: false },
+    { name: "offline", locked: true },
+  ],
+};
+const commit = { subject: "<script>", author: "Sky", sha: item.head, date: "2026-01-01", committed_at: "UTC" };
+const page = { item, mode: "indexed", ticket: "one", remainingMs: 300_000, offset: 0, total: null, commits: [commit], more: true };
+const large = { ...item, id: 0 };
+const offer = { item: large, total: 10_100, token: "full-check", remainingMs: 300_000 };
+const paged = { ...page, item: large, mode: "paged" };
+
+function harness() {
+  const calls = [];
+  const responses = [];
+  let tick = 0, wall = 0, serial = 0;
+  const timers = new Map();
+  const events = {};
+  const addEventListener = (type, handler) => { events[type] = handler; };
+  const sg = {
+    organize(revision, request) {
+      calls.push(JSON.parse(JSON.stringify({ revision, ...request })));
+      return responses.shift()();
+    },
+    async dismiss() { calls.push("dismiss"); },
+  };
+  function node() {
+    return {
+      showModal() { this.open = true; }, close() { this.open = false; },
+      children: [], classList: {add() {}}, attributes: {},
+      setAttribute(name, value) { this.attributes[name] = value; },
+      append(...items) { this.children.push(...items); },
+      replaceChildren(...items) { this.children = items; },
+      contains(target) { return this === target || this.children.some(child => child.contains(target)); },
+      focus() { document.activeElement = this; },
+      click() { if (!this.disabled) this.onclick(); },
+      insertCell() { const cell = node(); this.children.push(cell); return cell; },
+      get cells() { return this.children; },
+      createTHead() { return this.insertCell(); }, createTBody() { return this.insertCell(); },
+      insertRow() { return this.insertCell(); },
+      querySelector(query) {
+        if (query.split(", ").some(x => x === "#" + this.id ||
+            (x.startsWith(".") && this.className?.split(" ").includes(x.slice(1))))) return this;
+        for (const child of this.children) {
+          const match = child.querySelector(query);
+          if (match) return match;
+        }
+      },
+    };
+  }
+  const root = node();
+  const document = {
+    body: root, createElement: node, querySelector: query => root.querySelector(query) || (query === "dialog[open]" ? null : node()), addEventListener,
+    getElementById: id => id === "manager" ? root : node(),
+  };
+  const window = {
+    sg, addEventListener,
+    setTimeout(fn, ms) { timers.set(++serial, { fn, at: tick + ms }); return serial; },
+    clearTimeout(id) { timers.delete(id); },
+  };
+  function advance(ms, runTimers = true) {
+    tick += ms;
+    wall += ms;
+    if (runTimers) for (const [id, {fn, at}] of [...timers]) {
+      if (at <= tick && timers.delete(id)) fn();
+    }
+  }
+  const { PrimaryLogs, launchPrimaryLogs, MainOnly, canReadMain, mainReply, LogApp } = script.runInNewContext({
+    document, window, Date: { now: () => wall }, performance: { now: () => tick },
+  });
+  const find = selector => root.querySelector(selector);
+  const reply = (primary = {}, revision = 1) => responses.push(() => ({
+    workspace: { revision }, proposal: null, primary: { saved: [], review: null, log: null, ...primary },
+  }));
+  function direct() {
+    return new MainOnly(action => {
+      calls.push(JSON.parse(JSON.stringify(action)));
+      return Promise.resolve().then(responses.shift());
+    }, sg.dismiss);
+  }
+  const host = state => LogApp.prototype.managerHost.call(state);
+  return { calls, responses, document, root, find, reply, advance, events, timers, direct, canReadMain, mainReply, host,
+    sleep: ms => { wall += ms; }, start: large => new PrimaryLogs(1, large), launchPrimaryLogs };
+}
+
+test("the main-only controls need their own primary practice workspace", async () => {
+  const h = harness();
+  const info = { practice: true, primary_logs: true, workspace: { revision: 1 } };
+  for (const invalid of [{ practice: false }, { secondary: true }, { primary_logs: false }, { workspace: null }]) {
+    await assert.rejects(h.launchPrimaryLogs({ ...info, ...invalid }));
+  }
+  for (const flag of ["sample_changes", "workspace_changes", "workspace_candidate", "workspace_writer",
+      "sealed_changes", "sealed_restart", "bookmarks", "native_signals", "fetch_review", "fetch_example",
+      "patch_export", "selected_files", "selected_example", "file_statistics", "scan_available",
+      "direct_finder", "worktree_heads", "manager_branches"]) {
+    await assert.rejects(h.launchPrimaryLogs({ ...info, [flag]: true }));
+  }
+  assert.deepEqual(h.calls, []);
+});
+
+test("review and restart show only unverified admin names and the lock marker", async () => {
+  const h = harness();
+  const privateData = {
+    ...item, slots: [
+      { name: "<garden>", locked: false, path: "/other/opaque" },
+      { name: "offline", locked: true, reason: "Offline storage" },
+    ],
+  };
+  h.reply();
+  const app = h.start();
+  await app.settled;
+  h.reply({ review: { item: privateData, token: "review" } });
+  h.find("#primary-pick").click();
+  await app.settled;
+  const checkCard = card => {
+    const rows = card.children.filter(node => node.className?.includes("primary-warning"));
+    assert.deepEqual(rows.map(row => row.textContent), ["<garden> · Unverified", "offline · Unverified · Lock marker"]);
+    assert.ok(rows.every(row => !row.children.length && !row.onclick && !row.innerHTML && !row.title));
+    assert.doesNotMatch(JSON.stringify(card), /other\/opaque|Offline storage/);
+  };
+  checkCard(h.find(".primary-summary"));
+  assert.equal(h.find("#primary-register").textContent, "Register Main Only");
+  h.reply({ saved: [privateData] });
+  await h.start().settled;
+  checkCard(h.find(".primary-summary"));
+  assert.equal(h.find("#primary-register"), undefined);
+  assert.equal(h.find("#primary-open-4").attributes["aria-current"], undefined);
+  assert.deepEqual(h.calls.map(call => call.action.kind), ["list", "pick", "list"]);
+});
+
+test("cancel discards the prior token and only the reviewed registration updates the revision", async () => {
+  const h = harness();
+  h.reply();
+  const app = h.start();
+  await app.settled;
+  h.reply({ review: { item, token: "first" } });
+  h.find("#primary-pick").click();
+  await app.settled;
+  const stale = h.find("#primary-register");
+  h.find("#primary-cancel").click();
+  await app.settled;
+  h.reply({ review: { item, token: "fresh" } });
+  h.find("#primary-pick").click();
+  await app.settled;
+  stale.click();
+  h.reply({ saved: [item] }, 2);
+  h.find("#primary-register").click();
+  assert.equal(h.find("#primary-cancel"), undefined);
+  await app.settled;
+  h.reply({ saved: [item], log: page }, 2);
+  h.find("#primary-open-4").click();
+  await app.settled;
+  const primary = (action, revision = 1) => ({ revision, kind: "primary", action });
+  assert.deepEqual(h.calls, [
+    primary({ kind: "list" }), primary({ kind: "pick" }), "dismiss", primary({ kind: "pick" }),
+    primary({ kind: "register", token: "fresh" }), primary({ kind: "open", id: 4 }, 2),
+  ]);
+  const list = h.find(".primary-list");
+  assert.equal(h.find("#primary-open-4").attributes["aria-current"], "true");
+  assert.equal(h.document.activeElement, list);
+  assert.equal(list.children[0].children[1].children[0].cells[0].textContent, "<script>");
+});
+
+test("a late read after dismissal cannot replace a newer HEAD or issue stale page actions", async () => {
+  const h = harness();
+  h.reply({ saved: [item] });
+  const app = h.start();
+  await app.settled;
+  let finish;
+  h.responses.push(() => new Promise(resolve => { finish = resolve; }));
+  h.find("#primary-open-4").click();
+  const pending = app.settled;
+  h.find("#primary-cancel").click();
+  await app.settled;
+  h.reply({ saved: [item], log: { ...page, ticket: "second", more: false } });
+  h.find("#primary-open-4").click();
+  await app.settled;
+  finish({ workspace: { revision: 99 }, primary: { saved: [item], log: page } });
+  await pending;
+  assert.ok(h.find("#primary-next").disabled);
+  assert.equal(h.find("#primary-pick"), undefined);
+  assert.equal(h.calls.length, 4);
+});
+
+test("only current tickets can page, stale failures leave no visible log or retry authority", async () => {
+  const h = harness();
+  h.reply({ saved: [item] });
+  const app = h.start();
+  await app.settled;
+  h.reply({ saved: [item], log: page });
+  h.find("#primary-open-4").click();
+  await app.settled;
+  const list = h.find(".primary-list");
+  const right = { key: "ArrowRight", preventDefault() {} };
+  for (const guard of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }, { ctrlKey: true }]) {
+    list.onkeydown({ ...right, ...guard });
+  }
+  assert.equal(h.calls.length, 2);
+  h.reply({ saved: [item], log: { ...page, ticket: "two", offset: 100, total: 101, more: false } });
+  list.onkeydown(right);
+  await app.settled;
+  assert.ok(h.find("#primary-next").disabled);
+  list.onkeydown(right);
+  h.responses.push(() => { throw "HEAD changed."; });
+  h.find("#primary-first").click();
+  await app.settled;
+  assert.deepEqual(h.calls.slice(2).map(call => call.action), [
+    { kind: "page", ticket: "one", direction: "next" },
+    { kind: "page", ticket: "two", direction: "first" },
+  ]);
+  assert.equal(h.find(".mgr-alert").textContent, "HEAD changed.");
+  assert.equal(h.find(".primary-list"), undefined);
+  assert.equal(h.find("#primary-first"), undefined);
+  assert.ok(h.find("#primary-open-4"));
+  assert.equal(h.find("#primary-open-4").attributes["aria-current"], undefined);
+  assert.equal(h.timers.size, 0);
+});
+
+async function openHistory(remainingMs = 300_000) {
+  const h = harness();
+  h.reply({ saved: [item] });
+  const app = h.start();
+  await app.settled;
+  h.reply({ saved: [item], log: { ...page, remainingMs } });
+  h.find("#primary-open-4").click();
+  await app.settled;
+  return { h, app };
+}
+
+test("Close History and Escape revoke only this opening and require explicit Open HEAD", async () => {
+  const { h, app } = await openHistory(100);
+  const stale = h.find("#primary-next");
+  const close = h.find("#primary-close");
+  assert.equal(close.textContent, "Close History");
+  for (const guard of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }]) {
+    h.root.onkeydown({ key: "Escape", ...guard });
+  }
+  assert.equal(h.calls.length, 2);
+  close.click();
+  assert.equal(h.find(".primary-list"), undefined);
+  await app.settled;
+  assert.equal(h.calls.at(-1), "dismiss");
+  assert.equal(app.remainingMs, 0);
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.find(".primary-summary").children[0].textContent, item.name);
+  assert.equal(h.find("#primary-open-4").attributes["aria-current"], undefined);
+  h.reply({ saved: [item], log: { ...page, ticket: "new" } });
+  h.find("#primary-open-4").click();
+  await app.settled;
+  stale.click();
+  close.click();
+  h.advance(100);
+  assert.ok(h.find(".primary-list"));
+  assert.equal(h.calls.length, 4);
+  h.root.onkeydown({ key: "Escape" });
+  await app.settled;
+  assert.equal(h.calls.at(-1), "dismiss");
+  assert.equal(h.find(".primary-list"), undefined);
+});
+
+test("paging never renews the deadline, while a shorter host deadline takes precedence", async () => {
+  for (const [remainingMs, expected] of [[300_000, 90], [5, 5]]) {
+    const { h, app } = await openHistory(100);
+    h.advance(10);
+    h.reply({ saved: [item], log: { ...page, ticket: "two", remainingMs, offset: 100 } });
+    h.find("#primary-next").click();
+    await app.settled;
+    assert.equal(app.remainingMs, expected);
+    h.advance(expected - 1);
+    assert.ok(h.find(".primary-list"));
+    h.advance(1);
+    assert.equal(h.find(".primary-list"), undefined);
+    await app.settled;
+    assert.match(h.find(".mgr-alert").textContent, /expired.*Open HEAD/);
+    assert.equal(h.calls.at(-1), "dismiss");
+    assert.equal(h.timers.size, 0);
+  }
+});
+
+test("wake and delayed timers cannot expose expired pages, spend tickets or steal focus", async () => {
+  for (const trigger of ["visibilitychange", "pageshow", "click"]) {
+    const { h, app } = await openHistory(100);
+    const outside = h.document.createElement("input");
+    outside.focus();
+    const old = h.find("#primary-next");
+    h.sleep(100);
+    if (trigger === "click") old.click();
+    else h.events[trigger]();
+    await app.settled;
+    old.click();
+    assert.equal(h.document.activeElement, outside);
+    assert.equal(h.find(".primary-list"), undefined);
+    assert.ok(h.find("#primary-open-4"));
+    assert.equal(h.calls.length, 3);
+    assert.equal(h.calls.at(-1), "dismiss");
+  }
+});
+
+test("expiry in flight drops even a successful page arriving before a suspended timer", async () => {
+  for (const runTimers of [true, false]) {
+    const { h, app } = await openHistory(100);
+    let finish;
+    h.responses.push(() => new Promise(resolve => { finish = resolve; }));
+    h.find("#primary-next").click();
+    const pending = app.settled;
+    h.advance(100, runTimers);
+    finish({ workspace: { revision: 99 }, primary: { saved: [item], log: { ...page, ticket: "late" } } });
+    await pending;
+    await app.settled;
+    assert.equal(h.calls.at(-1), "dismiss");
+    assert.equal(h.find(".primary-list"), undefined);
+    assert.equal(h.timers.size, 0);
+    h.reply({ saved: [item], log: { ...page, ticket: "fresh" } });
+    h.find("#primary-open-4").click();
+    await app.settled;
+    assert.equal(h.calls.at(-1).revision, 1);
+    assert.ok(h.find(".primary-list"));
+  }
+});
+
+test("invalid host lifetime never displays commits or creates a local fallback lease", async () => {
+  for (const ms of [0, -1, 300_001, 0.5, null, "100", NaN]) {
+    const { h, app } = await openHistory(ms);
+    assert.equal(h.find(".primary-list"), undefined);
+    assert.equal(h.calls.at(-1), "dismiss");
+    assert.equal(app.remainingMs, 0);
+    assert.equal(h.timers.size, 0);
+    assert.match(h.find(".mgr-alert").textContent, /lifetime/);
+  }
+});
+
+async function openLarge(result = { offer }, largeRole = true) {
+  const h = harness();
+  h.reply({ saved: [large] });
+  const app = h.start(largeRole);
+  await app.settled;
+  h.reply({ saved: [large], ...result });
+  h.find("#primary-open-0").click();
+  await app.settled;
+  return { h, app };
+}
+
+test("larger verified history needs a fresh explicit choice each time, even after cancel or close", async () => {
+  const { h, app } = await openLarge();
+  const oldChoice = h.find("#primary-paged");
+  assert.equal(oldChoice.textContent, "Read 100 at a time");
+  assert.match(JSON.stringify(h.find(".mgr-panel")), /Over 10,000 commits.*10,100 commits.*128 MiB/);
+  assert.equal(h.find("#primary-open-0").disabled, true);
+  assert.equal(h.find(".primary-list"), undefined);
+  assert.equal(app.remainingMs, 300_000);
+  h.root.onkeydown({ key: "Escape", isComposing: true });
+  assert.equal(h.calls.length, 2);
+  h.root.onkeydown({ key: "Escape" });
+  await app.settled;
+  assert.equal(app.remainingMs, 0);
+  assert.equal(h.timers.size, 0);
+  h.reply({ saved: [large], offer: { ...offer, token: "fresh" } });
+  h.find("#primary-open-0").click();
+  await app.settled;
+  oldChoice.click();
+  const read = h.find("#primary-paged");
+  h.reply({ saved: [large], log: paged });
+  read.click();
+  read.click();
+  await app.settled;
+  assert.equal(h.document.activeElement, h.find(".primary-list"));
+  assert.match(h.find(".primary-read-mode").textContent, /Full verification on every page/);
+  h.advance(12);
+  h.reply({ saved: [large], log: { ...paged, offset: 100, ticket: "two" } });
+  h.find("#primary-next").click();
+  await app.settled;
+  assert.equal(app.remainingMs, 300_000 - 12);
+  h.find("#primary-close").click();
+  await app.settled;
+  h.reply({ saved: [large], offer });
+  h.find("#primary-open-0").click();
+  await app.settled;
+  read.click();
+  assert.ok(h.find("#primary-paged"));
+  assert.equal(h.find(".primary-list"), undefined);
+  assert.deepEqual(h.calls.map(call => call.action ?? call), [
+    { kind: "list" }, { kind: "open", id: 0 }, "dismiss", { kind: "open", id: 0 },
+    { kind: "paged", token: "fresh" }, { kind: "page", ticket: "one", direction: "next" },
+    "dismiss", { kind: "open", id: 0 },
+  ]);
+});
+
+test("neither a failure nor a malformed or out-of-scope response can offer or start a slower read", async () => {
+  for (const [result, role] of [
+    [{}, true], [{ offer }, false], [{ log: paged }, true], [{ log: paged }, false],
+    [{ offer, log: paged }, true], [{ offer, review: { item, token: "wrong" } }, true],
+    ...[{ total: 10_000 }, { total: 10_000.5 }, { token: "" }, { item },
+      { item: { ...large, path: "/other" } }, { item: { ...large, head: "b".repeat(40) } },
+      { item: { ...large, branch: "other" } }].map(changes => [{ offer: { ...offer, ...changes } }, true]),
+  ]) {
+    const { h } = await openLarge(result, role);
+    assert.ok(h.find(".mgr-alert"));
+    assert.match(JSON.stringify(h.find(".mgr-panel")), /128 MiB.*Open HEAD/);
+    assert.equal(h.find("#primary-paged, .primary-list, #primary-register"), undefined);
+    assert.equal(h.calls.length, 2);
+  }
+});
+
+test("a revoked slow read cannot publish late rows or replace a newer offer", async () => {
+  const { h, app } = await openLarge();
+  let finish;
+  h.responses.push(() => new Promise(resolve => { finish = resolve; }));
+  h.find("#primary-paged").click();
+  const pending = app.settled;
+  h.find("#primary-cancel").click();
+  await app.settled;
+  h.reply({ saved: [large], offer: { ...offer, token: "second" } });
+  h.find("#primary-open-0").click();
+  await app.settled;
+  finish({ workspace: { revision: 99 }, primary: { saved: [large], log: paged } });
+  await pending;
+  assert.equal(app.remainingMs, 300_000);
+  assert.equal(h.timers.size, 1);
+  assert.equal(h.find(".primary-list"), undefined);
+  h.responses.push(() => { throw "Object store exceeds 128 MiB."; });
+  h.find("#primary-paged").click();
+  await app.settled;
+  assert.deepEqual(h.calls.at(-1), { revision: 1, kind: "primary", action: { kind: "paged", token: "second" } });
+  assert.equal(h.find(".mgr-alert").textContent, "Object store exceeds 128 MiB.");
+  assert.equal(h.find("#primary-paged, .primary-list"), undefined);
+  assert.equal(h.find("#primary-open-0").disabled, false);
+});
+
+test("paged reads never accept an offer in place of a page or switch modes mid-session", async () => {
+  for (const result of [{ offer }, { log: { ...paged, mode: "indexed" } }]) {
+    const { h, app } = await openLarge();
+    h.reply({ saved: [large], log: paged });
+    h.find("#primary-paged").click();
+    await app.settled;
+    h.reply({ saved: [large], ...result });
+    h.find("#primary-next").click();
+    await app.settled;
+    assert.ok(h.find(".mgr-alert"));
+    assert.equal(h.find("#primary-paged, .primary-list"), undefined);
+    assert.equal(app.remainingMs, 0);
+    assert.equal(h.timers.size, 0);
+  }
+});
+
+test("inactive offers expire on the native deadline, including wake and clicks before deferred timers", async () => {
+  for (const trigger of ["timer", "pageshow", "visibilitychange", "click"]) {
+    const { h, app } = await openLarge({ offer: { ...offer, remainingMs: 25 } });
+    const choice = h.find("#primary-paged");
+    h.advance(24);
+    assert.equal(app.remainingMs, 1);
+    assert.equal(h.find("#primary-paged"), choice);
+    if (trigger === "timer") h.advance(1);
+    else {
+      h.sleep(1);
+      if (trigger === "click") choice.click();
+      else h.events[trigger]();
+    }
+    await app.settled;
+    choice.click();
+    assert.equal(h.find("#primary-paged, .primary-list"), undefined);
+    assert.match(h.find(".mgr-alert").textContent, /expired.*Open HEAD/);
+    assert.deepEqual(h.calls.map(call => call.action?.kind ?? call), ["list", "open", "dismiss"]);
+    assert.equal(app.remainingMs, 0);
+    assert.equal(h.timers.size, 0);
+  }
+});
+
+test("an invalid offer lifetime never exposes the slower read", async () => {
+  for (const remainingMs of [undefined, null, -1, 0, 0.5, "100", 300_001]) {
+    const { h, app } = await openLarge({ offer: { ...offer, remainingMs } });
+    assert.equal(h.find("#primary-paged"), undefined);
+    assert.equal(h.calls.at(-1), "dismiss");
+    assert.equal(app.remainingMs, 0);
+    assert.match(h.find(".mgr-alert").textContent, /lifetime/);
+  }
+});
+
+test("accepting a paged offer cannot restart its timer or publish a late first page", async () => {
+  for (const late of [false, true]) {
+    const { h, app } = await openLarge({ offer: { ...offer, remainingMs: 100 } });
+    h.advance(90);
+    let finish;
+    h.responses.push(() => new Promise(resolve => { finish = resolve; }));
+    h.find("#primary-paged").click();
+    const pending = app.settled;
+    h.advance(late ? 10 : 9, false);
+    finish({ workspace: { revision: 1 }, primary: { saved: [large], log: paged } });
+    await pending;
+    if (!late) {
+      assert.ok(h.find(".primary-list"));
+      assert.equal(app.remainingMs, 1);
+      h.advance(1);
+    }
+    await app.settled;
+    assert.equal(h.find(".primary-list, #primary-paged"), undefined);
+    assert.equal(h.calls.at(-1), "dismiss");
+    assert.equal(h.timers.size, 0);
+  }
+});
+
+// The normal Organizer must start from native selection, even after
+// restarting. It cannot spend a synthetic grant or a saved path as a request.
+const emptyMain = { saved: null, review: null, offer: null, log: null };
+const mainRecord = { ...emptyMain, saved: item };
+const initialMain = { ...mainRecord, log: { ...page, total: 1, more: false } };
+
+async function mainDialog(first = emptyMain) {
+  const h = harness();
+  const app = h.direct();
+  const trigger = h.document.createElement("button");
+  trigger.isConnected = true;
+  h.responses.push(() => first);
+  app.open(trigger);
+  await app.settled;
+  return {h, app, trigger};
+}
+
+test("only the ordinary primary Organizer with a native grant may show Read Main Only", () => {
+  const {canReadMain} = harness();
+  const ordinary = {workspace: {}, direct_main: true};
+  assert.equal(canReadMain(ordinary), true);
+  for (const flag of ["secondary", "practice", "primary_logs", "sealed_changes", "manager_branches",
+      "selected_example", "fetch_example", "workspace_writer"]) {
+    assert.equal(canReadMain({...ordinary, [flag]:true}), false);
+  }
+  assert.equal(canReadMain({workspace:{}}), false);
+  assert.equal(canReadMain({direct_main:true}), false);
+});
+
+test("native cancellation stays local, registration submits only the review token and does not race Close", async () => {
+  const {h, app, trigger} = await mainDialog();
+  h.responses.push(() => emptyMain, () => ({...emptyMain, review:{item, token:"review", remainingMs:300_000}}), () => initialMain);
+  const stale = h.find("#main-only-pick");
+  stale.click();
+  await app.settled;
+  assert.equal(h.find(".primary-summary"), undefined);
+  stale.click();
+  h.find("#main-only-pick").click();
+  await app.settled;
+  assert.equal(h.find(".mgr-path").textContent, item.path);
+  const register = h.find("#main-only-register");
+  register.click();
+  register.click();
+  app.close();
+  assert.equal(app.active, true);
+  await app.settled;
+  assert.equal(h.find(".primary-list"), h.document.activeElement);
+  assert.equal(h.find("#main-only-next").disabled, true);
+  assert.deepEqual(h.calls, [{kind:"list"}, {kind:"pick"}, {kind:"pick"}, {kind:"register", token:"review"}]);
+  app.close();
+  await app.settled;
+  assert.equal(app.active, false);
+  assert.equal(h.document.activeElement, trigger);
+  assert.equal(h.find(".primary-list"), undefined);
+});
+
+test("saved entry does not grant a page or an arbitrary path, and forgetting sends no Git request", async () => {
+  const {h, app} = await mainDialog(mainRecord);
+  assert.equal(h.find("#main-only-pick").textContent, "Reopen Main Folder…");
+  assert.equal(h.find(".primary-list"), undefined);
+  h.responses.push(() => emptyMain);
+  h.find("#main-only-forget").click();
+  app.close();
+  await app.settled;
+  assert.equal(h.find(".primary-summary"), undefined);
+  assert.deepEqual(h.calls, [{kind:"list"}, {kind:"forget"}]);
+});
+
+test("ordinary close invalidates a pending pick and a later reply cannot overwrite a new registration", async () => {
+  const {h, app, trigger} = await mainDialog(mainRecord);
+  let finish;
+  h.responses.push(() => new Promise(resolve => {finish = resolve;}));
+  h.find("#main-only-pick").click();
+  await Promise.resolve();
+  const late = app.settled;
+  app.close();
+  await app.settled;
+  h.responses.push(() => emptyMain);
+  app.open(trigger);
+  await app.settled;
+  finish(initialMain);
+  await late;
+  assert.deepEqual(h.calls, [{kind:"list"}, {kind:"pick"}, "dismiss", {kind:"list"}]);
+  assert.equal(h.find(".primary-list"), undefined);
+  assert.equal(h.find(".primary-summary"), undefined);
+});
+
+test("ordinary 10,001 rows require explicit paging and oldest contains the one real final row", async () => {
+  const {h, app} = await mainDialog(mainRecord);
+  const total = 10_001;
+  const paged = {...mainRecord, log:{...page, mode:"paged", commits:Array(100).fill(commit), total}};
+  h.responses.push(() => ({...mainRecord, offer:{item, token:"offer", total, remainingMs:250}}),
+    () => paged, () => ({...mainRecord, log:{...paged.log, ticket:"tail", offset:10000, more:false, commits:[commit]}}));
+  h.find("#main-only-pick").click();
+  await app.settled;
+  assert.equal(h.find(".primary-list"), undefined);
+  h.advance(50);
+  h.find("#main-only-paged").click();
+  await app.settled;
+  const list = h.find(".primary-list");
+  for (const guard of [{isComposing:true}, {keyCode:229}, {repeat:true}]) {
+    list.onkeydown({key:"End", preventDefault(){}, ...guard});
+  }
+  assert.equal(h.calls.length, 3);
+  list.onkeydown({key:"End", preventDefault(){}});
+  await app.settled;
+  assert.equal(h.find(".primary-list").children[0].children[1].children.length, 1);
+  assert.deepEqual(h.calls.slice(2), [{kind:"paged", token:"offer"}, {kind:"page", ticket:"one", direction:"oldest"}]);
+  h.sleep(200);
+  h.find("#main-only-previous").click();
+  await app.settled;
+  assert.equal(app.active, false);
+  assert.equal(h.calls.at(-1), "dismiss");
+});
+
+test("ordinary page mode, identity, total, offset and complete page length must match the current choice", () => {
+  const {mainReply} = harness();
+  const small = { ...initialMain, log:{...initialMain.log, commits:Array(100).fill(commit), total:10_000, more:true} };
+  assert.equal(mainReply({kind:"pick"}, mainRecord, small), true);
+  for (const wrong of [{mode:"paged"}, {total:10_001}, {commits:[commit]}, {offset:100}, {more:false}, {ticket:""},
+    {item:{...item, path:"/other"}}, {item:{...item, branch:"moved"}}, {item:{...item, head:"b".repeat(40)}}]) {
+    assert.equal(mainReply({kind:"pick"}, mainRecord, {...small, log:{...small.log, ...wrong}}), false);
+  }
+  assert.equal(mainReply({kind:"page", direction:"oldest"}, small, small), false);
+  assert.equal(mainReply({kind:"list"}, undefined, small), false);
+  assert.equal(mainReply({kind:"pick"}, mainRecord, {...mainRecord, offer:{...offer, item, total:10_000}}), false);
+  assert.equal(mainReply({kind:"pick"}, mainRecord, {...mainRecord, offer, log:small.log}), false);
+});
+
+test("ordinary main-only bookkeeping advances only the revision and cannot replace mounted work state", async () => {
+  const h = harness();
+  const workspace = {revision:7, viewing:2, target:3, tabs:[2,3], entries:[{reading:{first:4, pixel:1}}]};
+  const app = {workspace, manager:{visible:true}, managerJob:0,
+    info:{direct_main:true, workspace}, saving:Promise.resolve()};
+  const host = h.host(app);
+  h.responses.push(() => ({workspace:{revision:8, tabs:[], target:null}, direct:initialMain}),
+    () => ({workspace:{revision:9}, direct:emptyMain}));
+  await host.mainOnly({kind:"register",token:"R"});
+  assert.equal(app.workspace, workspace);
+  assert.deepEqual(workspace, {revision:8, viewing:2, target:3, tabs:[2,3], entries:[{reading:{first:4, pixel:1}}]});
+  await host.mainOnly({kind:"forget"});
+  assert.deepEqual(h.calls, [
+    {revision:7, kind:"mainOnly", action:{kind:"register", token:"R"}},
+    {revision:8, kind:"mainOnly", action:{kind:"forget"}},
+  ]);
+  assert.equal(workspace.revision, 9);
+});
+
+test("a canceled, stale or mixed Manager response cannot advance the primary profile revision", async () => {
+  const h = harness();
+  const workspace = {revision:5};
+  const app = {workspace, manager:{visible:true}, managerJob:0,
+    info:{direct_main:true, workspace}, saving:Promise.resolve()};
+  const host = h.host(app);
+  const submit = () => host.mainOnly({kind:"register", token:"a"});
+  for (const extra of [{proposal:{}}, {finder:{}}, {primary:{}}, {workspace:{revision:7}}, {direct:null}]) {
+    h.responses.push(() => ({workspace:{revision:6}, direct:initialMain, ...extra}));
+    await assert.rejects(submit());
+    assert.equal(workspace.revision, 5);
+  }
+  let finish, sent;
+  const started = new Promise(resolve => { sent = resolve; });
+  h.responses.push(() => new Promise(resolve => { finish = resolve; sent(); }));
+  const pending = submit();
+  await started;
+  await host.cancel();
+  finish({workspace:{revision:6}, direct:initialMain});
+  await assert.rejects(pending);
+  assert.equal(workspace.revision, 5);
+});
+
+test("time spent in the OS picker is outside the first native deadline for both review and reopen", async () => {
+  for (const saved of [false, true]) {
+    const {h, app} = await mainDialog(saved ? mainRecord : emptyMain);
+    h.responses.push(() => {
+      h.advance(480_000);
+      return saved ? {...mainRecord, offer:{...offer, item, remainingMs:50}}
+        : {...emptyMain, review:{item, token:"review", remainingMs:50}};
+    });
+    h.find("#main-only-pick").click();
+    await app.settled;
+    h.advance(49);
+    assert.ok(h.find(saved ? "#main-only-paged" : "#main-only-register"));
+    h.advance(1);
+    await app.settled;
+    assert.equal(app.active, false);
+    assert.equal(h.calls.at(-1), "dismiss");
+  }
+});
+
+test("expiry during a save keeps its receipt and only explicit native reselection can reopen a page", async () => {
+  for (const nativeExpiry of [true, false]) {
+    const {h, app} = await mainDialog();
+    h.responses.push(() => ({...emptyMain, review:{item, token:"saved", remainingMs:50}}), () => {
+      if (!nativeExpiry) h.sleep(50); // suspended renderer receives a delayed success
+      return nativeExpiry ? {...mainRecord, expired:true} : initialMain;
+    }, () => initialMain);
+    h.find("#main-only-pick").click();
+    await app.settled;
+    h.find("#main-only-register").click();
+    await app.settled;
+    assert.equal(app.active, true);
+    assert.match(h.find(".mgr-review").textContent, /Registration saved.*expired.*Reopen Main Folder/);
+    assert.equal(h.find("#main-only-register"), undefined);
+    assert.equal(h.find("#main-only-paged"), undefined);
+    assert.equal(h.find(".primary-list"), undefined);
+    assert.equal(h.timers.size, 0);
+    assert.equal(h.find("#main-only-pick").textContent, "Reopen Main Folder…");
+    h.find("#main-only-pick").click();
+    await app.settled;
+    assert.deepEqual(h.calls.at(-1), {kind:"pick"});
+    assert.ok(h.find(".primary-list"));
+  }
+});
+
+test("a post-save expiry cannot carry rows, a fresh offer, a different identity or a review", () => {
+  const {mainReply} = harness();
+  const prior = {...emptyMain, review:{item, token:"saved", remainingMs:50}};
+  const expired = {...mainRecord, expired:true};
+  assert.equal(mainReply({kind:"register"}, prior, expired), true);
+  for (const wrong of [{saved:null}, {saved:{...item, head:"a-new-tip"}}, {log:page}, {offer}, {review:prior.review}]) {
+    assert.equal(mainReply({kind:"register"}, prior, {...expired, ...wrong}), false);
+  }
+  assert.equal(mainReply({kind:"pick"}, mainRecord, expired), false);
+});

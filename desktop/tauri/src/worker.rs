@@ -1,6 +1,12 @@
 //! A single request per process keeps the Git environment out of the GUI.
 //! The parent owns both the grant and the lifetime of the Git process tree.
 mod cost;
+#[cfg(target_os = "macos")]
+mod main_only;
+#[cfg(target_os = "macos")]
+pub(crate) use main_only::{
+    main_count, main_inspect, main_page, main_proof, main_seed, serve_main,
+};
 
 use std::env;
 use std::ffi::OsString;
@@ -20,6 +26,12 @@ use crate::discovery::{self, Batch, Cursor};
 use crate::reader::{Checkout, Library, Page, ReadRequest, Repository};
 #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
 use crate::session::selected::{self, Action, Feed};
+
+#[cfg(feature = "primary-logs")]
+use super_git_core::git::log::{
+    catalog::Primary,
+    primary_page::{Seed, Witness},
+};
 
 const INPUT: usize = 64 * 1024;
 // Only the family observer can carry a full batch of 100 registrations.
@@ -53,6 +65,12 @@ impl Source {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 enum Operation {
+    #[cfg(feature = "primary-logs")]
+    Primary(Box<crate::organizer::primary::Query>),
+    #[cfg(feature = "primary-logs")]
+    PrimarySeed(Box<Primary>),
+    #[cfg(feature = "primary-logs")]
+    PrimaryProof(Box<Primary>),
     #[cfg(all(target_os = "macos", feature = "manager-branches"))]
     Branches(Box<crate::session::branches::Plan>),
     Catalog,
@@ -129,6 +147,8 @@ impl Operation {
         use crate::revision::Action as Revision;
         match self {
             Self::Catalog => "catalog",
+            #[cfg(feature = "primary-logs")]
+            Self::Primary(_) | Self::PrimarySeed(_) | Self::PrimaryProof(_) => "primary-log",
             #[cfg(all(target_os = "macos", feature = "manager-branches"))]
             Self::Branches(_) => "branches",
             Self::Family { .. } => "family",
@@ -474,6 +494,37 @@ pub fn read(
     )
 }
 
+#[cfg(feature = "primary-logs")]
+pub fn primary_log(
+    folder: PathBuf,
+    query: crate::organizer::primary::Query,
+    cancel: &AtomicBool,
+) -> Result<crate::organizer::primary::Read, String> {
+    invoke(
+        &Source::Folder(folder),
+        Operation::Primary(Box::new(query)),
+        cancel,
+    )
+}
+
+#[cfg(feature = "primary-logs")]
+pub fn primary_seed(grant: &Primary, cancel: &AtomicBool) -> Result<Seed, String> {
+    invoke(
+        &Source::Folder(grant.path.clone()),
+        Operation::PrimarySeed(Box::new(grant.clone())),
+        cancel,
+    )
+}
+
+#[cfg(feature = "primary-logs")]
+pub fn primary_proof(grant: &Primary, cancel: &AtomicBool) -> Result<Witness, String> {
+    invoke(
+        &Source::Folder(grant.path.clone()),
+        Operation::PrimaryProof(Box::new(grant.clone())),
+        cancel,
+    )
+}
+
 pub fn family(
     path: PathBuf,
     boundary: Option<PathBuf>,
@@ -637,16 +688,10 @@ fn git_path() -> Result<OsString, String> {
         .ok_or_else(|| GIT.to_string())
 }
 
-fn command(home: &Path, tracking: bool, workspace: bool) -> Result<Command, String> {
+fn command(home: &Path, mode: &str) -> Result<Command, String> {
     let mut command = Command::new(env::current_exe().map_err(|_| FAILED)?);
     command
-        .arg(if workspace {
-            "--worktree-reader"
-        } else if tracking {
-            "--family-observer"
-        } else {
-            "--worker"
-        })
+        .arg(mode)
         .current_dir(home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -660,7 +705,7 @@ fn command(home: &Path, tracking: bool, workspace: bool) -> Result<Command, Stri
         .env("TMPDIR", home)
         .env("LC_ALL", "C")
         .envs(OFFLINE.iter().copied());
-    if workspace {
+    if mode == "--worktree-reader" {
         #[cfg(target_os = "macos")]
         crate::changes::settings::configure(&mut command)?;
         #[cfg(not(target_os = "macos"))]
@@ -744,6 +789,12 @@ fn dispatch<T: DeserializeOwned>(
         workspace || matches!(operation, Operation::Patch(_) | Operation::Statistics(_));
     #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
     let local_scratch = local_scratch || matches!(operation, Operation::FetchReview { .. });
+    #[cfg(feature = "primary-logs")]
+    let local_scratch = local_scratch
+        || matches!(
+            operation,
+            Operation::Primary(_) | Operation::PrimarySeed(_) | Operation::PrimaryProof(_)
+        );
     #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
     let local_scratch = local_scratch
         || matches!(
@@ -764,23 +815,17 @@ fn dispatch<T: DeserializeOwned>(
     if crate::SEALED {
         return Err(FAILED.into());
     }
-    let mut builder = tempfile::Builder::new();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
-    }
-    let temp = env::temp_dir().canonicalize().map_err(|_| FAILED)?;
-    check_scratch(&temp)?;
-    #[cfg(target_os = "macos")]
-    if local_scratch {
-        crate::changes::settings::require_local(&temp)?;
-    }
-    let home = builder
-        .prefix("sg-history-")
-        .tempdir_in(&temp)
-        .map_err(|_| FAILED)?;
-    let mut cmd = command(home.path(), tracking, workspace)?;
+    #[cfg(not(target_os = "macos"))]
+    let local_scratch = false;
+    let home = scratch(local_scratch)?;
+    let mode = if workspace {
+        "--worktree-reader"
+    } else if tracking {
+        "--family-observer"
+    } else {
+        "--worker"
+    };
+    let mut cmd = command(home.path(), mode)?;
     if cancel.load(Ordering::Acquire) {
         return Err(CANCELLED.into());
     }
@@ -793,6 +838,27 @@ fn dispatch<T: DeserializeOwned>(
     let child = cmd.spawn().map_err(|_| FAILED)?;
     span.step("spawn");
     exchange_observed(child, data, cancel, before_dispatch, span)
+}
+
+fn scratch(local: bool) -> Result<tempfile::TempDir, String> {
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let temp = env::temp_dir().canonicalize().map_err(|_| FAILED)?;
+    check_scratch(&temp)?;
+    if local {
+        #[cfg(target_os = "macos")]
+        crate::changes::settings::require_local(&temp)?;
+        #[cfg(not(target_os = "macos"))]
+        return Err(FAILED.into());
+    }
+    builder
+        .prefix("sg-history-")
+        .tempdir_in(&temp)
+        .map_err(|_| FAILED.into())
 }
 
 // Only used after termination, when no further group signal will be sent.
@@ -1072,6 +1138,22 @@ fn serve_request(
     source: Source,
     operation: Operation,
 ) -> Result<(), String> {
+    #[cfg(feature = "primary-logs")]
+    if crate::PRIMARY_LOGS {
+        use crate::organizer::primary;
+        let Source::Folder(path) = &source else {
+            return Err(FAILED.into());
+        };
+        if tracking || workspace {
+            return Err(FAILED.into());
+        }
+        return match operation {
+            Operation::Primary(query) => reply(primary::read(path, *query)),
+            Operation::PrimarySeed(grant) => reply(primary::seed(path, &grant)),
+            Operation::PrimaryProof(grant) => reply(primary::proof(path, &grant)),
+            _ => Err(FAILED.into()),
+        };
+    }
     #[cfg(any(feature = "fetch-practice", feature = "workspace-write-lab"))]
     if !lab_source(&source, &operation) {
         return Err(FAILED.into());
@@ -1243,6 +1325,10 @@ fn serve_request(
             }))
         }
         Operation::Changes { request } => reply(compare_sample(&source, request)),
+        #[cfg(feature = "primary-logs")]
+        Operation::Primary(_) | Operation::PrimarySeed(_) | Operation::PrimaryProof(_) => {
+            Err(FAILED.into())
+        }
         Operation::Catalog => reply(
             match source {
                 Source::Practice(root) => Library::practice(&root),
