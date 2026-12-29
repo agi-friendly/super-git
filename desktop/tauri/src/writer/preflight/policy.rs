@@ -5,6 +5,7 @@ use crate::session::View;
 use std::cell::Cell;
 use std::os::unix::fs::MetadataExt;
 use std::process::Command;
+use super_git_core::git::log::working_diff::{self, WorkingEdit};
 
 pub(in crate::writer) enum Choice {
     Cancel,
@@ -85,6 +86,73 @@ impl Owner<'_> {
         decide: impl FnOnce(Notice<'_>) -> Choice,
         before_publish: impl FnOnce(),
     ) -> Result<LocalIdentity, String> {
+        self.read_once(
+            list,
+            Version::Staged,
+            decide,
+            |observed, _| self.identity(observed),
+            before_publish,
+        )
+    }
+
+    // The sealed config grammar still checks the whole file, including
+    // the form of local user keys. Stage never queries either Git identity
+    // and a successful comparison cannot become a plan or write permit.
+    pub(in crate::writer) fn inspect_stage(
+        &self,
+        list: &changes::Reply,
+        displayed: &WorkingEdit,
+        decide: impl FnOnce(Notice<'_>) -> Choice,
+        before_publish: impl FnOnce(),
+    ) -> Result<(), String> {
+        self.read_once(
+            list,
+            Version::Working,
+            decide,
+            |observed, row| {
+                // A same-size edit can keep the original status and index.
+                // Match the already displayed comparison after the decision.
+                let c = &observed.pin.checkout;
+                let index = settings::preflight(c)?.ok_or(STALE)?;
+                let request = working_diff::Request {
+                    path: c.path.clone(),
+                    git_dir: c.git_dir.clone(),
+                    family: c.family.clone(),
+                    instance: c.instance.clone(),
+                    member_id: c.member_id.clone(),
+                    head: Some(observed.head.clone()),
+                    branch: Some(c.branch.clone()),
+                    change: row.clone(),
+                    side: working_diff::Side::Unstaged,
+                };
+                let edits = working_diff::inspect_working_set(vec![request], &index)
+                    .map_err(|_| INELIGIBLE)?;
+                let [actual] = edits.as_slice() else {
+                    return Err(STALE.into());
+                };
+                if actual.path != displayed.path
+                    || actual.mode != displayed.mode
+                    || actual.index_blob != displayed.index_blob
+                    || actual.working_blob != displayed.working_blob
+                    || actual.staged_patch != displayed.staged_patch
+                    || actual.patch != displayed.patch
+                {
+                    return Err(STALE.into());
+                }
+                Ok(())
+            },
+            before_publish,
+        )
+    }
+
+    fn read_once<T>(
+        &self,
+        list: &changes::Reply,
+        version: Version,
+        decide: impl FnOnce(Notice<'_>) -> Choice,
+        inspect: impl FnOnce(&Observation, &log::FileChange) -> Result<T, String>,
+        before_publish: impl FnOnce(),
+    ) -> Result<T, String> {
         let selection = self.selection.get();
         let current_owner = || {
             current(self.cancel)?;
@@ -125,10 +193,29 @@ impl Owner<'_> {
             return Err(STALE.into());
         };
         let row = rows.get(selection.1).ok_or(STALE)?;
-        preview::validate_rows(rows)?;
-        if row.index != 'M' || !matches!(row.worktree, ' ' | 'M') || branch != &c.branch {
+        if branch != &c.branch {
             return Err(INELIGIBLE.into());
         }
+        let reads: &[&str] = match version {
+            Version::Working => {
+                changes::working_selection(rows, &[selection.1])?;
+                &[
+                    "Stage policy, full local config including user fields, isolated HOME/XDG, hook and lock presence",
+                    "Checkout metadata, local objects, index and changed tracked contents",
+                ]
+            }
+            Version::Staged => {
+                preview::validate_rows(rows)?;
+                if row.index != 'M' || !matches!(row.worktree, ' ' | 'M') {
+                    return Err(INELIGIBLE.into());
+                }
+                &[
+                    "Local author and committer names, emails and source keys, including isolated HOME/XDG config and ignore checks",
+                    "Commit settings, signing requirements and hook presence",
+                    "Checkout metadata, local objects, index and changed tracked contents",
+                ]
+            }
+        };
         // Observe metadata only while the choice is outstanding. A policy
         // change here cannot silently become the input to a later read.
         let stamp = config_stamp(c)?;
@@ -136,11 +223,7 @@ impl Owner<'_> {
             checkout: c,
             head,
             path: &row.path,
-            reads: &[
-                "Local author and committer names, emails and source keys, including isolated HOME/XDG config and ignore checks",
-                "Commit settings, signing requirements and hook presence",
-                "Checkout metadata, local objects, index and changed tracked contents",
-            ],
+            reads,
         };
         if matches!(decide(notice), Choice::Cancel) {
             return Err(STALE.into());
@@ -155,7 +238,7 @@ impl Owner<'_> {
             preview::Request {
                 snapshot: snapshot.clone(),
                 rows: vec![selection.1],
-                version: Version::Staged,
+                version,
             },
             self.cancel,
         )?;
@@ -166,32 +249,15 @@ impl Owner<'_> {
         let check_owner = |model: &mut Workspace| {
             current_owner()?;
             let draft = observed.bind(model)?;
-            if local_commit::message_blocker(draft.review_message()?.ok_or(MESSAGE)?).is_some() {
+            if version == Version::Staged
+                && local_commit::message_blocker(draft.review_message()?.ok_or(MESSAGE)?).is_some()
+            {
                 return Err(MESSAGE.into());
             }
             Ok(())
         };
         self.manager.with_review_pin(check_owner)?;
-
-        // The guard only accepts plain local user.* and no hooks directory.
-        // Never consult a custom hook path. The broader policy matrix is
-        // exercised separately inside the core's disposable test fixtures.
-        self.lookups.set(self.lookups.get() + 1);
-        let name = local_value(c, "user.name")?;
-        let email = local_value(c, "user.email")?;
-        let expected = format!("{name} <{email}>");
-        let input = commit_input(c, head, &observed.paths, "", None);
-        let review = local_commit::inspect(&input).map_err(|_| INELIGIBLE)?;
-        if !review.blockers.is_empty()
-            || review.branch != *branch
-            || review.head != *head
-            || review.staged_paths != observed.paths
-            || review.index_hash != observed.index_hash()
-            || review.author != expected
-            || review.committer != expected
-        {
-            return Err(INELIGIBLE.into());
-        }
+        let evidence = inspect(&observed, row)?;
         before_publish();
         observed.verify_contents(self.cancel)?;
         if stamp != config_stamp(c)? {
@@ -199,10 +265,34 @@ impl Owner<'_> {
         }
         self.manager.with_review_pin(|model| {
             check_owner(model)?;
-            Ok(LocalIdentity {
-                author: review.author,
-                committer: review.committer,
-            })
+            Ok(evidence)
+        })
+    }
+
+    fn identity(&self, observed: &Observation) -> Result<LocalIdentity, String> {
+        let c = &observed.pin.checkout;
+        // The guard only accepts plain local user.* and no hooks directory.
+        // Never consult a custom hook path. The broader policy matrix is
+        // exercised separately inside the core's disposable test fixtures.
+        self.lookups.set(self.lookups.get() + 1);
+        let name = local_value(c, "user.name")?;
+        let email = local_value(c, "user.email")?;
+        let expected = format!("{name} <{email}>");
+        let input = commit_input(c, &observed.head, &observed.paths, "", None);
+        let review = local_commit::inspect(&input).map_err(|_| INELIGIBLE)?;
+        if !review.blockers.is_empty()
+            || review.branch != c.branch
+            || review.head != observed.head
+            || review.staged_paths != observed.paths
+            || review.index_hash != observed.index_hash()
+            || review.author != expected
+            || review.committer != expected
+        {
+            return Err(INELIGIBLE.into());
+        }
+        Ok(LocalIdentity {
+            author: review.author,
+            committer: review.committer,
         })
     }
 }

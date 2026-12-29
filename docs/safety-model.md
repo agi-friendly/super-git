@@ -369,6 +369,14 @@ new attempt. Verification is independent of Git execution. Close and
 retry controls may cancel reads but must never terminate a live Git
 write or issue it a second time.
 
+The [two-profile test](../desktop/tauri/WRITER-LAB.md#staging-across-profiles--native-tests-only)
+covers the gap between a completed Stage installation and a durable
+profile result. The test-only reservation stays pending in a peer
+process until the original owner verifies its receipt and the shared
+record is closed. Neither a missing marker nor a matching index proves
+non-dispatch. A terminal slot cannot authorize a new action. General
+writes still require a common admission and recovery contract.
+
 The separate [Writer Lab history reader](../desktop/tauri/WRITER-LAB.md#work-history)
 accepts a page offset or an expiring page ticket and ordinal. It checks
 the profile generation, journal seals, registered member and receipt.

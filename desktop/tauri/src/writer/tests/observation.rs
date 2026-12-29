@@ -25,7 +25,7 @@ fn direct(folder: &Path) -> Checkout {
     Library::preview_family(folder, None).unwrap().remove(0)
 }
 
-fn save(model: &mut Workspace, message: &str) -> Result<(), String> {
+pub(super) fn save(model: &mut Workspace, message: &str) -> Result<(), String> {
     let repo = Library::checkout_bound(model.entry(0).unwrap(), 0, None)?
         .catalog()
         .remove(0);

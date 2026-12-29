@@ -1,6 +1,7 @@
 mod history;
 mod history_seed;
 mod observation;
+mod profiles;
 mod stage_selection;
 
 use super::*;
@@ -175,6 +176,26 @@ fn request(r: &Preview) -> Request {
     }
 }
 
+fn fresh_profile(root: &Path) -> PathBuf {
+    let output = Command::new("/usr/bin/python3")
+        .args(["-I", "-B", "writer_lab.py", "--fresh", "--setup-only"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .env_clear()
+        .env("PATH", "/usr/bin")
+        .env("HOME", root)
+        .env("SUPER_GIT_DOGFOOD_ROOT", root)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let profile = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
+    assert!(profile.starts_with(root));
+    profile
+}
+
 #[test]
 fn workspace_decisions() {
     if env::var_os("SG_WRITER_TEST_CHILD").is_none() {
@@ -192,22 +213,7 @@ fn workspace_decisions() {
             "boundary",
             "stage-selection",
         ] {
-            let output = Command::new("/usr/bin/python3")
-                .args(["-I", "-B", "writer_lab.py", "--fresh", "--setup-only"])
-                .current_dir(env!("CARGO_MANIFEST_DIR"))
-                .env_clear()
-                .env("PATH", "/usr/bin")
-                .env("HOME", &root)
-                .env("SUPER_GIT_DOGFOOD_ROOT", &root)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let profile = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
-            assert!(profile.starts_with(&root));
+            let profile = fresh_profile(&root);
             let base = profile.parent().unwrap();
             let scratch = base.join("run-test");
             use std::os::unix::fs::DirBuilderExt;
