@@ -7,6 +7,8 @@ version.workspace = true
 [features]
 # Separate macOS primary-only history reader, never a full checkout grant.
 primary-logs = []
+# Only the standalone macOS reader can construct this disposable example.
+partial-practice = ["primary-logs", "rustix/process"]
 # Only the separate synthetic branch inspector opts into this reader.
 branch-practice = []
 # Only the separate Changes trials consume sealed index bytes on Windows.
@@ -26,3 +28,7 @@ sha1_smol = "=1.0.1"
 [target.'cfg(windows)'.dependencies]
 sha1_smol = { version = "=1.0.1", optional = true }
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# The partial reader's disposable fixture checks its directory owner.
+rustix = { workspace = true, features = ["process"] }

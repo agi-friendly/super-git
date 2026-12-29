@@ -9,6 +9,8 @@ fn no_path_scope_or_owner_overrides_are_deserializable() {
     for action in [
         json!({"kind":"list"}),
         json!({"kind":"pick"}),
+        json!({"kind":"readOnce"}),
+        json!({"kind":"openOnce"}),
         json!({"kind":"forget"}),
         json!({"kind":"register","token":"example"}),
         json!({"kind":"paged","token":"example"}),
@@ -84,6 +86,7 @@ fn only_the_exact_main_window_owns_an_unexpired_review() {
         .to_owned();
     let review = || {
         Box::new(Session {
+            scope: Scope::Registration,
             owner: owner.clone(),
             profile: generation.clone(),
             revision: 0,
@@ -119,7 +122,8 @@ fn only_the_exact_main_window_owns_an_unexpired_review() {
     assert!(publish(
         &mut manager.lock().unwrap(),
         &owner,
-        PreparedRead::Review(expired)
+        PreparedRead::Review(expired),
+        manager.main_mode.as_ref()
     )
     .is_err());
     let approve = || Request::MainOnly {
@@ -128,6 +132,22 @@ fn only_the_exact_main_window_owns_an_unexpired_review() {
         },
     };
     manager.lock().unwrap().direct = Some(review());
+    let blocked = manager.handle(
+        &view,
+        &owner,
+        0,
+        2,
+        Request::MainOnly {
+            action: Action::ReadOnce {},
+        },
+        None,
+    );
+    assert!(matches!(blocked,Err(reason) if reason==INVALID));
+    {
+        let state = manager.lock().unwrap();
+        assert_eq!(state.generation, 1);
+        assert_eq!(state.direct.as_ref().unwrap().token, "ticket");
+    }
     let wrong = Request::MainOnly {
         action: Action::Paged {
             token: "ticket".into(),
@@ -150,6 +170,41 @@ fn only_the_exact_main_window_owns_an_unexpired_review() {
     assert!(manager.lock().unwrap().direct.is_none());
     manager.lock().unwrap().direct = Some(review());
     manager.reset().unwrap();
+    assert!(manager.lock().unwrap().direct.is_none());
+
+    let temporary = || {
+        let mut ticket = review();
+        ticket.scope = Scope::Once;
+        ticket.phase = Phase::Offer;
+        ticket
+    };
+    let paged = || Action::Paged {
+        token: "ticket".into(),
+    };
+    let page = || Request::MainOnly { action: paged() };
+    let mut ticket = temporary();
+    assert!(ticket.check("another", &generation, 0).is_err());
+    assert!(ticket.check(&owner, "other profile", 0).is_err());
+    assert!(ticket.check(&owner, &generation, 1).is_err());
+    let check = Mode::Check(base.join("sample"));
+    assert!(ticket.can_continue(&paged(), None, Some(&check)));
+    assert!(!ticket.can_continue(&paged(), None, Some(&Mode::Ordinary)));
+    assert!(!ticket.can_continue(
+        &Action::Register {
+            token: "ticket".into()
+        },
+        None,
+        Some(&check)
+    ));
+    ticket.expires = Instant::now();
+    manager.lock().unwrap().direct = Some(ticket);
+    assert!(matches!(manager.handle(&view, &owner, 0, 1, page(), None),Err(e) if e==EXPIRED));
+    manager.lock().unwrap().direct = Some(temporary());
+    assert!(matches!(manager.handle(&view, &owner, 0, 2, approve(),None),Err(e) if e==STALE));
+    assert!(matches!(manager.handle(&view, &owner, 0, 3, page(),None),Err(e) if e==EXPIRED));
+    manager.lock().unwrap().direct = Some(temporary());
+    manager.cancel(&view, &owner, 4).unwrap();
+    assert!(matches!(manager.handle(&view, &owner, 0, 5, page(),None),Err(e) if e==EXPIRED));
     assert!(manager.lock().unwrap().direct.is_none());
     assert!(!profile.join("workspace.json").exists());
 }
@@ -182,4 +237,46 @@ fn hidden_profile_refuses_mixed_ordinary_data_before_creating_a_window() {
     }
     let model = crate::workspace::Workspace::open(&profile).unwrap();
     assert!(model.verify_main_check(&expected).is_err());
+}
+
+#[test]
+fn ordinary_session_cannot_request_the_unsaved_synthetic_scope() {
+    if !crate::STANDARD_ORGANIZER {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("organizer/v1/local");
+    fs::create_dir_all(&folder).unwrap();
+    let profile = folder.join("profile");
+    let manager = Organizer::open(&profile, false, false).unwrap();
+    assert!(manager.direct_main());
+    for reason in [
+        "Cannot verify the selected checkout, linked worktree records or Git settings.",
+        "Cannot verify matching linked worktree pointers. Check the family in a trusted Git tool.",
+    ] {
+        let notice = manager.add_folder_notice(reason.to_owned());
+        assert!(notice.starts_with(reason) && notice.contains("Open Main Once"));
+    }
+    assert_eq!(manager.add_folder_notice(STALE.into()), STALE);
+    assert!(!manager.temporary_allowed(0, None));
+    let view = View::default();
+    let owner = view.begin().unwrap();
+    let result = manager.handle(
+        &view,
+        &owner,
+        0,
+        1,
+        Request::MainOnly {
+            action: Action::ReadOnce {},
+        },
+        None,
+    );
+    assert!(matches!(result,Err(reason) if reason==INVALID));
+    assert!(!profile.join("workspace.json").exists());
+    let state = manager.lock().unwrap();
+    assert!(state.direct.is_none() && state.model.main_record().unwrap().is_none());
 }

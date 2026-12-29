@@ -10,6 +10,10 @@ Fetch Practice app can transfer only its generated examples.
 macOS inspector for a generated local family. It compares tip subjects,
 dates, worktree status and reachability without opening an existing folder.
 
+[Partial Family Practice](partial-practice/README.md) is a separate macOS
+app for two generated checkouts. Choose one HEAD to review. Other linked
+records are warnings only, including a locked offline example.
+
 [Branch Manager Practice](MANAGER-BRANCHES.md) brings the table into the
 existing Manager for a separate set of generated macOS examples. Pick a
 local comparison base without moving a tab, checkout or Work Target.
@@ -447,9 +451,20 @@ separately. No AppKit data is required.
 
 ### Read Main Only on macOS
 
-In the standard **Organizer** window, use **Read Main Only…** beside
-**Add Folder…** when you need the main checkout's HEAD history and cannot
-verify a linked folder. A failed family check never starts this operation.
+In the primary standard **Organizer** window, choose **Manager → Open
+Main Once…** for a temporary look at the main checkout's HEAD history.
+Choose the main folder itself, check the exact path and scope in the
+separate macOS sheet, then explicitly choose **Open Main Once**. The
+default is **Cancel**. The five-minute session ends when you close it or
+quit. No registration is saved. A previously saved main can be different.
+
+A family error may suggest this action. It cannot reuse the previous
+folder choice, diagnose a particular sibling or start the read. A
+successful search preview does not establish that a family-wide read is
+safe.
+
+For a separate, saved record choose **Read Main Only…** in Manager.
+Both modes use the same HEAD reader, page controls and limits.
 
 1. Choose **Choose Main Folder…** and select the main checkout itself.
    The chooser opens in the active Organizer window. Check the exact
@@ -498,6 +513,10 @@ python3 -IB tests/verify_primary_picker.py
 ./Organizer.command --check-primary
 ./Organizer.command --check-primary --large
 ```
+
+The [single-checkout transition check](SELECTED-CHECKOUT.md) exercises
+the unsaved HEAD reader using a separate hidden test request. It cannot
+approve a folder in an ordinary window.
 
 ### Compare registered worktree HEADs
 

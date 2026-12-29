@@ -866,6 +866,12 @@ impl Organizer {
             {
                 return Err(finder::PRACTICE_ONLY.into());
             }
+            #[cfg(target_os = "macos")]
+            if let Request::MainOnly { action } = &request {
+                if !self.allow_main_action(action, &state, revision, window) {
+                    return Err(INVALID.into());
+                }
+            }
             if generation <= state.generation {
                 return Err(STALE.into());
             }
@@ -953,7 +959,9 @@ impl Organizer {
         }
         match prepared {
             #[cfg(target_os = "macos")]
-            Prepared::Direct(read) => return main_only::publish(&mut state, key, *read),
+            Prepared::Direct(read) => {
+                return main_only::publish(&mut state, key, *read, self.main_mode.as_ref())
+            }
             #[cfg(windows)]
             Prepared::Dismissed => (),
             #[cfg(windows)]
@@ -1093,7 +1101,10 @@ impl Organizer {
                     if *scan {
                         Some(Proposal::scan(worker::scan(path, None, None, cancel)?)?)
                     } else {
-                        let entries = worker::family(path.clone(), self.family_root(), cancel)?;
+                        let result = worker::family(path.clone(), self.family_root(), cancel);
+                        #[cfg(target_os = "macos")]
+                        let result = result.map_err(|reason| self.add_folder_notice(reason));
+                        let entries = result?;
                         for entry in &entries {
                             self.allow_checkout(entry)?;
                         }

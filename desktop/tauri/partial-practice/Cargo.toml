@@ -1,0 +1,19 @@
+[package]
+name = "super-git-partial-practice"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# The standard desktop binary has neither these commands nor this reader.
+[workspace]
+
+[build-dependencies]
+tauri-build = "=2.8.1"
+
+[dependencies]
+super-git-core = { path = "../../../crates/super-git-core", features = ["partial-practice"] }
+tauri = { version = "=2.13.1", default-features = false, features = ["wry", "compression", "common-controls-v6", "custom-protocol"] }
+serde_json = "=1.0.157"
+serde = { version = "=1.0.230", features = ["derive"] }
+rustix = { version = "1", features = ["fs", "process"] }

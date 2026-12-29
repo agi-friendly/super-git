@@ -127,8 +127,11 @@ class CheckPicker:
 
     def __init__(self, fixture, restart):
         self.fixture = fixture
-        self.steps = [] if restart else [("pick", None), ("pick", fixture.tree), ("confirm", False)]
-        self.steps.extend([("pick", fixture.tree), ("confirm", True)])
+        approved = [("pick", fixture.tree), ("confirm", True)]
+        # Read Once and registration each require a fresh pick and consent.
+        # The first pick after Read Once also checks for an unexpected save.
+        review = [("pick", None), ("pick", fixture.tree), ("confirm", False)] + approved
+        self.steps = approved if restart else review + review
 
     def answer(self, action):
         if not self.steps or self.steps[0][0] != action:

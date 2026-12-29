@@ -118,20 +118,33 @@ def fingerprint(root):
 
 
 class Fixture:
+    # Expected labels come only from the fixture generator, never the app.
+    slots = (("active", False), ("missing", False), ("offline", True), ("opaque", False))
+
     def __init__(self, root, rows):
         self.profile = root / "profile"
         self.tree = root / "repos" / ("Atlas 별빛" if len(rows) > 10000 else "Atlas")
         self.rows = rows
         self.before = fingerprint(root)
         self.saved = None
+        self.empty_profile = None
 
     def check(self):
         self.check_source()
-        # A canceled picker or declined consent cannot write even an empty
-        # catalog. A restarted session must not rewrite the previous one.
+        # Store opens one empty lock file. Through the first read and all
+        # cancellations even a create-then-delete would change the directory.
         if self.saved is None:
-            if practice.dogfood.metadata(self.profile / "workspace.json") is not None:
+            profile = practice.external_path(self.profile)
+            if {p.name for p in profile.iterdir()} != {"workspace.lock"}:
                 raise ValueError("A selection was saved before explicit registration.")
+            lock = (profile / "workspace.lock").lstat()
+            if (not stat.S_ISREG(lock.st_mode) or lock.st_nlink != 1 or lock.st_uid != os.getuid()
+                    or lock.st_mode & 0o077 or lock.st_size != 0):
+                raise ValueError("Unexpected workspace lock.")
+            current = [(s.st_dev, s.st_ino, s.st_mtime_ns, s.st_ctime_ns) for s in (profile.lstat(), lock)]
+            if self.empty_profile is not None and current != self.empty_profile:
+                raise ValueError("The temporary read changed the profile.")
+            self.empty_profile = current
         elif self.saved_record() != self.saved:
             raise ValueError("Unexpected profile change during review.")
 
@@ -149,7 +162,7 @@ class Fixture:
         raw = file.read_bytes()
         saved = json.loads(raw)
         record = saved["main_record"]
-        slots = [dict(name=name, locked=name == "offline") for name in ("active", "missing", "offline", "opaque")]
+        slots = [dict(name=name, locked=locked) for name, locked in self.slots]
         # Require exactly one receipt. Surplus fields could hide a stored
         # log, a review token or an unintended membership in a workspace.
         expected = dict(version=1, revision=1, members=[], families=[], roots=[], spaces=[],
@@ -167,16 +180,24 @@ class Fixture:
         offsets = [0, 100, 0, (size - 1) // 100 * 100, 0]
         pages = [dict(offset=i, shas=self.rows[i:i + 100]) for i in offsets]
         mode = "paged" if size > 10000 else "indexed"
-        expected = dict(ok=True, saved=restart, head=self.rows[0], total=size, warnings=4, locked=1,
-                        pages=pages, mode=mode)
+        warnings = len(self.slots)
+        locked = sum(flag for _, flag in self.slots)
+        history = dict(head=self.rows[0], total=size, warnings=warnings, locked=locked, mode=mode)
+        # The unsaved route must show real rows before registration. Compare
+        # both reads to Git, never use one renderer reply as the other's oracle.
+        temporary = None if restart else dict(history, pages=pages[:3], cancelled=2)
+        expected = dict(history, ok=True, saved=restart, pages=pages, temporary=temporary)
         if json.dumps(report, sort_keys=True) != json.dumps(expected, sort_keys=True):
             raise ValueError("The direct primary history disagrees with Git.")
         record = self.saved_record()
         if (restart and record != self.saved) or (not restart and self.saved is not None):
             raise ValueError("Reopening the main checkout changed its saved record.")
         self.saved = record
-        return dict(ok=True, restart=restart, mode=mode, history=size, warnings=4, locked=1, offsets=offsets,
-                    matches=sum(len(page["shas"]) for page in pages), unchanged_sha256=self.before,
+        temporary_summary = None if restart else dict(
+            offsets=offsets[:3], cancelled=2, matches=sum(len(page["shas"]) for page in pages[:3]))
+        return dict(ok=True, restart=restart, mode=mode, history=size, warnings=warnings, locked=locked, offsets=offsets,
+                    matches=sum(len(page["shas"]) for page in pages), temporary=temporary_summary,
+                    unchanged_sha256=self.before,
                     profile_sha256=record[0], oracle_sha256=hashlib.sha256("\n".join(self.rows).encode()).hexdigest())
 
 

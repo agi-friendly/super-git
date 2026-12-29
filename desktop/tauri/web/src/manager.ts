@@ -85,9 +85,18 @@ interface FinderReview {
   items: { id: number; name: string; path: string; branch: string | null; linked_marker: boolean; reason: string | null }[];
   issues: { path: string; reason: string }[];
 }
+
+type ReadOnceMode = "ordinary" | "check";
+
+function canOpenOnce(mode: ReadOnceMode | undefined, revision: number) {
+  return mode === "ordinary" ? Number.isSafeInteger(revision) && revision >= 0 :
+    mode === "check" && revision === 0;
+}
+
 interface ManagerHost {
   heads?: WorktreeHeads;
   mainOnly?: MainSend;
+  readOnceMode?: ReadOnceMode;
   finder?: {
     search(): Promise<FinderReview | null>;
     more(token: string): Promise<FinderReview | null>;
@@ -316,7 +325,9 @@ class RepoManager {
 
   constructor(private state: WorkspaceSnapshot, private readonly host: ManagerHost) {
     if (host.heads) this.heads = new WorktreeTable();
-    if (host.mainOnly && !host.fixedExamples) this.mainOnly = new MainOnly(host.mainOnly, host.cancel);
+    if (host.mainOnly && !host.fixedExamples) {
+      this.mainOnly = new MainOnly(host.mainOnly, host.cancel, canOpenOnce(host.readOnceMode, state.revision));
+    }
     if (host.branches) this.branches = new BranchPane(host.branches);
     if (host.tracking) this.tracking = new TrackingPane(() => this.state, host.tracking, snapshot => this.refresh(snapshot));
     this.alert.id = "manager-alert";
@@ -840,10 +851,29 @@ class RepoManager {
         const main = managerButton("Read Main Only…", () => {
           if (!this.visible || this.inFlight || this.state !== s || !main.isConnected) return;
           this.mainOnly?.open(main);
-        }, "Read the checked-out branch of one main checkout without opening linked folders", "manager-main-only");
+        }, "Read Main Only… · Register or reopen a saved main checkout", "manager-main-only");
         main.setAttribute("aria-haspopup", "dialog");
         main.disabled = this.checking;
         actions.append(main);
+        const mode = this.host.readOnceMode;
+        if (canOpenOnce(mode, s.revision)) {
+          const once = managerNode("button", "", "Open Main Once…");
+          once.id = "manager-read-once";
+          once.type = "button";
+          once.title = "Choose a main folder and read its HEAD without saving a registration or changing Work.";
+          once.setAttribute("aria-haspopup", "dialog");
+          once.setAttribute("aria-controls", "main-only");
+          once.disabled = this.checking;
+          once.onclick = event => {
+            // Only the hidden check drives a button programmatically. The
+            // native picker and confirmation own the actual read grant.
+            if (mode !== "check" && !event.isTrusted) return;
+            if (!this.visible || this.inFlight || this.state !== s || !once.isConnected ||
+                once.disabled || !canOpenOnce(mode, s.revision)) return;
+            this.mainOnly?.openOnce(once);
+          };
+          actions.append(once);
+        }
       }
       const finder = this.host.finder;
       if (finder) {

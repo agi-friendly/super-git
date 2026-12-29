@@ -40,6 +40,11 @@ fn manifest(files: &BTreeMap<PathBuf, Stamp>) -> [u8; 32] {
     hash.finalize().into()
 }
 
+#[cfg(any(test, feature = "partial-practice"))]
+pub(super) fn confirms(expected: &Witness, files: &BTreeMap<PathBuf, Stamp>) -> bool {
+    expected.manifest == manifest(files)
+}
+
 /// Reopen every source entry, with no Git process or private object copy.
 pub fn observe(grant: &Primary) -> Result<Witness> {
     let deadline = Instant::now() + Duration::from_secs(20);

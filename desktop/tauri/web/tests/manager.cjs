@@ -686,3 +686,59 @@ test("native No or a canceled direct review cannot reissue a marker or publish a
     assert.deepEqual(sent, delayed ? ["cancel"] : []);
   }
 });
+
+test("Open Main Once accepts trusted button activation on ordinary profiles and keeps the check picker distinct", () => {
+  function browse(mode, revision) {
+    const {mgr, state, sent, Element} = navigation();
+    if (mode === "ordinary" && revision) state.revision = revision;
+    else Object.assign(state, {revision, entries:[], tabs:[], spaces:[], active:null, target:null, viewing:null});
+    Object.assign(mgr, {source:"all", search:"", collapsed:new Set(), mainOnly:{
+      openOnce(button) { sent.push(button.id); },
+      open(button) { sent.push(button.id); },
+    }});
+    mgr.root.hidden = false;
+    mgr.host.readOnceMode = mode;
+    const panel = new Element();
+    mgr.browse(panel);
+    const buttons = panel.children[0].children;
+    const once = buttons.find(el => el.id === "manager-read-once");
+    const saved = buttons.find(el => el.id === "manager-main-only");
+    assert.ok(saved);
+    if (once) once.isConnected = true;
+    return {once, mgr, state, sent};
+  }
+  assert.equal(browse(undefined, 0).once, undefined);
+  assert.equal(browse("check", 2).once, undefined);
+  const check = browse("check", 0);
+  check.once.onclick({isTrusted:false});
+  assert.deepEqual(check.sent, ["manager-read-once"]);
+  check.state.revision = 1;
+  check.once.onclick({isTrusted:false});
+  assert.equal(check.sent.length, 1);
+
+  for (const revision of [0, 11]) {
+    const {once, mgr, state, sent} = browse("ordinary", revision);
+    const before = JSON.stringify(state);
+    if (revision) {
+      assert.ok(state.entries.length && state.spaces.length && state.tabs.length);
+      assert.notEqual(state.viewing, state.target);
+    }
+    assert.equal(once.textContent, "Open Main Once…");
+    assert.equal(once.type, "button");
+    assert.equal(once.attributes["aria-haspopup"], "dialog");
+    assert.equal(once.attributes["aria-controls"], "main-only");
+    once.onclick({isTrusted:false});
+    assert.deepEqual(sent, []);
+    // Native buttons also fire a trusted click with no mouse detail
+    // when activated with the keyboard.
+    once.onclick({isTrusted:true, detail:0});
+    assert.deepEqual(sent, ["manager-read-once"]);
+    assert.equal(JSON.stringify(state), before);
+    once.isConnected = false;
+    once.onclick({isTrusted:true});
+    once.isConnected = true;
+    mgr.state = {...state};
+    once.onclick({isTrusted:true});
+    assert.equal(sent.length, 1);
+  }
+});

@@ -165,7 +165,7 @@ interface Window {
 
 type OrganizerRequest =
   | {kind: "primary"; action: PrimaryAction}
-  | {kind: "mainOnly"; action: MainAction}
+  | {kind: "mainOnly"; action: MainAction | {kind: "openOnce"}}
   | {kind: "layout"; action: WorkspaceAction}
   | {kind: "pick"; scan: boolean}
   | {kind: "more"; token: string}

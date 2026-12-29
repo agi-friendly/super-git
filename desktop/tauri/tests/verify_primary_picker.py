@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import organizer
+import primary_check
 import primary_picker as native
 
 PICK = b"SG_PICK primary\n"
@@ -133,16 +134,53 @@ class PrimaryPickerTests(unittest.TestCase):
         fixture = SimpleNamespace(check=Mock(), tree=PROFILE.parent / "repos/Atlas")
         valid = [{"path": str(fixture.tree)}, {"confirmed": True}]
         picker = native.CheckPicker(fixture, False)
-        results = run_pipe(PICK + (PICK + CONFIRM) * 2, picker, check=True)
-        self.assertEqual(results, [{"path": None}, valid[0], {"confirmed": False}, *valid])
+        review = PICK + (PICK + CONFIRM) * 2
+        replies = [{"path": None}, valid[0], {"confirmed": False}, *valid]
+        self.assertEqual(run_pipe(review, picker, check=True), replies)
+        self.assertEqual(fixture.check.call_count, 5)
+        self.assertEqual(run_pipe(review, picker, check=True), replies)
+        self.assertEqual(fixture.check.call_count, 10)
         self.assertEqual(picker.steps, [])
         picker = native.CheckPicker(fixture, True)
         self.assertEqual(run_pipe(PICK + CONFIRM, picker, check=True), valid)
-        self.assertEqual(fixture.check.call_count, 7)
+        self.assertEqual(fixture.check.call_count, 12)
         for line in (PICK, b"SG_PICK folder\n", b"SG_PICK root\n"):
             with self.assertRaises(ValueError):
                 run_pipe(line, picker, check=True)
         self.assertFalse(self.dialog.called)
+
+    def test_temporary_choice_cannot_authorize_registration_or_save_a_profile(self):
+        fixture = SimpleNamespace(check=Mock(), tree=PROFILE.parent / "repos/Atlas")
+        picker = native.CheckPicker(fixture, False)
+        run_pipe(PICK + (PICK + CONFIRM) * 2, picker, check=True)
+        with self.assertRaises(ValueError):
+            picker.confirm()
+        fixture.check.side_effect = ValueError("Unexpected save before registration.")
+        with self.assertRaisesRegex(ValueError, "Unexpected save"):
+            run_pipe(PICK, picker, check=True)
+        self.assertEqual(len(picker.steps), 5)
+        self.assertFalse(self.dialog.called)
+
+    def test_valid_registered_history_cannot_mask_a_wrong_temporary_page(self):
+        rows = [f"{i:040x}" for i in range(1, 202)]
+        fixture = SimpleNamespace(rows=rows, check_source=Mock(), before="unchanged", saved=None,
+                                  slots=primary_check.Fixture.slots,
+                                  saved_record=Mock(return_value=("receipt", 1, 2)))
+        history = dict(head=rows[0], total=len(rows), warnings=4, locked=1, mode="indexed")
+        pages = [dict(offset=i, shas=rows[i:i + 100]) for i in (0, 100, 0, 200, 0)]
+        registered = dict(history, ok=True, saved=False, pages=pages)
+        temporary = dict(history, pages=pages[:3], cancelled=2)
+        wrong = [pages[0], dict(offset=100, shas=rows[:100]), pages[2]]
+        for invalid in (None, dict(temporary, pages=wrong), dict(temporary, cancelled=1)):
+            with self.assertRaisesRegex(ValueError, "disagrees with Git"):
+                primary_check.Fixture.verify(fixture, dict(registered, temporary=invalid), False)
+        fixture.saved_record.assert_not_called()
+        first = primary_check.Fixture.verify(fixture, dict(registered, temporary=temporary), False)
+        self.assertEqual(first["temporary"], dict(offsets=[0, 100, 0], matches=300, cancelled=2))
+        with self.assertRaisesRegex(ValueError, "disagrees with Git"):
+            primary_check.Fixture.verify(fixture, dict(registered, saved=True, temporary=temporary), True)
+        restart = primary_check.Fixture.verify(fixture, dict(registered, saved=True, temporary=None), True)
+        self.assertIsNone(restart["temporary"])
 
     def test_hidden_flags_cannot_target_an_existing_profile(self):
         for args in (["practice", "--check-primary"], ["organizer", "--large"],

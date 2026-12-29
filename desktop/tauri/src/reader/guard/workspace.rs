@@ -119,6 +119,13 @@ pub(in super::super) struct Layout {
 }
 
 impl Layout {
+    // Keep this presentation hint separate from the decision. A family
+    // error alone never proves that the selected folder is a usable main.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn main_hint(reason: &str) -> bool {
+        matches!(reason, BLOCKED | LINKED_ENDPOINT | LINKED_RECORD)
+    }
+
     pub(in super::super) fn inspect(
         path: &Path,
         expected_admin: Option<&Path>,
@@ -535,3 +542,8 @@ mod tests {
         assert!(Layout::inspect(&linked, Some(&admin), None, true, None).is_err());
     }
 }
+
+// The partial-family metadata model is deliberately not a registration or
+// worker route. It cannot construct a Checkout or authorize a Git command.
+#[cfg(all(test, target_os = "macos"))]
+mod partial_model;
