@@ -29,35 +29,78 @@
     if (!ticket) throw Error("Reopen the current log.");
     return ticket;
   }
-  function bookmarkRequest(request) {
-    const invalid = "Choose one commit in the current log or reopen Bookmarks.";
+  function bookmarkRequest(request, forDraft) {
+    const invalid = forDraft ? "Choose one commit and review the pinned draft."
+      : "Choose one commit in the current log or reopen Bookmarks.";
     function fields(object, ...keys) {
       if (!object || typeof object !== "object" || Array.isArray(object) ||
           Reflect.ownKeys(object).length !== keys.length ||
           !keys.every(key => Object.prototype.hasOwnProperty.call(object, key))) throw Error(invalid);
     }
     const {kind, revision, id} = request ?? {};
-    switch (kind) {
-      case "list": fields(request, "kind"); return {kind};
-      case "save": fields(request, "kind", "revision", "row"); break;
-      case "visit": fields(request, "kind", "revision", "row", "id"); break;
-      case "remove": fields(request, "kind", "revision", "id"); break;
-      default: throw Error(invalid);
+    if (forDraft) {
+      switch (kind) {
+        case "pins": fields(request, "kind"); return {kind};
+        case "attach": fields(request, "kind", "revision", "row", "layout", "target", "token"); break;
+        case "visitPin": fields(request, "kind", "revision", "row", "layout", "target", "token", "id"); break;
+        case "removePin": fields(request, "kind", "revision", "id"); break;
+        default: throw Error(invalid);
+      }
+    } else {
+      switch (kind) {
+        case "list": fields(request, "kind"); return {kind};
+        case "save": fields(request, "kind", "revision", "row"); break;
+        case "visit": fields(request, "kind", "revision", "row", "id"); break;
+        case "retention":
+          fields(request, "kind", "revision", "row", "id", "duration", "setDefault");
+          break;
+        case "remove": fields(request, "kind", "revision", "id"); break;
+        default: throw Error(invalid);
+      }
     }
     if (!Number.isSafeInteger(revision) || revision < 0) throw Error(invalid);
     const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-    if (kind !== "save" && (typeof id !== "string" || !uuid.test(id))) throw Error(invalid);
-    if (kind === "remove") return {kind, revision, id};
-    fields(request.row, "offset", "row");
-    const {offset, row} = request.row;
+    if (kind !== "save" && kind !== "attach" && (typeof id !== "string" || !uuid.test(id))) throw Error(invalid);
+    if (kind === "remove" || kind === "removePin") return {kind, revision, id};
+    const position = request.row;
+    fields(position, "offset", "row");
+    const {offset, row} = position;
     if (!Number.isSafeInteger(offset) || offset < 0 || offset % 100 ||
         !Number.isInteger(row) || row < 0 || row >= 100) throw Error(invalid);
     // A tail page may have fewer than 100 commits. Only a native ticket
-    // paired with an actual row can identify a commit for saving or visiting.
+    // paired with an actual row can identify a commit for a bookmark action.
     const ticket = ticketAt(offset);
     if (typeof ticket !== "string" || row >= pages.get(offset).count) throw Error(invalid);
     const anchor = {ticket, row};
+    if (forDraft) {
+      const {layout, target, token} = request;
+      if (!Number.isSafeInteger(layout) || layout < 0 ||
+          !Number.isInteger(target) || target < 0 || target >= 8192 ||
+          typeof token !== "string" || !/^[0-9a-f]{64}$/.test(token)) throw Error(invalid);
+      const pin = {kind, revision, row:anchor, layout, target, token};
+      return kind === "attach" ? pin : {...pin, id};
+    }
+    if (kind === "retention") {
+      // The native profile owns the clock and expiry, even for explicit edits.
+      const {duration, setDefault} = request;
+      if (!["24h", "3d", "7d", "30d", "forever"].includes(duration) ||
+          typeof setDefault !== "boolean") throw Error(invalid);
+      return {kind, revision, id, row:anchor, duration, setDefault};
+    }
     return kind === "save" ? {kind, revision, row:anchor} : {kind, revision, id, row:anchor};
+  }
+  // A newer bookmark or draft pin request supersedes either view's pending reply.
+  async function reviewBookmark(request, signal, forDraft) {
+    if (!bookmarksEnabled || !session) throw Error("Bookmarks are unavailable in this window.");
+    if (signal.aborted) throw Error("Cancelled.");
+    const mapped = bookmarkRequest(request, forDraft);
+    const owner = session, log = pages;
+    const pending = query("bookmarks", "commit_bookmarks", mapped, signal);
+    const generation = counters.bookmarks;
+    const reply = await pending;
+    if (!bookmarksEnabled || signal.aborted || owner !== session || log !== pages ||
+        generation !== counters.bookmarks) throw Error("Cancelled.");
+    return reply;
   }
   function followRequest(request) {
     const invalid = "Choose 1–32 different rows in the current log.";
@@ -116,18 +159,8 @@
     track: (request, signal) => query("tracking", "track_family", request, signal),
     overview: (request, signal) => query("overview", "overview_tab", request, signal),
     combined: (request, signal) => query("combined", "combined_history", request, signal),
-    async bookmarks(request, signal) {
-      if (!bookmarksEnabled || !session) throw Error("Bookmarks are unavailable in this window.");
-      if (signal.aborted) throw Error("Cancelled.");
-      const mapped = bookmarkRequest(request);
-      const owner = session, log = pages;
-      const pending = query("bookmarks", "commit_bookmarks", mapped, signal);
-      const generation = counters.bookmarks;
-      const reply = await pending;
-      if (!bookmarksEnabled || signal.aborted || owner !== session || log !== pages ||
-          generation !== counters.bookmarks) throw Error("Cancelled.");
-      return reply;
-    },
+    bookmarks: (request, signal) => reviewBookmark(request, signal, false),
+    draftPins: (request, signal) => reviewBookmark(request, signal, true),
     links(request, signal) {
       if (request.row) {
         const {offset, row} = request.row;

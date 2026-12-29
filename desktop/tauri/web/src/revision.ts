@@ -176,7 +176,8 @@ class RevisionPanel {
               private readonly canReadStatistics = false,
               private readonly showPlainTable = false,
               private readonly available = true,
-              private readonly copyFiles?: (selection: LogSelection, files: FileContextSelection) => void) {
+              private readonly copyFiles?: (selection: LogSelection, files: FileContextSelection) => void,
+              private readonly split = false) {
     if (!available) return;
     const controls = revisionNode("div", "", "revision-controls");
     this.details.title = "View changed files, full message and first-parent patch for one selected commit";
@@ -546,6 +547,7 @@ class RevisionPanel {
     if (details.patch) {
       const view = readPatch(patch, details.patch, {
         starts: revisionSections(details), held: this.previewMode === "held",
+        split: this.split && !this.previewMode && !forCopy,
       });
       this.jumpToPatch = view.jump;
       this.body.replaceChildren(meta, message, view.root);
@@ -869,7 +871,7 @@ class RevisionPanel {
     const prefix = (edge.parent ?? "Empty tree") + " → " + edge.revision + "\n" +
       (files.notice ? files.notice + "\n" : "");
     if (files.text) {
-      target.replaceChildren(readPatch(pre, files.text, { prefix, partial: files.partial }).root);
+      target.replaceChildren(readPatch(pre, files.text, { prefix, partial: files.partial, split: this.split }).root);
     } else {
       pre.textContent = prefix;
       target.replaceChildren(pre);

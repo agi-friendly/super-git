@@ -68,7 +68,7 @@ pub(super) struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) bookmarks: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Drafts::is_initial")]
-    drafts: Drafts,
+    pub(super) drafts: Drafts,
     version: u8,
     pub revision: u64,
     // IDs are insertion slots, never positions in a sorted list. A forgotten
@@ -165,6 +165,7 @@ impl State {
                 family: member.family,
                 name: row.name.clone(),
                 branch: row.branch.clone(),
+                checked_head: None,
                 main: row.main,
                 path: row.path.to_str().map(str::to_owned),
                 tracking: if cfg!(target_os = "macos") && row.main && row.scope.is_none() {

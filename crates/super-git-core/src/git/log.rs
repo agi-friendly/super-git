@@ -171,9 +171,8 @@ pub fn read_member_generation(path: &Path, git_dir: &Path) -> io::Result<String>
             return Err(invalid("Expected a local checkout and Git directory."));
         }
         #[cfg(windows)]
-        if windows_identity::directory(dir)?.0.as_os_str() != dir.as_os_str() {
-            return Err(invalid("Use the verified canonical checkout path."));
-        }
+        let generation = windows_identity::exact_generation(dir)?;
+        #[cfg(not(windows))]
         let generation = repository_instance(dir)?;
         if generation.is_empty() {
             return Err(invalid("Cannot verify local directory generation."));

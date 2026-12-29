@@ -135,39 +135,78 @@ A changed log context invalidates a pending choice.
 
 ## Commit bookmarks
 
-In the standard primary **Organizer** or **Manager Practice** window,
-select one loaded Work commit and click **Bookmark**. The profile saves
-it for 24 hours. **Bookmarks…** shows its source, exact scope, full ID
-and expiry. Hover over the label for the original save time. **Remove**
-only removes the local record. The limit is 128 records, including expired
-ones. Repeating a save does not extend the deadline. To start a new
-period, remove the old record and explicitly save again.
+In the primary window of the standard **Organizer** or **Manager Practice**,
+select one loaded Work commit and click **Bookmark**. The initial period is
+24 hours. Open **Bookmarks…** to see the default for new saves and each
+record's checkout, scope, full commit ID and expiry.
 
-To revisit a commit, return to its original checkout and log scope. Load
-the exact row, then choose **Verify & Go**. This checks the loaded page
-again before moving the selection. It cannot fetch, switch a branch,
-open a sibling checkout or scan other histories. A different checkout
-with the same commit is still a different source. The stored ID is not a
-grant. A stale or unavailable row requires a fresh log. The list can still
-remove an unavailable record.
+To change one bookmark, load its commit in the original checkout and log
+scope. Click **Change period…**, choose **24 hours**, **3 days**, **7 days**,
+**30 days** or **Keep forever**, then **Apply**. The preview shows the
+original save time and the resulting expiry in UTC. Each day is exactly
+24 hours from the original save. For example, changing a two-day-old
+bookmark to seven days leaves five days. A period that has already
+elapsed is unavailable.
 
-- A local branch viewed through HEAD can advance while the bookmarked
-  commit remains in the newly verified page on that branch. Detached
-  HEAD, named refs and All Commits require the original snapshot.
-- The native host uses UTC and elapsed time. A detected clock rollback
-  blocks existing records. A bookmark stops working at its original
-  deadline. It may remain listed as expired until explicitly removed.
-  An offline app cannot detect every clock change while closed.
-- Return remains a temporary jump back. A reading hint still follows
-  the latest single selection. Bookmarks do not pin a target, attach
-  anything to a draft, mark a link or advance a checkpoint. F3 still
-  finds the next match. Standalone and secondary logs, Combined and
-  separate trial roles have no bookmark action.
+Check **Set as default for new bookmarks** before applying to use the same
+period for future saves. You can keep the current period and change only
+the default. Other bookmarks keep their own deadlines. Duplicate saves,
+visits, reloads and restarts never extend them. **Remove** only removes
+the local record. Expired records still count toward the limit of 128.
 
-The current build reads older Organizer profiles without bookmarks.
-The first save adds a profile section that older builds may reject even
-after the last removal. Use separate, closed disposable profile copies
-for compatibility checks. No automatic migration is performed.
+**Verify & Go** rechecks a loaded row before selecting it. Both navigation
+and period changes require the original source and fresh page verification.
+A different checkout with the same commit is a different source. Neither
+action can fetch, change branches, open a sibling or scan other histories.
+
+- A local branch viewed through HEAD can advance while the commit remains
+  in the newly verified page on that branch. Detached HEAD, named refs
+  and All Commits require the original snapshot.
+- An expired or clock-blocked record cannot be renewed. **Keep forever**
+  removes the deadline only. A detected UTC reversal also blocks these
+  records. Offline checks cannot detect every clock change.
+- Return, reading hints, pinned targets, drafts, links, checkpoints and
+  F3 keep their existing behavior. Standalone and secondary logs, Combined
+  and separate trial roles have no bookmark action.
+
+The current build reads older profiles with or without 24-hour bookmarks.
+The first explicit period or default change upgrades the bookmark section
+to version 2. An older app may reject it even after the last removal.
+For rollback, keep a separate closed copy from before the change.
+
+## Pin to Draft
+
+Use the primary window of the standard **Organizer** or **Manager Practice**.
+Save a nonblank message in **Draft** for the pinned Work Target. You can
+then switch to another tab or space, even one without the target.
+
+1. Select one loaded commit in Work and click **Pin to Draft…**.
+2. Check the source checkout, scope and full commit ID against the target
+   folder, branch, HEAD and saved message excerpt. Close to cancel or
+   click **Pin for 24 hours** to attach a local reference.
+3. In the message editor, **Show pins** reads the active references for
+   this saved draft. It leaves unsaved text and the selection alone. Edits
+   or the first expiry hide the displayed snapshot. Read it again as needed.
+4. **Draft Pins…** lists all local references. To use **Verify & Go**,
+   return to the original target and load the exact source row in its
+   original scope. **Remove** deletes just that reference.
+
+Each reference lasts 24 hours from the first pin. Editing, reopening,
+repeating a pin or changing the Bookmark default never moves the deadline.
+This first version has a separate 64-reference limit including expired
+and unavailable records. It has no period setting. A clock reversal can
+block a pin just as it can a bookmark.
+
+Saving new text in the same draft keeps the references. Discarding and
+recreating the message, or explicitly restoring it on a changed branch or
+HEAD, leaves the old pins unavailable. They remain removable. Pinning a
+commit never inserts text, changes Work Target, adds a Linked Work entry
+or grants access to another log. The standard build has no commit action.
+
+**Compatibility.** Before a first pin keep a closed profile copy for
+rollback. Pinning adds an identity to the saved draft. Older builds can
+refuse the **entire profile**, even after the last pin is removed. Keep
+the two profiles separate.
 
 ## Selected Files in macOS Practice
 
@@ -320,6 +359,34 @@ profile with two linked families and one standalone checkout. The hidden
 run bypasses the OS picker and uses the same proposal and registration
 controls. Test the real picker, IME, accessibility and native dragging
 separately. No AppKit data is required.
+
+### Compare registered worktree HEADs
+
+In the primary standard Organizer or Manager Practice, go to Manager,
+choose **All Repositories** or **Open Tabs**, then **Worktree HEADs…**.
+Both entry points show all registered checkouts. No folder or history
+is opened by the table.
+
+- Use **Refresh** in Manager to check registered HEADs. A saved label
+  or reading hint alone leaves a row **Not checked**. Failed verification
+  can leave a row **Unavailable**. These are last local observations.
+- For commit details, open a checkout in Work, then return to Manager.
+  The title and **Committer date (UTC)** come from a loaded commit or
+  an exact local branch tip in an open log of the same registered family.
+  Each checkout must have its own HEAD evidence. Unknown time sorts last
+  in either direction. Opening a remote ref does not move checkout HEAD.
+- Sort by **Name**, **Local branch** or **Committer date**. Search names,
+  aliases, paths, branches, subjects or full IDs. Select a row for the
+  original path, full SHA and evidence source. Use Command/Ctrl+F, the
+  arrow keys, Home, End and Escape. Each page holds up to 100 rows.
+- A commit time does not show last use. Working state stays **Unknown**
+  because this view does not inspect files. The table cannot delete,
+  switch or approve a worktree. The separate family inspector still
+  requires the opt-in macOS build.
+
+Only the current window keeps observations. Closing a log may drop commit
+details. Reopening the application requires new checks. The current Work
+log can supply a fresh HEAD even when restoring an older selection.
 
 ### Copy a closed AppKit profile on this Mac
 
@@ -613,12 +680,24 @@ log. Use the second log window for independent navigation.
 
 ### Read a unified diff
 
-Use **Details & Changed Files** or choose a comparison in **Files** history.
-For a supported Git patch, **Old** and **New** identify lines on either
-side of each `@@` header. Additions have only a new number, deletions
-only an old number, and context has both. The original plus, minus, and
-missing-newline markers stay visible. **Raw** toggles the original text.
-No side-by-side pairing or hunk editing is offered.
+Open **Details & Changed Files** for one commit or choose a comparison
+in **Files** history. In the standard primary window each supported patch
+opens in **Unified**. Choose **Split** for a side-by-side view, or **Raw**
+for the original patch text. Press **Raw** again to return to the previous
+view. Mode changes use the current comparison and leave the log alone.
+
+- **Unified** shows the old and new numbers beside the original Git rows.
+- **Split** puts removals on the left and additions on the right. Context
+  appears on both sides with the original numbers. Each change block aligns
+  by position only. A gap has no text or number. A pair does not imply
+  a replacement or a character-level match. Long lines wrap within their
+  column and the two sides scroll together.
+- File headers, mode changes and binary notices span both columns. A
+  missing final newline is marked on the affected side without taking
+  a line number. A trailing CR beside such a marker keeps the original
+  patch in Raw. Metadata-only comparisons have no Split view.
+- The optional trial viewers, secondary logs, working changes and message
+  copy review keep their existing views. No hunk editing is offered.
 
 Use the up and down buttons to step through hunks. With the patch focused,
 Option+Up/Down on macOS or Alt+Up/Down on Windows uses the same local
@@ -644,7 +723,14 @@ another object, invoke Git, select files or change the work target.
   Sparse selections and ambiguous renames retain separate comparisons.
   The new view never interprets missing text as an empty change.
 
-For a synthetic manual example, run `tests/verify_unified_patch.py` with
+For a merge example, create a fresh standard **Manager Practice** profile.
+Add the northern Garden example and open its main checkout. Choose the
+local **split-inspection** branch in the log, select its merge, then
+**Files → 정원 산책로.txt → File History**. Choose either parent and click
+**Split**. The two parents have different lines and lengths. No checkout
+is required. Existing example directories are left untouched.
+
+For a standalone example, run `tests/verify_unified_patch.py` with
 the packaged binary as described below. Open the generated **Coastal
 routes** folder in Workspace. The top commit has three hunks. In Files,
 select the Korean text file and choose File History to compare the

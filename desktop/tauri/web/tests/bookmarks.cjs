@@ -14,9 +14,10 @@ const { outputText } = ts.transpileModule(source, {
 const script = new vm.Script(outputText + "\nCommitBookmarks");
 const sha = "a".repeat(40);
 const created = 1_700_000_000_000;
-const expires = created + 86_400_000;
-const mark = {id: "a", repo: 7, scope: "HEAD", branch: "main", sha, created, expires, status: "saved"};
-const reply = {revision: 4, observed: created + 1000, result: "listed", marks: [mark]};
+const day = 86_400_000;
+const expires = created + day;
+const mark = {id: "a", repo: 7, scope: "HEAD", branch: "main", sha, created, duration: "24h", expires, status: "saved"};
+const reply = {revision: 4, observed: created + 1000, defaultDuration: "24h", result: "listed", marks: [mark]};
 
 function setup(send, offset = 900) {
   const ids = new Map(), calls = [], jumps = [];
@@ -25,10 +26,13 @@ function setup(send, offset = 900) {
       classList: {add() {}}, dataset: {}, children: [], value: "",
       set id(key) { ids.set(key, this); },
       set innerHTML(_) { assert.fail("Never parse a Git ref or repository name as markup"); },
-      setAttribute() {}, addEventListener() {}, closest() { return null; },
+      setAttribute() {}, addEventListener() {}, closest() { return null; }, focus() {},
       showModal() { this.open = true; }, close() { this.open = false; },
       replaceChildren(...nodes) { this.children = nodes; },
-      append(...nodes) { this.children.push(...nodes); },
+      append(...nodes) {
+        for (const n of nodes) n.remove = () => { this.children = this.children.filter(child => child !== n); };
+        this.children.push(...nodes);
+      },
       contains(child) { return this.children.includes(child); },
     };
   }
@@ -40,7 +44,7 @@ function setup(send, offset = 900) {
     static now() { return wall; }
   }
   const document = {createElement: node, body: node(), querySelector() { return otherDialog; }};
-  const window = {setTimeout(fn) { timer = fn; }, clearTimeout() { timer = null; }};
+  const window = {setTimeout(fn, delay) { timer = {fn, delay}; }, clearTimeout() { timer = null; }};
   const Controller = script.runInNewContext({document, window, ui, AbortController, Date: TestDate,
     performance: { now: () => now }});
   const log = {
@@ -61,8 +65,15 @@ function setup(send, offset = 900) {
     (el(name) || button(name)).onclick();
     return controller.settled();
   }
+  function change(duration, setDefault = false) {
+    el("duration").value = duration;
+    el("duration").onchange();
+    el("set-default").checked = setDefault;
+    el("set-default").onchange();
+  }
   return {controller, log, state, calls, jumps, press, el, row, button,
-    search: ui("search"), suspend() { otherDialog = node(); }, advance(ms) { now += ms; timer?.(); },
+    change, delay() { return timer?.delay; },
+    search: ui("search"), suspend() { otherDialog = node(); }, advance(ms) { now += ms; timer?.fn(); },
     wall(ms) { wall += ms; }};
 }
 
@@ -158,6 +169,8 @@ test("same SHA on another checkout, scope or branch never grants a jump", async 
     const p = setup(() => ({...reply, marks: [{...mark, ...item}]}));
     await p.press("list");
     assert.ok(p.button("go").disabled);
+    assert.ok(p.button("edit").disabled);
+    await p.press("edit");
     await p.press("go");
     assert.equal(p.calls.length, 1);
     assert.deepEqual(p.jumps, []);
@@ -295,5 +308,257 @@ test("restoring focus on close must not reveal a row after a synchronous tab swi
     p.log.revision++;
   };
   await p.press("go");
+  assert.deepEqual(p.jumps, []);
+});
+
+const week = {...mark, duration: "7d", expires: created + 7 * day};
+const forever = {...mark, duration: "forever", expires: null};
+const updated = {...reply, revision: 5, result: "updated", marks: [week]};
+
+async function edit(p) {
+  await p.press("list");
+  assert.equal(p.button("edit").disabled, false);
+  await p.press("edit");
+  assert.equal(p.el("set-default").checked, false);
+  assert.equal(p.el("apply").disabled, true);
+}
+
+test("retention uses the bookmarked row even when a different row is selected and never navigates", async () => {
+  for (const setDefault of [false, true]) {
+    const other = {...mark, id: "other", sha: "0".repeat(40)};
+    const p = setup(req => req.kind === "list" ? {...reply, marks: [mark, other]} :
+      {...updated, defaultDuration: setDefault ? "7d" : "24h", marks: [week, other]});
+    p.log.active = 0;
+    p.log.selected = new Set([other.sha]);
+    await edit(p);
+    assert.deepEqual(p.el("duration").children.map(option => option.value), ["24h", "3d", "7d", "30d", "forever"]);
+    p.change("7d", setDefault);
+    assert.equal(p.el("apply").disabled, false);
+    assert.equal(p.el("deadline").textContent, "Expires 2023-11-21 22:13:20.000 UTC");
+    assert.equal(p.calls.length, 1);
+    const old = p.el("apply");
+    await p.press("apply");
+    old.onclick();
+    assert.deepEqual(p.calls.map(call => call.request), [
+      {kind: "list"}, {kind: "retention", revision: 4, id: "a", row: {offset: 1000, row: 5}, duration: "7d", setDefault},
+    ]);
+    assert.match(p.el("default").textContent, setDefault ? /7 days/ : /24 hours/);
+    assert.match(p.el("message").textContent, /saved/i);
+    assert.equal(p.el("rows").children[1].dataset.status, "saved");
+    assert.match(p.el("rows").children[1].children[0].children.at(-1).textContent, /2023-11-15 22:13:20.000 UTC/);
+    assert.equal(p.log.active, 0);
+    assert.equal(p.state.target, 2);
+    assert.equal(p.state.revision, 42);
+    assert.deepEqual(p.jumps, []);
+  }
+});
+
+test("cancel discards the choice and default checkbox, detached controls cannot change a reopened editor", async () => {
+  const p = setup(() => reply);
+  await edit(p);
+  p.change("3d", true);
+  const old = p.el("apply");
+  await p.press("cancel");
+  assert.equal(p.button("go").disabled, false);
+  await p.press("edit");
+  assert.equal(p.el("duration").value, "24h");
+  assert.equal(p.el("set-default").checked, false);
+  old.onclick();
+  const another = p.el("apply");
+  p.change("forever", true);
+  await p.press("close");
+  await edit(p);
+  another.onclick();
+  assert.deepEqual(p.calls.map(c => c.request.kind), ["list", "list"]);
+});
+
+test("a changed preference can keep the original expiry and repeating Save never requests an extension", async () => {
+  const existing = {...reply, marks: [week]};
+  const p = setup(req => req.kind === "list" ? existing :
+    {...updated, defaultDuration: "7d", result: req.kind === "retention" ? "updated" : "exists"});
+  await edit(p);
+  p.change("7d", true);
+  assert.equal(p.el("apply").disabled, false);
+  await p.press("apply");
+  assert.match(p.el("default").textContent, /7 days/);
+  await p.press("close");
+  await p.press("save");
+  assert.match(p.el("feedback").textContent, /Already bookmarked.*unchanged/);
+  assert.deepEqual(p.calls[2].request, {kind: "save", revision: 5, row: {offset: 1000, row: 5}});
+  const restart = setup(req => ({...existing, defaultDuration: "7d", result: req.kind === "list" ? "listed" : "saved"}));
+  await restart.press("save");
+  assert.equal(restart.el("feedback").textContent, "Bookmarked for 7 days");
+});
+
+test("an invalid destination or elapsed shortening is disabled at the exact UTC boundary", async () => {
+  const p = setup(() => ({...reply, marks: [week], observed: expires - 1}));
+  await edit(p);
+  p.change("24h", true);
+  assert.equal(p.el("apply").disabled, false);
+  assert.equal(p.delay(), 1);
+  p.advance(1);
+  assert.equal(p.el("duration").children[0].disabled, true);
+  assert.match(p.el("deadline").textContent, /Already passed/);
+  assert.equal(p.el("apply").disabled, true);
+  await p.press("apply");
+  p.change("constructor", true);
+  await p.press("apply");
+  p.change("3d");
+  assert.equal(p.el("apply").disabled, false);
+  p.wall(2 * day + 1);
+  await p.press("apply");
+  assert.equal(p.el("apply").disabled, true);
+  assert.equal(p.calls.length, 1);
+});
+
+test("editing cannot revive an expiring mark or escape an observed wall clock rollback", async () => {
+  for (const delta of [1, -1]) {
+    const p = setup(() => ({...reply, observed: expires - 1}));
+    await edit(p);
+    p.change("forever", true);
+    p.wall(delta);
+    await p.press("apply");
+    assert.equal(p.row().dataset.status, delta < 0 ? "clock" : "expired");
+    assert.equal(p.el("apply").disabled, true);
+    assert.equal(p.calls.length, 1);
+  }
+});
+
+test("a 30-day deadline re-arms within the webview timer limit without a native poll", async () => {
+  const p = setup(() => ({...reply, marks: [{...mark, duration: "30d", expires: created + 30 * day}]}));
+  await p.press("list");
+  const limit = 2_147_483_647;
+  assert.equal(p.delay(), limit);
+  p.advance(limit);
+  assert.equal(p.row().dataset.status, "saved");
+  assert.equal(p.delay(), 30 * day - limit - 1000);
+  p.advance(p.delay());
+  assert.equal(p.row().dataset.status, "expired");
+  assert.equal(p.delay(), undefined);
+  assert.equal(p.calls.length, 1);
+});
+
+test("Keep forever schedules no expiry on the list, but still requires clock evidence", async () => {
+  const p = setup(() => ({...reply, marks: [forever], defaultDuration: "forever"}));
+  await p.press("list");
+  assert.equal(p.delay(), undefined);
+  assert.match(p.el("default").textContent, /Keep forever/);
+  assert.match(p.row().children[0].children.at(-1).textContent, /No expiry/);
+  p.wall(-1);
+  await p.press("edit");
+  await p.press("go");
+  assert.equal(p.calls.length, 1);
+  assert.equal(p.row().dataset.status, "clock");
+  assert.equal(p.el("editor"), undefined);
+  for (const bad of [{...mark, expires: null}, {...forever, expires}, {...mark, duration: "other"}]) {
+    const q = setup(() => ({...reply, marks: [bad]}));
+    await q.press("list");
+    assert.ok(q.button("edit").disabled);
+    assert.ok(q.button("go").disabled);
+  }
+});
+
+test("other bookmarks expiring leave the pending period choice local and untouched", async () => {
+  const p = setup(() => ({...reply, marks: [forever, {...mark, id: "other"}], observed: expires - 1}));
+  await edit(p);
+  p.change("3d", true);
+  p.advance(1);
+  assert.equal(p.el("rows").children[1].dataset.status, "expired");
+  assert.equal(p.el("duration").value, "3d");
+  assert.equal(p.el("set-default").checked, true);
+  assert.equal(p.el("apply").disabled, false);
+  assert.equal(p.calls.length, 1);
+});
+
+test("editing a stale row never sends a request, including while a different row is selected", async () => {
+  for (const invalidate of [
+    p => { p.log.rows[105] = {sha}; }, p => { p.log.rows[105].sha = "b".repeat(40); },
+    p => { p.log.branch = "other"; }, p => { p.log.scope = "refs/heads/main"; },
+    p => { p.state.entries[0].available = false; }, p => { p.state.viewing = 2; },
+    p => { p.log.revision++; }, p => { p.state.revision++; }, p => { p.log.offset += 100; },
+    p => { p.log.repo.identity = "another"; }, p => { p.log.selected.clear(); },
+    p => { p.search.value = "other"; }, p => { p.suspend(); },
+  ]) {
+    const p = setup(() => reply);
+    p.log.active = 0;
+    p.log.selected = new Set([p.log.rows[0].sha]);
+    await edit(p);
+    p.change("7d");
+    invalidate(p);
+    await p.press("apply");
+    assert.equal(p.calls.length, 1);
+    assert.deepEqual(p.jumps, []);
+  }
+});
+
+test("lost, rejected, expired or mismatched updates are never presented as success or automatically retried", async () => {
+  for (const result of [null, {...reply, marks: [{...mark, status: "clock"}]},
+    {...updated, revision: 4}, {...updated, revision: 6}, {...updated, observed: reply.observed - 1},
+    {...updated, defaultDuration: "7d"}, {...updated, marks: []}, {...updated, marks: [{...week, repo: 2}]},
+    {...updated, marks: [{...week, sha: "b".repeat(40)}]}, {...updated, marks: [forever]},
+    {...updated, marks: [{...week, created: created + 1, expires: week.expires + 1}]},
+    {...updated, marks: [{...week, expires: week.expires + 1}]}, {...updated, observed: week.expires}]) {
+    const p = setup(req => {
+      if (req.kind === "list") return reply;
+      if (!result) throw Error("private write error");
+      return result;
+    });
+    await edit(p);
+    p.change("7d");
+    await p.press("apply");
+    assert.match(p.el("message").textContent, /unavailable/i);
+    assert.doesNotMatch(p.el("message").textContent, /private/);
+    assert.equal(p.calls.length, 2);
+    assert.deepEqual(p.jumps, []);
+  }
+});
+
+test("an edit decided before expiry can return after the old deadline without a second attempt", async () => {
+  let answer;
+  const p = setup(req => req.kind === "list" ? {...reply, observed: expires - 20} :
+    new Promise(resolve => { answer = resolve; }));
+  await edit(p);
+  p.change("7d", true);
+  const sent = p.press("apply");
+  p.advance(25);
+  answer({...updated, observed: expires - 1, defaultDuration: "7d"});
+  await sent;
+  assert.match(p.el("message").textContent, /Review the current period/);
+  assert.match(p.el("default").textContent, /7 days/);
+  assert.match(p.row().children[0].children.at(-1).textContent, /7 days/);
+  assert.equal(p.calls.length, 2);
+  assert.deepEqual(p.jumps, []);
+});
+
+test("a listed response after storage delay displays the current record without claiming success or retrying", async () => {
+  const p = setup(req => req.kind === "list" ? reply : {...updated, result: "listed", defaultDuration: "7d"});
+  await edit(p);
+  p.change("7d", true);
+  await p.press("apply");
+  assert.match(p.el("message").textContent, /Review the current period and default/);
+  assert.match(p.el("default").textContent, /7 days/);
+  assert.match(p.row().children[0].children.at(-1).textContent, /7 days/);
+  assert.equal(p.calls.length, 2);
+  assert.deepEqual(p.jumps, []);
+});
+
+test("an in-flight update is one-shot, a tab switch discards its eventual reply", async () => {
+  let answer;
+  const p = setup(req => req.kind === "list" ? reply : new Promise(ok => { answer = ok; }));
+  await edit(p);
+  p.change("7d", true);
+  const done = p.press("apply");
+  p.el("apply").onclick();
+  p.controller.close();
+  assert.equal(p.el("dialog").open, true);
+  p.state.viewing = 2;
+  p.controller.refresh();
+  assert.ok(p.calls[1].signal.aborted);
+  p.state.viewing = 7;
+  await p.press("list");
+  answer({...updated, defaultDuration: "7d"});
+  await done;
+  assert.match(p.el("default").textContent, /24 hours/);
+  assert.deepEqual(p.calls.map(c => c.request.kind), ["list", "retention", "list"]);
   assert.deepEqual(p.jumps, []);
 });

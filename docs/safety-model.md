@@ -19,6 +19,15 @@ Each window uses a separate session. Changing a viewing scope grants no
 authority to pin a target or mutate Git. Status is unavailable. A cached
 remote-tracking ref says nothing about current server state.
 
+The standard [worktree HEAD table](../desktop/tauri/README.md#compare-registered-worktree-heads)
+projects local results from existing checks and authorized log pages.
+A registered folder requires its own checked branch and tip. Never derive
+a checkout's HEAD from a reading hint, another member, a tracking ref or
+a selected commit. A failed read has no replacement evidence. Recheck a
+registered slot through the existing controls. The table grants no family
+traversal, working status, reachability, transfer, navigation or cleanup.
+Dates describe commits only. Unchecked working files remain unknown.
+
 The separate [branch inspector](../desktop/tauri/branch-practice/README.md)
 uses a generated family and a private home. It compares the sealed example
 before and after inspection and rejects stale or outside family metadata.
@@ -319,7 +328,17 @@ Preserve exact paths for dedicated path copying. Keep keyboard commands
 out of an active input composition. The Manager's **Forget** command
 requires its own confirmation and never deletes a folder.
 
-### Temporary commit bookmarks
+### Reading a side-by-side comparison
+
+Split reuses the current verified commit patch or chosen file history
+edge. It accepts no path, command or revision from a visual row. Changing
+views cannot start an object read, export, select a working file or
+authorize staging. Keep existing parser budgets, native byte limits and
+partial-result notices. Inputs with unsupported framing, uncertain line
+endings or incomplete hunk counts stay raw. Never assign line numbers to
+gaps, file metadata, binary notices or missing newline markers.
+
+### Commit bookmarks
 
 Only the primary standard Organizer can persist a [commit bookmark](../desktop/tauri/README.md#commit-bookmarks).
 Use native session and page grants for the exact viewed checkout, scope,
@@ -331,20 +350,53 @@ evidence for named and aggregate histories and detached HEAD. A bookmark
 cannot start a lookup beyond the user's loaded selection or confer write
 permission. A list entry is not a successful live verification.
 
-Apply a fixed 86,400,000 ms lifetime from the original native UTC save.
-Observe UTC and monotonic elapsed time, recheck before publication, and
-persist expiry or detected rollback without renewing any record. With
-bookmarks present, persist the observed UTC floor and all deadline
-transitions before a cancellable row check. A failed or canceled worker
-may never publish. After a storage wait, a new expiry on either the
-requested row or another record cancels dispatch or navigation and
-requires a fresh action. A list may also advance the clock floor.
-Fail closed on malformed
-data, unverified storage, unsafe time or a lost write. The checksum detects
-accidental damage, not a malicious local writer. An offline profile cannot
-prove elapsed time across arbitrary system clock changes or replacement
-with an older copy. Expiry prevents use, not physical retention of the
-entry. Keep old profile copies separate for rollback.
+Require the same fresh row proof for a period edit as for a visit. Accept
+only one, three, seven or thirty elapsed days of 86,400,000 ms each, or
+explicit indefinite retention. Keep the original native UTC save time.
+Reject elapsed choices and settle the old deadline before applying an edit.
+The decision time is the native recheck after row verification. An accepted
+edit may finish syncing after the old deadline. Only an explicit request
+can also set the default for future saves in the same replacement.
+
+Use UTC and monotonic elapsed time. Before dispatching a cancellable row
+check, persist the observed UTC floor and terminal transitions for existing
+marks. A failed or canceled worker may never publish. Recheck after storage.
+A newly observed expiry or clock reversal then requires another save of
+terminal states and cancels dispatch or navigation. A list can advance the
+floor. A higher post-save UTC observation alone remains in memory until
+the next save. Restart can miss a reversal within that gap.
+
+Fail closed on malformed data, unverified storage, unsafe time or a lost
+write. The checksum detects accidental damage. A malicious local writer,
+an older profile copy or arbitrary clock changes while offline are outside
+this guarantee. Expiry blocks use while the entry remains until removal.
+Keep older profile copies separate for rollback.
+
+### Pin to Draft
+
+Only a saved, editable, nonblank draft on the actual pinned checkout can
+receive a commit reference. Use the primary Organizer bookmark gate and
+the same source proof as a visit. Resolve the destination from the native
+Work Target, including one outside the current tabs. Verify the layout,
+source ticket, target generation, branch, HEAD, draft token and pin revision.
+Reject a changed grant, stale request, canceled worker or a different saved
+draft, even when the displayed text and commit ID match. The two Git reads
+are independent observations. They do not lock external editors or refs.
+
+The host owns the ID, clock and 24-hour deadline. Pin records share the
+bookmark time floor, cancellation checks and offline clock limits.
+Keep them separate from commit lines, reading hints, marked links,
+stage decisions and receipts. Nothing about a commit result renews
+a pin. Repeating a pin cannot extend or revive it. Removal uses the
+record ID and pin revision without opening Git. A reference may remain
+visible as expired, detached or unavailable. Only the exact loaded row
+may become a navigation target.
+
+The profile contains local plaintext metadata. The first attachment
+adds a field to the draft and a versioned reference list. Old versions
+may reject the whole profile. Use separate pre-pin copies for rollback.
+A corrupt reference list blocks its use without preventing recovery of
+the saved message. No automatic migration of existing profiles takes place.
 
 ### Browsing references
 

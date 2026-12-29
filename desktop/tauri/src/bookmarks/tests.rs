@@ -1,4 +1,6 @@
 use super::*;
+mod draft_pins;
+mod periods;
 use crate::workspace::Action;
 use std::{fs, path::Path};
 use tempfile::tempdir;
@@ -81,7 +83,7 @@ fn same_key_does_not_renew_and_deadline_survives_restart_and_rollback() {
             .unwrap(),
         "exists"
     );
-    assert_eq!(state.marks[0].expires, expires);
+    assert_eq!(state.marks[0].expires, Some(expires));
     assert_eq!(
         state
             .apply(&visit(&id), Some(key()), &sample(expires - 1))
@@ -285,7 +287,7 @@ fn limits_revision_and_proof_tampering_fail_closed() {
     record["data"]["marks"][0]["expires"] = serde_json::json!(START + clock::TTL_MS + 1);
     assert!(Bookmarks::load(Some(&record)).is_err());
     let mut malformed = single();
-    malformed.marks[0].expires += 1;
+    *malformed.marks[0].expires.as_mut().unwrap() += 1;
     assert!(malformed.encode().is_err());
 }
 
@@ -393,7 +395,7 @@ fn stored_deadlines_and_failed_clock_proofs_block_worker_dispatch_after_reopen()
         let mut ws = Workspace::open(&dir).unwrap();
         let listed = publish(&mut ws, &Request::List {}, None).unwrap();
         assert_eq!(listed.marks[0].status, expected);
-        assert_eq!(listed.marks[0].expires, created + clock::TTL_MS);
+        assert_eq!(listed.marks[0].expires, Some(created + clock::TTL_MS));
         assert_eq!(listed.revision, 1);
         assert_eq!(ws.snapshot().revision, 2);
         let removed = publish(&mut ws, &Request::Remove { revision: 1, id }, None).unwrap();
@@ -480,7 +482,7 @@ fn canceled_other_row_cannot_revive_a_seen_expiry_on_restart() {
         "listed"
     );
     assert_eq!(saved.marks[0].status, Status::Expired);
-    assert_eq!(saved.marks[0].expires, created + clock::TTL_MS);
+    assert_eq!(saved.marks[0].expires, Some(created + clock::TTL_MS));
     assert_eq!(saved.revision, 1);
     assert_eq!(saved.marks.len(), 1);
     assert!(saved.high_water_ms >= observed);
@@ -597,7 +599,7 @@ fn new_floor_is_durable_before_a_canceled_read_and_stale_storage_refuses_dispatc
     let stored = ws.bookmarks().unwrap();
     assert!(stored.high_water_ms >= now);
     assert_eq!(stored.marks[0].created, now - 60_000);
-    assert_eq!(stored.marks[0].expires, now - 60_000 + clock::TTL_MS);
+    assert_eq!(stored.marks[0].expires, Some(now - 60_000 + clock::TTL_MS));
     assert_eq!(stored.marks[0].status, Status::Saved);
     let file = dir.join("workspace.json");
     let mut foreign = fs::read(&file).unwrap();

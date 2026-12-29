@@ -241,6 +241,12 @@ pub(super) fn checked(path: &Path, read: bool) -> io::Result<(PathBuf, File, Ide
     Ok((held.canonical, held.file, held.identity))
 }
 
+// Count actual traversals in native tests without adding release telemetry.
+#[cfg(test)]
+thread_local! {
+    static WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 // Read/list handles pin each verified directory during its next child open.
 // The ordinary directory lookup can normalize DOS/case spellings, while
 // read_exact requires the recorded canonical spelling at every component.
@@ -250,6 +256,8 @@ fn checked_with(
     exact: bool,
     mut after_component: impl FnMut(&Path, &File),
 ) -> io::Result<Held> {
+    #[cfg(test)]
+    WALKS.with(|count| count.set(count.get() + 1));
     let mut parts = path.components();
     let drive = match parts.next() {
         Some(Component::Prefix(p)) => match p.kind() {
@@ -528,20 +536,95 @@ pub(super) fn same_directory(a: &Path, b: &Path) -> bool {
 }
 
 pub(super) fn generation(path: &Path) -> io::Result<String> {
-    use sha2::{Digest, Sha256};
     let (_, id) = directory(path)?;
+    Ok(generation_from(&id))
+}
+
+// The canonical spelling and member ID must describe the same directory.
+// Reopening by name would discard the first handle and walk every ancestor
+// again. Retain the entire chain through the final identity and path checks.
+pub(super) fn exact_generation(path: &Path) -> io::Result<String> {
+    let held = checked_with(path, false, true, |_, _| {})?;
+    if !held.identity.directory
+        || held.canonical.as_os_str() != path.as_os_str()
+        || info(&held.file)? != held.identity
+        || offline(&held.file)?
+        || final_path(&held.file)?.as_os_str() != path.as_os_str()
+    {
+        return Err(invalid("Use the verified canonical checkout path."));
+    }
+    Ok(generation_from(&held.identity))
+}
+
+fn generation_from(id: &Identity) -> String {
+    use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
     hash.update(b"super-git.windows-read-instance.v1\0");
     hash.update(id.volume.to_be_bytes());
     hash.update(id.id);
     hash.update(id.created.to_be_bytes());
-    Ok(format!("sha256:{:x}", hash.finalize()))
+    format!("sha256:{:x}", hash.finalize())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::windows::ffi::OsStrExt;
+
+    #[test]
+    fn exact_member_uses_one_fresh_walk_per_coordinate_with_legacy_bytes() {
+        use super::super::read_member_generation;
+        use sha2::{Digest, Sha256};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let folder = root.join("Garden 한글");
+        let admin = root.join("Administration");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::create_dir(&admin).unwrap();
+
+        // Reproduce the previous two independent lookups for each field.
+        // Passing the same directory twice remains two observations, as in
+        // the Manager path gate. No observation carries over to a new call.
+        for second in [&admin, &folder] {
+            WALKS.with(|n| n.set(0));
+            let mut expected = Sha256::new();
+            expected.update(b"super-git.family.member.v1");
+            for path in [&folder, second] {
+                let (canonical, _) = directory(path).unwrap();
+                assert_eq!(canonical.as_os_str(), path.as_os_str());
+                // Keep the old instance encoding independent of the new helper.
+                let (_, id) = directory(path).unwrap();
+                let mut instance = Sha256::new();
+                instance.update(b"super-git.windows-read-instance.v1\0");
+                instance.update(id.volume.to_be_bytes());
+                instance.update(id.id);
+                instance.update(id.created.to_be_bytes());
+                let prior = format!("sha256:{:x}", instance.finalize());
+                for field in [path.as_os_str().as_encoded_bytes(), prior.as_bytes()] {
+                    expected.update((field.len() as u64).to_be_bytes());
+                    expected.update(field);
+                }
+            }
+            assert_eq!(WALKS.with(|n| n.replace(0)), 4);
+            let expected = format!("sha256:{:x}", expected.finalize());
+            for _ in 0..2 {
+                assert_eq!(read_member_generation(&folder, second).unwrap(), expected);
+                assert_eq!(WALKS.with(|n| n.replace(0)), 2);
+            }
+        }
+        let original = read_member_generation(&folder, &admin).unwrap();
+        let alias = root.join("garden 한글");
+        assert!(read_member_generation(&alias, &admin).is_err());
+        assert!(read_member_generation(&admin, &alias).is_err());
+        let file = root.join("ordinary");
+        std::fs::write(&file, b"fixture").unwrap();
+        assert!(read_member_generation(&file, &admin).is_err());
+        std::fs::rename(&admin, root.join("Retained")).unwrap();
+        std::fs::create_dir(&admin).unwrap();
+        assert_ne!(original, read_member_generation(&folder, &admin).unwrap());
+        assert!(super::super::worktree_generation(&folder, &admin).is_err());
+    }
 
     #[test]
     fn canonical_handle_identity_and_replacement() {
@@ -552,11 +635,15 @@ mod tests {
         assert!(same_directory(&original, &canonical));
         let slash = PathBuf::from(original.to_str().unwrap().replace('\\', "/"));
         assert!(same_directory(&original, &slash));
+        assert!(exact_generation(&slash).is_err());
+        let stable = exact_generation(&canonical).unwrap();
+        assert_eq!(stable, generation(&canonical).unwrap());
         let moved = root.path().join("Retained-original");
         std::fs::rename(&original, &moved).unwrap();
         std::fs::create_dir(&original).unwrap();
         let (_, second) = directory(&original).unwrap();
         assert_ne!(first.id, second.id);
+        assert_ne!(stable, exact_generation(&canonical).unwrap());
         assert!(!same_directory(&original, &moved));
     }
 
@@ -598,6 +685,7 @@ mod tests {
         });
         assert!(result.is_err());
         assert!(read_exact(&parent.join("marker")).is_err());
+        assert!(exact_generation(&parent).is_err());
         std::fs::remove_dir(&parent).unwrap(); // only the synthetic junction
         assert_eq!(std::fs::read(outside.join("marker")).unwrap(), b"unrelated");
         assert!(moved.is_dir());

@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 use super::{Checkout, INVALID};
 use crate::reader::Repository;
@@ -14,6 +15,9 @@ const MAX_TEXT: usize = 1024 * 1024;
 const FULL: &str =
     "This workspace can store up to 1,024 drafts and 1 MiB of messages and branch names.";
 const STALE: &str = "The draft or Work Target changed. Reopen the draft to review it.";
+const NO_MESSAGE: &str = "Save a nonblank draft for the Work Target before pinning a commit.";
+const INVALID_REFERENCE: &str =
+    "Cannot verify the saved draft reference. The message is still available.";
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -36,6 +40,16 @@ pub struct DraftView {
 }
 
 impl DraftView {
+    pub fn pin_token(&self) -> Result<&str, String> {
+        if self
+            .review_message()?
+            .is_none_or(|text| text.trim().is_empty())
+        {
+            return Err(NO_MESSAGE.into());
+        }
+        Ok(&self.token)
+    }
+
     pub fn review_message(&self) -> Result<Option<&str>, String> {
         if self.mode != Mode::Editable {
             return Err(STALE.into());
@@ -91,6 +105,24 @@ struct Draft {
     instance: String,
     basis: Basis,
     message: String,
+    // Older drafts have no reference identity until the first explicit pin.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "read_reference_id"
+    )]
+    reference_id: Option<String>,
+}
+
+// A malformed optional reference must neither lock away the message nor
+// look like a legacy draft that can be assigned a new reference identity.
+fn read_reference_id<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<String>, D::Error> {
+    Ok(Some(match serde_json::Value::deserialize(input)? {
+        serde_json::Value::String(id) => id,
+        _ => String::new(),
+    }))
 }
 
 impl Draft {
@@ -127,6 +159,75 @@ impl Drafts {
 
     pub(super) fn contains(&self, target: usize) -> bool {
         self.records.iter().any(|draft| draft.target == target)
+    }
+
+    // Reject stale editor observations before starting a worker. The stored
+    // basis alone cannot prove that HEAD is still current at publication.
+    pub(super) fn check_reference_token(
+        &self,
+        target: usize,
+        checkout: &Checkout,
+        token: &str,
+    ) -> Result<(), String> {
+        let saved = self
+            .records
+            .iter()
+            .find(|row| row.target == target)
+            .ok_or(STALE)?;
+        let view = self.view(target, checkout, Some(saved.basis.clone()))?;
+        if view.pin_token()? != token {
+            return Err(STALE.into());
+        }
+        if saved.reference_id.is_some() && self.reference_id(target).is_none() {
+            return Err(INVALID_REFERENCE.into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn reference_id(&self, target: usize) -> Option<&str> {
+        let draft = self.records.iter().find(|row| row.target == target)?;
+        let id = draft.reference_id.as_deref()?;
+        let uuid = Uuid::try_parse(id).ok()?;
+        if uuid.get_version_num() != 4
+            || uuid.get_variant() != uuid::Variant::RFC4122
+            || uuid.to_string() != id
+            || self
+                .records
+                .iter()
+                .any(|row| row.target != target && row.reference_id.as_deref() == Some(id))
+        {
+            return None;
+        }
+        Some(id)
+    }
+
+    // Only the verified attachment transaction assigns this ID, on the
+    // profile copy that will also carry the new reference.
+    pub(super) fn ensure_reference_id(&mut self, target: usize) -> Result<String, String> {
+        let index = self
+            .records
+            .iter()
+            .position(|draft| draft.target == target)
+            .ok_or(NO_MESSAGE)?;
+        if self.records[index].message.trim().is_empty() {
+            return Err(NO_MESSAGE.into());
+        }
+        if self.records[index].reference_id.is_some() {
+            return self
+                .reference_id(target)
+                .map(str::to_owned)
+                .ok_or_else(|| INVALID_REFERENCE.into());
+        }
+        let id = Uuid::new_v4().to_string();
+        if self
+            .records
+            .iter()
+            .any(|row| row.reference_id.as_deref() == Some(id.as_str()))
+        {
+            return Err(INVALID_REFERENCE.into());
+        }
+        self.records[index].reference_id = Some(id.clone());
+        Ok(id)
     }
 
     pub(super) fn validate<'a>(
@@ -167,12 +268,24 @@ impl Drafts {
         };
         // Compare exactly the observation shown in the editor. The token is
         // only a stale-edit check, never a substitute for native verification.
-        let data =
-            serde_json::to_vec(&("draft.v1", self.revision, target, checkout, &current, saved))
-                .map_err(|_| INVALID)?;
+        // A pin does not edit text. Keep the v1 editor proof unchanged so
+        // adding a reference cannot invalidate a pending save.
+        let editor = saved.map(|draft| Draft {
+            reference_id: None,
+            ..draft.clone()
+        });
+        let data = serde_json::to_vec(&(
+            "draft.v1",
+            self.revision,
+            target,
+            checkout,
+            &current,
+            &editor,
+        ))
+        .map_err(|_| INVALID)?;
         Ok(DraftView {
             target,
-            message: saved.map_or_else(String::new, |draft| draft.message.clone()),
+            message: editor.map_or_else(String::new, |draft| draft.message),
             saved: saved.is_some(),
             basis,
             current,
@@ -229,6 +342,16 @@ impl Drafts {
 
         let revision = self.revision.checked_add(1).ok_or(INVALID)?;
         let replacement = if let Some(message) = message {
+            // Restoring text on a different HEAD or branch starts a new
+            // draft. Only an ordinary edit keeps its existing references.
+            let reference_id = if view.mode == Mode::Editable {
+                self.records
+                    .iter()
+                    .find(|row| row.target == target)
+                    .and_then(|row| row.reference_id.clone())
+            } else {
+                None
+            };
             let draft = Draft {
                 target,
                 member_id: checkout.member_id.clone(),
@@ -236,6 +359,7 @@ impl Drafts {
                 instance: checkout.instance.clone(),
                 basis: view.current.clone().ok_or(STALE)?,
                 message,
+                reference_id,
             };
             let others = self.records.iter().filter(|row| row.target != target);
             if others.clone().count() >= MAX_RECORDS
@@ -294,6 +418,170 @@ mod tests {
         Save {
             token: token.into(),
             message: message.into(),
+        }
+    }
+
+    fn edit(
+        drafts: &mut Drafts,
+        checkout: &Checkout,
+        repo: &Repository,
+        message: &str,
+    ) -> DraftView {
+        let prior = open(drafts, checkout, repo);
+        drafts
+            .apply(repo.id, checkout, Some(repo), save(&prior.token, message))
+            .unwrap()
+    }
+
+    #[test]
+    fn pin_requires_a_saved_nonblank_editable_draft() {
+        let (checkout, mut repo) = member(0);
+        let mut drafts = Drafts::default();
+        assert!(open(&mut drafts, &checkout, &repo).pin_token().is_err());
+        assert!(drafts.ensure_reference_id(0).is_err());
+        assert!(edit(&mut drafts, &checkout, &repo, "\t\u{3000}\n")
+            .pin_token()
+            .is_err());
+        assert!(drafts.ensure_reference_id(0).is_err());
+        let saved = edit(&mut drafts, &checkout, &repo, " kept ");
+        assert_eq!(saved.pin_token().unwrap(), saved.token);
+        assert!(drafts
+            .apply(0, &checkout, None, Open {})
+            .unwrap()
+            .pin_token()
+            .is_err());
+        repo.head = Some("b".repeat(40));
+        assert!(open(&mut drafts, &checkout, &repo).pin_token().is_err());
+        assert!(drafts.reference_id(0).is_none());
+    }
+
+    #[test]
+    fn pin_keeps_the_editor_token_and_identity_survives_edits_and_reload() {
+        let (a, first) = member(0);
+        let (b, second) = member(1);
+        let mut drafts = Drafts::default();
+        edit(&mut drafts, &b, &second, "unrelated");
+        let shown = edit(&mut drafts, &a, &first, "  한글\r\n");
+        let legacy = serde_json::to_value(&drafts).unwrap();
+        for record in legacy["records"].as_array().unwrap() {
+            assert!(record.get("reference_id").is_none());
+        }
+        let mut loaded: Drafts = serde_json::from_value(legacy.clone()).unwrap();
+        loaded.check_reference_token(0, &a, &shown.token).unwrap();
+        assert!(loaded.check_reference_token(0, &b, &shown.token).is_err());
+        assert!(loaded.check_reference_token(1, &b, &shown.token).is_err());
+        let id = loaded.ensure_reference_id(0).unwrap();
+        assert_eq!(loaded.ensure_reference_id(0).unwrap(), id);
+        let mut expected = legacy;
+        expected["records"][1]["reference_id"] = json!(id);
+        assert_eq!(serde_json::to_value(&loaded).unwrap(), expected);
+        let bytes = serde_json::to_vec(&loaded).unwrap();
+        let mut reopened: Drafts = serde_json::from_slice(&bytes).unwrap();
+        reopened.validate(|i| [&a, &b].get(i).copied()).unwrap();
+        let current = open(&mut reopened, &a, &first);
+        reopened.check_reference_token(0, &a, &shown.token).unwrap();
+        assert!(current.same_revision(&shown));
+        assert_eq!(current.message, shown.message);
+        assert!(!serde_json::to_string(&current).unwrap().contains(&id));
+        let edited = reopened
+            .apply(0, &a, Some(&first), save(&shown.token, "revised"))
+            .unwrap();
+        assert_ne!(edited.pin_token().unwrap(), shown.pin_token().unwrap());
+        edit(&mut reopened, &b, &second, "other edit");
+        assert!(reopened
+            .check_reference_token(0, &a, &edited.token)
+            .is_err());
+        let refreshed = open(&mut reopened, &a, &first);
+        assert_ne!(refreshed.pin_token().unwrap(), edited.pin_token().unwrap());
+        assert_eq!(reopened.reference_id(0), Some(id.as_str()));
+        assert_eq!(reopened.reference_id(1), None);
+    }
+
+    #[test]
+    fn identical_recreation_and_explicit_restore_cannot_inherit_pins() {
+        let (checkout, mut repo) = member(0);
+        let mut drafts = Drafts::default();
+        let saved = edit(&mut drafts, &checkout, &repo, "same text");
+        let first = drafts.ensure_reference_id(0).unwrap();
+        drafts
+            .apply(
+                0,
+                &checkout,
+                Some(&repo),
+                Discard {
+                    token: saved.token.clone(),
+                },
+            )
+            .unwrap();
+        assert_eq!(drafts.reference_id(0), None);
+        assert!(drafts
+            .check_reference_token(0, &checkout, &saved.token)
+            .is_err());
+        let recreated = edit(&mut drafts, &checkout, &repo, "same text");
+        assert!(drafts
+            .check_reference_token(0, &checkout, &saved.token)
+            .is_err());
+        assert_ne!(saved.pin_token().unwrap(), recreated.pin_token().unwrap());
+        assert_eq!(drafts.reference_id(0), None);
+        let second = drafts.ensure_reference_id(0).unwrap();
+        assert_ne!(first, second);
+        repo.head = Some("b".repeat(40));
+        let review = open(&mut drafts, &checkout, &repo);
+        assert!(review.pin_token().is_err());
+        let restored = drafts
+            .apply(
+                0,
+                &checkout,
+                Some(&repo),
+                Restore {
+                    token: review.token,
+                },
+            )
+            .unwrap();
+        assert_eq!(restored.message, saved.message);
+        assert_ne!(
+            restored.pin_token().unwrap(),
+            recreated.pin_token().unwrap()
+        );
+        assert_eq!(drafts.reference_id(0), None);
+        assert_ne!(drafts.ensure_reference_id(0).unwrap(), second);
+    }
+
+    #[test]
+    fn malformed_or_duplicate_ids_block_reference_use_but_not_message_recovery() {
+        let (a, first) = member(0);
+        let (b, second) = member(1);
+        let mut drafts = Drafts::default();
+        edit(&mut drafts, &a, &first, "recover");
+        edit(&mut drafts, &b, &second, "other");
+        let mut raw = serde_json::to_value(&drafts).unwrap();
+        let duplicate = "abcdef12-3456-4789-abcd-ef1234567890";
+        raw["records"][1]["reference_id"] = json!(duplicate);
+        for damaged in [
+            json!(null),
+            json!({"unexpected": true}),
+            json!("not an id"),
+            json!("abcdef12-3456-1789-abcd-ef1234567890"),
+            json!("abcdef12-3456-4789-1bcd-ef1234567890"),
+            json!(duplicate.to_uppercase()),
+            json!(duplicate),
+        ] {
+            raw["records"][0]["reference_id"] = damaged;
+            let mut loaded: Drafts = serde_json::from_value(raw.clone()).unwrap();
+            loaded.validate(|i| [&a, &b].get(i).copied()).unwrap();
+            let recovered = open(&mut loaded, &a, &first);
+            assert_eq!(recovered.message, "recover");
+            assert!(loaded
+                .check_reference_token(0, &a, &recovered.token)
+                .is_err());
+            assert_eq!(loaded.reference_id(0), None);
+            assert!(loaded.ensure_reference_id(0).is_err());
+            edit(&mut loaded, &a, &first, "edited");
+            assert!(loaded.ensure_reference_id(0).is_err());
+            if raw["records"][0]["reference_id"] == duplicate {
+                assert_eq!(loaded.reference_id(1), None);
+                assert!(loaded.ensure_reference_id(1).is_err());
+            }
         }
     }
 

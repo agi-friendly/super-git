@@ -5,6 +5,8 @@ Only the trusted fixture builder supplies paths to Git. The webview report
 contains ordered IDs and observed commits, never checkout paths.
 """
 
+from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -29,6 +31,42 @@ def launch(env, *args):
                           capture_output=True, timeout=210)
 
 
+def split_oracle(tree, git, env):
+    # Read fixed fixture objects directly. Distinct lines let us recover both
+    # gutters without duplicating the webview's hunk-counter algorithm.
+    env = dict(env, LC_ALL="C")
+
+    def read(*args):
+        return subprocess.check_output([git, "-c", "core.quotePath=true", "-c", "core.precomposeUnicode=false",
+                                        *args], env=env, cwd=tree, timeout=30)
+
+    path = "정원 산책로.txt"
+
+    def numbers(revision):
+        lines = read("cat-file", "blob", revision + ":" + path).split(b"\n")
+        assert len(set(lines)) == len(lines) and lines[-1] and all(line.endswith(b"\r") for line in lines[:-1])
+        return {line: i for i, line in enumerate(lines, 1)}
+
+    commit, first, second = read("rev-list", "--parents", "-1", "refs/heads/split-inspection").decode().split()
+    assert first != second
+    after = numbers(commit)
+    comparisons = []
+    for parent in (first, second):
+        before = numbers(parent)
+        patch = read("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--full-index",
+                     "--unified=3", parent, commit, "--", path)
+        assert patch.count(b"\n@@ ") == 2 and patch.count(b"\\ No newline at end of file\n") == 2
+        rows = []
+        for hunk in patch.split(b"\n@@ ")[1:]:
+            for row in hunk.split(b"\n")[1:]:
+                if row[:1] in (b" ", b"-", b"+"):
+                    rows.append([None if row.startswith(b"+") else before[row[1:]],
+                                 None if row.startswith(b"-") else after[row[1:]]])
+        comparisons.append(dict(parent=parent, numbers=rows, bytes=len(patch),
+                                sha256=hashlib.sha256(patch).hexdigest()))
+    return dict(commit=commit, comparisons=comparisons)
+
+
 def oracle(profile, home):
     env = practice.isolated(home)
     git = practice.git_executable(env["PATH"])
@@ -51,12 +89,22 @@ def oracle(profile, home):
     assert branches == ["main", "main", "main", "review-1", "review-2", "review-3"]
     heads = [read(tree, "rev-parse", "HEAD") for tree in trees]
     assert heads[0] == practice.HEADS["Map 1k"]
+    # The working tree table labels committer time, not author time. Map
+    # deliberately differs by one second. Keep raw titles out of evidence.
+    details = []
+    if "--selected-files" not in sys.argv and "--branches" not in sys.argv:
+        subjects = ["[001000] Map 1k · Adjust the west shore route 37", "Start the garden"]
+        for tree, head, branch in zip(trees, heads, branches):
+            stamp, title = read(tree, "log", "-1", "--format=%ct%x00%s", "HEAD").split("\0")
+            utc = datetime.fromtimestamp(int(stamp), timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            details.append(dict(checked=True, sha=head, branch=branch, utc=utc, subjectIndex=subjects.index(title)))
     # Exercise a mixed file so an unnoticed index refresh or write is observable.
     assert read(trees[0], "show", "HEAD:map.txt") == "journey"
     assert read(trees[0], "show", ":map.txt") == "Staged trail"
     assert (trees[0] / "map.txt").read_text(encoding="utf-8").strip() == "Working trail"
-    anchor = read(trees[0], "rev-list", "--topo-order", "--skip=995", "-1", "HEAD")
-    assert len(anchor) == 40 and anchor != heads[0]
+    # Consecutive rows in topological order need not be parent and child.
+    second, anchor = read(trees[0], "rev-list", "--topo-order", "--skip=994", "--max-count=2", "HEAD").splitlines()
+    assert len(anchor) == len(second) == 40 and anchor != heads[0] and second != anchor
     stats = None
     if sys.platform == "darwin":
         tip = read(trees[1], "rev-parse", "refs/heads/file-statistics")
@@ -74,15 +122,17 @@ def oracle(profile, home):
     boundary = read(trees[0], "rev-list", "--topo-order", "--skip=99", "--max-count=2", "HEAD").splitlines()
     assert len(boundary) == 2 and heads[3] == heads[4]
     contexts = []
+    split = None
     if "--selected-files" not in sys.argv and "--branches" not in sys.argv:
+        split = split_oracle(trees[1], git, env)
         root, = read(trees[0], "rev-list", "--max-parents=0", "HEAD").splitlines()
         contexts.append(context(trees[0], root, None, "map.txt"))
         if stats:
-            merge, first, second = read(trees[1], "rev-list", "--parents", "-1", tip + "^1").split()
-            assert first != second
+            merge, first, other_parent = read(trees[1], "rev-list", "--parents", "-1", tip + "^1").split()
+            assert first != other_parent
             contexts.append(context(trees[1], tip, merge, "docs/guide.txt", "src/guide.txt", "안내.txt"))
             contexts.append(context(trees[1], merge, first, "east.txt"))
-    return branches, heads, anchor, stats, boundary, contexts
+    return branches, heads, anchor, stats, boundary, contexts, second, details, split
 
 
 def check_report(proc, restart, expected):
@@ -108,7 +158,26 @@ def check_report(proc, restart, expected):
     assert report["tabs"] == [atlas, north, south, one, three, two]
     assert report["spaces"] == [[three, one], report["tabs"]]
     assert report["viewing"] == atlas == report["target"]
-    branches, heads, anchor, stats, boundary, contexts = expected
+    branches, heads, anchor, stats, boundary, contexts, _, details, split = expected
+    if details:
+        # Previous reading hints and the other saved tabs must not supply
+        # a checked branch, SHA, subject or time across process restarts.
+        observed = [dict(row, id=repo) if not restart or repo == atlas else dict(id=repo, checked=False)
+                    for repo, row in zip(ids, details)]
+        assert report["worktreeHeads"] == observed
+        assert report["refreshedHeads"] == (heads if restart else None)
+    else:
+        assert report["worktreeHeads"] is None
+    comparison = report["splitInspection"]
+    if split and not restart:
+        assert comparison["commit"] == split["commit"] and len(comparison["comparisons"]) == 2
+        for observed, edge in zip(comparison["comparisons"], split["comparisons"]):
+            assert observed["parent"] == edge["parent"] and observed["numbers"] == edge["numbers"]
+            assert observed["bytes"] == edge["bytes"]
+            if observed["sha256"] is not None:
+                assert observed["sha256"] == edge["sha256"]
+    else:
+        assert comparison is None
     # Restart revisits root Details but does not repeat the statistics tour.
     previews = contexts[:1] if restart else contexts
     assert isinstance(report["contexts"], list) and len(report["contexts"]) == len(previews)
@@ -190,6 +259,31 @@ def check_saved(state, report):
     assert reading["scope"] == "HEAD" and reading["first"] == report["reading"]["first"]
 
 
+def check_draft_pin(saved, report, heads, original_draft):
+    # Two siblings share the same Git commit. Only review-1 was chosen,
+    # and its reference belongs to the saved Map draft outside those tabs.
+    book = saved["bookmarks"]["data"]
+    draft, = saved["drafts"]["records"]
+    if report["restart"]:
+        assert draft == original_draft
+        assert book["pin_revision"] == 2 and book.get("pins", []) == []
+        return
+    pin, = book["pins"]
+    assert book["pin_revision"] == 1 and pin["target"] == report["target"] == draft["target"]
+    assert pin["owner"] and pin["owner"] == draft["reference_id"]
+    assert pin["binding"] == book["marks"][0]["key"]["binding"]
+    mark = pin["mark"]
+    assert mark["status"] == "saved" and mark["id"] not in {row["id"] for row in book["marks"]}
+    # The earlier bookmark test selected a seven-day default. The reference
+    # still has its own initial 24-hour deadline.
+    assert mark["expires"] - mark["created"] == 86_400_000
+    assert mark["created"] <= book["high_water_ms"] < mark["expires"]
+    key = mark["key"]
+    assert key["repo"] == report["ids"][3] != pin["target"]
+    assert key["binding"] != pin["binding"] and key["sha"] == heads[3] == heads[4]
+    assert key["scope"] == "HEAD" and key["branch"] == "review-1"
+
+
 def check_rejection(env, state):
     # Keep the valid profile for inspection. Only the disposable QA session
     # gets an invalid document, and a failed launch must not replace it.
@@ -237,6 +331,7 @@ def verify():
     expected = oracle(profile, home)
     reports = []
     original_bookmark = None
+    original_draft = None
     flags = ["--timing"] if sys.argv[1:] == ["--timing"] else []
     for restart in (False, True):
         # The setup and corrupt-profile control stay unchanged. Make the
@@ -259,22 +354,33 @@ def verify():
         persisted = json.loads(state.read_bytes())
         if "--selected-files" in sys.argv or "--branches" in sys.argv:
             assert reports[-1]["bookmark"] is None and "bookmarks" not in persisted
+            assert "reference_id" not in persisted["drafts"]["records"][0]
         else:
             section = persisted["bookmarks"]
-            assert section["version"] == 1
+            assert section["version"] == 3
+            check_draft_pin(persisted, reports[-1], expected[1], original_draft)
             book = section["data"]
-            mark, = book["marks"]
+            assert book["default_duration"] == "7d"
+            permanent, mark = book["marks"]
+            assert permanent["status"] == "saved" and permanent["duration"] == "forever"
+            assert permanent["expires"] is None and permanent["id"] != mark["id"]
+            assert permanent["key"]["sha"] == expected[6] != expected[2]
+            assert permanent["key"]["binding"] == mark["key"]["binding"]
+            assert "duration" not in mark
             assert mark["status"] == "saved" and mark["expires"] - mark["created"] == 86_400_000
             assert mark["created"] <= book["high_water_ms"] < mark["expires"]
             key = mark["key"]
             assert key["sha"] == expected[2] and key["repo"] == reports[-1]["viewing"]
             assert key["scope"] == "HEAD" and key["branch"] == "main"
-            assert reports[-1]["bookmark"] == {"id": mark["id"], "sha": key["sha"]}
+            assert reports[-1]["bookmark"] == {
+                "id": mark["id"], "sha": key["sha"], "permanent": permanent["id"],
+            }
             if restart:
-                assert mark == original_bookmark and book["revision"] == 3
+                assert book["marks"] == original_bookmark and book["revision"] == 8
             else:
-                assert book["revision"] == 1
-                original_bookmark = mark
+                assert book["revision"] == 6
+                original_bookmark = book["marks"]
+                original_draft, = persisted["drafts"]["records"]
     first, restored = reports
     for field in ("ids", "tabs", "spaces", "target", "viewing", "reading"):
         assert first[field] == restored[field], field

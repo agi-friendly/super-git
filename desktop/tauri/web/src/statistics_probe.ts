@@ -38,7 +38,7 @@ async function checkFileStatistics(app: LogApp, contexts: CheckedFileContext[]) 
   await click("revision-details");
   expect(document.querySelectorAll("#revision-list details").length === 2 && !busy(), "default Tree");
   const ticket = app.revision["ticket"];
-  checkPatchReader(ui("revision-patch"));
+  checkPatchReader(ui("revision-patch"), false, supportsActionPalette(app.info) && !app.info.secondary);
   expect(ui("revision-patch").querySelectorAll('[data-kind="add"]').length >= 4096 &&
     app.revision["ticket"] === ticket, "large patch and ticket");
   await click("revision-list-mode");
@@ -49,7 +49,32 @@ async function checkFileStatistics(app: LogApp, contexts: CheckedFileContext[]) 
   checkFileContext(app, ["docs/guide.txt", "src/guide.txt", "안내.txt"], contexts);
   const old = names.find(row => row.title.endsWith("old.txt"));
   expect(old, "old path");
-  old.click();
+  if (supportsActionPalette(app.info)) {
+    const pre = ui("revision-patch");
+    const reader = pre.parentElement!;
+    const raw = pre.textContent;
+    const split = reader.querySelector<HTMLButtonElement>(".patch-split")!;
+    const unified = reader.querySelector<HTMLButtonElement>(".patch-unified")!;
+    pre.scrollTop = 1234;
+    const original = pre.scrollTop;
+    split.click();
+    const pane = reader.querySelector<HTMLElement>(".split-scroll")!;
+    expect(original > 0 && pane.scrollTop > 0, "split scroll");
+    unified.click();
+    expect(Math.abs(pre.scrollTop - original) <= 1, "return to exact line");
+    split.click();
+    old.click();
+    const inView = (view: HTMLElement, selector: string) => {
+      const row = [...view.querySelectorAll<HTMLElement>(selector)].find(el => el.textContent?.includes("old.txt"));
+      if (!row) return false;
+      const r = row.getBoundingClientRect(), bounds = view.getBoundingClientRect();
+      return r.top < bounds.bottom && r.bottom > bounds.top;
+    };
+    expect(inView(pane, '.split-wide[data-kind="file"]'), "jump in split");
+    unified.click();
+    expect(inView(pre, '.patch-line[data-kind="file"]') && pre.textContent === raw &&
+      app.revision["ticket"] === ticket, "jump survives toggle");
+  } else old.click();
   const localReads = calls() - initial;
   expect(localReads === 0 && !busy(), "Tree or List dispatched statistics");
   await click("revision-table-mode");

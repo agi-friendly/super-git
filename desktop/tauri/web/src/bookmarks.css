@@ -20,6 +20,7 @@
   max-height: 65vh; overflow: auto; overscroll-behavior: contain;
 }
 #bookmark-rows:not(:has(.bookmark-row)) { padding: 12px 14px; }
+.bookmark-row { flex-wrap: wrap; }
 .bookmark-row > div { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .bookmark-row code {
   display: block; font: 12px/1.6 var(--mono);
@@ -27,3 +28,14 @@
 }
 #bookmark-bar span, .bookmark-row span { color: var(--muted); font-size: 12px; }
 .bookmark-row:not([data-status="saved"]) span:last-child { color: var(--alert); }
+#bookmark-editor {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; flex: 1 1 100%;
+  background: var(--toolbar); border-radius: 6px; padding: 8px 10px;
+}
+#bookmark-editor label { display: flex; align-items: center; gap: 4px; }
+#bookmark-editor > span { flex-basis: 100%; font-variant-numeric: tabular-nums; }
+#bookmark-editor label span, #bookmark-deadline { color: var(--text); }
+#bookmark-apply { margin-left: auto; }
+@media (max-width: 690px) {
+  .bookmark-row > div { flex-basis: 100%; }
+}
