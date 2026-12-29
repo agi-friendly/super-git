@@ -19,6 +19,8 @@ mod discovery;
 pub use discovery::{
     assess, discover, inspect_family, register, Assessment, FamilyQuery, FamilyResult,
 };
+#[cfg(all(test, target_os = "macos", feature = "primary-logs"))]
+pub(crate) use discovery::{audit_paths, inspect_partial, Partial};
 #[cfg(all(target_os = "macos", feature = "primary-logs"))]
 pub use discovery::{inspect_primary, Primary, QuarantinedSlot, TagTip};
 

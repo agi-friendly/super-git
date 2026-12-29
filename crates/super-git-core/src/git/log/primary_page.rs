@@ -24,6 +24,8 @@ mod count_tests;
 #[cfg(test)]
 mod index_tests;
 #[cfg(test)]
+mod partial;
+#[cfg(test)]
 mod tag_tests;
 
 use super::{bounded_output, invalid, parse_log, LogCommit, LOG_FORMAT, PAGE_SIZE};
