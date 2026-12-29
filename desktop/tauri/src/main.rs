@@ -49,9 +49,11 @@ use tauri::{
 use worker::Source;
 
 const BRANCH_TRIAL: bool = cfg!(all(target_os = "macos", feature = "manager-branches"));
+const PRIMARY_LOGS: bool = cfg!(feature = "primary-logs");
 const SEALED: bool = cfg!(feature = "organizer-changes");
 const SELECTION_TRIAL: bool = cfg!(feature = "selected-files-lab");
 const ISOLATED_LAB: bool = cfg!(any(
+    feature = "primary-logs",
     feature = "organizer-changes",
     feature = "fetch-practice",
     feature = "workspace-write-lab"
@@ -138,6 +140,8 @@ struct AppInfo {
     sealed_restart: bool,
     workspace_changes: bool,
     workspace_candidate: bool,
+    #[cfg(feature = "primary-logs")]
+    primary_logs: bool,
     workspace_writer: bool,
     native_signals: bool,
     manager_branches: bool,
@@ -181,7 +185,8 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
         scan_available: !ISOLATED_LAB && cfg!(target_os = "macos"),
         sealed_changes: SEALED && i == 0 && host.practice(),
         sealed_restart: host.sealed_restart,
-        fetch_review: !SEALED
+        fetch_review: !PRIMARY_LOGS
+            && !SEALED
             && cfg!(target_os = "macos")
             && !cfg!(feature = "workspace-write-lab")
             && !example
@@ -191,7 +196,8 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
         workspace_writer: cfg!(feature = "workspace-write-lab") && i == 0,
         direct_finder: example && cfg!(windows),
         manager_branches: BRANCH_TRIAL && example,
-        native_signals: !SEALED
+        native_signals: !PRIMARY_LOGS
+            && !SEALED
             && !cfg!(feature = "fetch-practice")
             && i == 0
             && host.organizer.is_some()
@@ -205,6 +211,8 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
         patch_export: example && cfg!(target_os = "macos") && (!BRANCH_TRIAL || host.check),
         file_statistics: example && cfg!(target_os = "macos"),
         workspace_changes: host.can_read_changes(i),
+        #[cfg(feature = "primary-logs")]
+        primary_logs: i == 0 && host.practice(),
         workspace_candidate: STANDARD_ORGANIZER && host.can_read_changes(i),
         sample_changes: example && cfg!(target_os = "macos"),
         key,
@@ -294,6 +302,10 @@ async fn organize(
     generation: u64,
     request: organizer::Request,
 ) -> Result<organizer::Response, String> {
+    #[cfg(feature = "primary-logs")]
+    if !matches!(&request, organizer::Request::Primary { .. }) {
+        return Err(DENIED.into());
+    }
     #[cfg(feature = "organizer-changes")]
     if !matches!(
         &request,
@@ -399,7 +411,9 @@ fn internal_url(url: &tauri::Url) -> bool {
 fn create_view(app: &AppHandle, secondary: bool) -> tauri::Result<()> {
     let host = app.state::<Host>();
     let label = if secondary { "secondary" } else { "primary" };
-    let title = if SEALED {
+    let title = if PRIMARY_LOGS {
+        "Super Git · Manager · Main checkout only · Read only"
+    } else if SEALED {
         "Super Git · Work Changes Practice · Read only"
     } else if BRANCH_TRIAL {
         "Super Git · Branch Manager Practice · Local examples only"
@@ -555,6 +569,9 @@ fn probe(source: &Source) -> Result<Value, String> {
 // Validate the launcher before opening any profile, including the copy tools.
 // Each lab owns a different stdin protocol and cannot use the other broker.
 fn allowed_entry(mode: Option<&str>) -> bool {
+    if PRIMARY_LOGS {
+        return matches!(mode, Some("--primary-logs" | "--worker"));
+    }
     if SEALED {
         return matches!(
             mode,
@@ -568,7 +585,7 @@ fn allowed_entry(mode: Option<&str>) -> bool {
         );
     }
     match mode {
-        Some("--manager-branches") => false,
+        Some("--primary-logs" | "--manager-branches") => false,
         Some("--work-changes" | "--issue-changes" | "--capture-changes") => false,
         Some("--worker") => true,
         Some("--selected-practice") => SELECTION_TRIAL,
@@ -675,6 +692,14 @@ fn run() -> Result<(), String> {
             let profile = std::path::Path::new(&path);
             writer::prepare(profile, check)?;
             let manager = organizer::Organizer::open(profile, false, check)?;
+            (None, Some(Arc::new(manager)))
+        }
+        #[cfg(feature = "primary-logs")]
+        (Some("--primary-logs"), Some(path), None) if !test => {
+            let profile = std::path::Path::new(&path);
+            organizer::primary::check_launch(profile, check)?;
+            let manager = organizer::Organizer::open(profile, true, check)?;
+            manager.check_primary_profile()?;
             (None, Some(Arc::new(manager)))
         }
         (Some("--practice"), Some(path), None) => (Some(Source::Practice(path.into())), None),
@@ -861,6 +886,7 @@ mod tests {
         }
         assert_eq!(allowed_entry(Some("--selected-practice")), SELECTION_TRIAL);
         assert_eq!(allowed_entry(Some("--manager-branches")), BRANCH_TRIAL);
+        assert_eq!(allowed_entry(Some("--primary-logs")), PRIMARY_LOGS);
         assert_eq!(
             allowed_entry(Some("--manager-practice")),
             !ISOLATED_LAB && !BRANCH_TRIAL
@@ -869,7 +895,11 @@ mod tests {
         assert_eq!(allowed_entry(Some("--worker")), !SEALED);
         assert_eq!(
             allowed_entry(Some("--worktree-reader")),
-            !SEALED && !SELECTION_TRIAL && !BRANCH_TRIAL && !cfg!(feature = "fetch-practice")
+            !PRIMARY_LOGS
+                && !SEALED
+                && !SELECTION_TRIAL
+                && !BRANCH_TRIAL
+                && !cfg!(feature = "fetch-practice")
         );
         assert_eq!(
             allowed_entry(Some("--fetch-practice")),

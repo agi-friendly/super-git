@@ -52,6 +52,11 @@ struct Root {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct State {
+    // A primary log is not a Member. Its slot can never become a tab,
+    // working target, discovery scope or ordinary checkout grant.
+    #[cfg(feature = "primary-logs")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) primary_logs: Vec<super_git_core::git::log::catalog::Primary>,
     // Never expose copy identity as a mutable layout action or renderer field.
     #[cfg(target_os = "macos")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -613,7 +618,26 @@ fn space_name(s: &str) -> Result<String, String> {
 // Parse only the profile's shape here. The worker must still resolve each
 // saved location and reverify every grant before it can read any repository.
 impl State {
+    #[cfg(feature = "primary-logs")]
+    pub(super) fn only_primary(&self) -> bool {
+        self.primary_logs.len() <= 1
+            && self.members.is_empty()
+            && self.roots.is_empty()
+            && self.spaces.is_empty()
+            && self.columns.is_none()
+            && self.checkpoints.is_none()
+            && self.linked.is_none()
+            && self.bookmarks.is_none()
+            && self.drafts.is_initial()
+            && self.copy_id.is_none()
+            && self.revision == self.primary_logs.len() as u64
+    }
+
     pub fn validate(&self) -> Result<(), String> {
+        #[cfg(feature = "primary-logs")]
+        if !self.primary_logs.is_empty() && !self.only_primary() {
+            return Err(INVALID.into());
+        }
         if self.version != 1
             || self.revision > 9_007_199_254_740_991
             || self.members.len() > MAX_SLOTS

@@ -14,6 +14,10 @@ dates, worktree status and reachability without opening an existing folder.
 existing Manager for a separate set of generated macOS examples. Pick a
 local comparison base without moving a tab, checkout or Work Target.
 
+[Primary Logs](PRIMARY-LOGS.md) demonstrates a separate macOS Manager
+registration and HEAD history for a generated main checkout with a
+missing linked folder. Ordinary family registration remains unchanged.
+
 [Changes Practice](changes-practice/README.md) is an isolated trial for
 comparing one generated checkout's HEAD, index and working files.
 The ordinary Windows capability remains unavailable.

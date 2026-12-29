@@ -19,6 +19,14 @@ case "${1-}" in
     release=target/release
     cargo build --release --locked --target-dir target
     ;;
+  --primary-logs)
+    product="Super Git Primary Logs"
+    identifier="com.agi-friendly.super-git.primary-logs"
+    export TAURI_CONFIG="$(cat primary-logs-config.json)"
+    out=../../target/primary-logs-build
+    release="$out/release"
+    cargo build --release --locked --features primary-logs --target-dir "$out"
+    ;;
   --manager-branches)
     product="Super Git Branch Manager"
     identifier="com.agi-friendly.super-git.branch-manager"
@@ -59,7 +67,7 @@ case "${1-}" in
     release="$out/release"
     cargo build --release --locked --features workspace-write-lab --target-dir "$out"
     ;;
-  *) echo 'Expected no argument, --manager-branches, --organizer-changes, --selected-files-lab, --fetch-practice or --workspace-write-lab.' >&2; exit 2 ;;
+  *) echo 'Expected no argument, --primary-logs, --manager-branches, --organizer-changes, --selected-files-lab, --fetch-practice or --workspace-write-lab.' >&2; exit 2 ;;
 esac
 bundle="$release/bundle/macos/$product.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"

@@ -239,6 +239,31 @@ impl Workspace {
         Ok((model, restart))
     }
 
+    #[cfg(feature = "primary-logs")]
+    pub(crate) fn primary_logs(
+        &self,
+    ) -> Result<&[super_git_core::git::log::catalog::Primary], String> {
+        self.store.verified_generation()?;
+        if !self.state.only_primary() {
+            return Err(INVALID.into());
+        }
+        Ok(&self.state.primary_logs)
+    }
+
+    #[cfg(feature = "primary-logs")]
+    pub(crate) fn register_primary(
+        &mut self,
+        grant: super_git_core::git::log::catalog::Primary,
+    ) -> Result<(), String> {
+        if !self.primary_logs()?.is_empty() {
+            return Err(STALE.into());
+        }
+        self.change(0, |state| {
+            state.primary_logs.push(grant);
+            Ok(())
+        })
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         self.state.snapshot()
     }

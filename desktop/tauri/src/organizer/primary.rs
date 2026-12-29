@@ -1,0 +1,454 @@
+//! A separate native catalog of primary-only grants. A grant never becomes
+//! a Workspace Member, a log-row ticket, a working target or a family root.
+use super::{proposal, Organizer, Prepared, Response, State, BUSY, INVALID, STALE};
+use crate::{changes::settings, worker};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use super_git_core::git::log::{
+    self,
+    catalog::{inspect_primary, Primary},
+    primary_page::{self, Page},
+};
+use uuid::Uuid;
+
+const UNAVAILABLE: &str = "Cannot verify the saved main checkout, its shared data or the missing sibling. No history was opened.";
+const EXPIRED: &str = "The review or page is no longer current. Reopen the main checkout.";
+const EXAMPLE_HEAD: &str = "d495503433db9477516a7a0fa83de722e4e5ec73";
+const TTL: Duration = Duration::from_secs(300);
+
+fn example(base: &Path, check: bool) -> Result<(), String> {
+    let expected = if check {
+        "practice-check-"
+    } else {
+        "practice-v1"
+    };
+    let name = base.file_name().and_then(|v| v.to_str()).ok_or(INVALID)?;
+    if !base.is_absolute()
+        || (!check && name != expected && !name.starts_with("practice-v1-"))
+        || !base
+            .parent()
+            .is_some_and(|p| p.ends_with("primary-logs/organizer/v1"))
+        || !name.starts_with(expected)
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        || base.components().collect::<PathBuf>().as_os_str() != base.as_os_str()
+    {
+        return Err(INVALID.into());
+    }
+    settings::require_local(base)?;
+    let meta = std::fs::symlink_metadata(base).map_err(|_| INVALID)?;
+    use std::os::unix::fs::MetadataExt;
+    // The trusted broker checks the full example digest. Require its
+    // private, non-redirected marker even before opening the profile.
+    let seal = std::fs::symlink_metadata(base.join("examples.sha256")).map_err(|_| INVALID)?;
+    if meta.uid() != rustix::process::geteuid().as_raw()
+        || meta.mode() & 0o077 != 0
+        || !seal.is_file()
+        || seal.uid() != meta.uid()
+        || seal.nlink() != 1
+        || seal.mode() & 0o077 != 0
+        || seal.len() != 64
+    {
+        return Err(INVALID.into());
+    }
+    Ok(())
+}
+
+pub(crate) fn check_launch(profile: &Path, check: bool) -> Result<(), String> {
+    let base = profile.parent().ok_or(INVALID)?;
+    example(base, check)?;
+    let home = base.join("home");
+    if profile.as_os_str() != base.join("profile").as_os_str()
+        || std::env::current_dir().map_err(|_| INVALID)?.as_os_str() != home.as_os_str()
+        || ["HOME", "TMPDIR", "XDG_CONFIG_HOME"]
+            .iter()
+            .any(|name| std::env::var_os(name).as_deref() != Some(home.as_os_str()))
+    {
+        return Err(INVALID.into());
+    }
+    settings::require_local(&home)?;
+    settings::require_local(profile)
+}
+
+fn matches_example(entry: &Primary, path: &Path) -> bool {
+    let digest = |field: &str, prefix: &str| {
+        field.strip_prefix(prefix).is_some_and(|s| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        })
+    };
+    entry.path.as_os_str() == path.as_os_str()
+        && entry.git_dir.as_os_str() == path.join(".git").as_os_str()
+        && entry.name == "Atlas"
+        && entry.branch == "main"
+        && entry.head == EXAMPLE_HEAD
+        && entry.warnings == ["absent"]
+        && entry.refs == ["bb8c16d72cda42738e526fbe2686bc9510fbdfdc", EXAMPLE_HEAD]
+        && digest(&entry.proof, "v1:")
+        && [&entry.family, &entry.instance, &entry.member_id]
+            .into_iter()
+            .all(|s| digest(s, "sha256:"))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Query {
+    expected: Option<Primary>,
+    offset: usize,
+    oldest: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Read {
+    grant: Primary,
+    page: Page,
+}
+
+// The dedicated child has its own empty HOME. Its only Git commands run
+// inside a private bare object copy, with no live worktree configuration.
+pub(crate) fn read(path: &Path, query: Query) -> Result<Read, String> {
+    let scratch = std::env::current_dir().map_err(|_| INVALID)?;
+    let home = scratch.parent().ok_or(INVALID)?;
+    let base = home.parent().ok_or(INVALID)?;
+    if !scratch
+        .file_name()
+        .is_some_and(|v| v.to_string_lossy().starts_with("sg-history-"))
+        || home.file_name() != Some("home".as_ref())
+        || ["HOME", "TMPDIR", "XDG_CONFIG_HOME"]
+            .iter()
+            .any(|k| std::env::var_os(k).as_deref() != Some(scratch.as_os_str()))
+        || path.as_os_str() != base.join("repos/Atlas").as_os_str()
+        || (query.expected.is_none() && (query.offset != 0 || query.oldest))
+    {
+        return Err(INVALID.into());
+    }
+    example(
+        base,
+        base.file_name()
+            .is_some_and(|v| v.to_string_lossy().starts_with("practice-check-")),
+    )?;
+    settings::require_local(&scratch)?;
+    settings::require_local(path)?;
+    settings::require_local(&path.join(".git"))?;
+    if let Some(expected) = &query.expected {
+        if !matches_example(expected, path)
+            || log::read_member_generation(path, &expected.git_dir).map_err(|_| UNAVAILABLE)?
+                != expected.member_id
+        {
+            return Err(UNAVAILABLE.into());
+        }
+    }
+    let grant = match query.expected {
+        Some(saved) => saved,
+        None => inspect_primary(path).map_err(|_| UNAVAILABLE)?,
+    };
+    if !matches_example(&grant, path) {
+        return Err(UNAVAILABLE.into());
+    }
+    let page = primary_page::read(&grant, query.offset, query.oldest).map_err(|_| UNAVAILABLE)?;
+    Ok(Read { grant, page })
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Action {
+    List {},
+    Pick {},
+    Register {
+        token: String,
+    },
+    Open {
+        id: usize,
+    },
+    Page {
+        ticket: String,
+        direction: Direction,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    Next,
+    Previous,
+    First,
+    Oldest,
+}
+
+#[derive(Serialize)]
+struct Item {
+    id: usize,
+    name: String,
+    path: PathBuf,
+    branch: String,
+    head: String,
+    warnings: Vec<String>,
+}
+
+fn item(entry: &Primary) -> Item {
+    Item {
+        id: 0,
+        name: entry.name.clone(),
+        path: entry.path.clone(),
+        branch: entry.branch.clone(),
+        head: entry.head.clone(),
+        warnings: entry.warnings.clone(),
+    }
+}
+
+#[derive(Serialize)]
+struct Review {
+    item: Item,
+    token: String,
+}
+
+#[derive(Serialize)]
+struct Log {
+    item: Item,
+    ticket: String,
+    offset: usize,
+    total: Option<usize>,
+    more: bool,
+    commits: Vec<log::LogCommit>,
+}
+
+#[derive(Serialize)]
+pub(super) struct Display {
+    saved: Vec<Item>,
+    review: Option<Review>,
+    log: Option<Log>,
+}
+
+struct Cursor {
+    offset: usize,
+    first: (String, Vec<String>),
+    next: Option<(String, Vec<String>)>,
+}
+
+impl Cursor {
+    fn from(page: &Page) -> Result<Self, String> {
+        let first = page.commits.first().ok_or(STALE)?;
+        let next = match (page.next, &page.next_sha, &page.next_parents) {
+            (None, None, None) => None,
+            (Some(offset), Some(sha), Some(parents))
+                if offset == page.offset + 100 && page.commits.len() == 100 =>
+            {
+                Some((sha.clone(), parents.clone()))
+            }
+            _ => return Err(STALE.into()),
+        };
+        Ok(Self {
+            offset: page.offset,
+            first: (first.sha.clone(), first.parents.clone()),
+            next,
+        })
+    }
+    fn destination(&self, direction: &Direction) -> Result<(usize, bool), String> {
+        match direction {
+            Direction::First => Ok((0, false)),
+            Direction::Oldest => Ok((0, true)),
+            Direction::Previous if self.offset >= 100 => Ok((self.offset - 100, false)),
+            Direction::Next if self.next.is_some() => Ok((self.offset + 100, false)),
+            _ => Err(EXPIRED.into()),
+        }
+    }
+    fn check(&self, direction: &Direction, after: &Self) -> Result<(), String> {
+        let valid = match direction {
+            Direction::Next => self.next.as_ref() == Some(&after.first),
+            Direction::Previous => after.next.as_ref() == Some(&self.first),
+            Direction::Oldest => after.next.is_none(),
+            Direction::First => after.offset == 0,
+        };
+        valid.then_some(()).ok_or(STALE.into())
+    }
+}
+
+// Single use, window-local. reset and dismiss revoke both kinds. No token
+// crosses into the saved profile, a normal viewer or the Git process.
+pub(super) struct Pending {
+    token: String,
+    grant: Primary,
+    cursor: Option<Cursor>,
+    expires: Instant,
+}
+
+impl Pending {
+    fn consume(self, token: &str, page: bool) -> Result<Self, String> {
+        if self.token != token || self.expires <= Instant::now() || self.cursor.is_some() != page {
+            return Err(EXPIRED.into());
+        }
+        Ok(self)
+    }
+}
+
+pub(super) enum PreparedRead {
+    List,
+    Review(Primary),
+    Register(Primary, Instant),
+    Page(Read, Instant),
+}
+
+impl Organizer {
+    pub(crate) fn check_primary_profile(&self) -> Result<(), String> {
+        let path = self.examples.as_ref().ok_or(INVALID)?.join("Atlas");
+        if self
+            .lock()?
+            .model
+            .primary_logs()?
+            .iter()
+            .any(|g| !matches_example(g, &path))
+        {
+            return Err(INVALID.into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn prepare_primary(
+        &self,
+        action: &Action,
+        cancel: &AtomicBool,
+    ) -> Result<Prepared, String> {
+        self.check_primary_profile()?;
+        let (prior, saved) = {
+            let mut state = self.lock()?;
+            if cancel.load(Ordering::Acquire) {
+                return Err(STALE.into());
+            }
+            (
+                state.primary.take(),
+                state.model.primary_logs()?.first().cloned(),
+            )
+        };
+        let root = self.examples.as_ref().ok_or(INVALID)?.join("Atlas");
+        let load = |expected: Option<Primary>, offset, oldest| {
+            let read = worker::primary_log(
+                root.clone(),
+                Query {
+                    expected: expected.clone(),
+                    offset,
+                    oldest,
+                },
+                cancel,
+            )?;
+            if !matches_example(&read.grant, &root)
+                || expected.is_some_and(|e| e != read.grant)
+                || (!oldest && read.page.offset != offset)
+                || read.page.offset >= 1000
+                || !read.page.offset.is_multiple_of(100)
+                || read.page.commits.len() != 100
+                || (oldest && read.page.total != Some(1000))
+                || (read.page.offset == 0 && read.page.commits[0].sha != read.grant.head)
+            {
+                return Err(UNAVAILABLE.to_owned());
+            }
+            Ok(read)
+        };
+        let outcome = match action {
+            Action::List {} => PreparedRead::List,
+            Action::Pick {} if saved.is_none() => {
+                let selected = {
+                    let _pick = self.picker.try_lock().map_err(|_| BUSY)?;
+                    proposal::choose(false)?
+                };
+                if let Some(path) = selected {
+                    if path.as_os_str() != root.as_os_str() {
+                        return Err(INVALID.into());
+                    }
+                    PreparedRead::Review(load(None, 0, false)?.grant)
+                } else {
+                    PreparedRead::List
+                }
+            }
+            Action::Register { token } if saved.is_none() => {
+                let approval = prior.ok_or(EXPIRED)?.consume(token, false)?;
+                PreparedRead::Register(
+                    load(Some(approval.grant), 0, false)?.grant,
+                    approval.expires,
+                )
+            }
+            Action::Open { id: 0 } => PreparedRead::Page(
+                load(Some(saved.ok_or(STALE)?), 0, false)?,
+                Instant::now() + TTL,
+            ),
+            Action::Page { ticket, direction } => {
+                let prior = prior.ok_or(EXPIRED)?.consume(ticket, true)?;
+                if saved.as_ref() != Some(&prior.grant) {
+                    return Err(STALE.into());
+                }
+                let cursor = prior.cursor.ok_or(EXPIRED)?;
+                let (offset, oldest) = cursor.destination(direction)?;
+                let read = load(saved, offset, oldest)?;
+                cursor.check(direction, &Cursor::from(&read.page)?)?;
+                PreparedRead::Page(read, prior.expires)
+            }
+            _ => return Err(STALE.into()),
+        };
+        Ok(Prepared::Primary(Box::new(outcome)))
+    }
+}
+
+pub(super) fn publish(state: &mut State, result: PreparedRead) -> Result<Response, String> {
+    let mut display = Display {
+        saved: Vec::new(),
+        review: None,
+        log: None,
+    };
+    state.model.primary_logs()?;
+    let token = Uuid::new_v4().to_string();
+    let expires = Instant::now() + TTL;
+    match result {
+        PreparedRead::List => (),
+        PreparedRead::Register(grant, until) => {
+            if until <= Instant::now() {
+                return Err(EXPIRED.into());
+            }
+            state.model.register_primary(grant)?;
+        }
+        PreparedRead::Review(grant) => {
+            display.review = Some(Review {
+                item: item(&grant),
+                token: token.clone(),
+            });
+            state.primary = Some(Pending {
+                token,
+                grant,
+                cursor: None,
+                expires,
+            });
+        }
+        PreparedRead::Page(Read { grant, page }, until) => {
+            if until <= Instant::now() || state.model.primary_logs()?.first() != Some(&grant) {
+                return Err(EXPIRED.into());
+            }
+            let cursor = Some(Cursor::from(&page)?);
+            display.log = Some(Log {
+                item: item(&grant),
+                ticket: token.clone(),
+                offset: page.offset,
+                total: page.total,
+                more: page.next.is_some(),
+                commits: page.commits,
+            });
+            state.primary = Some(Pending {
+                token,
+                grant,
+                cursor,
+                expires,
+            });
+        }
+    }
+    display.saved = state.model.primary_logs()?.iter().map(item).collect();
+    Ok(Response {
+        workspace: state.model.snapshot(),
+        proposal: None,
+        primary: Some(display),
+    })
+}
+
+#[cfg(test)]
+mod tests;

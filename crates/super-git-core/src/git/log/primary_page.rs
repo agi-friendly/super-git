@@ -1,0 +1,703 @@
+//! A separately authorized primary checkout may have unavailable siblings.
+//! Only the native owner verifies HEAD and the local branch grants. Give Git
+//! a bounded, independent copy of the object store, never the live admin.
+use std::collections::{BTreeMap, HashSet};
+use std::fs::{self, File};
+use std::io::{self, Read};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
+
+use rustix::fs::{fstatfs, open, openat, statat, AtFlags, Dir, FileType, Mode, OFlags};
+use rustix::io::Errno;
+use serde::{Deserialize, Serialize};
+
+use super::{bounded_output, invalid, parse_log, LogCommit, LOG_FORMAT, PAGE_SIZE};
+use crate::git::space_fetch::git_program;
+use crate::Result;
+
+const UNAVAILABLE: &str = "Cannot verify the primary checkout's local history.";
+const LIMIT: &str = "The primary checkout exceeds the isolated history limits.";
+const MAX_FILES: usize = 16_384;
+const MAX_STORED: u64 = 128 * 1024 * 1024;
+const MAX_OBJECTS: usize = 200_000;
+const MAX_EXPANDED: u64 = 256 * 1024 * 1024;
+const MAX_OBJECT: u64 = 16 * 1024 * 1024;
+const READ: OFlags = OFlags::RDONLY
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::NONBLOCK)
+    .union(OFlags::CLOEXEC);
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Page {
+    pub offset: usize,
+    pub total: Option<usize>,
+    pub commits: Vec<LogCommit>,
+    pub next: Option<usize>,
+    pub next_sha: Option<String>,
+    pub next_parents: Option<Vec<String>>,
+}
+
+fn hex(name: &str, width: usize) -> bool {
+    name.len() == width
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn oid(id: &str) -> bool {
+    hex(id, 40) && !id.bytes().all(|b| b == b'0')
+}
+
+fn check(deadline: Instant) -> io::Result<()> {
+    if Instant::now() >= deadline {
+        return Err(invalid(LIMIT));
+    }
+    Ok(())
+}
+
+// Do not resolve an intermediate component through a symlink. The caller
+// owns the canonical checkout grant and repeats its identity check after us.
+fn directory(path: &Path) -> io::Result<File> {
+    if !path.is_absolute() || path.components().collect::<PathBuf>().as_os_str() != path.as_os_str()
+    {
+        return Err(invalid(UNAVAILABLE));
+    }
+    let flags = READ | OFlags::DIRECTORY;
+    let mut dir = open("/", flags, Mode::empty())?;
+    for component in path.components().skip(1) {
+        let Component::Normal(name) = component else {
+            return Err(invalid(UNAVAILABLE));
+        };
+        dir = openat(dir, name, flags, Mode::empty())?;
+        if fstatfs(&dir)?.f_flags & 0x1000 == 0 {
+            return Err(invalid(UNAVAILABLE));
+        }
+    }
+    Ok(File::from(dir))
+}
+
+fn absent(dir: &File, name: &str) -> io::Result<()> {
+    match statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Err(Errno::NOENT) => Ok(()),
+        _ => Err(invalid(UNAVAILABLE)),
+    }
+}
+
+fn child(dir: &File, name: &str, device: u64, folder: bool) -> io::Result<File> {
+    let before = statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+    let kind = FileType::from_raw_mode(before.st_mode);
+    if (folder && kind != FileType::Directory) || (!folder && kind != FileType::RegularFile) {
+        return Err(invalid(UNAVAILABLE));
+    }
+    let flags = if folder {
+        READ | OFlags::DIRECTORY
+    } else {
+        READ
+    };
+    let file = File::from(openat(dir, name, flags, Mode::empty())?);
+    let meta = file.metadata()?;
+    if meta.dev() != device
+        || meta.ino() != before.st_ino
+        || !(if folder {
+            meta.is_dir()
+        } else {
+            meta.is_file() && meta.nlink() == 1
+        })
+    {
+        return Err(invalid(UNAVAILABLE));
+    }
+    Ok(file)
+}
+
+#[derive(Eq, PartialEq)]
+struct Stamp {
+    dev: u64,
+    ino: u64,
+    size: u64,
+    mtime: (i64, i64),
+    ctime: (i64, i64),
+}
+
+fn stamp(file: &File) -> io::Result<Stamp> {
+    let m = file.metadata()?;
+    Ok(Stamp {
+        dev: m.dev(),
+        ino: m.ino(),
+        size: m.len(),
+        mtime: (m.mtime(), m.mtime_nsec()),
+        ctime: (m.ctime(), m.ctime_nsec()),
+    })
+}
+
+fn names(dir: &File, budget: &mut usize) -> io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in Dir::read_from(dir)? {
+        let entry = entry?;
+        let name = entry
+            .file_name()
+            .to_str()
+            .map_err(|_| invalid(UNAVAILABLE))?;
+        if matches!(name, "." | "..") {
+            continue;
+        }
+        *budget = budget.checked_sub(1).ok_or_else(|| invalid(LIMIT))?;
+        names.push(name.to_owned());
+    }
+    Ok(names)
+}
+
+// Accept a flat loose store and matched ordinary pack/index pairs. No
+// alternates, promisor, commit graph or acceleration sidecar reaches Git.
+fn capture(
+    root: &Path,
+    dest: Option<&Path>,
+    deadline: Instant,
+) -> io::Result<BTreeMap<PathBuf, Stamp>> {
+    let checkout = directory(root)?;
+    let dev = checkout.metadata()?.dev();
+    let admin = child(&checkout, ".git", dev, true)?;
+    for name in ["commondir", "shallow", "packed-refs"] {
+        absent(&admin, name)?;
+    }
+    let refs = child(&admin, "refs", dev, true)?;
+    absent(&refs, "replace")?;
+    match child(&admin, "info", dev, true) {
+        Ok(info) => absent(&info, "grafts")?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let objects = child(&admin, "objects", dev, true)?;
+    let mut observed = BTreeMap::new();
+    observed.insert(PathBuf::from(".git"), stamp(&admin)?);
+    observed.insert(PathBuf::from("objects"), stamp(&objects)?);
+    let mut entries = MAX_FILES;
+    let mut bytes = MAX_STORED;
+    let mut packs = BTreeMap::new();
+    for dir in names(&objects, &mut entries)? {
+        check(deadline)?;
+        if !hex(&dir, 2) && !matches!(dir.as_str(), "info" | "pack") {
+            return Err(invalid(UNAVAILABLE));
+        }
+        let source = child(&objects, &dir, dev, true)?;
+        observed.insert(PathBuf::from(&dir), stamp(&source)?);
+        if let Some(dest) = dest {
+            fs::create_dir(dest.join(&dir))?;
+        }
+        for name in names(&source, &mut entries)? {
+            check(deadline)?;
+            let include = match dir.as_str() {
+                "info" if matches!(name.as_str(), "packs" | "commit-graph") => false,
+                "pack" => {
+                    let (id, kind) = name
+                        .strip_prefix("pack-")
+                        .and_then(|name| name.split_once('.'))
+                        .filter(|(id, _)| hex(id, 40))
+                        .ok_or_else(|| invalid(UNAVAILABLE))?;
+                    let bits = packs.entry(id.to_owned()).or_insert(0u8);
+                    match kind {
+                        "pack" => *bits |= 1,
+                        "idx" => *bits |= 2,
+                        "rev" | "bitmap" => {}
+                        _ => return Err(invalid(UNAVAILABLE)),
+                    }
+                    matches!(kind, "pack" | "idx")
+                }
+                other if hex(other, 2) && hex(&name, 38) => true,
+                _ => return Err(invalid(UNAVAILABLE)),
+            };
+            let path = Path::new(&dir).join(&name);
+            let mut file = child(&source, &name, dev, false)?;
+            let before = stamp(&file)?;
+            bytes = bytes
+                .checked_sub(before.size)
+                .ok_or_else(|| invalid(LIMIT))?;
+            if let Some(dest) = dest.filter(|_| include) {
+                let mut copy = File::create_new(dest.join(&path))?;
+                let amount = io::copy(&mut (&mut file).take(before.size + 1), &mut copy)?;
+                if amount != before.size || stamp(&file)? != before {
+                    return Err(invalid(UNAVAILABLE));
+                }
+            }
+            observed.insert(path, before);
+        }
+    }
+    if packs.values().any(|bits| *bits != 3) {
+        return Err(invalid(UNAVAILABLE));
+    }
+    Ok(observed)
+}
+
+// The entire process tree and its private home have a separate hard worker
+// deadline. Inside it, also bound each output and refuse any warning text.
+fn git(admin: &Path, args: &[&str], limit: u64, deadline: Instant) -> Result<Vec<u8>> {
+    check(deadline)?;
+    let mut command = Command::new(git_program());
+    command
+        .env_clear()
+        .current_dir(admin)
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .env("HOME", admin)
+        .env("TMPDIR", admin)
+        .env("XDG_CONFIG_HOME", admin)
+        .env("GIT_DIR", admin)
+        .env("GIT_OBJECT_DIRECTORY", admin.join("objects"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_SYSTEM", "/dev/null")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_ATTR_NOSYSTEM", "1")
+        .env("GIT_ALLOW_PROTOCOL", "")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_TRACE2", "0")
+        .env("GIT_TRACE2_EVENT", "0")
+        .env("GIT_TRACE2_PERF", "0")
+        .args([
+            "--no-pager",
+            "--no-lazy-fetch",
+            "--no-replace-objects",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.untrackedCache=false",
+        ])
+        .args(args);
+    #[cfg(test)]
+    tests::assert_isolated(&command);
+    let bytes = bounded_output(command, None, limit)?;
+    check(deadline)?;
+    Ok(bytes)
+}
+
+// The native grant provides only commit tips. Check their actual types and
+// declared object sizes before a full integrity and connectivity pass.
+// These limits are not an OS memory limit on Git decoding a malformed pack.
+fn verify_objects(admin: &Path, head: &str, refs: &[String], deadline: Instant) -> Result<()> {
+    let data = git(
+        admin,
+        &["cat-file", "--batch-all-objects", "--batch-check"],
+        16 * 1024 * 1024,
+        deadline,
+    )?;
+    let listing = std::str::from_utf8(&data).map_err(|_| invalid(UNAVAILABLE))?;
+    let mut required = HashSet::from([head]);
+    required.extend(refs.iter().map(String::as_str));
+    let mut remaining = MAX_EXPANDED;
+    for (index, row) in listing.lines().enumerate() {
+        let mut fields = row.split(' ');
+        let id = fields
+            .next()
+            .filter(|id| oid(id))
+            .ok_or_else(|| invalid(UNAVAILABLE))?;
+        let kind = fields.next().ok_or_else(|| invalid(UNAVAILABLE))?;
+        let size = fields
+            .next()
+            .and_then(|n| n.parse::<u64>().ok())
+            .ok_or_else(|| invalid(UNAVAILABLE))?;
+        if index >= MAX_OBJECTS || size > MAX_OBJECT {
+            return Err(invalid(LIMIT).into());
+        }
+        remaining = remaining.checked_sub(size).ok_or_else(|| invalid(LIMIT))?;
+        if fields.next().is_some()
+            || !matches!(kind, "commit" | "tree" | "blob" | "tag")
+            || (required.remove(id) && kind != "commit")
+        {
+            return Err(invalid(UNAVAILABLE).into());
+        }
+    }
+    if !required.is_empty() {
+        return Err(invalid(UNAVAILABLE).into());
+    }
+    let mut args = vec![
+        "fsck",
+        "--full",
+        "--strict",
+        "--no-progress",
+        "--no-dangling",
+        "--no-reflogs",
+        head,
+    ];
+    args.extend(refs.iter().map(String::as_str));
+    git(admin, &args, 0, deadline)?;
+    Ok(())
+}
+
+fn page(admin: &Path, head: &str, offset: usize, oldest: bool, deadline: Instant) -> Result<Page> {
+    let (offset, total) = if oldest {
+        let result = git(admin, &["rev-list", "--count", head, "--"], 32, deadline)?;
+        let total = std::str::from_utf8(&result)
+            .ok()
+            .and_then(|text| text.strip_suffix('\n'))
+            .and_then(|text| text.parse::<usize>().ok())
+            .filter(|count| (1..=MAX_OBJECTS).contains(count))
+            .ok_or_else(|| invalid(UNAVAILABLE))?;
+        ((total - 1) / PAGE_SIZE * PAGE_SIZE, Some(total))
+    } else {
+        (offset, None)
+    };
+    let bytes = git(
+        admin,
+        &[
+            "log",
+            "--topo-order",
+            "--no-show-signature",
+            "--no-notes",
+            "--no-color",
+            "--no-decorate",
+            "--no-patch",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--encoding=UTF-8",
+            "-z",
+            LOG_FORMAT,
+            &format!("--skip={offset}"),
+            &format!("--max-count={}", PAGE_SIZE + 1),
+            head,
+            "--",
+        ],
+        4 * 1024 * 1024,
+        deadline,
+    )?;
+    let mut commits = parse_log(&bytes)?;
+    let mut seen = HashSet::new();
+    if commits.is_empty()
+        || commits.len() > PAGE_SIZE + 1
+        || (offset == 0 && commits[0].sha != head)
+        || total.is_some_and(|count| offset + commits.len() != count)
+        || commits
+            .iter()
+            .any(|row| !oid(&row.sha) || !seen.insert(&row.sha))
+    {
+        return Err(invalid(UNAVAILABLE).into());
+    }
+    // Retain the very same ordered parent seam as a full-family page.
+    let (next, next_sha, next_parents) = if commits.len() > PAGE_SIZE {
+        let witness = commits.remove(PAGE_SIZE);
+        (
+            Some(offset + PAGE_SIZE),
+            Some(witness.sha),
+            Some(witness.parents),
+        )
+    } else {
+        (None, None, None)
+    };
+    Ok(Page {
+        offset,
+        total,
+        commits,
+        next,
+        next_sha,
+        next_parents,
+    })
+}
+
+/// Require the exact primary observation on both sides of the isolated read.
+/// No public entry point can substitute a revision, wider family or object path.
+pub fn read(grant: &super::catalog::Primary, offset: usize, oldest: bool) -> Result<Page> {
+    let verify = || -> Result<()> {
+        let fresh =
+            super::catalog::inspect_primary(&grant.path).map_err(|_| invalid(UNAVAILABLE))?;
+        if fresh != *grant
+            || fresh.path.as_os_str() != grant.path.as_os_str()
+            || fresh.git_dir.as_os_str() != grant.git_dir.as_os_str()
+        {
+            return Err(invalid(UNAVAILABLE).into());
+        }
+        Ok(())
+    };
+    verify()?;
+    let page = read_objects(&grant.path, &grant.head, &grant.refs, offset, oldest)?;
+    verify()?;
+    Ok(page)
+}
+
+fn read_objects(
+    root: &Path,
+    head: &str,
+    refs: &[String],
+    offset: usize,
+    oldest: bool,
+) -> Result<Page> {
+    if !oid(head)
+        || refs.len() > 512
+        || refs.iter().any(|id| !oid(id))
+        || offset >= MAX_OBJECTS
+        || !offset.is_multiple_of(PAGE_SIZE)
+        || (oldest && offset != 0)
+    {
+        return Err(invalid(UNAVAILABLE).into());
+    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let temp = std::env::temp_dir().canonicalize()?;
+    if temp.starts_with(root) {
+        return Err(invalid(UNAVAILABLE).into());
+    }
+    directory(&temp)?;
+    for parent in temp.ancestors() {
+        if parent
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(".git"))
+        {
+            return Err(invalid(UNAVAILABLE).into());
+        }
+        match fs::symlink_metadata(parent.join(".git")) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            _ => return Err(invalid(UNAVAILABLE).into()),
+        }
+    }
+    let private = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(temp)?;
+    let admin = private.path();
+    let objects = admin.join("objects");
+    fs::create_dir(&objects)?;
+    fs::create_dir(admin.join("refs"))?;
+    fs::write(admin.join("HEAD"), format!("{head}\n"))?;
+    fs::write(
+        admin.join("config"),
+        b"[core]\nrepositoryformatversion=0\nbare=true\n",
+    )?;
+    let observed = capture(root, Some(&objects), deadline)?;
+    verify_objects(admin, head, refs, deadline)?;
+    let result = page(admin, head, offset, oldest, deadline)?;
+    if observed != capture(root, None, deadline)? {
+        return Err(invalid(UNAVAILABLE).into());
+    }
+    check(deadline)?;
+    private.close()?;
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::os::unix::fs::symlink;
+
+    thread_local! {
+        static VERBS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    // Observe only the command about to spawn. The observer is excluded
+    // from every production build and retains only the fixed verb names.
+    pub(super) fn assert_isolated(command: &Command) {
+        assert_eq!(command.get_program(), git_program());
+        let dir = command.get_current_dir().unwrap();
+        assert_eq!(
+            dir.parent().unwrap(),
+            std::env::temp_dir().canonicalize().unwrap()
+        );
+        assert!(dir.join("refs").read_dir().unwrap().next().is_none());
+        assert!(!dir.join("worktrees").exists());
+        assert!(!dir.join("index").exists());
+        let env: BTreeMap<_, _> = command
+            .get_envs()
+            .map(|(k, v)| (k.to_str().unwrap(), v.unwrap().to_str().unwrap()))
+            .collect();
+        let here = dir.to_str().unwrap();
+        let objects = dir.join("objects");
+        assert_eq!(
+            env,
+            BTreeMap::from([
+                ("GIT_ALLOW_PROTOCOL", ""),
+                ("GIT_ATTR_NOSYSTEM", "1"),
+                ("GIT_CONFIG_GLOBAL", "/dev/null"),
+                ("GIT_CONFIG_NOSYSTEM", "1"),
+                ("GIT_CONFIG_SYSTEM", "/dev/null"),
+                ("GIT_DIR", here),
+                ("GIT_NO_LAZY_FETCH", "1"),
+                ("GIT_NO_REPLACE_OBJECTS", "1"),
+                ("GIT_OBJECT_DIRECTORY", objects.to_str().unwrap()),
+                ("GIT_OPTIONAL_LOCKS", "0"),
+                ("GIT_TERMINAL_PROMPT", "0"),
+                ("GIT_TRACE2", "0"),
+                ("GIT_TRACE2_EVENT", "0"),
+                ("GIT_TRACE2_PERF", "0"),
+                ("HOME", here),
+                ("LC_ALL", "C"),
+                ("PATH", "/usr/bin:/bin"),
+                ("TMPDIR", here),
+                ("XDG_CONFIG_HOME", here),
+            ])
+        );
+        let args: Vec<_> = command.get_args().map(|s| s.to_str().unwrap()).collect();
+        let prefix = [
+            "--no-pager",
+            "--no-lazy-fetch",
+            "--no-replace-objects",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.untrackedCache=false",
+        ];
+        let invocation = args.strip_prefix(prefix.as_slice()).unwrap();
+        let (verb, params) = invocation.split_first().unwrap();
+        assert!(matches!(*verb, "cat-file" | "fsck" | "rev-list" | "log"));
+        assert!(params.iter().all(|arg| oid(arg)
+            || (*verb == "log" && *arg == "-z")
+            || (arg.starts_with("--") && !arg.contains('/'))));
+        VERBS.with_borrow_mut(|calls| calls.push(verb.to_string()));
+    }
+
+    fn take_calls() -> Vec<String> {
+        VERBS.with_borrow_mut(std::mem::take)
+    }
+
+    fn fixture_git(root: &Path, args: &[&str], input: Option<Vec<u8>>) -> String {
+        let mut cmd = Command::new(git_program());
+        cmd.current_dir(root)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_ALLOW_PROTOCOL", "")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .args(args);
+        let data = bounded_output(cmd, input, 16 * 1024).unwrap();
+        String::from_utf8(data).unwrap().trim_end().to_owned()
+    }
+
+    fn fixture(count: usize) -> (tempfile::TempDir, PathBuf, String) {
+        let sandbox = tempfile::tempdir().unwrap();
+        let root = sandbox.path().canonicalize().unwrap().join("한글 main");
+        fs::create_dir(&root).unwrap();
+        fixture_git(
+            &root,
+            &[
+                "init",
+                "-q",
+                "--template=",
+                "-b",
+                "main",
+                "--object-format=sha1",
+            ],
+            None,
+        );
+        let mut input = String::new();
+        for n in 0..count {
+            let subject = format!("row {n}");
+            input.push_str(&format!(
+                "commit refs/heads/main\ncommitter Test <test@example.invalid> {} +0000\ndata {}\n{subject}\n\n",
+                1_700_000_000 + n, subject.len()
+            ));
+        }
+        input.push_str("done\n");
+        fixture_git(
+            &root,
+            &["fast-import", "--quiet", "--done"],
+            Some(input.into_bytes()),
+        );
+        let head = fixture_git(&root, &["rev-parse", "HEAD"], None);
+        (sandbox, root, head)
+    }
+
+    #[test]
+    fn private_packed_walk_preserves_topo_order_and_root_seam() {
+        let (_home, root, head) = fixture(101);
+        fixture_git(&root, &["repack", "-adq"], None);
+        let expected = fixture_git(&root, &["rev-list", "--topo-order", "HEAD", "--"], None);
+        // A synthetic trap at the live checkout would reject Git invocation
+        // there. The object reader neither reads this config nor calls Git on it.
+        fs::write(root.join(".git/config"), b"[invalid\n").unwrap();
+        let refs = std::slice::from_ref(&head);
+        drop(take_calls());
+        let first = read_objects(&root, &head, refs, 0, false).unwrap();
+        assert_eq!(take_calls(), ["cat-file", "fsck", "log"]);
+        assert_eq!(first.next, Some(100));
+        assert_eq!(first.commits.len(), 100);
+        assert_eq!(first.commits[0].subject, "row 100");
+        let last = read_objects(&root, &head, refs, 100, false).unwrap();
+        assert_eq!(take_calls(), ["cat-file", "fsck", "log"]);
+        assert_eq!(last.commits.len(), 1);
+        assert_eq!(first.next_sha.as_ref(), Some(&last.commits[0].sha));
+        assert_eq!(first.next_parents.as_ref(), Some(&last.commits[0].parents));
+        assert_eq!(last.next, None);
+        let jump = read_objects(&root, &head, refs, 0, true).unwrap();
+        assert_eq!(take_calls(), ["cat-file", "fsck", "rev-list", "log"]);
+        assert_eq!((jump.offset, jump.total), (100, Some(101)));
+        assert_eq!(jump.commits[0].sha, last.commits[0].sha);
+        assert!(first
+            .commits
+            .iter()
+            .chain(&last.commits)
+            .map(|row| row.sha.as_str())
+            .eq(expected.lines()));
+    }
+
+    #[test]
+    fn pack_index_body_corruption_blocks_rows() {
+        let (_home, root, head) = fixture(101);
+        fixture_git(&root, &["repack", "-adq"], None);
+        let path = fs::read_dir(root.join(".git/objects/pack"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "idx"))
+            .unwrap();
+        let mut bytes = fs::read(&path).unwrap();
+        // Flip a v2 entry CRC without touching the header, the OID table or
+        // the stored checksum. Looking up HEAD alone cannot prove integrity.
+        assert_eq!(&bytes[..8], b"\xfftOc\0\0\0\x02");
+        let count = u32::from_be_bytes(bytes[1028..1032].try_into().unwrap()) as usize;
+        bytes[1032 + count * 20] ^= 1;
+        // Git creates pack indexes read-only. Install the deliberately
+        // corrupt test bytes as a separate file in this disposable store.
+        let damaged = root.join("damaged.idx");
+        fs::write(&damaged, bytes).unwrap();
+        fs::rename(damaged, path).unwrap();
+        drop(take_calls());
+        assert!(read_objects(&root, &head, &[], 0, false).is_err());
+        assert!(!take_calls().iter().any(|verb| verb == "log"));
+    }
+
+    #[test]
+    fn rejects_unknown_boundary_and_non_commit_or_missing_tips() {
+        let (_home, root, head) = fixture(1);
+        let tree = fixture_git(&root, &["rev-parse", "HEAD^{tree}"], None);
+        assert_eq!(
+            read_objects(&root, &head, &[], 0, true).unwrap().total,
+            Some(1)
+        );
+        for bad in [tree, "f".repeat(40), "HEAD".to_owned(), "--all".to_owned()] {
+            assert!(read_objects(&root, &head, &[bad], 0, false).is_err());
+        }
+        for (offset, oldest) in [(1, false), (100, true), (100, false), (MAX_OBJECTS, false)] {
+            assert!(read_objects(&root, &head, &[], offset, oldest).is_err());
+        }
+        fs::write(root.join(".git/shallow"), format!("{head}\n")).unwrap();
+        assert!(read_objects(&root, &head, &[], 0, false).is_err());
+    }
+
+    #[test]
+    fn rejects_redirected_duplicate_or_damaged_storage() {
+        let (_home, root, head) = fixture(2);
+        let objects = root.join(".git/objects");
+        let invalid = || assert!(read_objects(&root, &head, &[], 0, false).is_err());
+        for marker in [
+            "info/alternates",
+            "info/http-alternates",
+            "pack/invalid.promisor",
+        ] {
+            let path = objects.join(marker);
+            fs::write(&path, b"disabled\n").unwrap();
+            invalid();
+            fs::remove_file(path).unwrap();
+        }
+        let parent = fixture_git(&root, &["rev-parse", "HEAD^"], None);
+        let path = objects.join(&head[..2]).join(&head[2..]);
+        let elsewhere = root.join("held");
+        fs::hard_link(&path, &elsewhere).unwrap();
+        invalid();
+        fs::remove_file(&path).unwrap();
+        symlink(&elsewhere, &path).unwrap();
+        invalid();
+        fs::remove_file(&path).unwrap();
+        // A valid object stored under the wrong name must not produce rows.
+        fs::copy(objects.join(&parent[..2]).join(&parent[2..]), path).unwrap();
+        invalid();
+    }
+}

@@ -94,6 +94,7 @@ interface AppInfo {
   workspace_writer: boolean;
   native_signals: boolean;
   manager_branches?: boolean;
+  primary_logs?: boolean;
   patch_export: boolean;
   selected_files: boolean;
   selected_example: boolean;
@@ -107,7 +108,7 @@ interface Window {
     info(): Promise<AppInfo>;
     read(generation: number, request: ReadRequest): Promise<Page>;
     cancel(generation: number): Promise<void>;
-    organize(revision: number, request: OrganizerRequest): Promise<{ workspace: WorkspaceSnapshot; proposal: CatalogProposal | null; finder?: FinderReview | null }>;
+    organize(revision: number, request: OrganizerRequest): Promise<{ workspace: WorkspaceSnapshot; proposal: CatalogProposal | null; finder?: FinderReview | null; primary?: PrimaryResult | null }>;
     dismiss(): Promise<void>;
     remember(offset: number, first: number, pixel: number): Promise<WorkspaceReading>;
     revision(generation: number, request: RevisionRequest): Promise<RevisionReply>;
@@ -146,6 +147,7 @@ interface Window {
 }
 
 type OrganizerRequest =
+  | {kind: "primary"; action: PrimaryAction}
   | {kind: "layout"; action: WorkspaceAction}
   | {kind: "pick"; scan: boolean}
   | {kind: "more"; token: string}

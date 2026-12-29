@@ -1,0 +1,11 @@
+{
+  "productName": "Super Git Primary Logs",
+  "identifier": "com.agi-friendly.super-git.primary-logs",
+  "app": {
+    "security": {
+      "capabilities": [
+        { "identifier": "primary-logs-only", "windows": ["primary"], "local": true, "permissions": ["primary-logs"] }
+      ]
+    }
+  }
+}

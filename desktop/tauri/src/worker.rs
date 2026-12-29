@@ -53,6 +53,8 @@ impl Source {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 enum Operation {
+    #[cfg(feature = "primary-logs")]
+    Primary(Box<crate::organizer::primary::Query>),
     #[cfg(all(target_os = "macos", feature = "manager-branches"))]
     Branches(Box<crate::session::branches::Plan>),
     Catalog,
@@ -129,6 +131,8 @@ impl Operation {
         use crate::revision::Action as Revision;
         match self {
             Self::Catalog => "catalog",
+            #[cfg(feature = "primary-logs")]
+            Self::Primary(_) => "primary-log",
             #[cfg(all(target_os = "macos", feature = "manager-branches"))]
             Self::Branches(_) => "branches",
             Self::Family { .. } => "family",
@@ -474,6 +478,19 @@ pub fn read(
     )
 }
 
+#[cfg(feature = "primary-logs")]
+pub fn primary_log(
+    folder: PathBuf,
+    query: crate::organizer::primary::Query,
+    cancel: &AtomicBool,
+) -> Result<crate::organizer::primary::Read, String> {
+    invoke(
+        &Source::Folder(folder),
+        Operation::Primary(Box::new(query)),
+        cancel,
+    )
+}
+
 pub fn family(
     path: PathBuf,
     boundary: Option<PathBuf>,
@@ -744,6 +761,8 @@ fn dispatch<T: DeserializeOwned>(
         workspace || matches!(operation, Operation::Patch(_) | Operation::Statistics(_));
     #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
     let local_scratch = local_scratch || matches!(operation, Operation::FetchReview { .. });
+    #[cfg(feature = "primary-logs")]
+    let local_scratch = local_scratch || matches!(operation, Operation::Primary(_));
     #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
     let local_scratch = local_scratch
         || matches!(
@@ -1072,6 +1091,15 @@ fn serve_request(
     source: Source,
     operation: Operation,
 ) -> Result<(), String> {
+    #[cfg(feature = "primary-logs")]
+    if crate::PRIMARY_LOGS {
+        return match (&source, operation) {
+            (Source::Folder(path), Operation::Primary(query)) if !tracking && !workspace => {
+                reply(crate::organizer::primary::read(path, *query))
+            }
+            _ => Err(FAILED.into()),
+        };
+    }
     #[cfg(any(feature = "fetch-practice", feature = "workspace-write-lab"))]
     if !lab_source(&source, &operation) {
         return Err(FAILED.into());
@@ -1243,6 +1271,8 @@ fn serve_request(
             }))
         }
         Operation::Changes { request } => reply(compare_sample(&source, request)),
+        #[cfg(feature = "primary-logs")]
+        Operation::Primary(_) => Err(FAILED.into()),
         Operation::Catalog => reply(
             match source {
                 Source::Practice(root) => Library::practice(&root),

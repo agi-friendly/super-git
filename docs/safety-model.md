@@ -53,6 +53,14 @@ and side. Repinning, replacing the list or closing the pane invalidates
 the ticket. Only practice session state can change. No live working-tree
 privilege or Git action is granted.
 
+The [Primary Logs prototype](../desktop/tauri/PRIMARY-LOGS.md) uses an
+explicitly separate synthetic parent scope. It checks only names in the
+approved parent to establish absence, never follows a missing sibling,
+and reads history from a bounded private object copy. Refuse ambiguous
+link records or changed shared data. A primary-only registration cannot
+enter any family or Work operation. Do not silently broaden an ordinary
+checkout selection into parent access.
+
 The [Organizer](adr/0029-tauri-workspace.md) adds explicit local checkout
 and family review. The launcher handles native choices. The application
 revalidates scoped grants, their directory generations and selected

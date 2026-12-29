@@ -9,6 +9,7 @@ publish = false
 [workspace]
 
 [features]
+primary-logs = ["super-git-core/primary-logs"]
 # Multi-commit inspection is available only to explicit Practice builds.
 selected-files-lab = []
 manager-branches = ["super-git-core/branch-practice"]

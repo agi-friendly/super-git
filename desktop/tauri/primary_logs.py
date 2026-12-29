@@ -1,0 +1,296 @@
+"""Run one primary-only example with a real, missing linked checkout on macOS."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import organizer
+import practice
+from fetch_practice import prepare_root
+
+APP = (HERE.parents[1] / "target/primary-logs-build/release/bundle/macos"
+       / "Super Git Primary Logs.app/Contents/MacOS/super-git-log")
+HEAD = "d495503433db9477516a7a0fa83de722e4e5ec73"
+ORACLE = "f9ee7a4d0d7c688528b9e06b7730cb978640eaca0f90bd5ee707cffd8a5150d2"
+OFFSETS = (0, 100, 0, 900, 0)
+
+
+def environment(profile):
+    home = profile.parent / "home"
+    organizer.private(home)
+    if any(practice.dogfood.metadata(home / part) for part in (".gitconfig", "git", ".config")):
+        raise ValueError("Unexpected settings in the example home.")
+    env = practice.isolated(home)
+    env["PATH"] = "/usr/bin"
+    return env
+
+
+def create(profile):
+    root = profile.parent
+    if root.parent.parts[-3:] != ("primary-logs", "organizer", "v1") or any(profile.iterdir()):
+        raise ValueError("Expected a new Primary Logs example.")
+    tree = root / "repos/Atlas"
+    tree.mkdir(mode=0o700)
+    env = environment(profile)
+    env.update(GIT_AUTHOR_NAME="Atlas Demo", GIT_AUTHOR_EMAIL="author@example.invalid",
+               GIT_COMMITTER_NAME="Atlas Builder", GIT_COMMITTER_EMAIL="builder@example.invalid",
+               GIT_AUTHOR_DATE="1700001000 +0000", GIT_COMMITTER_DATE="1700001000 +0000")
+
+    def git(*args, data=b"", cwd=tree, **extra):
+        command = [practice.git_executable(env["PATH"]), "-c", "maintenance.auto=false",
+                   "-c", "gc.auto=0", "-c", "core.logAllRefUpdates=false",
+                   "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", *args]
+        return subprocess.run(command, cwd=cwd, env=dict(env, **extra), input=data,
+                              check=True, capture_output=True, timeout=45).stdout
+
+    init = ["init", "-q", "--initial-branch=main", "--object-format=sha1", "--template="]
+    git(*init)
+    admin = tree / ".git"
+    stream = bytearray()
+    for number in range(1, 1001):
+        stamp = 1700000000 + number
+        subject = f"Atlas route {number:04d}\n"
+        stream.extend((
+            f"commit refs/heads/main\nmark :{number}\n"
+            f"author Atlas Demo <author@example.invalid> {stamp} +0000\n"
+            f"committer Atlas Builder <builder@example.invalid> {stamp} +0000\n"
+            f"data {len(subject)}\n{subject}"
+        ).encode("ascii"))
+        if number == 1:
+            stream.extend(b"M 100644 inline map.txt\ndata 8\njourney\n")
+        else:
+            stream.extend(f"from :{number - 1}\n".encode("ascii"))
+        stream.extend(b"\n")
+
+    # Import into a disposable bare ref namespace. Even Git versions that
+    # pack refs during fast-import leave only the two loose heads in Atlas.
+    with tempfile.TemporaryDirectory(dir=root / "home") as scratch:
+        git(*init, "--bare", cwd=scratch)
+        git("fast-import", "--quiet", "--done", data=stream + b"done\n", cwd=scratch,
+            GIT_OBJECT_DIRECTORY=str(admin / "objects"))
+        oracle = git("rev-list", "refs/heads/main", cwd=scratch,
+                     GIT_OBJECT_DIRECTORY=str(admin / "objects"))
+    if hashlib.sha256(oracle).hexdigest() != ORACLE:
+        raise ValueError("Unexpected primary history.")
+    git("update-ref", "refs/heads/main", HEAD)
+    git("read-tree", "-m", "-u", "HEAD")
+    missing = tree.parent / "absent"
+    git("worktree", "add", "-q", "-b", "absent", missing, "HEAD^")
+    missing.rename(root / "quarantine/absent")
+
+    # No setup or oracle Git command runs after the linked path disappears.
+    if ((admin / "HEAD").read_bytes() != b"ref: refs/heads/main\n"
+            or (admin / "refs/heads/main").read_bytes() != oracle[:41]
+            or (admin / "refs/heads/absent").read_bytes() != oracle[41:82]
+            or (admin / "worktrees/absent/gitdir").read_bytes() != os.fsencode(missing / ".git") + b"\n"
+            or any(practice.dogfood.metadata(admin / name) for name in (
+                "packed-refs", "hooks", "objects/info/alternates", "objects/info/commit-graph",
+                "objects/info/commit-graphs", "objects/pack/multi-pack-index"))):
+        raise ValueError("Unexpected primary layout.")
+    with (root / "heads.txt").open("xb") as stream_file:
+        stream_file.write(oracle)
+
+
+def private_file(path, limit):
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+            or info.st_mode & 0o077 or info.st_size > limit):
+        raise ValueError("Expected a bounded private example file.")
+    with path.open("rb") as source:
+        return source.read(limit + 1)
+
+
+def fingerprint(profile):
+    root = profile.parent
+    digest = hashlib.sha256()
+    for directory, only in (("repos", "Atlas"), ("quarantine", "absent")):
+        folder = root / directory
+        organizer.private(folder)
+        # Check names before descending: never follow a newly restored endpoint.
+        if os.listdir(folder) != [only]:
+            raise ValueError("The example layout changed.")
+        digest.update(organizer.digest(folder).encode("ascii"))
+        # The shared digest binds identity, modes and bytes. Also detect
+        # metadata refreshes even when the contents are byte-identical.
+        for path in [folder, *sorted(folder.rglob("*"))]:
+            digest.update(str(path.lstat().st_mtime_ns).encode("ascii") + b"\n")
+    return digest.hexdigest()
+
+
+def verify(profile, seal):
+    root = profile.parent
+    organizer.private(root)
+    organizer.private(profile)
+    if (private_file(root / "examples.sha256", 64) != seal.encode("ascii")
+            or fingerprint(profile) != seal):
+        raise ValueError("The examples changed.")
+    oracle = private_file(root / "heads.txt", 41000)
+    if hashlib.sha256(oracle).hexdigest() != ORACLE:
+        raise ValueError("The Git oracle changed.")
+    return oracle.decode("ascii").splitlines()
+
+
+def prepare(check, fresh):
+    if sys.platform != "darwin":
+        raise ValueError("This separate example requires macOS.")
+    override = practice.dogfood.OVERRIDE
+    if ("SUPER_GIT_DOGFOOD_ROOT" not in os.environ
+            and (override is None or practice.dogfood.metadata(override) is None)):
+        raise ValueError("Set an external example directory.")
+    base = practice.dogfood_root() / "primary-logs/organizer/v1"
+    prepare_root(base)
+    name = "practice-check" if check else "practice-v1"
+    if check or fresh:
+        root = Path(tempfile.mkdtemp(prefix=name + "-", dir=base))
+        new = True
+    else:
+        root = practice.external_path(base / name)
+        new = practice.dogfood.metadata(root) is None
+        if new:
+            root.mkdir(mode=0o700)
+    organizer.private(root)
+    profile = root / "profile"
+    if new:
+        for directory in ("profile", "home", "repos", "quarantine"):
+            (root / directory).mkdir(mode=0o700)
+        create(profile)
+        with (root / "examples.sha256").open("x", encoding="ascii") as stamp:
+            stamp.write(fingerprint(profile))
+    seal = private_file(root / "examples.sha256", 64).decode("ascii")
+    oracle = verify(profile, seal)
+    if not new:
+        # A cancelled first visit can leave a lock but no grant. Never
+        # silently replace an existing restricted profile with a new one.
+        if private_file(profile / "workspace.lock", 0):
+            raise ValueError("Unexpected workspace lock.")
+        if practice.dogfood.metadata(profile / "workspace.json") is not None:
+            saved_grant(profile, oracle)
+    return profile, seal
+
+
+def broker(child, profile, seal, check, restart):
+    report = None
+    picks = 0
+    while True:
+        line = child.stdout.readline(organizer.REPORT_LIMIT + 1)
+        if not line:
+            break
+        if report is not None or len(line) > organizer.REPORT_LIMIT or not line.endswith(b"\n"):
+            raise ValueError("Invalid launcher response.")
+        if line == b"SG_PICK folder\n":
+            picks += 1
+            if check and (restart or picks > 2):
+                raise ValueError("Unexpected picker request.")
+            verify(profile, seal)
+            reply = json.dumps({"path": str(profile.parent / "repos/Atlas")})
+            child.stdin.write(reply.encode("ascii") + b"\n")
+            child.stdin.flush()
+        elif check and line.startswith(b"{"):
+            report = json.loads(line)
+        else:
+            raise ValueError("Unsupported launcher request.")
+    if check and (report is None or picks != (0 if restart else 2)):
+        raise ValueError("Missing picker or report.")
+    return report
+
+
+def saved_grant(profile, oracle):
+    raw = private_file(profile / "workspace.json", 8 * 1024 * 1024)
+    saved = json.loads(raw)
+    row, = saved["primary_logs"]
+    tree = profile.parent / "repos/Atlas"
+    if (saved["revision"] != 1 or row["name"] != "Atlas" or row["refs"] != sorted(oracle[:2])
+            or any(saved[k] != [] for k in ("members", "families", "tabs", "spaces", "roots", "recent"))
+            or any(saved[k] is not None for k in ("target", "viewing", "active"))
+            or any(k in saved for k in ("drafts", "bookmarks", "linked", "checkpoints", "copy_id"))
+            or row["path"] != str(tree) or row["git_dir"] != str(tree / ".git")
+            or row["head"] != HEAD or row["branch"] != "main" or row["warnings"] != ["absent"]
+            or not all(row[k] for k in ("family", "instance", "member_id", "proof"))):
+        raise ValueError("The profile is missing, incorrect or granted ordinary access.")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def interrupt(*_):
+    raise InterruptedError("Primary Logs stopped.")
+
+
+def launch(profile, seal, check, restart=False):
+    args = [APP, *(["--check"] if check else []), "--primary-logs", profile]
+    oracle = verify(profile, seal)
+    env = environment(profile)
+    start = time.monotonic()
+    try:
+        with subprocess.Popen(args, cwd=env["HOME"], env=env, start_new_session=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as child:
+            # The native check owns its 120 s deadline. Also bound partial
+            # launcher messages and wait for the owner on interruption.
+            previous = signal.signal(signal.SIGALRM, interrupt)
+            try:
+                if check:
+                    signal.alarm(150)
+                report = broker(child, profile, seal, check, restart)
+                if child.wait() != 0:
+                    raise ValueError("Primary Logs failed.")
+            except BaseException:
+                child.kill()
+                raise
+            finally:
+                signal.alarm(0)
+                signal.signal(signal.SIGALRM, previous)
+        elapsed = round((time.monotonic() - start) * 1000)
+    finally:
+        verify(profile, seal)
+    if not check:
+        return None
+
+    expected = dict(restart=restart, head=HEAD, branch="main", warnings=1,
+                    pages=[dict(offset=i, shas=oracle[i:i + 100]) for i in OFFSETS])
+    primary = report["primary"]
+    if (report["ok"] is not True or primary["ok"] is not True or report.get("secondary") is not None
+            or json.dumps(primary["observations"], sort_keys=True) != json.dumps(expected, sort_keys=True)):
+        raise ValueError("The primary log disagrees with Git.")
+    return dict(restart=restart, elapsed_ms=elapsed, offsets=OFFSETS, matches=500, warnings=1,
+                profile_sha256=saved_grant(profile, oracle))
+
+
+def main():
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--check", action="store_true", help="Check first registration and restart out of view")
+    parser.add_argument("--fresh", action="store_true", help="Leave earlier examples untouched and start separately")
+    args = parser.parse_args()
+    if not APP.is_file() or not os.access(APP, os.X_OK) or APP.resolve(strict=True) != APP:
+        raise ValueError("Build Primary Logs first.")
+    profile, seal = prepare(args.check, args.fresh)
+    if not args.check:
+        launch(profile, seal, False)
+        return
+    runs = [launch(profile, seal, True, restart) for restart in (False, True)]
+    if runs[0]["profile_sha256"] != runs[1]["profile_sha256"]:
+        raise ValueError("Restart changed the primary grant.")
+    result = dict(ok=True, evidence=profile.parent.name, history=1000, oracle_sha256=ORACLE,
+                  unchanged_sha256=seal, runs=runs)
+    with (profile.parent / "check.json").open("x", encoding="ascii") as out:
+        json.dump(result, out)
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    signal.signal(signal.SIGTERM, interrupt)
+    signal.signal(signal.SIGHUP, interrupt)
+    try:
+        main()
+    except (KeyboardInterrupt, Exception):
+        raise SystemExit("Cannot verify Primary Logs. Existing data kept. "
+                         "Check the isolated build and example root or try --fresh.") from None

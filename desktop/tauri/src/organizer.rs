@@ -4,6 +4,8 @@
 pub(crate) mod direct_review;
 #[cfg(windows)]
 mod finder;
+#[cfg(feature = "primary-logs")]
+pub(crate) mod primary;
 mod proposal;
 use crate::{
     reader::{Checkout, Repository},
@@ -47,6 +49,8 @@ pub struct Organizer {
 struct State {
     model: Workspace,
     pending: Option<Proposal>,
+    #[cfg(feature = "primary-logs")]
+    primary: Option<primary::Pending>,
     #[cfg(windows)]
     finder: Option<Box<finder::Session>>,
     active: Option<Arc<AtomicBool>>,
@@ -116,6 +120,10 @@ impl Check {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Request {
+    #[cfg(feature = "primary-logs")]
+    Primary {
+        action: primary::Action,
+    },
     Layout {
         action: Action,
     },
@@ -149,6 +157,8 @@ pub enum Request {
 pub struct Response {
     workspace: Snapshot,
     proposal: Option<Review>,
+    #[cfg(feature = "primary-logs")]
+    primary: Option<primary::Display>,
     #[cfg(windows)]
     finder: Option<direct_review::FinderReview>,
 }
@@ -198,6 +208,8 @@ impl State {
         Ok(Response {
             workspace: self.snapshot(),
             proposal: self.pending.as_ref().map(|p| p.review(&self.model)),
+            #[cfg(feature = "primary-logs")]
+            primary: None,
             #[cfg(windows)]
             finder: self.finder.as_ref().map(|f| f.review(owner)).transpose()?,
         })
@@ -211,6 +223,13 @@ impl Organizer {
         let name = base.file_name().and_then(|s| s.to_str()).ok_or(INVALID)?;
         // A synthetic catalog is not interchangeable with the ordinary
         // Manager profile even when both use the same layout schema.
+        if !crate::PRIMARY_LOGS
+            && base
+                .parent()
+                .is_some_and(|p| p.ends_with("primary-logs/organizer/v1"))
+        {
+            return Err(INVALID.into());
+        }
         if !crate::BRANCH_TRIAL && branch_profile(dir) {
             return Err(INVALID.into());
         }
@@ -290,6 +309,8 @@ impl Organizer {
             state: Mutex::new(State {
                 model,
                 pending: None,
+                #[cfg(feature = "primary-logs")]
+                primary: None,
                 #[cfg(windows)]
                 finder: None,
                 active: None,
@@ -712,6 +733,10 @@ impl Organizer {
             job.store(true, Ordering::Release);
         }
         state.pending = None;
+        #[cfg(feature = "primary-logs")]
+        {
+            state.primary = None;
+        }
         #[cfg(windows)]
         {
             state.finder = None;
@@ -733,6 +758,10 @@ impl Organizer {
                 job.store(true, Ordering::Release);
             }
             state.pending = None;
+            #[cfg(feature = "primary-logs")]
+            {
+                state.primary = None;
+            }
             #[cfg(windows)]
             {
                 state.finder = None;
@@ -844,6 +873,8 @@ impl Organizer {
                 }
                 state.pending = Some(*proposal);
             }
+            #[cfg(feature = "primary-logs")]
+            Prepared::Primary(read) => return primary::publish(&mut state, *read),
             Prepared::Review => state.pending = pending,
             Prepared::FailedCheck(id, reason) => {
                 if let Some(Ok(check)) = state.checks.get_mut(&id) {
@@ -924,6 +955,8 @@ impl Organizer {
             return Err(INVALID.into());
         }
         match request {
+            #[cfg(feature = "primary-logs")]
+            Request::Primary { action } => return self.prepare_primary(action, cancel),
             #[cfg(windows)]
             Request::Find {} | Request::FindMore { .. } | Request::ReviewDirect { .. } => {
                 return finder.prepare(self, request, cancel);
@@ -1033,6 +1066,8 @@ impl Organizer {
 }
 
 enum Prepared {
+    #[cfg(feature = "primary-logs")]
+    Primary(Box<primary::PreparedRead>),
     #[cfg(windows)]
     Dismissed,
     #[cfg(windows)]

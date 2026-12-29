@@ -18,6 +18,8 @@ use sha2::{Digest, Sha256};
 
 #[cfg(unix)]
 mod family;
+#[cfg(all(target_os = "macos", feature = "primary-logs"))]
+mod primary;
 mod registration;
 mod settings;
 #[cfg(windows)]
@@ -29,6 +31,8 @@ use crate::git::command::trace::TraceCommand;
 use crate::git::space_fetch::git_program;
 #[cfg(unix)]
 pub use family::{inspect_family, FamilyQuery, FamilyResult};
+#[cfg(all(target_os = "macos", feature = "primary-logs"))]
+pub use primary::{inspect_primary, Primary};
 pub use registration::register;
 #[cfg(windows)]
 pub use windows::{

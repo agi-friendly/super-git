@@ -1,5 +1,7 @@
 async function launchLog() {
   const info = await window.sg.info();
+  // A main-only grant cannot be used by the regular Work log or its tools.
+  if (info.primary_logs) return launchPrimaryLogs(info);
   const app = new LogApp(info);
   await app.start();
   if (!info.check) return;

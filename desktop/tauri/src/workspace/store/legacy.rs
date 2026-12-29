@@ -103,6 +103,7 @@ pub(in crate::workspace) struct Closed<'a> {
 impl<'a> Closed<'a> {
     pub fn open(source: &'a Path, base: &'a Path) -> Result<Self, String> {
         if !base.ends_with("organizer/v1")
+            || base.ends_with("primary-logs/organizer/v1")
             || base.ends_with("writer-lab/organizer/v1")
             || base.ends_with("fetch-lab/organizer/v1")
             || source.starts_with(base)
@@ -230,7 +231,7 @@ mod tests {
     #[test]
     fn lab_roots_cannot_receive_appkit_copies() {
         let (temp, source, _) = folders();
-        for lab in ["writer-lab", "fetch-lab"] {
+        for lab in ["writer-lab", "fetch-lab", "primary-logs"] {
             let base = temp
                 .path()
                 .canonicalize()
