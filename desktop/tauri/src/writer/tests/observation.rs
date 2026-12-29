@@ -1,5 +1,7 @@
 //! Exercise the native planner on an ordinary Organizer model without
 //! creating a Writer Lab grant, journal or execution token.
+mod policy;
+
 use super::*;
 use crate::preview::{Request as Selection, Version};
 use crate::worker;
@@ -247,6 +249,10 @@ fn ordinary_profile_is_review_only() {
         exercise(run.parent().unwrap());
         return;
     }
+    isolated("ordinary_profile_is_review_only", &["review", "wrong-home"]);
+}
+
+fn isolated(test: &str, phases: &[&str]) {
     let tmp = tempfile::Builder::new()
         .prefix("review-only-")
         .tempdir()
@@ -268,7 +274,7 @@ fn ordinary_profile_is_review_only() {
     child
         .args([
             "--exact",
-            "writer::tests::observation::ordinary_profile_is_review_only",
+            &format!("writer::tests::observation::{test}"),
             "--nocapture",
         ])
         .current_dir(&scratch)
@@ -281,7 +287,7 @@ fn ordinary_profile_is_review_only() {
         .env("SG_CHANGES_XDG", base.join("xdg"))
         .env("SG_CHANGES_MODE", "fixture")
         .env("TMPDIR", &scratch);
-    for phase in ["review", "wrong-home"] {
+    for &phase in phases {
         child.env("SG_PREFLIGHT_CHILD", phase);
         if phase == "wrong-home" {
             child.env("SG_CHANGES_HOME", base.join("xdg"));

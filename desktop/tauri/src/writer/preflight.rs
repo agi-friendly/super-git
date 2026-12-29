@@ -1,5 +1,10 @@
 //! Native, read-only inputs to a whole-file review. No Writer, journal,
 //! confirmation token or execution method belongs to this observation.
+// Only an isolated native test can ask to inspect identity and policy.
+// No packaged role, including Writer Lab, exposes this observation.
+#[cfg(test)]
+pub(super) mod policy;
+
 use super::{environment, guard, STALE};
 use crate::{
     changes::{self, settings},

@@ -952,6 +952,12 @@ result. After an edit to the draft or index, refresh Changes and reselect.
 The check is unavailable in secondary windows, Practice profiles, special
 builds and ordinary Windows sessions.
 
+Expand **What remains unverified?** to see which extra reads would be
+needed for a commit review. This opens an explanation only. It cannot
+ask Git for a name, email, hook or configuration value. Only a
+[disposable native test](WRITER-LAB.md#identity-and-policy-read-boundary)
+can exercise the separate decision in this release.
+
 #### Review the example
 
 In the macOS Manager Practice profile, pin **Map 1k**, open another log

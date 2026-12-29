@@ -254,9 +254,17 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
       text(".preview-excluded-patch").includes("-Staged trail\n+Working trail\n") &&
       text(".preview-kept").includes("guide.md") && !text(".preview-result").includes("Landmarks") &&
       !text(".preview-result").includes("+A note") && state().target === map.id && state().viewing !== map.id);
+    stage = "read scope disclosure grants nothing";
+    const scope = control<HTMLDetailsElement>(".preview-scope");
+    expect(!scope.open && !scope.querySelector("input,button,a,form"));
+    await click(".preview-scope summary");
+    expect(scope.open && scope.textContent?.includes("Opening this list grants no access") &&
+      text(".preview-author").includes("Unverified") && text(".preview-committer").includes("Unverified") &&
+      text(".preview-patch") === single[0] && text(".preview-message") === message);
     stage = "cancel staged pair and reject late reply";
     await click(pick("guide.md"));
-    expect(!text(".preview-result") && ui<HTMLButtonElement>("staged-review-check").disabled);
+    expect(!text(".preview-result") && !document.querySelector(".preview-scope") &&
+      ui<HTMLButtonElement>("staged-review-check").disabled);
     control(read).click();
     await click("#staged-review-stop");
     expect(!text(".preview-result") && text(".preview-status").includes("Read cancelled."));
@@ -414,7 +422,7 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
       checkouts: entries.length, main: true, linked: true, ignored: true, clean: true, unknown: true,
       offlineFetch: true, cancelled: true, previewDenied: denied, draft: true, reading: true,
       stagedSubset: true, stagedPair: true, stagedCancelled: true, linkedReview: true,
-      commitContents: true, contentCancelled: true, linkedContentBlocked: true, staleContentDenied: stale,
+      commitContents: true, policyDisclosure: true, contentCancelled: true, linkedContentBlocked: true, staleContentDenied: stale,
     } };
   }
 

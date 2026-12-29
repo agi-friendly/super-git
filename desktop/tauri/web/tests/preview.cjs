@@ -570,6 +570,36 @@ test("a content check requires its own workspace grant and an explicit single st
   assert.equal(JSON.stringify(state), before);
 });
 
+test("only a limited content check explains additional reads without requesting access", async () => {
+  const requests = [];
+  const { pane, review } = await openCheck(async request => {
+    requests.push(request.kind);
+    return request.kind === "staged" ? staged(request) : candidate;
+  });
+  const disclosure = () => contents(review.dialog).find(node => node.tag === "details");
+  choose(review, "map");
+  assert.equal(disclosure(), undefined);
+  review.check.onclick();
+  await pane.settled();
+  const scope = disclosure();
+  assert.equal(scope.children[0].tag, "summary");
+  assert.equal(scope.children[0].textContent, "What remains unverified?");
+  assert.ok(!scope.open);
+  scope.open = true;
+  const text = contents(scope).map(node => node.textContent).join(" ");
+  assert.match(text, /separate permission.*grants no access/);
+  assert.match(text, /author and committer names and email addresses.*settings supply them/);
+  assert.match(text, /Commit policy and signing settings/);
+  assert.match(text, /hook paths.*commit hook presence.*non-executable.*No hook contents or execution/);
+  assert.match(text, /Other tracked files, only for a broader review/);
+  assert.ok(!contents(scope).some(node => node.onclick || node.ontoggle || "innerHTML" in node));
+  assert.deepEqual(requests, ["candidate"]);
+  review.review.onclick();
+  await pane.settled();
+  assert.deepEqual(requests, ["candidate", "staged"]);
+  assert.equal(disclosure(), undefined);
+});
+
 test("limited evidence never claims identity or shows a different row's working patch", async () => {
   let reply = { ...candidate, row: 0, assessment: {
     ...candidate.assessment, remaining: ["map"], excluded_patch: "",
