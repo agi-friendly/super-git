@@ -5,6 +5,7 @@ Only the trusted fixture builder supplies paths to Git. The webview report
 contains ordered IDs and observed commits, never checkout paths.
 """
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -27,6 +28,42 @@ def launch(env, *args):
         command = [TAURI / ("ManagerBranches.command" if "--branches" in sys.argv else name)]
     return subprocess.run([*command, "--check", *args], cwd=TAURI, env=env, stdin=subprocess.DEVNULL,
                           capture_output=True, timeout=210)
+
+
+def split_oracle(tree, git, env):
+    # Read fixed fixture objects directly. Distinct lines let us recover both
+    # gutters without duplicating the webview's hunk-counter algorithm.
+    env = dict(env, LC_ALL="C")
+
+    def read(*args):
+        return subprocess.check_output([git, "-c", "core.quotePath=true", "-c", "core.precomposeUnicode=false",
+                                        *args], env=env, cwd=tree, timeout=30)
+
+    path = "정원 산책로.txt"
+
+    def numbers(revision):
+        lines = read("cat-file", "blob", revision + ":" + path).split(b"\n")
+        assert len(set(lines)) == len(lines) and lines[-1] and all(line.endswith(b"\r") for line in lines[:-1])
+        return {line: i for i, line in enumerate(lines, 1)}
+
+    commit, first, second = read("rev-list", "--parents", "-1", "refs/heads/split-inspection").decode().split()
+    assert first != second
+    after = numbers(commit)
+    comparisons = []
+    for parent in (first, second):
+        before = numbers(parent)
+        patch = read("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--full-index",
+                     "--unified=3", parent, commit, "--", path)
+        assert patch.count(b"\n@@ ") == 2 and patch.count(b"\\ No newline at end of file\n") == 2
+        rows = []
+        for hunk in patch.split(b"\n@@ ")[1:]:
+            for row in hunk.split(b"\n")[1:]:
+                if row[:1] in (b" ", b"-", b"+"):
+                    rows.append([None if row.startswith(b"+") else before[row[1:]],
+                                 None if row.startswith(b"-") else after[row[1:]]])
+        comparisons.append(dict(parent=parent, numbers=rows, bytes=len(patch),
+                                sha256=hashlib.sha256(patch).hexdigest()))
+    return dict(commit=commit, comparisons=comparisons)
 
 
 def oracle(profile, home):
@@ -74,7 +111,9 @@ def oracle(profile, home):
     boundary = read(trees[0], "rev-list", "--topo-order", "--skip=99", "--max-count=2", "HEAD").splitlines()
     assert len(boundary) == 2 and heads[3] == heads[4]
     contexts = []
+    split = None
     if "--selected-files" not in sys.argv and "--branches" not in sys.argv:
+        split = split_oracle(trees[1], git, env)
         root, = read(trees[0], "rev-list", "--max-parents=0", "HEAD").splitlines()
         contexts.append(context(trees[0], root, None, "map.txt"))
         if stats:
@@ -82,7 +121,7 @@ def oracle(profile, home):
             assert first != second
             contexts.append(context(trees[1], tip, merge, "docs/guide.txt", "src/guide.txt", "안내.txt"))
             contexts.append(context(trees[1], merge, first, "east.txt"))
-    return branches, heads, anchor, stats, boundary, contexts
+    return branches, heads, anchor, stats, boundary, contexts, split
 
 
 def check_report(proc, restart, expected):
@@ -108,7 +147,17 @@ def check_report(proc, restart, expected):
     assert report["tabs"] == [atlas, north, south, one, three, two]
     assert report["spaces"] == [[three, one], report["tabs"]]
     assert report["viewing"] == atlas == report["target"]
-    branches, heads, anchor, stats, boundary, contexts = expected
+    branches, heads, anchor, stats, boundary, contexts, split = expected
+    comparison = report["splitInspection"]
+    if split and not restart:
+        assert comparison["commit"] == split["commit"] and len(comparison["comparisons"]) == 2
+        for observed, edge in zip(comparison["comparisons"], split["comparisons"]):
+            assert observed["parent"] == edge["parent"] and observed["numbers"] == edge["numbers"]
+            assert observed["bytes"] == edge["bytes"]
+            if observed["sha256"] is not None:
+                assert observed["sha256"] == edge["sha256"]
+    else:
+        assert comparison is None
     # Restart revisits root Details but does not repeat the statistics tour.
     previews = contexts[:1] if restart else contexts
     assert isinstance(report["contexts"], list) and len(report["contexts"]) == len(previews)

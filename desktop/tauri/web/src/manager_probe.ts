@@ -177,6 +177,7 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     const opened = [];
     const contexts: CheckedFileContext[] = [];
     let fileStatistics = null;
+    let splitInspection = null;
     let linkedHeads = null;
 
     if (!restart) {
@@ -259,6 +260,12 @@ async function runManagerChecks(app: LogApp): Promise<void> {
             if (error instanceof Error && error.message.startsWith("Statistics ")) stage = error.message;
             throw error;
           }
+          work(id, map);
+        }
+        if (id === north && supportsActionPalette(app.info)) {
+          managerStage("revision");
+          stage = "split file comparisons";
+          splitInspection = await checkSplitInspection(app);
           work(id, map);
         }
       }
@@ -450,7 +457,8 @@ async function runManagerChecks(app: LogApp): Promise<void> {
     const saved = state();
     return {
       ok: true, tracking: app.info.native_signals, preview: app.info.sample_changes, overview: true, refs: true, linked: true, combined: true, signals: true, checkpoint: app.info.native_signals, columns: true, drafts: true, revision: true, changes: app.info.sample_changes, restart, ids, opened, reading, roots: saved.roots.length,
-      branches, bookmark, combinedHeads, linkedHeads, contexts, patchPreview: app.info.patch_export, fileStatistics, tabChooser: true,
+      branches, bookmark, combinedHeads, linkedHeads, contexts, patchPreview: app.info.patch_export,
+      fileStatistics, splitInspection, tabChooser: true,
       selectedFiles: app.info.selected_files && app.selectedFiles !== null && app.quickLook !== null,
       tabs: saved.tabs, spaces: saved.spaces.map(space => space.members),
       viewing: saved.viewing, target: saved.target,

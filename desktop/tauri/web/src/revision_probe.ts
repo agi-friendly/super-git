@@ -2,7 +2,7 @@ class PatchReaderCheck extends Error {}
 
 // Exercise the same displayed patch in the hidden webview. No command,
 // clipboard access or new worker request is needed for hunk navigation.
-function checkPatchReader(pre: HTMLElement, held = false) {
+function checkPatchReader(pre: HTMLElement, held = false, split = false) {
   function expect(ok: unknown, part: string): asserts ok {
     if (!ok) throw new PatchReaderCheck("Patch reader · " + part);
   }
@@ -41,6 +41,73 @@ function checkPatchReader(pre: HTMLElement, held = false) {
   toggle.click();
   expect(reader.dataset.mode === "unified" && pre.textContent === raw && document.activeElement === focus,
     "original text and focus");
+  if (split) checkSplitPatch(pre);
+  else expect(!reader.querySelector(".patch-split, .split-scroll"), "existing role");
+}
+
+function checkSplitPatch(pre: HTMLElement) {
+  function expect(ok: unknown, part: string): asserts ok {
+    if (!ok) throw new PatchReaderCheck("Split reader · " + part);
+  }
+  const reader = pre.parentElement!;
+  const raw = pre.textContent;
+  const focus = document.activeElement;
+  const unified = reader.querySelector<HTMLButtonElement>(".patch-unified")!;
+  const split = reader.querySelector<HTMLButtonElement>(".patch-split")!;
+  const toggle = reader.querySelector<HTMLButtonElement>(".patch-toggle")!;
+  const lines = [...pre.querySelectorAll<HTMLElement>(".patch-line")];
+  const mode = () => reader.dataset.mode;
+  const oldTop = pre.scrollTop;
+  expect(raw && mode() === "unified" && unified && split && toggle &&
+    !reader.querySelector(".split-scroll"), "lazy controls");
+  split.click();
+  const pane = reader.querySelector<HTMLElement>(".split-scroll")!;
+  expect(mode() === "split" && pre.hidden && pane?.clientHeight && !pane.querySelector("script") &&
+    pane.scrollWidth <= pane.clientWidth + 1 && split.getAttribute("aria-pressed") === "true", "visible");
+  // Every numbered source line is present exactly once on its own side.
+  // Compare with the original DOM, independently of the pairing algorithm.
+  for (const side of ["before", "after"]) {
+    const field = side === "before" ? "old" : "new";
+    const cells = [...pane.querySelectorAll<HTMLElement>('.split-cell[data-side="' + side + '"]')];
+    const visible = cells.filter(cell => cell.dataset.kind !== "gap");
+    const wanted = lines.filter((line, i) => {
+      const source = line.dataset.kind === "note" ? lines[i - 1] : line;
+      return source.dataset.kind !== "hunk" && !!source.dataset[field];
+    });
+    expect(visible.length === wanted.length && cells.every(cell => cell.dataset.kind !== "gap" ||
+      (!cell.textContent && !cell.dataset.line)), side + " rows");
+    for (const [i, cell] of visible.entries()) {
+      const line = wanted[i];
+      const text = line.textContent!.replace(/\r?\n$/, "");
+      expect(cell.dataset.index === line.dataset.index && cell.dataset.line === line.dataset[field] &&
+        cell.dataset.kind === line.dataset.kind && cell.dataset.crlf === line.dataset.crlf &&
+        cell.textContent === (line.dataset.kind === "note" ? text : text.slice(1)), side + " exact");
+    }
+  }
+  const hunks = pane.querySelectorAll<HTMLElement>('[data-kind="hunk"]');
+  expect(hunks.length === pre.querySelectorAll('[data-kind="hunk"]').length, "headers");
+  // Round trips must not change a viewport despite a different row count.
+  unified.click();
+  expect(mode() === "unified" && Math.abs(oldTop - pre.scrollTop) <= 1 && !pre.hidden, "viewport");
+  split.click();
+  expect(pane === reader.querySelector(".split-scroll"), "reuse");
+  const key = (key: string, isComposing = false) => pane.dispatchEvent(new KeyboardEvent("keydown",
+    {key, altKey:true, isComposing, bubbles:true, cancelable:true}));
+  const active = () => pane.querySelector('[aria-current="true"]');
+  const before = active();
+  expect(key("ArrowDown", true) && active() === before, "IME");
+  if (!before) key("ArrowDown");
+  expect(active() === hunks[0], "first hunk");
+  if (hunks.length > 1) {
+    expect(!key("ArrowDown") && active() === hunks[1], "next hunk");
+    expect(!key("ArrowUp") && active() === hunks[0], "previous hunk");
+  }
+  toggle.click();
+  expect(mode() === "raw" && pre.textContent === raw && !pre.hidden && pane.hidden, "raw from split");
+  toggle.click();
+  expect(mode() === "split" && active() === hunks[0], "hunk retained");
+  unified.click();
+  expect(!pre.hidden && pane.hidden && pre.textContent === raw && document.activeElement === focus, "restore");
 }
 
 // The standard Manager example has an earlier two-line version beneath
@@ -82,7 +149,7 @@ async function checkHistoryFilter(app: LogApp) {
     await click(rows[1]);
     const patch = ui("revision-diff").textContent;
     expect(patch?.includes("+red") && patch.includes("+blue"), "older patch");
-    checkPatchReader(ui("revision-diff"));
+    checkPatchReader(ui("revision-diff"), false, supportsActionPalette(app.info) && !app.info.secondary);
     all.click();
     expect(rows[1].hidden && !ui("revision-diff").textContent?.includes("+red") &&
       !ui("revision-comparison").querySelector(".patch-tools"), "no stale patch");
@@ -111,7 +178,7 @@ async function checkBlameRoundTrip(app: LogApp, root: string, click: (selector: 
   expect(edge.title === "Empty tree → " + root);
   await click("[data-origin-match]");
   expect(ui("revision-diff").textContent?.includes("+journey"));
-  checkPatchReader(ui("revision-diff"));
+  checkPatchReader(ui("revision-diff"), false, supportsActionPalette(app.info) && !app.info.secondary);
   await click("#revision-back-blame");
   const restored = dialog.querySelector<HTMLButtonElement>('button[data-origin-line="1"]');
   expect(restored && restored !== link && document.activeElement === restored && restored.title.includes(root));
@@ -404,7 +471,7 @@ async function checkRevision(app: LogApp, restart: boolean, contexts: CheckedFil
     await click("#revision-details");
     source("HEAD", oldest);
     expect(ui("revision-patch").textContent?.includes("+journey"));
-    checkPatchReader(ui("revision-patch"));
+    checkPatchReader(ui("revision-patch"), false, supportsActionPalette(app.info) && !app.info.secondary);
     checkFileContext(app, ["map.txt"], contexts);
     if (app.info.patch_export) {
       managerStage("patch-preview");

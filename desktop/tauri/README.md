@@ -613,12 +613,24 @@ log. Use the second log window for independent navigation.
 
 ### Read a unified diff
 
-Use **Details & Changed Files** or choose a comparison in **Files** history.
-For a supported Git patch, **Old** and **New** identify lines on either
-side of each `@@` header. Additions have only a new number, deletions
-only an old number, and context has both. The original plus, minus, and
-missing-newline markers stay visible. **Raw** toggles the original text.
-No side-by-side pairing or hunk editing is offered.
+Open **Details & Changed Files** for one commit or choose a comparison
+in **Files** history. In the standard primary window each supported patch
+opens in **Unified**. Choose **Split** for a side-by-side view, or **Raw**
+for the original patch text. Press **Raw** again to return to the previous
+view. Mode changes use the current comparison and leave the log alone.
+
+- **Unified** shows the old and new numbers beside the original Git rows.
+- **Split** puts removals on the left and additions on the right. Context
+  appears on both sides with the original numbers. Each change block aligns
+  by position only. A gap has no text or number. A pair does not imply
+  a replacement or a character-level match. Long lines wrap within their
+  column and the two sides scroll together.
+- File headers, mode changes and binary notices span both columns. A
+  missing final newline is marked on the affected side without taking
+  a line number. A trailing CR beside such a marker keeps the original
+  patch in Raw. Metadata-only comparisons have no Split view.
+- The optional trial viewers, secondary logs, working changes and message
+  copy review keep their existing views. No hunk editing is offered.
 
 Use the up and down buttons to step through hunks. With the patch focused,
 Option+Up/Down on macOS or Alt+Up/Down on Windows uses the same local
@@ -644,7 +656,14 @@ another object, invoke Git, select files or change the work target.
   Sparse selections and ambiguous renames retain separate comparisons.
   The new view never interprets missing text as an empty change.
 
-For a synthetic manual example, run `tests/verify_unified_patch.py` with
+For a merge example, create a fresh standard **Manager Practice** profile.
+Add the northern Garden example and open its main checkout. Choose the
+local **split-inspection** branch in the log, select its merge, then
+**Files → 정원 산책로.txt → File History**. Choose either parent and click
+**Split**. The two parents have different lines and lengths. No checkout
+is required. Existing example directories are left untouched.
+
+For a standalone example, run `tests/verify_unified_patch.py` with
 the packaged binary as described below. Open the generated **Coastal
 routes** folder in Workspace. The top commit has three hunks. In Files,
 select the Korean text file and choose File History to compare the

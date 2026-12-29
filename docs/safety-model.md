@@ -319,6 +319,16 @@ Preserve exact paths for dedicated path copying. Keep keyboard commands
 out of an active input composition. The Manager's **Forget** command
 requires its own confirmation and never deletes a folder.
 
+### Reading a side-by-side comparison
+
+Split reuses the current verified commit patch or chosen file history
+edge. It accepts no path, command or revision from a visual row. Changing
+views cannot start an object read, export, select a working file or
+authorize staging. Keep existing parser budgets, native byte limits and
+partial-result notices. Inputs with unsupported framing, uncertain line
+endings or incomplete hunk counts stay raw. Never assign line numbers to
+gaps, file metadata, binary notices or missing newline markers.
+
 ### Temporary commit bookmarks
 
 Only the primary standard Organizer can persist a [commit bookmark](../desktop/tauri/README.md#commit-bookmarks).

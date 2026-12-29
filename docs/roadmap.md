@@ -7,6 +7,11 @@ extends it to individual file versions.
 
 ## Current Position
 
+The standard primary Tauri window offers [Unified, Split and Raw](../desktop/tauri/README.md#read-a-unified-diff)
+for supported single-commit and Files history comparisons. The two columns
+align edits for reading. Hunk staging and inline similarity remain outside
+this scope.
+
 The standard primary Organizer offers [24-hour single-commit bookmarks](../desktop/tauri/README.md#commit-bookmarks)
 for the original loaded checkout and history. Duration controls, changing
 the default, file/range bookmarks and **Pin to Draft** references remain

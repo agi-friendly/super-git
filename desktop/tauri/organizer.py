@@ -89,6 +89,35 @@ def statistics_history(tree, env, tour=False):
         # across two commits and a single-commit table without changing HEAD.
         commit(6, "Try an alternate route", ":5", {"src/guide.txt": b"detour\n"}, "viewer-tour")
         commit(7, "Revert the alternate route", ":6", {"src/guide.txt": b"new\n"}, "viewer-tour")
+    import_history(tree, env, data)
+
+
+def split_history(tree, env):
+    # Both real parents change the same path against the merge. A long
+    # unchanged middle separates two unequal runs, with no final LF.
+    data = bytearray()
+    center = [f"Garden {n}" for n in range(1, 17)]
+    for mark, gate, approach, exit_count, parents in (
+        (1, "West", 2, 3, "refs/heads/main"),
+        (2, "East", 6, 1, "refs/heads/main"),
+        (3, "Joined", 4, 2, ":1\nmerge :2"),
+    ):
+        lines = [f"{gate} 입구 {n}" for n in range(approach)]
+        lines.extend(center)
+        lines.extend(f"{gate} 출구 {n}" for n in range(exit_count))
+        blob = "\r\n".join(lines).encode()
+        title = f"{gate} garden route\n"
+        data.extend((
+            f"commit refs/heads/split-inspection\nmark :{mark}\n"
+            f"committer Builder <build@example.invalid> {1700100200 + mark} +0000\n"
+            f"data {len(title)}\n{title}from {parents}\n"
+            f"M 100644 inline 정원 산책로.txt\ndata {len(blob)}\n"
+        ).encode())
+        data.extend(blob + b"\n\n")
+    import_history(tree, env, data)
+
+
+def import_history(tree, env, data):
     data.extend(b"done\n")
     subprocess.run([practice.git_executable(env["PATH"]), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
                     "fast-import", "--quiet", "--done"], input=data, cwd=tree, env=env,
@@ -143,6 +172,8 @@ def prepare(base, demo, check, fresh, tour=False, *, branches=False):
                 if branches:
                     import manager_branches
                     manager_branches.extend(profile, env)
+            if not tour and not branches:
+                split_history(members(profile)[1], env)
         with stamp.open("x", encoding="ascii") as stream:
             stream.write(digest(repos))
     info = stamp.lstat()

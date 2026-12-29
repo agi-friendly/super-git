@@ -7,6 +7,7 @@ interface PatchOptions {
   partial?: boolean;
   remaining?: { rows: number };
   held?: boolean;
+  split?: boolean;
 }
 
 function patchElement<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -31,15 +32,32 @@ function readPatch(pre: HTMLPreElement, raw: string, options: PatchOptions = {})
   root.append(bar, pre);
   const current = () => root.isConnected && pre.parentElement === root;
   let selectFile: ((node: HTMLElement) => void) | undefined;
+  let split: ReturnType<typeof renderSplit> | undefined;
+  const numbered: HTMLElement[] = [];
+  const visible = (row: HTMLElement) => root.dataset.mode === "split" && split ?
+    split.anchors[Number(row.dataset.index)] : row;
+  let preserved: { point: ReturnType<typeof patchPosition>; top: number } | undefined;
+  function rememberJump(original: HTMLElement) {
+    if (!options.split || original.dataset.index === undefined) return;
+    // A file or hunk can change even when the short side is already at
+    // its scroll limit. A previous round-trip anchor must not win then.
+    const view = split && !split.scroll.hidden ? split.scroll : pre;
+    const offset = visible(original).getBoundingClientRect().top - patchTop(view);
+    preserved = {point: {index: Number(original.dataset.index), offset, start: false}, top: view.scrollTop};
+  }
   function jump(index: number) {
     const node = sections[index];
     if (!current() || !node || !pre.contains(node)) return;
-    node.scrollIntoView({block: "start"});
+    const start = node.firstElementChild;
+    const target = root.dataset.mode === "split" && start instanceof HTMLElement ? visible(start) : node;
+    target.scrollIntoView({block: "start", inline: "nearest"});
     selectFile?.(node);
+    if (start instanceof HTMLElement) rememberJump(start);
   }
 
   const result = parseUnifiedPatch(raw);
   const fallback = options.partial ? "Incomplete comparison." :
+    options.split && ambiguousFinalCR(result) ? "Trailing CR without a final LF. Preserving the patch text." :
     options.remaining && result.lines.length > options.remaining.rows ?
       "Comparison group exceeds the 8,000 row view limit." : result.fallback;
   if (fallback) {
@@ -67,6 +85,10 @@ function readPatch(pre: HTMLPreElement, raw: string, options: PatchOptions = {})
     const row = patchElement("span", line.text);
     row.className = "patch-line";
     row.dataset.kind = line.kind;
+    if (options.split) {
+      row.dataset.index = String(numbered.length);
+      numbered.push(row);
+    }
     if (line.kind === "hunk") {
       hunks.push(row);
       row.dataset.old = "Old";
@@ -110,11 +132,13 @@ function readPatch(pre: HTMLPreElement, raw: string, options: PatchOptions = {})
     node.setAttribute("aria-label", title);
     return node;
   };
+  const pairs = options.split ? splitPatch(result) : null;
   const toggle = button("Raw", "Show original patch");
   toggle.className = "patch-toggle";
   toggle.setAttribute("aria-pressed", "false");
   const navigation = patchElement("span");
   navigation.className = "patch-navigation";
+  let active = -1;
   if (hunks.length) {
     const previous = button("↑", "Previous hunk");
     const status = patchElement("span");
@@ -122,7 +146,6 @@ function readPatch(pre: HTMLPreElement, raw: string, options: PatchOptions = {})
     const forward = button("↓", "Next hunk");
     navigation.title = "Focus the diff and use Option/Alt + ↑ or ↓ to move between hunks";
     navigation.append(previous, status, forward);
-    let active = -1;
     let between: number | null = null;
     function destination(step: number) {
       if (between !== null) return step > 0 ? between : between - 1;
@@ -135,10 +158,10 @@ function readPatch(pre: HTMLPreElement, raw: string, options: PatchOptions = {})
         "Hunk " + (active + 1) + " / " + hunks.length;
     }
     function mark(index: number, gap: number | null = null) {
-      if (active >= 0) hunks[active].removeAttribute("aria-current");
+      if (active >= 0) visible(hunks[active]).removeAttribute("aria-current");
       active = index;
       between = gap;
-      hunks[active]?.setAttribute("aria-current", "true");
+      if (active >= 0) visible(hunks[active]).setAttribute("aria-current", "true");
       update();
     }
     // A file jump must leave the next hunk relative to the chosen section.
@@ -153,25 +176,28 @@ function readPatch(pre: HTMLPreElement, raw: string, options: PatchOptions = {})
       }
     };
     function move(step: number) {
-      if (!current() || root.dataset.mode !== "unified") return;
+      if (!current() || root.dataset.mode === "raw") return;
       const index = destination(step);
-      const hunk = hunks[index];
-      if (!hunk) return;
+      if (!hunks[index]) return;
+      const hunk = visible(hunks[index]);
+      const viewport = split && !split.scroll.hidden ? split.scroll : pre;
       const trigger = document.activeElement;
       mark(index);
-      pre.scrollTop += hunk.getBoundingClientRect().top - pre.getBoundingClientRect().top - 8;
-      pre.scrollLeft = 0;
+      viewport.scrollTop += hunk.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 8;
+      viewport.scrollLeft = 0;
       // A diff can be inside another scrolling pane, e.g. the lower log strip.
       hunk.scrollIntoView({ block: "nearest", inline: "nearest" });
+      rememberJump(hunks[index]);
       if ((trigger === forward && forward.disabled) || (trigger === previous && previous.disabled)) {
-        pre.focus({preventScroll: true});
+        viewport.focus({preventScroll: true});
       }
     }
     previous.onclick = () => move(-1);
     forward.onclick = () => move(1);
     pre.onkeydown = event => {
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing ||
-          event.keyCode === 229 || event.defaultPrevented || root.dataset.mode !== "unified") return;
+          event.keyCode === 229 || event.defaultPrevented || root.dataset.mode === "raw" ||
+          (event.currentTarget as HTMLElement).hidden) return;
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       event.preventDefault();
       event.stopPropagation();
@@ -180,15 +206,68 @@ function readPatch(pre: HTMLPreElement, raw: string, options: PatchOptions = {})
     pre.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
     update();
   }
-  toggle.onclick = () => {
-    if (!current()) return;
-    const showRaw = root.dataset.mode === "unified";
-    root.dataset.mode = showRaw ? "raw" : "unified";
-    toggle.setAttribute("aria-pressed", String(showRaw));
-    toggle.title = showRaw ? "Return to numbered diff" : "Show original patch";
+  bar.append(navigation);
+  if (!pairs) {
+    toggle.onclick = () => {
+      if (!current()) return;
+      const showRaw = root.dataset.mode === "unified";
+      root.dataset.mode = showRaw ? "raw" : "unified";
+      toggle.setAttribute("aria-pressed", String(showRaw));
+      toggle.title = showRaw ? "Return to numbered diff" : "Show original patch";
+      toggle.setAttribute("aria-label", toggle.title);
+      navigation.hidden = showRaw;
+    };
+    bar.append(toggle);
+    return {root, jump};
+  }
+
+  const unified = button("Unified", "Unified diff");
+  const sides = button("Split", "Split diff · align changes in display order only");
+  unified.className = "patch-unified";
+  sides.className = "patch-split";
+  unified.setAttribute("aria-pressed", "true");
+  sides.setAttribute("aria-pressed", "false");
+  bar.append(unified, sides, toggle);
+
+  type NumberedMode = "unified" | "split";
+  let last: NumberedMode = "unified";
+  const horizontal = {unified: 0, raw: 0};
+  function display(mode: NumberedMode | "raw") {
+    if (!current() || root.closest("[inert]") || root.dataset.mode === mode || !pairs) return;
+    const fromSplit = root.dataset.mode === "split" && split;
+    const from = fromSplit ? fromSplit.scroll : pre;
+    if (!fromSplit) horizontal[root.dataset.mode === "raw" ? "raw" : "unified"] = pre.scrollLeft;
+    // On a round trip without scrolling, retain the exact original index
+    // even when two lines share one split row or the viewport was clamped.
+    const point = preserved && preserved.top === from.scrollTop ? preserved.point :
+      fromSplit ? patchPosition(from, fromSplit.visual, pairs) : patchPosition(pre, numbered);
+    const focused = document.activeElement === from;
+    if (active >= 0) visible(hunks[active]).removeAttribute("aria-current");
+    if (mode === "split" && !split) {
+      split = renderSplit(result, pairs, prefix);
+      split.scroll.onkeydown = pre.onkeydown;
+      split.scroll.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
+      root.append(split.heading, split.scroll);
+    }
+    root.dataset.mode = mode;
+    if (mode !== "raw") last = mode;
+    pre.hidden = mode === "split";
+    if (split) split.heading.hidden = split.scroll.hidden = !pre.hidden;
+    navigation.hidden = mode === "raw";
+    unified.setAttribute("aria-pressed", String(mode === "unified"));
+    sides.setAttribute("aria-pressed", String(mode === "split"));
+    toggle.setAttribute("aria-pressed", String(mode === "raw"));
+    toggle.title = mode === "raw" ? "Return to " + last + " diff" : "Show original patch";
     toggle.setAttribute("aria-label", toggle.title);
-    navigation.hidden = showRaw;
-  };
-  bar.append(navigation, toggle);
+    if (active >= 0) visible(hunks[active]).setAttribute("aria-current", "true");
+    const to = pre.hidden && split ? split.scroll : pre;
+    restorePatchPosition(to, visible(numbered[point.index]), point);
+    if (mode !== "split") pre.scrollLeft = horizontal[mode];
+    preserved = {point, top: to.scrollTop};
+    if (focused) to.focus({preventScroll: true});
+  }
+  unified.onclick = () => display("unified");
+  sides.onclick = () => display("split");
+  toggle.onclick = () => display(root.dataset.mode === "raw" ? last : "raw");
   return {root, jump};
 }
