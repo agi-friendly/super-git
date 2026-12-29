@@ -32,7 +32,7 @@ use crate::git::space_fetch::git_program;
 #[cfg(unix)]
 pub use family::{inspect_family, FamilyQuery, FamilyResult};
 #[cfg(all(target_os = "macos", feature = "primary-logs"))]
-pub use primary::{inspect_primary, Primary};
+pub use primary::{inspect_primary, Primary, QuarantinedSlot};
 pub use registration::register;
 #[cfg(windows)]
 pub use windows::{

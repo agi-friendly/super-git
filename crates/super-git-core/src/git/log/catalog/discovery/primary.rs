@@ -1,17 +1,23 @@
-//! A missing sibling can be reported without opening its named endpoint.
+//! Only the selected main checkout is authoritative. A linked admin record
+//! is an opaque warning, never evidence about the folder it might describe.
 //! This observation never authorizes a family read, even for the primary.
 use super::{
     absent, evidence, metadata, repository_id, text, Check, Layout, CHANGED, CONFIG, HEAD, LIMIT,
     MARKER, PATH, POINTER, VOLUME,
 };
 use crate::git::log::read_member_generation;
-use rustix::fs::{fstat, fstatfs, getpath, open, openat, Dir, Mode, OFlags};
+use rustix::fs::{
+    fstat, fstatfs, getpath, open, openat, statat, AtFlags, Dir, FileType, Mode, OFlags,
+};
+use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+
+mod packed;
 
 const MNT_LOCAL: u32 = 0x1000;
 const DIRECTORY: OFlags = OFlags::RDONLY
@@ -35,7 +41,16 @@ pub struct Primary {
     pub head: String,
     pub refs: Vec<String>,
     pub proof: String,
-    pub warnings: Vec<String>,
+    pub slots: Vec<QuarantinedSlot>,
+}
+
+/// The label is a local admin name. Never use it as a path or expose the
+/// destination, lock reason, linked HEAD or a claim about removability.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QuarantinedSlot {
+    pub name: String,
+    pub locked: bool,
 }
 
 struct Folder {
@@ -113,6 +128,10 @@ impl Folder {
     }
 
     fn names(&self, limit: usize) -> Check<Vec<String>> {
+        // This helper must never become a way to discover endpoint names.
+        if !self.path.iter().any(|v| v == ".git") {
+            return Err(PATH);
+        }
         let before = self.stamp()?;
         let mut names = Vec::new();
         for entry in Dir::read_from(&self.file).map_err(|_| MARKER)? {
@@ -170,7 +189,7 @@ fn component(name: &str) -> bool {
             .all(|c| c.is_alphanumeric() || "._-+#;@".contains(c))
 }
 
-// Only loose local branches are understood here. A valid-looking selected
+// Collect loose local branches before adding packed heads. A valid selected
 // tip must not make a broken or redirected second branch disappear.
 fn heads(common: &Folder, proof: &mut Sha256) -> Check<BTreeMap<String, String>> {
     let refs = common.child("refs")?;
@@ -216,120 +235,75 @@ fn heads(common: &Folder, proof: &mut Sha256) -> Check<BTreeMap<String, String>>
     Ok(tips)
 }
 
-// Enumerate only names from the explicit parent. No metadata lookup, realpath,
-// existence check or open may ever take a path from a slot's gitdir file.
-fn neighbors(parent: &Folder) -> Check<BTreeSet<String>> {
-    let mut seen = BTreeSet::new();
-    for name in parent.names(4096)? {
-        // An ASCII endpoint can have a Unicode case alias on macOS. Hangul
-        // letters cannot fold to an ASCII name; refuse other ambiguous sets.
-        if !name
-            .chars()
-            .all(|c| matches!(c, ' '..='~' | '\u{1100}'..='\u{11ff}' | '가'..='힣'))
-        {
-            return Err(PATH);
+// Bind the marker's local identity, not its contents. In particular, no
+// Git path from a linked record may participate in any filesystem operation.
+fn marker(slot: &Folder, name: &str, proof: &mut Sha256) -> Check<bool> {
+    evidence(proof, name.as_bytes());
+    let info = match statat(&slot.file, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(info) => info,
+        Err(Errno::NOENT) if name == "locked" => {
+            proof.update([0]);
+            return Ok(false);
         }
-        let folded = name.to_ascii_lowercase();
-        if folded == ".git" || !seen.insert(folded) {
-            return Err(PATH);
-        }
+        Err(_) => return Err(POINTER),
+    };
+    if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
+        || info.st_dev as u64 != slot.device
+        || info.st_nlink != 1
+        || !(0..=65_536).contains(&info.st_size)
+    {
+        return Err(POINTER);
     }
-    if seen.contains("head") && (seen.contains("refs") || seen.contains("objects")) {
-        return Err(PATH);
-    }
-    Ok(seen)
+    proof.update([1]);
+    proof.update(info.st_ino.to_be_bytes());
+    proof.update(info.st_size.to_be_bytes());
+    proof.update(info.st_ctime.to_be_bytes());
+    proof.update(info.st_ctime_nsec.to_be_bytes());
+    Ok(true)
 }
 
-fn slot_files(slot: &Folder) -> Check<()> {
-    for name in slot.names(8)? {
-        match name.as_str() {
-            "HEAD" | "gitdir" | "commondir" => {}
-            "index" | "ORIG_HEAD" => regular(slot, &name)?,
-            "refs" => {
-                slot.child(&name)?.names(0)?;
-            }
-            "logs" => {
-                let logs = slot.child("logs")?;
-                for file in logs.names(1)? {
-                    if file != "HEAD" {
-                        return Err(POINTER);
-                    }
-                    regular(&logs, "HEAD")?;
-                }
-            }
-            _ => return Err(POINTER),
-        }
-    }
-    Ok(())
-}
-
-fn regular(folder: &Folder, name: &str) -> Check<()> {
-    metadata(&folder.path.join(name), folder.device)?
-        .filter(|info| info.is_file() && info.nlink() == 1)
-        .ok_or(MARKER)?;
-    Ok(())
-}
-
-fn missing_slots(
-    parent: &Folder,
-    common: &Folder,
-    tips: &BTreeMap<String, String>,
-    refs: &mut BTreeSet<String>,
-    proof: &mut Sha256,
-) -> Check<Vec<String>> {
+fn quarantine(common: &Folder, proof: &mut Sha256) -> Check<Vec<QuarantinedSlot>> {
     let slots = common.child("worktrees")?;
+    let before = slots.stamp()?;
     slots.bind(proof)?;
-    let mut occupied = neighbors(parent)?;
-    let prefix = format!("{}/", parent.path.to_str().ok_or(PATH)?);
-    let mut warnings = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut result = Vec::new();
     for name in slots.names(99)? {
-        if !name.is_ascii() || !component(&name) {
+        if !name.is_ascii() || !component(&name) || !seen.insert(name.to_ascii_lowercase()) {
             return Err(POINTER);
         }
         let slot = slots.child(&name)?;
+        let stamp = slot.stamp()?;
         slot.bind(proof)?;
-        slot_files(&slot)?;
-        if slot.line("commondir", proof)? != "../.." {
-            return Err(POINTER);
+        for key in ["HEAD", "commondir", "gitdir"] {
+            marker(&slot, key, proof)?;
         }
-        let pointer = slot.line("gitdir", proof)?;
-        let endpoint = pointer
-            .strip_prefix(&prefix)
-            .and_then(|s| s.strip_suffix("/.git"))
-            .ok_or(POINTER)?;
-        if pointer.len() >= 1024
-            || endpoint.len() > 255
-            || !endpoint.is_ascii()
-            || !component(endpoint)
-            || !occupied.insert(endpoint.to_ascii_lowercase())
-        {
-            return Err(POINTER);
+        let locked = marker(&slot, "locked", proof)?;
+        if stamp != slot.stamp()? {
+            return Err(CHANGED);
         }
-        let head = slot.line("HEAD", proof)?;
-        if oid(&head) {
-            refs.insert(head);
-        } else if !head
-            .strip_prefix("ref: refs/heads/")
-            .is_some_and(|key| tips.contains_key(key))
-        {
-            return Err(HEAD);
-        }
-        warnings.push(endpoint.to_owned());
+        slot.exact()?;
+        result.push(QuarantinedSlot { name, locked });
     }
-    if warnings.is_empty() || refs.len() > 512 {
+    if result.is_empty() || slots.stamp()? != before {
         return Err(POINTER);
     }
-    warnings.sort_unstable();
-    Ok(warnings)
+    slots.exact()?;
+    Ok(result)
 }
 
 /// Metadata only. Require the same complete observation before and after
 /// private object verification and again when opening a subsequent page.
 pub fn inspect_primary(path: &Path) -> Check<Primary> {
     let parent = Folder::parent(path.parent().ok_or(PATH)?)?;
-    // While reading the slots an endpoint might reappear. Detect parent
-    // edits within this observation without pinning unrelated names forever.
-    let parent_stamp = parent.stamp()?;
+    // Retain the fixed nested/bare boundary checks. Never list the parent,
+    // or bind the grant to the changing set of directories beside the root.
+    absent(&parent.path.join(".git"), parent.device)?;
+    if metadata(&parent.path.join("HEAD"), parent.device)?.is_some() {
+        for marker in ["objects", "refs"] {
+            absent(&parent.path.join(marker), parent.device)?;
+        }
+    }
     let name = path.file_name().and_then(|s| s.to_str()).ok_or(PATH)?;
     if name.eq_ignore_ascii_case(".git") {
         return Err(PATH);
@@ -344,7 +318,6 @@ pub fn inspect_primary(path: &Path) -> Check<Primary> {
         return Err(CONFIG);
     }
     for marker in [
-        "packed-refs",
         "packed-refs.lock",
         "shallow",
         "shallow.lock",
@@ -363,22 +336,23 @@ pub fn inspect_primary(path: &Path) -> Check<Primary> {
         return Err(CONFIG);
     }
     let mut proof = Sha256::new();
-    proof.update(b"super-git.primary-only.v1\0");
+    proof.update(b"super-git.primary-quarantine.v2\0");
     evidence(&mut proof, layout.proof.as_bytes());
     for folder in [&parent, &root, &common] {
         folder.bind(&mut proof)?;
     }
     common.child("objects")?.bind(&mut proof)?;
-    let tips = heads(&common, &mut proof)?;
+    let mut tips = heads(&common, &mut proof)?;
+    packed::merge(&common, &mut tips, &mut proof)?;
     if common.line("HEAD", &mut proof)? != format!("ref: refs/heads/{}", layout.branch) {
         return Err(HEAD);
     }
     let head = tips.get(&layout.branch).ok_or(HEAD)?.clone();
-    let mut refs = tips.values().cloned().collect();
-    let warnings = missing_slots(&parent, &common, &tips, &mut refs, &mut proof)?;
+    let refs = tips.values().cloned().collect::<BTreeSet<_>>();
+    let slots = quarantine(&common, &mut proof)?;
     let member_id = read_member_generation(path, &common.path).map_err(|_| MARKER)?;
     evidence(&mut proof, member_id.as_bytes());
-    if Layout::inspect_mode(path, path, false)? != layout || parent.stamp()? != parent_stamp {
+    if Layout::inspect_mode(path, path, false)? != layout {
         return Err(CHANGED);
     }
     parent.exact()?;
@@ -394,8 +368,8 @@ pub fn inspect_primary(path: &Path) -> Check<Primary> {
         branch: layout.branch,
         head,
         refs: refs.into_iter().collect(),
-        proof: format!("v1:{:x}", proof.finalize()),
-        warnings,
+        proof: format!("v2:{:x}", proof.finalize()),
+        slots,
     })
 }
 
@@ -434,7 +408,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_slots_are_names_only_and_all_tips_must_reach_the_object_check() {
+    fn quarantined_slots_do_not_supply_tips_or_endpoint_labels() {
         let (_temp, path) = fixture();
         add_slot(&path, "first", "Zebra");
         fs::write(path.join(".git/refs/heads/topic"), format!("{OTHER}\n")).unwrap();
@@ -444,7 +418,15 @@ mod tests {
         )
         .unwrap();
         let first = inspect_primary(&path).unwrap();
-        assert_eq!(first.warnings, ["Zebra", "absent"]);
+        assert_eq!(
+            first
+                .slots
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            ["absent", "first"]
+        );
+        assert!(first.slots.iter().all(|slot| !slot.locked));
         assert_eq!(first.refs, [TIP, OTHER]);
         assert_eq!(first.branch, "main");
         assert_eq!(first.head, TIP);
@@ -466,68 +448,54 @@ mod tests {
     }
 
     #[test]
-    fn existing_case_alias_broken_symlink_and_duplicate_pointers_are_not_missing() {
+    fn parent_is_never_enumerated_and_restored_endpoints_do_not_inherit_grants() {
         let (_temp, path) = fixture();
         let parent = path.parent().unwrap();
-        symlink(parent.join("not-present"), parent.join("ABSENT")).unwrap();
-        assert!(inspect_primary(&path).is_err());
-        let (_temp, path) = fixture();
-        fs::create_dir(path.parent().unwrap().join("absent")).unwrap();
-        assert!(inspect_primary(&path).is_err());
-        let (_temp, path) = fixture();
-        add_slot(&path, "other", "ABSENT");
+        let original = inspect_primary(&path).unwrap();
+        assert_eq!(Folder::parent(parent).unwrap().names(4096), Err(PATH));
+        fs::create_dir(parent.join("βeta")).unwrap();
+        symlink(parent.join("not-present"), parent.join("unrelated")).unwrap();
+        let endpoint = parent.join("absent");
+        fs::create_dir(&endpoint).unwrap();
+        fs::write(endpoint.join(".git"), b"not a grant").unwrap();
+        assert_eq!(inspect_primary(&path).unwrap(), original);
+        fs::rename(&endpoint, parent.join("moved")).unwrap();
+        symlink(parent.join("moved"), &endpoint).unwrap();
+        assert_eq!(inspect_primary(&path).unwrap(), original);
+        fs::create_dir(parent.join(".git")).unwrap();
         assert!(inspect_primary(&path).is_err());
     }
 
     #[test]
-    fn refuse_ambiguous_unicode_parent_nested_and_nonliteral_destination() {
+    fn malformed_destinations_are_opaque_and_lock_drift_rotates_the_proof() {
         let (_temp, path) = fixture();
-        let parent = path.parent().unwrap();
-        fs::create_dir(parent.join("한글 폴더")).unwrap();
-        assert!(inspect_primary(&path).is_ok());
-        fs::create_dir(parent.join("βeta")).unwrap();
-        assert!(inspect_primary(&path).is_err());
-        let (_temp, path) = fixture();
-        let pointer = path.join(".git/worktrees/absent/gitdir");
+        let slot = path.join(".git/worktrees/absent");
+        let before = inspect_primary(&path).unwrap();
         for value in [
             "../outside/.git",
-            "/outside/.git",
-            "absent/.git",
-            "absent//.git",
-            "absent/.git\n",
+            "outside\0other",
+            "nested//.git",
+            "invalid\nsecret\n",
+            &"x".repeat(1024),
         ] {
-            fs::write(&pointer, format!("{value}\n")).unwrap();
-            assert!(inspect_primary(&path).is_err());
+            fs::write(slot.join("gitdir"), value).unwrap();
+            let checked = inspect_primary(&path).unwrap();
+            assert_eq!(checked.slots, before.slots);
+            assert!(!serde_json::to_string(&checked).unwrap().contains("secret"));
         }
-        for length in [256, 1024] {
-            fs::write(
-                &pointer,
-                format!(
-                    "{}/{}/.git\n",
-                    path.parent().unwrap().display(),
-                    "a".repeat(length)
-                ),
-            )
-            .unwrap();
-            assert!(inspect_primary(&path).is_err());
-        }
-        for value in [
-            "../outside",
-            "./absent",
-            "nested/absent",
-            "absent/.",
-            "Atlas",
-        ] {
-            fs::write(
-                &pointer,
-                format!("{}/{value}/.git\n", path.parent().unwrap().display()),
-            )
-            .unwrap();
-            assert!(inspect_primary(&path).is_err());
-        }
-        let (_temp, path) = fixture();
-        fs::create_dir(path.parent().unwrap().join(".git")).unwrap();
-        assert!(inspect_primary(&path).is_err());
+        fs::write(slot.join("HEAD"), b"not a commit\n").unwrap();
+        fs::write(slot.join("commondir"), b"do not follow").unwrap();
+        let unverified = inspect_primary(&path).unwrap();
+        assert_eq!(unverified.refs, [TIP]);
+        fs::write(slot.join("locked"), b"private reason").unwrap();
+        let locked = inspect_primary(&path).unwrap();
+        assert!(locked.slots[0].locked);
+        assert_ne!(unverified.proof, locked.proof);
+        assert!(!serde_json::to_string(&locked)
+            .unwrap()
+            .contains("private reason"));
+        fs::remove_file(slot.join("locked")).unwrap();
+        assert!(!inspect_primary(&path).unwrap().slots[0].locked);
     }
 
     #[test]
@@ -540,10 +508,7 @@ mod tests {
             ("shallow", ""),
             ("objects/info/alternates", "other\n"),
             ("commondir", "../..\n"),
-            ("worktrees/absent/HEAD", "ref: refs/heads/missing\n"),
-            ("worktrees/absent/commondir", "other\n"),
-            ("worktrees/absent/locked", "do not use"),
-            ("worktrees/absent/config", ""),
+            ("packed-refs.lock", "busy"),
         ] {
             let (_temp, path) = fixture();
             fs::write(path.join(".git").join(name), bytes).unwrap();
@@ -562,14 +527,23 @@ mod tests {
     }
 
     #[test]
-    fn refuse_redirected_secondary_ref_and_slot_or_over_budget_parent() {
+    fn refuse_redirected_shared_ref_slot_lock_and_oversize_inventory() {
         let (_temp, path) = fixture();
         symlink("main", path.join(".git/refs/heads/alias")).unwrap();
         assert!(inspect_primary(&path).is_err());
         let (_temp, path) = fixture();
         symlink("absent", path.join(".git/worktrees/other")).unwrap();
         assert!(inspect_primary(&path).is_err());
-        let parent = Folder::parent(path.parent().unwrap()).unwrap();
-        assert_eq!(parent.names(0), Err(LIMIT));
+        let (_temp, path) = fixture();
+        let common = Folder::parent(path.parent().unwrap())
+            .unwrap()
+            .child("Atlas")
+            .unwrap()
+            .child(".git")
+            .unwrap();
+        assert_eq!(common.names(0), Err(LIMIT));
+        let slot = path.join(".git/worktrees/absent");
+        symlink("gitdir", slot.join("locked")).unwrap();
+        assert!(inspect_primary(&path).is_err());
     }
 }

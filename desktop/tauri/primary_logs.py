@@ -1,7 +1,8 @@
-"""Run one primary-only example with a real, missing linked checkout on macOS."""
+"""Run a macOS primary-only example with four quarantined linked records."""
 
 import argparse
 import hashlib
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -19,10 +20,12 @@ import practice
 from fetch_practice import prepare_root
 
 APP = (HERE.parents[1] / "target/primary-logs-build/release/bundle/macos"
-       / "Super Git Primary Logs.app/Contents/MacOS/super-git-log")
+       / "Super Git Primary Quarantine.app/Contents/MacOS/super-git-log")
 HEAD = "d495503433db9477516a7a0fa83de722e4e5ec73"
 ORACLE = "f9ee7a4d0d7c688528b9e06b7730cb978640eaca0f90bd5ee707cffd8a5150d2"
 OFFSETS = (0, 100, 0, 900, 0)
+SLOTS = [dict(name=name, locked=name == "offline")
+         for name in ("absent", "active", "offline", "opaque")]
 
 
 def environment(profile):
@@ -37,8 +40,8 @@ def environment(profile):
 
 def create(profile):
     root = profile.parent
-    if root.parent.parts[-3:] != ("primary-logs", "organizer", "v1") or any(profile.iterdir()):
-        raise ValueError("Expected a new Primary Logs example.")
+    if root.parent.parts[-3:] != ("primary-quarantine", "organizer", "v1") or any(profile.iterdir()):
+        raise ValueError("Expected a new Primary Quarantine example.")
     tree = root / "repos/Atlas"
     tree.mkdir(mode=0o700)
     env = environment(profile)
@@ -72,8 +75,8 @@ def create(profile):
             stream.extend(f"from :{number - 1}\n".encode("ascii"))
         stream.extend(b"\n")
 
-    # Import into a disposable bare ref namespace. Even Git versions that
-    # pack refs during fast-import leave only the two loose heads in Atlas.
+    # Collect the independent history before any linked records exist.
+    # Use a separate ref namespace so only explicit heads appear in Atlas.
     with tempfile.TemporaryDirectory(dir=root / "home") as scratch:
         git(*init, "--bare", cwd=scratch)
         git("fast-import", "--quiet", "--done", data=stream + b"done\n", cwd=scratch,
@@ -84,19 +87,38 @@ def create(profile):
         raise ValueError("Unexpected primary history.")
     git("update-ref", "refs/heads/main", HEAD)
     git("read-tree", "-m", "-u", "HEAD")
-    missing = tree.parent / "absent"
-    git("worktree", "add", "-q", "-b", "absent", missing, "HEAD^")
-    missing.rename(root / "quarantine/absent")
+    paths = {"absent": tree.parent / "absent", "active": tree.parent / "active",
+             "offline": root / "other/offline", "opaque": root / "other/opaque"}
+    git("worktree", "add", "-q", "-b", "absent", paths["absent"], "HEAD^")
+    git("worktree", "add", "-q", "--detach", paths["active"], "HEAD^")
+    git("worktree", "add", "-q", "--detach", "--lock", "--reason", "Offline storage",
+        paths["offline"], "HEAD^")
+    git("worktree", "add", "-q", "--detach", paths["opaque"], "HEAD^")
+    git("pack-refs", "--all", "--prune")
 
-    # No setup or oracle Git command runs after the linked path disappears.
+    # The fixture creator alone checks both pointers while they are valid.
+    # Neither the manual broker nor the reader needs endpoint access.
+    for name, path in paths.items():
+        record = admin / "worktrees" / name
+        if ((record / "gitdir").read_bytes() != os.fsencode(path / ".git") + b"\n"
+                or (path / ".git").read_bytes() != b"gitdir: " + os.fsencode(record) + b"\n"):
+            raise ValueError("Unexpected linked record.")
+    packed = [line for line in (admin / "packed-refs").read_bytes().splitlines()
+              if not line.startswith(b"#")]
     if ((admin / "HEAD").read_bytes() != b"ref: refs/heads/main\n"
-            or (admin / "refs/heads/main").read_bytes() != oracle[:41]
-            or (admin / "refs/heads/absent").read_bytes() != oracle[41:82]
-            or (admin / "worktrees/absent/gitdir").read_bytes() != os.fsencode(missing / ".git") + b"\n"
+            or packed != [oracle[41:81] + b" refs/heads/absent", oracle[:40] + b" refs/heads/main"]
+            or (admin / "worktrees/offline/locked").read_bytes().splitlines() != [b"Offline storage"]
             or any(practice.dogfood.metadata(admin / name) for name in (
-                "packed-refs", "hooks", "objects/info/alternates", "objects/info/commit-graph",
+                "refs/heads/main", "refs/heads/absent", "hooks",
+                "objects/info/alternates", "objects/info/commit-graph",
                 "objects/info/commit-graphs", "objects/pack/multi-pack-index"))):
         raise ValueError("Unexpected primary layout.")
+
+    # No Git command runs on this live family after setup. Keep both moved
+    # trees intact for the independent check and never follow the bad record.
+    for name in ("absent", "offline"):
+        paths[name].rename(root / "quarantine" / name)
+    (admin / "worktrees/opaque/gitdir").write_bytes(b"invalid\0slot\n")
     with (root / "heads.txt").open("xb") as stream_file:
         stream_file.write(oracle)
 
@@ -110,20 +132,71 @@ def private_file(path, limit):
         return source.read(limit + 1)
 
 
-def fingerprint(profile):
+def fingerprint(profile, *, check=False):
     root = profile.parent
+    tree = root / "repos/Atlas"
+    slots = tree / ".git/worktrees"
+    organizer.private(tree.parent)
     digest = hashlib.sha256()
-    for directory, only in (("repos", "Atlas"), ("quarantine", "absent")):
-        folder = root / directory
-        organizer.private(folder)
-        # Check names before descending: never follow a newly restored endpoint.
-        if os.listdir(folder) != [only]:
-            raise ValueError("The example layout changed.")
-        digest.update(organizer.digest(folder).encode("ascii"))
-        # The shared digest binds identity, modes and bytes. Also detect
-        # metadata refreshes even when the contents are byte-identical.
-        for path in [folder, *sorted(folder.rglob("*"))]:
-            digest.update(str(path.lstat().st_mtime_ns).encode("ascii") + b"\n")
+    device = root.lstat().st_dev
+
+    def bind(path):
+        info = path.lstat()
+        if info.st_dev != device or info.st_uid != os.getuid() or not stat.S_ISDIR(info.st_mode):
+            raise ValueError("Unexpected example directory.")
+        digest.update(json.dumps([str(path.relative_to(root)), info.st_dev, info.st_ino,
+                                  info.st_mode, info.st_mtime_ns]).encode())
+
+    def include(path):
+        info = path.lstat()
+        if info.st_dev != device:
+            raise ValueError("The example changed volumes.")
+        # The shared digest rejects links and bounds entries and bytes.
+        # Also detect mtime refreshes of byte-identical files.
+        digest.update(str(path.relative_to(root)).encode() + b"\0")
+        directory = stat.S_ISDIR(info.st_mode)
+        if directory and practice.dogfood.metadata(path / practice.MARKER) is not None:
+            raise ValueError("Unexpected practice marker.")
+        digest.update(practice.fingerprint(path).encode("ascii"))
+        entries = sorted(path.rglob("*")) if directory else []
+        for item in [path, *entries]:
+            digest.update(str(item.lstat().st_mtime_ns).encode("ascii") + b"\n")
+
+    # Never enumerate Atlas's parent or resolve a linked target. In the
+    # manual broker even a slot's pointer and lock reason remain opaque.
+    bind(tree)
+    if sorted(islice(tree.iterdir(), 3)) != [tree / ".git", tree / "map.txt"]:
+        raise ValueError("Unexpected primary files.")
+    include(tree / "map.txt")
+    bind(tree / ".git")
+    entries = sorted(islice((tree / ".git").iterdir(), 33))
+    if len(entries) > 32 or slots not in entries:
+        raise ValueError("Unexpected primary metadata.")
+    for entry in entries:
+        if entry != slots:
+            include(entry)
+    bind(slots)
+    if sorted(islice(slots.iterdir(), 5)) != [slots / s["name"] for s in SLOTS]:
+        raise ValueError("Unexpected linked record names.")
+    for slot in SLOTS:
+        record = slots / slot["name"]
+        bind(record)
+        lock = practice.dogfood.metadata(record / "locked")
+        if ((lock is not None) != slot["locked"]
+                or lock and (lock.st_dev != device or lock.st_uid != os.getuid()
+                             or not stat.S_ISREG(lock.st_mode) or lock.st_nlink != 1)):
+            raise ValueError("Unexpected lock metadata.")
+        if lock:
+            digest.update(json.dumps([lock.st_ino, lock.st_mode, lock.st_mtime_ns]).encode())
+
+    if check:
+        # Only the hidden QA oracle fingerprints the generated slot files
+        # and exact sibling trees. These paths never come from Git records.
+        organizer.private(root / "other")
+        organizer.private(root / "quarantine")
+        include(slots)
+        for name in ("repos/active", "other/opaque", "quarantine/absent", "quarantine/offline"):
+            include(root / name)
     return digest.hexdigest()
 
 
@@ -147,7 +220,7 @@ def prepare(check, fresh):
     if ("SUPER_GIT_DOGFOOD_ROOT" not in os.environ
             and (override is None or practice.dogfood.metadata(override) is None)):
         raise ValueError("Set an external example directory.")
-    base = practice.dogfood_root() / "primary-logs/organizer/v1"
+    base = practice.dogfood_root() / "primary-quarantine/organizer/v1"
     prepare_root(base)
     name = "practice-check" if check else "practice-v1"
     if check or fresh:
@@ -161,7 +234,7 @@ def prepare(check, fresh):
     organizer.private(root)
     profile = root / "profile"
     if new:
-        for directory in ("profile", "home", "repos", "quarantine"):
+        for directory in ("profile", "home", "repos", "other", "quarantine"):
             (root / directory).mkdir(mode=0o700)
         create(profile)
         with (root / "examples.sha256").open("x", encoding="ascii") as stamp:
@@ -214,14 +287,15 @@ def saved_grant(profile, oracle):
             or any(saved[k] is not None for k in ("target", "viewing", "active"))
             or any(k in saved for k in ("drafts", "bookmarks", "linked", "checkpoints", "copy_id"))
             or row["path"] != str(tree) or row["git_dir"] != str(tree / ".git")
-            or row["head"] != HEAD or row["branch"] != "main" or row["warnings"] != ["absent"]
+            or row["head"] != HEAD or row["branch"] != "main"
+            or json.dumps(row["slots"], sort_keys=True) != json.dumps(SLOTS, sort_keys=True)
             or not all(row[k] for k in ("family", "instance", "member_id", "proof"))):
         raise ValueError("The profile is missing, incorrect or granted ordinary access.")
     return hashlib.sha256(raw).hexdigest()
 
 
 def interrupt(*_):
-    raise InterruptedError("Primary Logs stopped.")
+    raise InterruptedError("Primary Quarantine stopped.")
 
 
 def launch(profile, seal, check, restart=False):
@@ -241,7 +315,7 @@ def launch(profile, seal, check, restart=False):
                     signal.alarm(150)
                 report = broker(child, profile, seal, check, restart)
                 if child.wait() != 0:
-                    raise ValueError("Primary Logs failed.")
+                    raise ValueError("Primary Quarantine failed.")
             except BaseException:
                 child.kill()
                 raise
@@ -254,13 +328,13 @@ def launch(profile, seal, check, restart=False):
     if not check:
         return None
 
-    expected = dict(restart=restart, head=HEAD, branch="main", warnings=1,
+    expected = dict(restart=restart, head=HEAD, branch="main", warnings=4, locked=1,
                     pages=[dict(offset=i, shas=oracle[i:i + 100]) for i in OFFSETS])
     primary = report["primary"]
     if (report["ok"] is not True or primary["ok"] is not True or report.get("secondary") is not None
             or json.dumps(primary["observations"], sort_keys=True) != json.dumps(expected, sort_keys=True)):
         raise ValueError("The primary log disagrees with Git.")
-    return dict(restart=restart, elapsed_ms=elapsed, offsets=OFFSETS, matches=500, warnings=1,
+    return dict(restart=restart, elapsed_ms=elapsed, offsets=OFFSETS, matches=500, warnings=4, locked=1,
                 profile_sha256=saved_grant(profile, oracle))
 
 
@@ -270,16 +344,21 @@ def main():
     parser.add_argument("--fresh", action="store_true", help="Leave earlier examples untouched and start separately")
     args = parser.parse_args()
     if not APP.is_file() or not os.access(APP, os.X_OK) or APP.resolve(strict=True) != APP:
-        raise ValueError("Build Primary Logs first.")
+        raise ValueError("Build Primary Quarantine first.")
     profile, seal = prepare(args.check, args.fresh)
     if not args.check:
         launch(profile, seal, False)
         return
-    runs = [launch(profile, seal, True, restart) for restart in (False, True)]
+    all_trees = fingerprint(profile, check=True)
+    runs = []
+    for restart in (False, True):
+        runs.append(launch(profile, seal, True, restart))
+        if fingerprint(profile, check=True) != all_trees:
+            raise ValueError("Changed synthetic checkout or linked record.")
     if runs[0]["profile_sha256"] != runs[1]["profile_sha256"]:
         raise ValueError("Restart changed the primary grant.")
     result = dict(ok=True, evidence=profile.parent.name, history=1000, oracle_sha256=ORACLE,
-                  unchanged_sha256=seal, runs=runs)
+                  unchanged_sha256=seal, all_trees_sha256=all_trees, runs=runs)
     with (profile.parent / "check.json").open("x", encoding="ascii") as out:
         json.dump(result, out)
     print(json.dumps(result))
@@ -292,5 +371,5 @@ if __name__ == "__main__":
     try:
         main()
     except (KeyboardInterrupt, Exception):
-        raise SystemExit("Cannot verify Primary Logs. Existing data kept. "
+        raise SystemExit("Cannot verify Primary Quarantine. Existing data kept. "
                          "Check the isolated build and example root or try --fresh.") from None

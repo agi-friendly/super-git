@@ -1,6 +1,6 @@
 {
-  "productName": "Super Git Primary Logs",
-  "identifier": "com.agi-friendly.super-git.primary-logs",
+  "productName": "Super Git Primary Quarantine",
+  "identifier": "com.agi-friendly.super-git.primary-quarantine",
   "app": {
     "security": {
       "capabilities": [

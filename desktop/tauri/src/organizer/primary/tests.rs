@@ -10,11 +10,11 @@ fn example_grant(base: &Path) -> Primary {
         family: "sha256:".to_owned() + &"1".repeat(64),
         instance: "sha256:".to_owned() + &"2".repeat(64),
         member_id: "sha256:".to_owned() + &"3".repeat(64),
-        proof: format!("v1:{}", "4".repeat(64)),
+        proof: format!("v2:{}", "4".repeat(64)),
         branch: "main".into(),
         head: EXAMPLE_HEAD.into(),
         name: "Atlas".into(),
-        warnings: vec!["absent".into()],
+        slots: sample_slots(),
         refs: vec![
             "bb8c16d72cda42738e526fbe2686bc9510fbdfdc".into(),
             EXAMPLE_HEAD.into(),
@@ -81,7 +81,7 @@ fn expired_wrong_kind_and_dismissed_reviews_cannot_register_or_become_pages() {
         .path()
         .canonicalize()
         .unwrap()
-        .join("primary-logs/organizer/v1/practice-check-one");
+        .join("primary-quarantine/organizer/v1/practice-check-one");
     std::fs::create_dir_all(&base).unwrap();
     let profile = base.join("profile");
     let manager = Organizer::open(&profile, true, true).unwrap();

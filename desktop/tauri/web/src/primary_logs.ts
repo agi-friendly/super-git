@@ -13,7 +13,7 @@ interface PrimaryItem {
   path: string;
   branch: string;
   head: string;
-  warnings: string[];
+  slots: { name: string; locked: boolean }[];
 }
 
 interface PrimaryResult {
@@ -33,8 +33,13 @@ function primarySummary(item: PrimaryItem) {
   const summary = managerNode("div", "primary-summary");
   summary.append(managerNode("strong", "", item.name), managerNode("span", "mgr-branch", item.branch),
     managerNode("div", "mgr-path", item.path), managerNode("div", "mono", item.head));
-  for (const name of item.warnings) {
-    summary.append(managerNode("div", "mgr-review primary-warning", "Linked worktree unavailable · " + name));
+  if (item.slots.length) {
+    summary.append(managerNode("span", "mgr-muted primary-slots", "Linked worktrees · Admin names only"));
+  }
+  for (const slot of item.slots) {
+    // An admin record says nothing about the checkout at the other end.
+    const status = slot.locked ? "Unverified · Lock marker" : "Unverified";
+    summary.append(managerNode("div", "mgr-review primary-warning", slot.name + " · " + status));
   }
   return summary;
 }
@@ -103,7 +108,7 @@ class PrimaryLogs {
         if (generation === this.generation) this.run(action);
       }, "", "primary-" + id);
     const tools = managerNode("div", "mgr-actions");
-    const status = managerNode("span", "mgr-muted", "Example only · Checks names in the approved parent folder. Linked folders stay closed.");
+    const status = managerNode("span", "mgr-muted", "Example only · Main HEAD history. Linked folders stay closed.");
     status.setAttribute("role", "status");
     tools.append(managerNode("h2", "", "Repo Manager"), status);
     if (this.pending) {
@@ -130,6 +135,7 @@ class PrimaryLogs {
     for (const item of saved) {
       const card = primarySummary(item);
       const open = button("Open HEAD", { kind: "open", id: item.id }, "open-" + item.id);
+      if (log?.item.id === item.id) open.setAttribute("aria-current", "true");
       open.disabled = !!this.pending || !!review;
       card.append(managerNode("span", "mgr-muted", "Saved snapshot"), open);
       catalog.append(card);
@@ -140,9 +146,9 @@ class PrimaryLogs {
       failure.setAttribute("role", "alert");
       panel.append(failure);
     } else if (review) {
-      const missing = review.item.warnings.length ? "A linked folder is missing. " : "";
       panel.append(managerNode("h2", "", "Review main checkout"), primarySummary(review.item),
-        managerNode("p", "mgr-muted", missing + "Only the main checkout will be registered. No linked folder will be registered or repaired."));
+        managerNode("p", "mgr-muted", "Registering the main checkout grants no access to linked folders. " +
+          "A lock marker can protect a worktree on an offline drive."));
     } else if (log) {
       panel.append(managerNode("h2", "", "HEAD · " + log.item.name + " · " + log.item.branch),
         managerNode("div", "mono", log.item.head));
@@ -194,7 +200,7 @@ class PrimaryLogs {
     } else if (!this.pending) {
       panel.append(managerNode("p", "mgr-note", saved.length ?
         "Choose Open HEAD to check the saved main checkout and read its log." :
-        "Use Add Folder to review the example checkout and see which linked worktrees are unavailable."));
+        "Choose Add Folder to review the example main checkout and its linked worktree records."));
     }
     body.append(catalog, panel);
     this.root.replaceChildren(tools, body);
@@ -209,6 +215,10 @@ class PrimaryLogs {
 
 async function launchPrimaryLogs(info: AppInfo) {
   if (!info.primary_logs || !info.practice || info.secondary || !info.workspace) throw Error();
+  if (info.sample_changes || info.workspace_changes || info.workspace_candidate || info.workspace_writer ||
+      info.sealed_changes || info.sealed_restart || info.bookmarks || info.native_signals || info.fetch_review ||
+      info.fetch_example || info.patch_export || info.selected_files || info.selected_example || info.file_statistics ||
+      info.scan_available || info.direct_finder || info.worktree_heads || info.manager_branches) throw Error();
   const app = new PrimaryLogs(info.workspace.revision);
   await app.settled;
   if (!info.check) return;
@@ -231,11 +241,22 @@ async function launchPrimaryLogs(info: AppInfo) {
     await app.settled;
     expect(!root.querySelector(".mgr-alert"));
   }
+  function checkSlots(side: string) {
+    const card = control(side + " .primary-summary");
+    const rows = [...card.querySelectorAll(".primary-warning")];
+    const expected = [
+      "absent · Unverified", "active · Unverified", "offline · Unverified · Lock marker", "opaque · Unverified",
+    ];
+    expect(rows.length === expected.length && rows.every((row, i) =>
+      row instanceof HTMLDivElement && row.textContent === expected[i] && !row.children.length &&
+      !row.hasAttribute("tabindex") && !row.onclick && !row.title));
+    expect(!/Offline storage|invalid\0slot|\/other\/(offline|opaque)/.test(root.outerHTML));
+    return { warnings: rows.length, locked: rows.filter(row => row.textContent?.endsWith(" · Lock marker")).length };
+  }
   try {
     stage = "role boundaries";
-    expect(!info.sample_changes && !info.workspace_changes && !info.workspace_writer &&
-      !info.bookmarks && !info.native_signals && !info.fetch_review && !info.patch_export &&
-      !info.scan_available && !info.direct_finder && !info.worktree_heads && !info.manager_branches);
+    expect(!info.repos.length && !info.workspace.entries.length && !info.workspace.tabs.length &&
+      !info.workspace.roots.length && info.workspace.target === null && info.workspace.viewing === null);
     const refused = (request: Promise<unknown>) => request.then(() => false, () => true);
     expect(await refused(window.sg.organize(info.workspace.revision, { kind: "verify" })));
     expect(await refused(window.sg.draft({ kind: "open" })));
@@ -246,7 +267,8 @@ async function launchPrimaryLogs(info: AppInfo) {
     expect(!root.querySelector(".mgr-alert") && !root.querySelector(".primary-list"));
     if (!restart) {
       await click("#primary-pick");
-      expect(root.querySelectorAll(".mgr-panel .primary-warning").length === 1);
+      checkSlots(".mgr-panel");
+      expect(!root.querySelector(".mgr-panel .primary-summary button"));
       control("#primary-register");
       await click("#primary-cancel");
       expect(!cards().length && !root.querySelector("#primary-register"));
@@ -256,11 +278,13 @@ async function launchPrimaryLogs(info: AppInfo) {
     expect(cards().length === 1);
     const head = control(".mgr-side .mono").textContent;
     const branch = control(".mgr-side .mgr-branch").textContent;
-    const warnings = root.querySelectorAll(".mgr-side .primary-warning").length;
-    expect(head && /^[a-f0-9]{40}$/.test(head) && branch === "main" && warnings === 1);
+    const { warnings, locked } = checkSlots(".mgr-side");
+    expect(head && /^[a-f0-9]{40}$/.test(head) && branch === "main" && warnings === 4 && locked === 1);
+    expect(root.querySelectorAll(".mgr-side button").length === 1 && control(".mgr-side button").textContent === "Open HEAD");
     const pages: { offset: number; shas: string[] }[] = [];
     function capture(offset: number) {
       const list = control(".primary-list");
+      expect(control(".mgr-side button").getAttribute("aria-current") === "true");
       const shas = [...list.querySelectorAll<HTMLTableCellElement>("tbody td.mono")].map(cell => cell.title);
       const count = control(".mgr-panel [role=status]").textContent;
       expect(count?.startsWith("Commits " + (offset + 1) + "–" + (offset + 100)) &&
@@ -283,7 +307,7 @@ async function launchPrimaryLogs(info: AppInfo) {
     expect(ui<HTMLButtonElement>("primary-next").disabled);
     await click("#primary-first");
     capture(0);
-    await window.sg.report(JSON.stringify({ ok: true, observations: { restart, head, branch, warnings, pages } }));
+    await window.sg.report(JSON.stringify({ ok: true, observations: { restart, head, branch, warnings, locked, pages } }));
   } catch {
     await window.sg.report(JSON.stringify({ ok: false, stage }));
   }

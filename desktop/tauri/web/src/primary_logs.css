@@ -8,7 +8,7 @@
   white-space: pre-wrap; overflow-wrap: anywhere; unicode-bidi: isolate;
 }
 .primary-summary .mgr-branch { max-width: 120px; }
-.primary-summary .mgr-path, .primary-summary .mono, .primary-warning { grid-column: 1 / -1; }
+.primary-summary .mgr-path, .primary-summary .mono, .primary-slots, .primary-warning { grid-column: 1 / -1; }
 .primary-logs .mono, .primary-summary .mgr-path, .primary-list {
   overflow-wrap: anywhere; -webkit-user-select: text; user-select: text;
 }

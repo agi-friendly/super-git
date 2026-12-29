@@ -75,11 +75,25 @@ class Example:
         self.sample = self.profile.parent
         self.tree = self.sample / "repos/Atlas"
         self.admin = self.tree / ".git"
-        self.link = self.admin / "worktrees/absent"
+        self.slots = self.admin / "worktrees"
+        self.link = self.slots / "absent"
+        self.packed = self.admin / "packed-refs"
         self.saved = self.sample / "quarantine"
         self.missing = self.tree.parent / "absent"
+        self.active = self.tree.parent / "active"
+        self.offline = self.sample / "other/offline"
+        self.opaque = self.sample / "other/opaque"
         assert self.sample.name.startswith("practice-check-") and not os.path.lexists(self.missing)
         assert (self.link / "gitdir").read_bytes() == os.fsencode(self.missing / ".git") + b"\n"
+        assert (self.active / ".git").is_file() and not os.path.lexists(self.offline)
+        assert (self.slots / "offline/gitdir").read_bytes() == os.fsencode(self.offline / ".git") + b"\n"
+        assert (self.slots / "offline/locked").read_bytes().rstrip(b"\n") == b"Offline storage"
+        assert (self.slots / "opaque/gitdir").read_bytes() == b"invalid\0slot\n"
+        assert not any((self.admin / "refs/heads").iterdir())
+
+    def restore_endpoints(self):
+        (self.saved / "absent").rename(self.missing)
+        (self.saved / "offline").rename(self.offline)
 
     def worker(self, operation, *, source=None, binary=fixture.APP, mode="--worker",
                reject=False, deny=False, scratch=None):
@@ -105,10 +119,10 @@ class Example:
         return response["Ok"]
 
     def state(self):
-        # This no-follow comparison also covers the quarantined checkout,
-        # admin, reflogs, refs, index, working files and the empty profile.
+        # The harness owns the synthetic endpoints, including the ones outside
+        # the main checkout. The packaged primary worker has no such grant.
         return {name: fingerprint(self.sample / name)
-                for name in ("repos", "quarantine", "profile", "examples.sha256", "heads.txt")}
+                for name in ("repos", "other", "quarantine", "profile", "examples.sha256", "heads.txt")}
 
 
 def verify(standard):
@@ -118,11 +132,18 @@ def verify(standard):
     rows = oracle(example.profile, heads)
     first = example.worker(query())
     grant = first["grant"]
+    assert set(grant) == {"path", "git_dir", "name", "slots", "branch", "head", "refs",
+                          "family", "instance", "member_id", "proof"}
     assert grant["path"] == str(example.tree) and grant["git_dir"] == str(example.admin)
-    assert grant["name"] == "Atlas" and grant["warnings"] == ["absent"]
+    assert grant["name"] == "Atlas"
+    assert grant["slots"] == [dict(name=name, locked=name == "offline")
+                              for name in ("absent", "active", "offline", "opaque")]
+    assert all(type(slot["locked"]) is bool for slot in grant["slots"])
     assert grant["branch"] == "main" and grant["head"] == heads[0]
     assert grant["refs"] == sorted(heads[:2])
-    assert all(grant[key] for key in ("family", "instance", "member_id", "proof"))
+    assert re.fullmatch(r"v2:[0-9a-f]{64}", grant["proof"])
+    assert all(re.fullmatch(r"sha256:[0-9a-f]{64}", grant[key])
+               for key in ("family", "instance", "member_id"))
     check_page(first["page"], rows, 0)
     for offset in range(100, len(rows), 100):
         reply = example.worker(query(grant, offset))
@@ -150,11 +171,20 @@ def verify(standard):
     ):
         refuse(label, example, request)
     for key, value in (
-        ("head", heads[1]), ("branch", "absent"), ("warnings", []), ("refs", []),
+        ("head", heads[1]), ("branch", "absent"), ("slots", []), ("refs", []),
         ("path", str(example.missing)), ("git_dir", str(example.link)),
         *((key, grant[key] + "0") for key in ("member_id", "instance", "family", "proof")),
     ):
         refuse("grant-" + key, example, query(dict(grant, **{key: value}), 100))
+    unlocked = [dict(slot, locked=False) for slot in grant["slots"]]
+    refuse("grant-unlocked", example, query(dict(grant, slots=unlocked), 100))
+    refuse("grant-slot-order", example, query(dict(grant, slots=grant["slots"][::-1]), 100))
+    forged = [*grant["slots"], dict(name="../SG_SENTINEL", locked=False)]
+    refuse("grant-outside-slot", example, query(dict(grant, slots=forged), 100))
+    prior_format = dict(grant, proof="v1:" + grant["proof"][3:])
+    refuse("grant-prior-version", example, query(prior_format, 100))
+    del prior_format["slots"]
+    refuse("grant-missing-only", example, query(dict(prior_format, warnings=["absent"]), 100), reject=True)
 
     for label, operation in (
         ("catalog", "Catalog"), ("family", {"Family": {"boundary": None}}),
@@ -173,6 +203,8 @@ def verify(standard):
         refuse(mode, example, query(), mode=mode, reject=True)
     refuse("outside", example, query(), source={"Folder": str(example.saved / "absent")})
     refuse("missing", example, query(), source={"Folder": str(example.missing)})
+    refuse("active-linked", example, query(), source={"Folder": str(example.active)})
+    refuse("opaque-linked", example, query(), source={"Folder": str(example.opaque)})
     scratch = Path(tempfile.mkdtemp(prefix="sg-history-", dir=example.sample))
     refuse("unbound-scratch", example, query(), scratch=scratch)
     if standard:
@@ -181,18 +213,62 @@ def verify(standard):
         reason = example.worker(full, binary=standard, deny=True)
         assert reason == "Cannot verify the selected checkout, linked worktree records or Git settings."
         refusals.append("ordinary-family")
-        # Restore the *separate synthetic control* only. A complete family
-        # must still work through the original path, never the limited role.
+        # Repair only the synthetic comparison family. The ordinary reader
+        # must still reject missing siblings even without a malformed pointer.
         healthy = Example()
-        (healthy.saved / "absent").rename(healthy.missing)
+        (healthy.slots / "opaque/gitdir").write_bytes(os.fsencode(healthy.opaque / ".git") + b"\n")
+        prior = healthy.state()
+        reason = healthy.worker(full, binary=standard, deny=True)
+        assert reason == "Cannot verify the selected checkout, linked worktree records or Git settings."
+        refusals.append("ordinary-missing")
+        assert healthy.state() == prior
+        healthy.restore_endpoints()
         prior = healthy.state()
         family = healthy.worker(full, binary=standard)
-        assert len(family) == 2 and sorted(row["main"] for row in family) == [False, True]
-        assert {row["branch"] for row in family} == {"main", "absent"}
-        refuse("healthy-is-not-a-missing-sibling", healthy, query())
+        detached = "Detached HEAD  " + heads[1][:10]
+        assert len(family) == 5
+        assert {Path(row["path"]): (row["main"], row["branch"]) for row in family} == {
+            healthy.tree: (True, "main"), healthy.missing: (False, "absent"),
+            healthy.active: (False, detached), healthy.offline: (False, detached),
+            healthy.opaque: (False, detached),
+        }
+        refuse("healthy-no-full-family", healthy, full, reject=True)
         assert healthy.state() == prior
         refuse("ordinary-role", example, query(), binary=standard, reject=True)
     assert before == example.state() and fixture.verify(example.profile, example.seal) == heads
+
+    # The broker seals the original example. Exercise only the packaged
+    # worker on a different sample with independently changed endpoints.
+    # No slot admin changes here: neither restoration nor a replacement
+    # should disturb main history or grant any linked checkout.
+    external = Example()
+    initial = external.worker(query())
+    external_grant = initial["grant"]
+    check_page(initial["page"], rows, 0)
+    external.restore_endpoints()
+    prior = external.state()
+    assert external.worker(query()) == initial
+    resumed = external.worker(query(external_grant, 100))
+    assert resumed["grant"] == external_grant
+    check_page(resumed["page"], rows, 100)
+    for path in (external.missing, external.offline):
+        refuse("restored-" + path.name, external, query(), source={"Folder": str(path)})
+        refuse("resume-" + path.name, external, query(external_grant, 100), source={"Folder": str(path)})
+    assert external.state() == prior
+    external.active.rename(external.saved / "active")
+    external.active.symlink_to(external.saved / "active", target_is_directory=True)
+    external.offline.rename(external.saved / "offline")
+    external.offline.mkdir()
+    # A name outside the old parent-inventory alphabet must be irrelevant.
+    (external.tree.parent / "π").mkdir()
+    prior = external.state()
+    assert external.worker(query()) == initial
+    last = external.worker(query(external_grant, oldest=True))
+    assert last["grant"] == external_grant
+    check_page(last["page"], rows, 900, oldest=True)
+    assert external.state() == prior
+
+    fresh_only = []
 
     # Recreate an independent sealed example for each drift condition. A prior
     # refusal, mismatched profile or stale grant must not mask another case.
@@ -207,7 +283,10 @@ def verify(standard):
         if valid_fresh:
             fresh = sample.worker(query())
             assert fresh["grant"]["proof"] != initial["grant"]["proof"]
+            assert fresh["grant"]["slots"] == grant["slots"]
+            assert fresh["grant"]["refs"] == grant["refs"]
             check_page(fresh["page"], rows, 0)
+            fresh_only.append(label)
         else:
             refuse(label + "-new", sample, query())
         assert state == sample.state(), label
@@ -230,25 +309,70 @@ def verify(standard):
         original = pack.rename(sample.saved / pack.name)
         pack.write_bytes(b"BAD!" + original.read_bytes()[4:])
 
+    def replace_marker(sample, *, symlink=False):
+        marker = sample.link / "gitdir"
+        original = marker.rename(sample.saved / "original-pointer")
+        if symlink:
+            marker.symlink_to(original)
+        else:
+            marker.write_bytes(original.read_bytes())
+
+    header, absent, main = example.packed.read_bytes().splitlines(keepends=True)
+    assert absent == f"{heads[1]} refs/heads/absent\n".encode("ascii")
+    assert main == f"{heads[0]} refs/heads/main\n".encode("ascii")
+
+    def loose(sample, *, mixed=False):
+        if mixed:
+            sample.packed.write_bytes(header + absent)
+        else:
+            sample.packed.rename(sample.saved / "packed-refs")
+            (sample.admin / "refs/heads/absent").write_text(heads[1] + "\n")
+        (sample.admin / "refs/heads/main").write_text(heads[0] + "\n")
+
     drift("same-path-replacement", replace, valid_fresh=True)
     drift("symlink-checkout", alias)
-    drift("symlink-sibling", lambda s: s.missing.symlink_to(s.saved / "absent", target_is_directory=True))
-    drift("present-no-marker", lambda s: s.missing.mkdir())
-    drift("same-branch-new-tip", lambda s: (s.admin / "refs/heads/main").write_text(heads[1] + "\n"))
+    drift("loose-refs", loose, valid_fresh=True)
+    drift("mixed-refs", lambda s: loose(s, mixed=True), valid_fresh=True)
+    drift("packed-lock", lambda s: (s.admin / "packed-refs.lock").touch())
+    drift("missing-refs", lambda s: s.packed.rename(s.saved / "packed-refs"))
+    drift("shadowed-ref", lambda s: (s.admin / "refs/heads/main").write_text(heads[0] + "\n"))
+    for name, data in (
+        ("same-branch-new-tip", absent + heads[2].encode("ascii") + main[40:]),
+        ("missing-main", absent),
+        ("duplicate-ref", absent + absent + main),
+        ("invalid-ref", b"SG_SENTINEL" + absent[40:] + main),
+        ("unknown-object", b"1" * 40 + absent[40:] + main),
+        ("bad-ref-name", absent.replace(b"/absent", b"/../absent") + main),
+        ("truncated", absent + main[:-1]),
+    ):
+        drift(name, lambda s: s.packed.write_bytes(header + data))
     drift("wrong-head", lambda s: (s.admin / "HEAD").write_bytes(b"ref: refs/heads/absent\n"))
-    drift("invalid-ref", lambda s: (s.admin / "refs/heads/absent").write_bytes(b"SG_SENTINEL\n"))
-    drift("unknown-object", lambda s: (s.admin / "refs/heads/absent").write_bytes(b"1" * 40 + b"\n"))
     drift("benign-config", lambda s: append_config(s, b"\n[core]\n\teol = lf\n"), valid_fresh=True)
     drift("config", lambda s: append_config(s, b"\n[include]\n\tpath = SG_SENTINEL\n"))
     drift("config-lock", lambda s: (s.admin / "config.lock").touch())
-    drift("commondir", lambda s: (s.link / "commondir").write_bytes(b"../SG_SENTINEL\n"))
-    drift("pointer", lambda s: (s.link / "gitdir").write_bytes(os.fsencode(s.saved / "absent/.git") + b"\n"))
-    drift("ambiguous-pointer", lambda s: (s.link / "gitdir").write_bytes(b"SG_SENTINEL\nextra\n"))
+    # Slot contents never authorize a lookup. Changed metadata invalidates
+    # the old proof, but fresh opaque treatment permits a new main read.
+    drift("replaced-pointer", replace_marker, valid_fresh=True)
+    drift("commondir", lambda s: (s.link / "commondir").write_bytes(b"../SG_SENTINEL\n"), valid_fresh=True)
+    drift("pointer", lambda s: (s.link / "gitdir").write_bytes(
+        os.fsencode(s.saved / "absent/.git") + b"\n"), valid_fresh=True)
+    drift("ambiguous-pointer", lambda s: (s.link / "gitdir").write_bytes(
+        b"SG_SENTINEL\nextra\n"), valid_fresh=True)
+    drift("linked-head", lambda s: (s.link / "HEAD").write_bytes(b"SG_SENTINEL\n"), valid_fresh=True)
+    drift("lock-reason", lambda s: (s.slots / "offline/locked").write_bytes(b"SG_SENTINEL\n"), valid_fresh=True)
+    drift("symlink-pointer", lambda s: replace_marker(s, symlink=True))
+    for marker in ("HEAD", "commondir", "gitdir"):
+        drift("missing-" + marker, lambda s: (s.link / marker).rename(s.saved / marker))
+    # Both toggle states are valid in the core. The fixed trial requires
+    # exactly one locked slot, so neither change fits a fresh trial grant.
+    drift("unlock", lambda s: (s.slots / "offline/locked").rename(s.saved / "locked"))
+    drift("lock", lambda s: (s.link / "locked").touch())
     drift("alternates", lambda s: (s.admin / "objects/info/alternates").write_bytes(b"SG_SENTINEL\n"))
     drift("shallow", lambda s: (s.admin / "shallow").write_text(heads[10] + "\n"))
     drift("object-pack", damaged_pack)
     print(json.dumps(dict(ok=True, commits=len(rows), pages=10, oldest=True, returned=True,
                           standard_checked=bool(standard), denied=len(refusals), cases=refusals,
+                          slots=grant["slots"], external_changes_ignored=True, fresh_only=fresh_only,
                           oracle=fixture.ORACLE, unchanged=example.seal), sort_keys=True))
 
 

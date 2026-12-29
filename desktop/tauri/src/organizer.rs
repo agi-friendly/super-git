@@ -224,9 +224,10 @@ impl Organizer {
         // A synthetic catalog is not interchangeable with the ordinary
         // Manager profile even when both use the same layout schema.
         if !crate::PRIMARY_LOGS
-            && base
-                .parent()
-                .is_some_and(|p| p.ends_with("primary-logs/organizer/v1"))
+            && base.parent().is_some_and(|p| {
+                p.ends_with("primary-logs/organizer/v1")
+                    || p.ends_with("primary-quarantine/organizer/v1")
+            })
         {
             return Err(INVALID.into());
         }

@@ -412,7 +412,7 @@ fn create_view(app: &AppHandle, secondary: bool) -> tauri::Result<()> {
     let host = app.state::<Host>();
     let label = if secondary { "secondary" } else { "primary" };
     let title = if PRIMARY_LOGS {
-        "Super Git · Manager · Main checkout only · Read only"
+        "Super Git · Manager · Main only · Linked records unverified"
     } else if SEALED {
         "Super Git · Work Changes Practice · Read only"
     } else if BRANCH_TRIAL {

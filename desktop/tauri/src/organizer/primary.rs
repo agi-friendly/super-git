@@ -8,12 +8,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use super_git_core::git::log::{
     self,
-    catalog::{inspect_primary, Primary},
+    catalog::{inspect_primary, Primary, QuarantinedSlot},
     primary_page::{self, Page},
 };
 use uuid::Uuid;
 
-const UNAVAILABLE: &str = "Cannot verify the saved main checkout, its shared data or the missing sibling. No history was opened.";
+const UNAVAILABLE: &str = "Cannot verify the saved main checkout, its shared data or the isolated records. No history was opened.";
 const EXPIRED: &str = "The review or page is no longer current. Reopen the main checkout.";
 const EXAMPLE_HEAD: &str = "d495503433db9477516a7a0fa83de722e4e5ec73";
 const TTL: Duration = Duration::from_secs(300);
@@ -29,7 +29,7 @@ fn example(base: &Path, check: bool) -> Result<(), String> {
         || (!check && name != expected && !name.starts_with("practice-v1-"))
         || !base
             .parent()
-            .is_some_and(|p| p.ends_with("primary-logs/organizer/v1"))
+            .is_some_and(|p| p.ends_with("primary-quarantine/organizer/v1"))
         || !name.starts_with(expected)
         || !name
             .bytes()
@@ -73,6 +73,16 @@ pub(crate) fn check_launch(profile: &Path, check: bool) -> Result<(), String> {
     settings::require_local(profile)
 }
 
+fn sample_slots() -> Vec<QuarantinedSlot> {
+    ["absent", "active", "offline", "opaque"]
+        .into_iter()
+        .map(|name| QuarantinedSlot {
+            name: name.to_owned(),
+            locked: name == "offline",
+        })
+        .collect()
+}
+
 fn matches_example(entry: &Primary, path: &Path) -> bool {
     let digest = |field: &str, prefix: &str| {
         field.strip_prefix(prefix).is_some_and(|s| {
@@ -86,9 +96,9 @@ fn matches_example(entry: &Primary, path: &Path) -> bool {
         && entry.name == "Atlas"
         && entry.branch == "main"
         && entry.head == EXAMPLE_HEAD
-        && entry.warnings == ["absent"]
+        && entry.slots == sample_slots()
         && entry.refs == ["bb8c16d72cda42738e526fbe2686bc9510fbdfdc", EXAMPLE_HEAD]
-        && digest(&entry.proof, "v1:")
+        && digest(&entry.proof, "v2:")
         && [&entry.family, &entry.instance, &entry.member_id]
             .into_iter()
             .all(|s| digest(s, "sha256:"))
@@ -187,7 +197,7 @@ struct Item {
     path: PathBuf,
     branch: String,
     head: String,
-    warnings: Vec<String>,
+    slots: Vec<QuarantinedSlot>,
 }
 
 fn item(entry: &Primary) -> Item {
@@ -197,7 +207,7 @@ fn item(entry: &Primary) -> Item {
         path: entry.path.clone(),
         branch: entry.branch.clone(),
         head: entry.head.clone(),
-        warnings: entry.warnings.clone(),
+        slots: entry.slots.clone(),
     }
 }
 

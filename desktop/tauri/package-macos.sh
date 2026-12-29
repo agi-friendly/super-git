@@ -20,8 +20,8 @@ case "${1-}" in
     cargo build --release --locked --target-dir target
     ;;
   --primary-logs)
-    product="Super Git Primary Logs"
-    identifier="com.agi-friendly.super-git.primary-logs"
+    product="Super Git Primary Quarantine"
+    identifier="com.agi-friendly.super-git.primary-quarantine"
     export TAURI_CONFIG="$(cat primary-logs-config.json)"
     out=../../target/primary-logs-build
     release="$out/release"

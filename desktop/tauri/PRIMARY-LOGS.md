@@ -1,9 +1,9 @@
-# Primary Logs · isolated macOS prototype
+# Primary Quarantine · isolated macOS prototype
 
-A main checkout can be intact when the directory of a linked worktree
-has disappeared. The normal family reader must verify every endpoint
-before asking Git to list the worktrees. This separate example keeps
-that behavior intact and demonstrates a narrower registration.
+A linked worktree can be offline, relocated, available or deliberately
+locked. This example registers only the main checkout and lets you
+read its current HEAD history without deciding which of those conditions
+applies. Normal family registration still requires its own checks.
 
 ## Try it
 
@@ -17,62 +17,69 @@ external test root file. Run from `desktop/tauri`.
 ```
 
 The dedicated broker offers only its generated **Atlas** example.
-Its linked folder was moved aside during setup. The broker can inspect
-the isolated example and the relocated copy to check their fingerprints.
-The reader has no grant to open that copy or follow the missing path.
+The four linked records correspond to one available folder, one moved
+folder, one moved and locked folder on a different path and one
+intentionally unreadable pointer. Each label comes from an admin slot.
+It is not a verified branch, endpoint name or path.
 
-1. In Manager choose **Add Folder…**. Inspect the main path, branch, HEAD
-   and the unavailable linked worktree. Cancel once to leave the list empty.
-2. Repeat and choose **Register Main Only**. The saved item is a snapshot.
-   Its warning does not mean the worktree is prunable or safe to delete.
-3. Choose **Open HEAD**. Browse 100 real commits at a time. In the list
-   use Left and Right to move between pages, or Home and End to jump.
-   The newest page starts at HEAD. The oldest page ends at the root.
-4. Quit and reopen the same launcher. The registration persists. Open it
-   explicitly to verify the original checkout again. Use `--fresh` for
-   another example without altering earlier profiles.
+1. In Manager choose **Add Folder…**. Check the primary path, branch
+   and HEAD. All four linked records say **Unverified**. One also says
+   **Lock marker**. A lock can protect an intentionally offline checkout.
+   No reason text, removal advice or linked action is available.
+2. Cancel once, then repeat and choose **Register Main Only**.
+3. Choose **Open HEAD**. Browse 100 real commits at a time. With focus
+   in the list use Left and Right for paging, Home and End for jumps.
+4. Quit and relaunch. Reopen the saved main explicitly. A restored
+   sibling still has no grant. Opening that checkout would require
+   a separate direct review and fresh identity verification.
 
-This role has one separate saved slot. It cannot grant a normal Work tab,
-working status, family tracking, a Work Target, draft, Repo Space,
-Combined history, bookmark, checkpoint, file viewer, Fetch or write.
-The normal Organizer has no automatic fallback. No user folder is
-eligible for the trial.
+The trial uses the separate primary-quarantine profile namespace.
+Use `--fresh` to start another example. No earlier profile is migrated.
+No primary grant can enter Work tabs, status, family tracking, draft,
+Space, Combined, checkpoint, bookmark, Fetch or write operations.
 
 ## Proof boundary
 
-- The synthetic scope authorizes name enumeration of the exact direct
-  parent (at most 4,096 entries). Prove absence from that inventory
-  without opening an endpoint. Accept only unambiguous ASCII sibling
-  names and standard absolute return pointers under that same parent.
-  The core requires 1–99 missing slots. A present sibling, an existing
-  directory without its marker, an ambiguous spelling, malformed pointer
-  or locked slot stops the read. Do not infer the reason for absence.
-- Require an exact local main checkout with an ordinary admin directory,
-  supported settings and symbolic HEAD on a local loose SHA-1 branch.
-  Bind the folder and admin generations, settings, branch names, tips
-  and slot evidence. Refuse unsupported layouts, partial or shallow
-  history, external object redirection, packed refs, other ref namespaces
-  and uncertain inputs. The packaged example additionally binds a fixed
-  main tip, second branch tip and one absent endpoint.
-- Registration rechecks the proposal. Every read validates the original
-  grant before and after. Recheck all object file stamps around a
-  bounded private copy. Git runs with an empty isolated environment and
-  fixed arguments in a disposable bare directory, with no working
-  tree, live configuration, sibling records, replacement refs or external
-  protocols. Only object inventory, strict fsck, HEAD log and the oldest
-  count are permitted. No live worktree list is used by this route.
-- The checkout's symbolic branch, displayed HEAD and actual log must
-  agree. Consecutive pages must match both the boundary SHA and its ordered
-  parents. Each proposal or page ticket is single-use, expires after
-  five minutes and is revoked by dismissal, a new session or an invalid
-  continuation. No ticket is a saved capability.
-- Input limits include 512 distinct tips, 16,384 object-store entries,
-  128 MiB stored bytes, 200,000 Git objects, 256 MiB aggregate reported
-  object size, 16 MiB for any reported object and 4 MiB log output.
-  There is a cooperative 20-second reader bound inside the existing
-  45-second worker deadline. These are not OS memory limits. The proof
-  cannot exclude every change and immediate restoration by another
-  process with the same privileges.
+- Never enumerate the checkout parent or resolve a destination supplied
+  by a linked record. Ancestor and volume verification and fixed nested
+  and bare marker metadata checks remain. Enumerate only the selected
+  main's own admin entries. Require 1–99 unambiguous ASCII slot names.
+  Check local metadata for HEAD, gitdir, commondir and the optional
+  lock marker without reading their contents. A redirected or missing
+  required marker blocks the grant. A malformed pointer in a safe regular
+  file stays opaque. Changing its file identity or timestamps discards
+  the old observation. No linked HEAD can add a revision to the walk.
+- The primary must have a literal symbolic HEAD, supported configuration
+  and a valid SHA-1 local branch. Accept loose heads and a bounded
+  Git-generated sorted packed-refs file containing only ASCII local heads.
+  Check the combined set for conflicting names. With packed refs present,
+  reject non-ASCII names, same-name loose overrides even with equal IDs,
+  tags, peeled records and remote or hidden refs. Reject locks, truncation,
+  unsupported headers and ambiguous spellings. Include the exact packed
+  bytes in the proof. The 64 KiB settings and packed-file limits are
+  independent. There may be at most 512 local branch tips.
+- Read the approved checkout and verify the branch tips in an isolated
+  private object copy on every request. Git runs only in the bare copy.
+  The fixed commands inspect object sizes, run strict fsck, count the
+  oldest position and read the log. No Git worktree list, alternate store,
+  live index, replacement refs or sibling path participates in this read.
+  Recheck the original grant after the walk. Registration and paging
+  require fresh matching evidence. Pages must agree on the full SHA and
+  ordered parent seam. Native tickets are single-use and expire in five
+  minutes. A saved registration conveys no write approval.
+- Preserve the existing limits of 16,384 store entries, 128 MiB stored,
+  200,000 objects, 256 MiB aggregate declared size, 16 MiB per object,
+  4 MiB log output, 20 seconds cooperative work and 45 seconds per worker.
+  No object copy or proof is cached between pages. The normal path closes
+  the temporary store before publication. These controls do not provide
+  a hard OS memory cap, arbitrary crash cleanup or protection against
+  every transient filesystem change.
+
+The native reader never samples a linked destination. The broker knows
+the generated example at creation. During an ordinary example launch it
+fingerprints only the primary data and local slot metadata. The separate
+hidden QA oracle can also fingerprint the known generated linked trees
+and their records to verify that nothing changed.
 
 ## Verify
 
@@ -92,19 +99,24 @@ TAURI_CONFIG="$(cat primary-logs-config.json)" cargo test --offline --locked --r
 python3 -IB tests/verify_primary_logs.py --standard "target/release/bundle/macos/Super Git Log.app/Contents/MacOS/super-git-log"
 ```
 
-The hidden window checks the first registration and restart. Independently
-compare all 1,000 commits, parent edges, full metadata, page seams and the
-oldest jump with Git. A separate healthy synthetic family must still be
-accepted by the ordinary reader. Keep the original failure for the missing
-family and refuse cross-role operations and changed evidence.
+The hidden window checks first registration and restart. Compare all
+1,000 commits and their ordered parents with independent Git. Check that
+endpoint restoration, relocation and a symlink substitution outside the
+primary leave its results unchanged without granting a new read. Reject
+a stale slot grant, a corrupted shared ref or object, or an attempt to
+submit a previous profile's proof. Check the healthy family separately
+through the ordinary reader.
+
+The core test `repeated_reads_copy_fresh_objects_and_drop_private_stores`
+emits a separate copy sample and full first, next and oldest read times
+for small synthetic 1k and 10k histories. Each history uses tiny trees.
+Those results cannot predict the cost of a large working repository.
 
 ## Before broader use
 
-Selecting one checkout does not approve enumeration of its parent. A real
-workflow needs explicit approval of that parent or a different proof that
-does not inspect its names. Handle mixed live and missing siblings,
-relative pointers, broader ref storage, changing branch tips and the
-cost of copying large stores separately. The isolated role is unavailable
-on Windows. NTFS support would need held handles for the approved parent,
-main, admin records and object snapshot, reparse and alias refusal,
-stable directory enumeration and the same no-sibling Git isolation.
+Ordinary user selection, automatic fallback, larger repositories, real
+network or removable volumes and Windows are outside this trial. Keep
+uncertain endpoints unverified. Never assume access to a restored
+worktree or infer that its lock is stale. A Windows port would need
+native exact directory holds, non-following marker metadata, reparse and
+alias controls, private ACLs and separate object/process lifetime proofs.

@@ -159,7 +159,7 @@ fn capture(
     let checkout = directory(root)?;
     let dev = checkout.metadata()?.dev();
     let admin = child(&checkout, ".git", dev, true)?;
-    for name in ["commondir", "shallow", "packed-refs"] {
+    for name in ["commondir", "shallow", "packed-refs.lock"] {
         absent(&admin, name)?;
     }
     let refs = child(&admin, "refs", dev, true)?;
@@ -480,6 +480,7 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     thread_local! {
+        static STORE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
         static VERBS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     }
 
@@ -488,6 +489,7 @@ mod tests {
     pub(super) fn assert_isolated(command: &Command) {
         assert_eq!(command.get_program(), git_program());
         let dir = command.get_current_dir().unwrap();
+        STORE.with_borrow_mut(|last| *last = Some(dir.to_path_buf()));
         assert_eq!(
             dir.parent().unwrap(),
             std::env::temp_dir().canonicalize().unwrap()
@@ -627,6 +629,82 @@ mod tests {
             .chain(&last.commits)
             .map(|row| row.sha.as_str())
             .eq(expected.lines()));
+    }
+
+    #[test]
+    fn repeated_reads_copy_fresh_objects_and_drop_private_stores() {
+        // These synthetic histories contain tiny, identical trees. Measure
+        // copy work separately from a full read, without caching any proof.
+        for count in [1_000, 10_000] {
+            let (_tmp, root, head) = fixture(count);
+            fixture_git(&root, &["pack-refs", "--all", "--prune"], None);
+            let end = count - 100;
+            let expected = fixture_git(
+                &root,
+                &[
+                    "rev-list",
+                    "--topo-order",
+                    &format!("--skip={end}"),
+                    &head,
+                    "--",
+                ],
+                None,
+            );
+            let slot = root.join(".git/worktrees/record");
+            fs::create_dir_all(&slot).unwrap();
+            for marker in ["gitdir", "commondir", "HEAD"] {
+                fs::write(slot.join(marker), b"opaque\0never resolved").unwrap();
+            }
+            let grant = super::super::catalog::inspect_primary(&root).unwrap();
+            let sample = tempfile::tempdir().unwrap();
+            let start = Instant::now();
+            let copied =
+                capture(&root, Some(sample.path()), start + Duration::from_secs(20)).unwrap();
+            let copy = start.elapsed();
+            let bytes: u64 = copied
+                .iter()
+                .filter(|(p, _)| sample.path().join(p).is_file())
+                .map(|(_, stamp)| stamp.size)
+                .sum();
+            assert!(bytes > 0 && bytes <= MAX_STORED);
+            sample.close().unwrap();
+
+            let mut times = Vec::new();
+            for (offset, oldest) in [(0, false), (100, false), (0, true)] {
+                drop(take_calls());
+                let start = Instant::now();
+                let actual = read(&grant, offset, oldest).unwrap();
+                times.push(start.elapsed().as_micros());
+                assert_eq!(actual.commits.len(), 100);
+                if oldest {
+                    assert_eq!(take_calls(), ["cat-file", "fsck", "rev-list", "log"]);
+                    assert_eq!(actual.total, Some(count));
+                    assert!(actual
+                        .commits
+                        .iter()
+                        .map(|c| c.sha.as_str())
+                        .eq(expected.lines()));
+                } else {
+                    assert_eq!(take_calls(), ["cat-file", "fsck", "log"]);
+                    assert_eq!(actual.offset, offset);
+                }
+                STORE.with_borrow_mut(|last| assert!(!last.take().unwrap().exists()));
+            }
+            eprintln!("primary benchmark commits={count} copied_bytes={bytes} isolated_copy_us={} first_next_oldest_us={times:?}",copy.as_micros());
+        }
+    }
+
+    #[test]
+    fn oversized_store_stops_before_git_and_cannot_return_an_earlier_page() {
+        let (_tmp, root, head) = fixture(2);
+        read_objects(&root, &head, &[], 0, false).unwrap();
+        drop(take_calls());
+        let bucket = root.join(".git/objects/ff");
+        fs::create_dir_all(&bucket).unwrap();
+        let file = File::create_new(bucket.join("f".repeat(38))).unwrap();
+        file.set_len(MAX_STORED + 1).unwrap();
+        assert!(read_objects(&root, &head, &[], 0, false).is_err());
+        assert!(take_calls().is_empty());
     }
 
     #[test]
