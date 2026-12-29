@@ -47,7 +47,7 @@ const record = { kind: "record", token: null, action: "commit", target, branch, 
   outcome: "verified", commit: "c".repeat(40), tree: "d".repeat(40), index: "e".repeat(64) };
 const unresolved = { ...record, outcome: "unknown", token: "recheck", commit: null };
 
-async function open(send, data = list, mode = "workspace") {
+async function open(send, data = list, mode = "workspace", trial) {
   const body = element("body");
   const ChangesPane = script.runInNewContext({
     AbortController, Option: function() {}, window: { sg: {} },
@@ -56,6 +56,11 @@ async function open(send, data = list, mode = "workspace") {
   });
   const workspace = { revision: 5, target: 0, viewing: 1, tabs: [1],
     entries: [target, "/synthetic/viewing"].map((path, id) => ({ id, path, main: true, name: "Map 1k" })) };
+  if (trial) {
+    workspace.tabs = [0, 1];
+    workspace.entries = ["Atlas", "Garden"].map((name, id) =>
+      ({ id, path: "/synthetic/" + name, name, main: true, available: true, branch }));
+  }
   const before = JSON.stringify(workspace);
   const requests = [];
   let current = data;
@@ -64,7 +69,7 @@ async function open(send, data = list, mode = "workspace") {
     () => {}, () => workspace, mode, send && (async query => {
       requests.push(JSON.parse(JSON.stringify(query)));
       return send(query);
-    }));
+    }), false, trial);
   await pane.open();
   const view = pane.writer;
   if (view) { view.button.onclick(); await pane.settled(); }
@@ -316,4 +321,117 @@ test("a cancelled preview cannot reuse the previous record's verification ticket
   assert.deepEqual(requests.map(query => query.kind), ["state", "preview", "cancel"]);
   await click("state");
   assert.ok(!view.verify.hidden && view.boxes.get(1).checked);
+});
+
+const atlas = { kind: "list", name: "Atlas", branch, head, snapshot, rows: [
+  file("guide.md", "A", " "), file("map.txt", "M", "M"), file("extra.txt", " ", "M"), file("메모.txt", "?", "?"),
+] };
+function trialStage(rows) {
+  const paths = rows.map(row => atlas.rows[row].path);
+  const patch = paths.map(name => "diff --git a/" + name + " b/" + name + "\n@@ -1 +1 @@\n" +
+    (name === "map.txt" ? "-staged\n+working\n" : "-old\n+new\n")).join("");
+  return { ...stage, target: "/synthetic/Atlas", paths, patch,
+    overwrites: rows.includes(1) ? ["map.txt"] : [],
+    remaining_staged: rows.includes(1) ? ["guide.md"] : ["guide.md", "map.txt"] };
+}
+const stageReceipt = { ...record, action: "stage", target: "/synthetic/Atlas", paths: ["extra.txt"],
+  commit: null, tree: null };
+
+test("both Stage Practice profiles expose only explicit tracked choices and discard a declined request", async () => {
+  for (const trial of ["A", "B"]) {
+    const { pane, view, workspace, before, requests, choose, click } = await open(query =>
+      query.kind === "state" ? ready : query.kind === "preview" ? trialStage(query.rows) : cancellation,
+      atlas, "workspace", trial);
+    assert.equal(view.button.textContent, "Stage selected files…");
+    assert.match(view.target.textContent, new RegExp("Stage Practice " + trial + " .*#0.*Atlas.*main"));
+    assert.equal(pane.preview, undefined);
+    assert.equal(pane.workingReview, undefined);
+    assert.ok(!flatten(view.dialog).some(node => ["writer-commit", "writer-stage"].includes(node.id)));
+    assert.deepEqual([...view.boxes.keys()], [1, 2]);
+    view.commit.onclick();
+    assert.equal(view.action, "stage");
+    for (const rows of [[2], [1], [2, 1]]) {
+      assert.ok(view.preview.disabled && [...view.boxes.values()].every(box => !box.checked));
+      rows.forEach(row => choose(row));
+      await click("preview");
+      const ordered = rows.slice().sort();
+      assert.deepEqual(requests.at(-1), { kind: "preview", action: "stage", snapshot, rows: ordered });
+      assert.ok(text(view.details).includes(trialStage(ordered).patch));
+      assert.equal(text(view.details).includes("Replaces staged versions"), rows.includes(1));
+      assert.equal(view.status.textContent.includes("second macOS confirmation"), rows.includes(1));
+      assert.match(text(view.details), /guide\.md[\s\S]*Other working paths[\s\S]*메모\.txt/);
+      assert.doesNotMatch(text(view.details), /Saved Draft|Author|Committer/);
+      await click("request");
+      assert.deepEqual(requests.at(-1), { kind: "request", token: stage.token });
+      assert.ok(!view.plan && view.request.hidden && view.preview.disabled && !view.details.children.length);
+      assert.match(view.status.textContent, /cancelled/);
+      view.request.onclick();
+    }
+    assert.equal(requests.filter(item => item.kind === "request").length, 3);
+    assert.equal(JSON.stringify(workspace), before);
+  }
+});
+
+test("Stage Practice rejects a different role, target, generation or working version", async () => {
+  for (const [mode, trial, bridge] of [["sample", "A", () => ready], ["workspace", "C", () => ready],
+    ["workspace", "B", undefined]]) {
+    await assert.rejects(open(bridge, atlas, mode, trial), /Invalid stage trial/);
+  }
+  for (const bad of [{ name: "Garden" }, { branch: "other" }, { head: null },
+    { rows: [file("extra.txt", "M", "M"), file("map.txt", " ", "M"), file("메모.txt", "?", "?")] }]) {
+    const { view } = await open(() => ready, { ...atlas, ...bad }, "workspace", "A");
+    assert.ok(view.preview.disabled && [...view.boxes.values()].every(box => box.disabled));
+  }
+  for (const drift of [s => { s.target = 1; }, s => { s.revision++; }, s => { s.entries[0].available = false; }]) {
+    const { pane, view, workspace, requests, choose, click } = await open(query =>
+      query.kind === "state" ? ready : query.kind === "preview" ? trialStage(query.rows) : cancellation,
+      atlas, "workspace", "B");
+    choose(1);
+    await click("preview");
+    drift(workspace);
+    view.request.onclick();
+    await pane.settled();
+    assert.ok(!view.dialog.open && !view.plan);
+    assert.deepEqual(requests.map(query => query.kind), ["state", "preview", "cancel"]);
+    if (workspace.target === 1) {
+      await pane.open();
+      view.button.onclick();
+      assert.ok(view.button.disabled && !view.dialog.open);
+    }
+  }
+});
+
+test("Stage Practice releases mismatched or extra patch sections without asking the owner", async () => {
+  const current = trialStage([2]);
+  for (const patch of [trialStage([1]).patch, current.patch + current.patch,
+    current.patch + trialStage([1]).patch, current.patch.slice(0, -1)]) {
+    const { view, click, choose, requests } = await open(query => query.kind === "state" ? ready :
+      query.kind === "preview" ? { ...current, patch } : cancellation, atlas, "workspace", "A");
+    choose(2);
+    await click("preview");
+    view.request.onclick();
+    assert.ok(view.request.hidden && !view.plan && !view.details.children.length);
+    assert.deepEqual(requests.map(query => query.kind), ["state", "preview", "cancel"]);
+  }
+});
+
+test("Stage Practice binds the outcome to the selected checkout, file and verified index without replay", async () => {
+  for (const drift of [null, { target: "/synthetic/Garden" }, { action: "commit" }, { paths: ["map.txt"] },
+    { paths: ["메모.txt"] }, { index: null }, { index: "not-an-index" }, { commit: head }]) {
+    const { view, requests, choose, click } = await open(query => query.kind === "state" ? ready :
+      query.kind === "preview" ? trialStage(query.rows) : { ...stageReceipt, ...drift }, atlas, "workspace", "B");
+    choose(2);
+    await click("preview");
+    await click("request");
+    assert.ok(!view.plan && view.request.hidden);
+    if (drift) {
+      assert.ok(!view.record.children.length && view.blocked);
+      assert.match(view.status.textContent, /Result unknown/);
+    } else {
+      assert.match(text(view.record), /Stage Practice B[\s\S]*Verified[\s\S]*extra\.txt/);
+      assert.ok(text(view.record).includes(record.index));
+    }
+    view.request.onclick();
+    assert.deepEqual(requests.map(query => query.kind), ["state", "preview", "request"]);
+  }
 });

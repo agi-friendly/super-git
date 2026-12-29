@@ -171,6 +171,9 @@ struct AppInfo {
     #[cfg(feature = "primary-logs")]
     primary_large: bool,
     workspace_writer: bool,
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stage_trial: Option<&'static str>,
     native_signals: bool,
     manager_branches: bool,
     patch_export: bool,
@@ -228,6 +231,12 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
             && host.organizer.is_some(),
         fetch_example: cfg!(feature = "fetch-practice") && i == 0,
         workspace_writer: cfg!(feature = "workspace-write-lab") && i == 0,
+        #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+        stage_trial: if i == 0 {
+            host.writer.stage_trial
+        } else {
+            None
+        },
         direct_finder: example && cfg!(windows),
         manager_branches: BRANCH_TRIAL && example,
         native_signals: !PRIMARY_LOGS
@@ -344,6 +353,20 @@ async fn organize(
     if !matches!(&request, organizer::Request::Primary { .. }) {
         return Err(DENIED.into());
     }
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    if host.writer.stage_trial.is_some()
+        && !matches!(
+            &request,
+            organizer::Request::Verify {}
+                | organizer::Request::Layout {
+                    action: workspace::Action::Open { .. }
+                        | workspace::Action::Select { .. }
+                        | workspace::Action::Pin { .. }
+                }
+        )
+    {
+        return Err(DENIED.into());
+    }
     #[cfg(feature = "organizer-changes")]
     if !matches!(
         &request,
@@ -431,6 +454,10 @@ async fn draft(
     session: String,
     request: workspace::DraftRequest,
 ) -> Result<workspace::DraftView, String> {
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    if host.writer.stage_trial.is_some() {
+        return Err(DENIED.into());
+    }
     let manager = host.manager(&window, &session)?;
     let view = host.views[0].clone();
     tauri::async_runtime::spawn_blocking(move || manager.draft(&view, &session, request))
@@ -463,6 +490,12 @@ fn create_view(app: &AppHandle, secondary: bool) -> tauri::Result<()> {
         "Super Git · Practice · Read Only"
     } else {
         "Super Git · Log · Read Only"
+    };
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    let title = match host.writer.stage_trial {
+        Some("A") => "Super Git · Stage Practice · A · Synthetic Atlas",
+        Some("B") => "Super Git · Stage Practice · B · Synthetic Atlas",
+        _ => title,
     };
     let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title(title)
@@ -523,6 +556,10 @@ fn create_view(app: &AppHandle, secondary: bool) -> tauri::Result<()> {
 #[tauri::command]
 async fn second(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     let host = app.state::<Host>();
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    if host.writer.stage_trial.is_some() {
+        return Err(DENIED.into());
+    }
     if window.label() != "primary" || host.opening.swap(true, Ordering::AcqRel) {
         return Err(DENIED.into());
     }
@@ -725,6 +762,8 @@ fn run() -> Result<(), String> {
     };
     #[cfg(not(feature = "organizer-changes"))]
     let sealed_restart = false;
+    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
+    let mut writer_profile = None;
     #[cfg(not(any(
         feature = "organizer-changes",
         all(target_os = "macos", feature = "fetch-practice")
@@ -738,8 +777,8 @@ fn run() -> Result<(), String> {
         (Some("--workspace-writer"), Some(path), None) if !test => {
             let profile = std::path::Path::new(&path);
             writer::prepare(profile, check)?;
-            let manager = organizer::Organizer::open(profile, false, check)?;
-            (None, Some(Arc::new(manager)))
+            writer_profile = Some(profile.to_owned());
+            (None, None)
         }
         #[cfg(feature = "primary-logs")]
         (Some("--primary-logs"), Some(path), None) if !test => {
@@ -806,10 +845,14 @@ fn run() -> Result<(), String> {
     ))]
     let service = fetch::Service::default();
     #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
-    let writer = Arc::new(writer::Writer::open(
-        organizer.as_ref().ok_or(DENIED)?,
-        check,
-    )?);
+    let (organizer, writer) = {
+        if organizer.is_some() {
+            return Err(DENIED.into());
+        }
+        let (manager, writer) =
+            writer::Writer::session(writer_profile.as_deref().ok_or(DENIED)?, check)?;
+        (Some(Arc::new(manager)), Arc::new(writer))
+    };
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
     let builder = builder.activate_ignoring_other_apps(!check);

@@ -35,6 +35,11 @@ run `python3 -IB tests/verify_integration_roles.py` with a fresh external
 test root to check cross-role denials and profile preservation. On Windows
 use `py -3 -I -B`. This check does not replace the native launch tests.
 
+[Stage Practice](WRITER-LAB.md#stage-practice-on-macos) uses the macOS
+Writer Lab package with a dedicated generated profile pair. It permits
+whole-file staging of two fixed Atlas modifications after native consent.
+This exercise cannot commit or open a user-selected folder.
+
 [Writer Lab](WRITER-LAB.md) is an optional macOS build with its own
 disposable workspaces and a separate native confirmation step.
 Its [Work History](WRITER-LAB.md#work-history) browser checks recorded

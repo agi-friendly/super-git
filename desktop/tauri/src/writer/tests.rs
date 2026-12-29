@@ -1,7 +1,9 @@
 mod history;
 mod history_seed;
 mod observation;
+mod paired;
 mod profiles;
+mod stage_consent;
 mod stage_selection;
 
 use super::*;
@@ -55,8 +57,7 @@ struct Lab {
 
 impl Lab {
     fn open(profile: &Path) -> Self {
-        let manager = Organizer::open(profile, false, false).unwrap();
-        let writer = Writer::open(&manager, false).unwrap();
+        let (manager, writer) = Writer::session(profile, false).unwrap();
         let view = View::default();
         let key = view.begin().unwrap();
         if manager.snapshot().unwrap().entries.is_empty() {
@@ -111,7 +112,14 @@ impl Lab {
         let id = self.sequence.get() + 1;
         self.sequence.set(id);
         self.writer
-            .handle(&self.manager, &self.view, &self.key, id, req, decision)
+            .handle(&self.manager, &self.view, &self.key, id, req, |request| {
+                decision(
+                    request.action,
+                    request.replace,
+                    request.text,
+                    request.cancelled,
+                )
+            })
     }
     fn read(&self, req: Request) -> Result<Reply, String> {
         self.ask(req, |_, _, _, _| panic!("unexpected consent"))

@@ -13,6 +13,9 @@ use sha2::{Digest, Sha256};
 
 use crate::reader::Checkout;
 
+mod stage_sample;
+pub(super) use stage_sample::stage_sample;
+
 #[cfg(test)]
 mod tests;
 
@@ -41,6 +44,7 @@ pub(super) struct Guard {
     entries: usize,
     tip: Option<String>,
     index_present: bool,
+    sample: Option<stage_sample::Seal>,
 }
 
 pub(super) fn capture(checkout: &Checkout) -> Result<Guard, String> {
@@ -89,13 +93,19 @@ fn child(parent: &File, name: &str) -> Check<Stat> {
 
 impl Guard {
     fn inspect(checkout: &Checkout) -> Check<Self> {
-        let root = &checkout.path;
-        if !checkout.main
-            || checkout.scope.is_some()
-            || !root.is_absolute()
+        if !checkout.main || checkout.scope.is_some() {
+            return Err(LAYOUT);
+        }
+        Self::inspect_layout(&checkout.path, &checkout.git_dir, &checkout.branch)
+    }
+
+    // A sealed fixture needs the same physical proof before any Git query
+    // can produce a catalog entry. Never fabricate a Checkout to get it.
+    fn inspect_layout(root: &Path, git_dir: &Path, branch: &str) -> Check<Self> {
+        if !root.is_absolute()
             || root.components().collect::<PathBuf>().as_os_str() != root.as_os_str()
-            || checkout.git_dir.as_os_str() != root.join(".git").as_os_str()
-            || !simple_name(&checkout.branch)
+            || git_dir.as_os_str() != root.join(".git").as_os_str()
+            || !simple_name(branch)
         {
             return Err(LAYOUT);
         }
@@ -113,7 +123,7 @@ impl Guard {
             let next = opened(&dir, name, &before, OFlags::DIRECTORY)?;
             held.insert(path.clone(), dir);
             path.push(name);
-            local_directory(&next, device, &path != root)?;
+            local_directory(&next, device, path != root)?;
             dir = next;
         }
         if held.is_empty() {
@@ -121,16 +131,17 @@ impl Guard {
         }
         let mut guard = Self {
             held,
-            branch: checkout.branch.clone(),
+            branch: branch.to_owned(),
             config: None,
             entries: 0,
             tip: None,
             index_present: false,
+            sample: None,
         };
-        guard.inspect_dir(checkout, dir, root, 0)?;
+        guard.inspect_dir(git_dir, dir, root, 0)?;
         if guard.config.is_none()
-            || !guard.held.contains_key(&checkout.git_dir.join("HEAD"))
-            || !guard.held.contains_key(&checkout.git_dir.join("objects"))
+            || !guard.held.contains_key(&git_dir.join("HEAD"))
+            || !guard.held.contains_key(&git_dir.join("objects"))
             || !guard.index_present
             || guard.tip.is_none()
         {
@@ -149,9 +160,7 @@ impl Guard {
         Ok(())
     }
 
-    // Test-only binding for the narrow staging policy. Never send local
-    // settings or identities to the other profile.
-    #[cfg(test)]
+    // Bind the policy without sending settings or identities to the peer.
     pub(super) fn config_digest(&self) -> Result<[u8; 32], String> {
         self.config.ok_or_else(|| CONFIG.to_owned())
     }
@@ -161,9 +170,24 @@ impl Guard {
     }
 
     pub(super) fn recheck(&self, checkout: &Checkout) -> Result<(), String> {
-        let fresh = capture(checkout)?;
+        let fresh = match &self.sample {
+            Some(sample) => {
+                if !checkout.main
+                    || checkout.scope.is_some()
+                    || checkout.branch != self.branch
+                    || !self.held.contains_key(&checkout.path)
+                    || !self.held.contains_key(&checkout.git_dir)
+                    || checkout.git_dir.as_os_str() != checkout.path.join(".git").as_os_str()
+                {
+                    return Err(STALE.into());
+                }
+                stage_sample(&checkout.path, sample.atlas)?
+            }
+            None => capture(checkout)?,
+        };
         self.exact_paths()?;
-        if self.branch != fresh.branch
+        if self.sample != fresh.sample
+            || self.branch != fresh.branch
             || self.tip != fresh.tip
             || self.config != fresh.config
             || self.held.len() != fresh.held.len()
@@ -181,13 +205,7 @@ impl Guard {
         Ok(())
     }
 
-    fn inspect_dir(
-        &mut self,
-        checkout: &Checkout,
-        dir: File,
-        path: &Path,
-        depth: usize,
-    ) -> Check<()> {
+    fn inspect_dir(&mut self, git_dir: &Path, dir: File, path: &Path, depth: usize) -> Check<()> {
         if depth > 16 || self.held.len() + depth >= 96 {
             return Err(LIMIT);
         }
@@ -216,14 +234,14 @@ impl Guard {
                 FileType::RegularFile if info.st_nlink == 1 => false,
                 _ => return Err(UNSAFE),
             };
-            if let Ok(relative) = full.strip_prefix(&checkout.git_dir) {
+            if let Ok(relative) = full.strip_prefix(git_dir) {
                 let admin = relative.to_str().ok_or(LAYOUT)?;
                 if folder {
                     if !allowed_directory(admin) {
                         return Err(LAYOUT);
                     }
                 } else {
-                    self.inspect_file(checkout, &dir, &full, admin, &info)?;
+                    self.inspect_file(&dir, &full, admin, &info)?;
                 }
             } else if matches!(
                 name.to_ascii_lowercase().as_str(),
@@ -234,7 +252,7 @@ impl Guard {
             if folder {
                 let nested = opened(&dir, name, &info, OFlags::DIRECTORY)?;
                 local_directory(&nested, before.st_dev, false)?;
-                self.inspect_dir(checkout, nested, &full, depth + 1)?;
+                self.inspect_dir(git_dir, nested, &full, depth + 1)?;
             }
         }
         if stamp(&fstat(&dir).map_err(|_| STALE)?) != stamp(&before) {
@@ -244,19 +262,12 @@ impl Guard {
         Ok(())
     }
 
-    fn inspect_file(
-        &mut self,
-        checkout: &Checkout,
-        dir: &File,
-        path: &Path,
-        admin: &str,
-        info: &Stat,
-    ) -> Check<()> {
+    fn inspect_file(&mut self, dir: &File, path: &Path, admin: &str, info: &Stat) -> Check<()> {
         let name = path.file_name().and_then(|s| s.to_str()).ok_or(LAYOUT)?;
         if name.ends_with(".lock") || name == "pending.json" {
             return Err(BUSY);
         }
-        let branch = &checkout.branch;
+        let branch = &self.branch;
         match admin {
             "index" => self.index_present = true,
             "logs/HEAD" | "COMMIT_EDITMSG" => (),

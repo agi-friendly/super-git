@@ -82,15 +82,21 @@ class LogApp {
   private saveError = "";
 
   constructor(readonly info: AppInfo) {
+    const trial = info.stage_trial ?? undefined;
+    if (trial !== undefined && ((trial !== "A" && trial !== "B") || !info.workspace_writer ||
+        !info.workspace || !info.workspace_changes || info.practice || info.secondary || info.sealed_changes ||
+        info.sample_changes || info.fetch_example || info.workspace_candidate)) {
+      throw Error("Stage Practice requires its own primary workspace.");
+    }
     this.composing = bindSearch(this.search, this.grid, () => this.findLocal());
     if (supportsActionPalette(info)) this.palette = new ActionPalette(this.history, this.composing);
-    ui("mode").textContent = info.sealed_changes ? "Work Changes Practice"
+    ui("mode").textContent = trial ? "Stage Practice " + trial : info.sealed_changes ? "Work Changes Practice"
       : info.workspace_writer ? "Writer Lab" : info.fetch_example ? "Fetch Practice"
       : info.selected_files ? "Selected Practice" : info.practice ? "Practice" : "Local";
     // The two labs can update their generated fixtures after a native decision.
     if (info.workspace_writer || info.fetch_example) ui("access").textContent = "Examples only";
-    ui("second").hidden = info.secondary || info.sealed_changes === true;
-    if (!info.sealed_changes) ui("second").onclick = () => this.run(window.sg.second());
+    ui("second").hidden = info.secondary || info.sealed_changes === true || !!trial;
+    if (!info.sealed_changes && !trial) ui("second").onclick = () => this.run(window.sg.second());
     this.workspace = info.workspace;
     this.workHistory = info.workspace_writer && !info.secondary && this.workspace ?
       new WorkHistory(window.sg.workHistory, () => {void window.sg.closeWorkHistory().catch(() => {});}) : null;
@@ -190,7 +196,7 @@ class LogApp {
       this.follow(destination);
       await this.settled();
     }) : null;
-    this.draft = this.workspace && !info.secondary ?
+    this.draft = this.workspace && !info.secondary && !trial ?
       new DraftEditor(ui<HTMLDialogElement>("draft-editor"), () => this.workspace, window.sg.draft, this.draftPins) : null;
     ui("show-draft").onclick = () => {
       if (this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled ||
@@ -201,7 +207,7 @@ class LogApp {
     this.changes = mode ? new ChangesPane(ui("change-view"), window.sg.changes,
       () => this.leaveChanges(), () => this.workspace, mode,
       info.workspace_writer && mode === "workspace" && !info.secondary && !info.practice ? window.sg.writer : undefined,
-      info.workspace_candidate === true) : null;
+      info.workspace_candidate === true, trial) : null;
     ui("show-changes").setAttribute("aria-keyshortcuts",
       info.sealed_changes ? "Meta+Shift+D Control+Shift+D" : "Meta+Shift+D");
     ui("show-changes").onclick = () => {
@@ -221,7 +227,8 @@ class LogApp {
       ui("show-overview").hidden = true;
       if (this.fetchReview) this.fetchReview.button.hidden = true;
       ui("show-combined").hidden = true;
-      ui("status-scope").textContent = mode === "sample" ? "Sample only · pinned target" : "Pinned target only";
+      ui("status-scope").textContent = trial ? "Stage Practice " + trial + " · Atlas only" :
+        mode === "sample" ? "Sample only · pinned target" : "Pinned target only";
       ui("show-changes").hidden = true;
       void this.changes.open();
       ui("hide-changes").focus();
@@ -378,6 +385,10 @@ class LogApp {
   private managerHost(): ManagerHost {
     const update = async (request: OrganizerRequest) => {
       if (!this.workspace) throw new ManagerNotice("This window cannot edit the workspace.");
+      if (this.info.stage_trial && request.kind !== "verify" &&
+          (request.kind !== "layout" || !["open", "select", "pin"].includes(request.action.kind))) {
+        throw new ManagerNotice("Stage Practice keeps the generated layout. View either checkout or pin Atlas.");
+      }
       if (this.info.sealed_changes && request.kind !== "verify" &&
           (request.kind !== "layout" || request.action.kind === "forget")) {
         throw new ManagerNotice("Work Changes Practice uses a fixed pair of example checkouts.");
@@ -465,8 +476,9 @@ class LogApp {
         this.finder = null;
         return window.sg.dismiss();
       },
-      scanAvailable: this.info.scan_available && !this.info.sealed_changes,
-      fixedExamples: this.info.sealed_changes ? "changes" : this.info.fetch_example ? "fetch" : undefined,
+      scanAvailable: this.info.scan_available && !this.info.sealed_changes && !this.info.stage_trial,
+      fixedExamples: this.info.stage_trial ? "stage" : this.info.sealed_changes ? "changes" :
+        this.info.fetch_example ? "fetch" : undefined,
       work: visible => {
         this.bookmarks?.refresh();
         this.draftPins?.refresh();

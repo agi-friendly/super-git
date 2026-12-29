@@ -103,6 +103,7 @@ interface AppInfo {
   workspace_changes: boolean;
   workspace_candidate?: boolean;
   workspace_writer: boolean;
+  stage_trial?: StageTrial | null;
   native_signals: boolean;
   manager_branches?: boolean;
   primary_logs?: boolean;

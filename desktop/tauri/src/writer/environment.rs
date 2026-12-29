@@ -1,5 +1,7 @@
-//! The experimental grant comes from one new, local Workspace profile.
+//! An experimental grant uses a local Workspace profile or a sealed test pair.
 //! Its two direct checkouts are the only permitted trial destinations.
+mod pair;
+
 use super::{DENIED, STALE};
 use crate::{changes::settings, reader::Checkout, worker};
 use rustix::fs::{open, Mode, OFlags};
@@ -30,24 +32,43 @@ fn missing(path: &Path) -> Result<(), String> {
     }
 }
 
-fn profile_root(profile: &Path, check: bool) -> Result<&Path, String> {
+pub(crate) fn paired_profile(profile: &Path, check: bool) -> Result<bool, String> {
+    Ok(profile_root(profile, check)?.1.is_some())
+}
+
+// A paired grant always needs the shared ledger. Only the separately
+// issued Stage fixture may enter its native trial, never a legacy pair.
+pub(crate) fn stage_trial(profile: &Path, check: bool) -> Result<bool, String> {
+    Ok(profile_root(profile, check)?
+        .1
+        .is_some_and(|grant| grant.role == pair::Role::Stage))
+}
+
+fn profile_root(profile: &Path, check: bool) -> Result<(&Path, Option<pair::Binding>), String> {
     let base = profile.parent().ok_or(DENIED)?;
     let name = base.file_name().and_then(|v| v.to_str()).ok_or(DENIED)?;
-    if profile.file_name() != Some("profile".as_ref())
-        || !base
+    let role = pair::role(name, check)?;
+    if (role == Some(pair::Role::Stage))
+        != base
             .parent()
-            .is_some_and(|p| p.ends_with("writer-lab/organizer/v1"))
-        || !(if check {
-            name.starts_with("workspace-check-writer-")
-        } else {
-            name == "local-writer" || name.starts_with("local-writer-")
-        })
+            .is_some_and(|dir| dir.ends_with("stage-practice/writer-lab/organizer/v1"))
+    {
+        return Err(DENIED.into());
+    }
+    if !base
+        .parent()
+        .is_some_and(|p| p.ends_with("writer-lab/organizer/v1"))
+        || (profile.as_os_str() != base.join("profile").as_os_str()
+            && !(role.is_some() && profile.as_os_str() == base.join("peer").as_os_str()))
     {
         return Err(DENIED.into());
     }
     private(base)?;
     for folder in ["profile", "repos", "home", "xdg"] {
         private(&base.join(folder))?;
+    }
+    if role.is_some() {
+        private(&base.join("peer"))?;
     }
     for parent in profile.ancestors() {
         // An editor settings directory in the home folder is not a
@@ -65,6 +86,17 @@ fn profile_root(profile: &Path, check: bool) -> Result<&Path, String> {
         if fs::symlink_metadata(parent.join("HEAD")).is_ok() {
             missing(&parent.join("objects"))?;
         }
+    }
+    if let Some(role) = role {
+        return Ok((base, Some(pair::verify(base, role)?)));
+    }
+    // A damaged or renamed pair must never inherit the single-profile
+    // path. Only the old native recovery test has a markerless reader.
+    missing(&base.join("pair-v1"))?;
+    missing(&base.join("peer-v1"))?;
+    if !(cfg!(test) && !check && env::current_dir().is_ok_and(|p| p == base.join("run-pair"))) {
+        missing(&base.join("peer"))?;
+        missing(&base.join("shared"))?;
     }
     let marker = fs::File::from(
         open(
@@ -86,7 +118,7 @@ fn profile_root(profile: &Path, check: bool) -> Result<&Path, String> {
     {
         return Err(DENIED.into());
     }
-    Ok(base)
+    Ok((base, None))
 }
 
 pub(crate) fn validate_location(profile: &Path, c: &Checkout) -> Result<(), String> {
@@ -106,7 +138,7 @@ pub(crate) fn validate_location(profile: &Path, c: &Checkout) -> Result<(), Stri
 // Never replace the settings of an ordinary Workspace or mutate the
 // process environment on a worker thread. This runs before Tauri starts.
 pub(crate) fn prepare(profile: &Path, check: bool) -> Result<(), String> {
-    let base =
+    let (base, _) =
         profile_root(profile, check).map_err(|_| "Unverified Writer Lab profile or folder.")?;
     let scratch = env::current_dir().map_err(|_| DENIED)?;
     if scratch.parent() != Some(base)
@@ -164,11 +196,14 @@ pub(crate) fn prepare(profile: &Path, check: bool) -> Result<(), String> {
 }
 
 pub(super) fn context(profile: &Path, check: bool) -> Result<[u8; 32], String> {
-    let base = profile_root(profile, check)?;
+    let (base, pair) = profile_root(profile, check)?;
     let current = env::current_dir().map_err(|_| DENIED)?;
     if current.parent() != Some(base)
         || env::var_os("HOME") != Some(base.join("home").into_os_string())
         || env::var_os("XDG_CONFIG_HOME") != Some(base.join("xdg").into_os_string())
+        || (pair.is_some()
+            && (env::var_os("SG_CHANGES_HOME") != env::var_os("HOME")
+                || env::var_os("SG_CHANGES_XDG") != env::var_os("XDG_CONFIG_HOME")))
         || env::var("SG_CHANGES_MODE").as_deref() != Ok(if check { "fixture" } else { "native" })
         || env::var("PATH").as_deref() != Ok("/usr/bin")
     {
@@ -191,7 +226,17 @@ pub(super) fn context(profile: &Path, check: bool) -> Result<[u8; 32], String> {
             missing(Path::new(path))?;
         }
     }
-    settings::capture()
+    let settings = settings::capture()?;
+    if let Some(pair) = pair {
+        use sha2::{Digest, Sha256};
+        // The same effective settings can belong to two different owners.
+        let mut digest = Sha256::new();
+        digest.update(settings);
+        digest.update(pair.seal);
+        digest.update(profile.file_name().ok_or(DENIED)?.as_encoded_bytes());
+        return Ok(digest.finalize().into());
+    }
+    Ok(settings)
 }
 
 // A normal Workspace can have valid read settings that the whole-file
@@ -228,8 +273,13 @@ pub(super) fn review_settings() -> Result<[u8; 32], String> {
 // silently reopen a new session. Interrupted bootstrap requires --fresh.
 pub(super) fn fresh(profile: &Path) -> Result<bool, String> {
     use std::io::Write;
-    let base = profile.parent().ok_or(DENIED)?;
-    let path = base.join("profile-v1");
+    let check = env::var("SG_CHANGES_MODE").as_deref() == Ok("fixture");
+    let (base, pair) = profile_root(profile, check)?;
+    let path = if pair.is_some() && profile.ends_with("peer") {
+        base.join("peer-v1")
+    } else {
+        base.join("profile-v1")
+    };
     let mut marker = fs::File::from(
         open(
             &path,
@@ -275,6 +325,7 @@ pub(super) fn fresh(profile: &Path) -> Result<bool, String> {
         || after.dev() != stamp.dev()
         || after.nlink() != 1
         || after.len() != stamp.len() + 7
+        || profile_root(profile, check)?.1 != pair
     {
         return Err(DENIED.into());
     }

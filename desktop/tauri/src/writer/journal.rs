@@ -16,7 +16,6 @@ use uuid::{Uuid, Variant};
 
 use super::{Intent, ResultRecord};
 
-#[cfg(test)]
 pub(super) mod shared;
 #[cfg(test)]
 mod tests;

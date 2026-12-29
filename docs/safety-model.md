@@ -369,13 +369,24 @@ new attempt. Verification is independent of Git execution. Close and
 retry controls may cancel reads but must never terminate a live Git
 write or issue it a second time.
 
-The [two-profile test](../desktop/tauri/WRITER-LAB.md#staging-across-profiles--native-tests-only)
-covers the gap between a completed Stage installation and a durable
-profile result. The test-only reservation stays pending in a peer
-process until the original owner verifies its receipt and the shared
-record is closed. Neither a missing marker nor a matching index proves
-non-dispatch. A terminal slot cannot authorize a new action. General
-writes still require a common admission and recovery contract.
+The [paired profiles](../desktop/tauri/WRITER-LAB.md#staging-across-profiles)
+are fixed synthetic Writer Lab checkouts. The original paired fixture
+remains cancellation-only in release checks. The separate
+[Stage Practice](../desktop/tauri/WRITER-LAB.md#stage-practice-on-macos)
+grant requires the expected role, mode, enrollment, exact generated
+commits, private working files and supported index entries. Only the
+two named Atlas modifications qualify. Reject commit, arbitrary paths
+and folder selection. Both prompts bind the same primary window, plan,
+versions and deadline. Revalidate before asking to replace a staged
+version and before dispatch. All hidden checks decline every decision.
+Before opening a peer profile, hold the shared slot across initial
+verification and enrollment. For a running writer take the local
+journal before the shared ledger and then the model. Never hold
+a shared lock across a sheet. A changed shared seal invalidates an older
+review. Persist the reservation before local Begin. Only a proven live
+non-dispatch or an exact owner completion can close it. An interrupted
+release, unknown outcome or missing evidence must block the next writer.
+Reading another profile's state grants no right to recover its result.
 
 The separate [Writer Lab history reader](../desktop/tauri/WRITER-LAB.md#work-history)
 accepts a page offset or an expiring page ticket and ordinal. It checks

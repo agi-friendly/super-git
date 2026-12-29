@@ -96,7 +96,7 @@ interface ManagerHost {
   tracking?: TrackingSend;
   branches?: BranchesRead;
   action(action: WorkspaceAction): Promise<WorkspaceSnapshot>;
-  readonly fixedExamples?: "fetch" | "changes";
+  readonly fixedExamples?: "fetch" | "changes" | "stage";
   pick(scan: boolean): Promise<CatalogProposal | null>;
   rescan(root: number): Promise<CatalogProposal>;
   more(): Promise<CatalogProposal>;
@@ -833,6 +833,7 @@ class RepoManager {
     } else {
       if (this.host.fixedExamples) actions.append(managerNode("span", "mgr-muted", this.host.fixedExamples === "changes"
         ? "Work Changes Practice · Only the two generated worktrees are available."
+        : this.host.fixedExamples === "stage" ? "Stage Practice · Atlas and Garden only. Pin Atlas for staging."
         : "Fetch Practice · Only the four generated worktrees are available."));
       else actions.append(managerButton("Add Folder…", () => this.pick(false), "", "manager-add"));
       if (this.mainOnly) {
@@ -904,7 +905,8 @@ class RepoManager {
     const footer = managerNode("div", "mgr-actions");
     const target = managerNode("span", "mgr-muted", s.tabs.length + "/32 open" + (this.modified ? " · Temporary changes" : ""));
     footer.append(target);
-    if (this.source === "all" && s.entries.length > 1 && this.host.fixedExamples !== "changes") {
+    if (this.source === "all" && s.entries.length > 1 && this.host.fixedExamples !== "changes" &&
+        this.host.fixedExamples !== "stage") {
       footer.append(managerButton("Forget Multiple…", () => this.chooseForget(), "", "manager-forget-multiple"));
     }
     if (s.reopen !== null) {
@@ -1099,7 +1101,7 @@ class RepoManager {
       alias.dataset.alias = String(repo);
       alias.disabled = !entry.available;
       row.append(alias);
-      if (this.host.fixedExamples !== "changes") {
+      if (this.host.fixedExamples !== "changes" && this.host.fixedExamples !== "stage") {
         const forget = managerButton("Forget…", () => this.forget([repo]), "Forget from catalog · " + entry.name);
         forget.dataset.forget = String(repo);
         row.append(forget);
