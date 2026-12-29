@@ -34,9 +34,7 @@ pub(super) struct Reviews {
     pub(super) branches: super::branches::Panel,
     pub(super) tracking: Inspector,
     pub(super) pending_scope: Option<super::tracking::Pending>,
-    #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
     pub(super) selected: super::selected::Panel,
-    #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
     pub(super) follow: super::selected::Panel,
     pub(super) single: super::single::Panel,
     preview: Inspector,
@@ -56,11 +54,8 @@ impl Reviews {
         self.branches.invalidate();
         self.pending_scope = None;
         self.tracking.stop();
-        #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
-        {
-            self.selected.revoke();
-            self.follow.revoke();
-        }
+        self.selected.revoke();
+        self.follow.revoke();
         self.single.revoke();
         self.preview.stop();
         #[cfg(target_os = "macos")]

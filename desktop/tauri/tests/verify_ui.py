@@ -86,6 +86,19 @@ def verify(report):
             if index == 1:
                 assert secondary["head"] == sample["head"]
                 assert secondary["selected"] == secondary["context"] == [rows[5].split()[0]]
+            if count == 100000:
+                multi = sample["multi"]
+                # Verify each selected edge independently. A clean endpoint
+                # comparison alone would also pass on two opposite edits.
+                assert multi["selected"] == [rows[i].split()[0] for i in (99, 100)]
+                for i in (99, 100):
+                    commit, parent, *_ = rows[i].split()
+                    assert not git("diff", "--name-only", "--no-ext-diff", "--no-textconv",
+                                   "--no-renames", parent, commit, "--")
+                assert multi["paths"] == 0 and multi["requests"] == 1 and multi["comparisons"] == 0
+                assert multi["restored"] is True
+                assert type(multi["gestureMs"]) is int and type(multi["readyMs"]) is int
+                assert 0 <= multi["gestureMs"] <= multi["readyMs"]
 
 
 if __name__ == "__main__":

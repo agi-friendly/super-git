@@ -124,8 +124,18 @@ async function checkSingleSelection(app: LogApp, stage: (name:string) => void) {
 
   stage("single selection boundary and return");
   ui("row-998").dispatchEvent(new MouseEvent("click", {ctrlKey:true, bubbles:true}));
-  expect(app.history.selected.size === 2 && !lower.querySelector("[data-follow-row]") &&
-    !key("keydown") && !key("keyup") && !dialog.open);
+  expect(app.history.selected.size === 2 && !lower.querySelector("[data-follow-row]") && !dialog.open);
+  if (app.info.multi_files) {
+    stage("selected root and adjacent commit");
+    expect(!key("keydown", "Space", {isComposing:true}) && !key("keyup", "Space", {isComposing:true}));
+    await follow.settled();
+    expect(lower.dataset.state === "ready" && lower.querySelectorAll("[data-follow-row]").length === 1 &&
+      !lower.querySelector("[data-follow-sort]") && !window.sg.followStatsRequests());
+    expect(key("keydown") && key("keyup"));
+    await preview.settled();
+    expect(app.ordinarySelected?.isOpen && !dialog.open && document.activeElement === grid);
+    expect(key("keydown", "Escape") && !app.ordinarySelected?.isOpen);
+  } else expect(!key("keydown") && !key("keyup"));
   ui("back").click();
   await app.settled();
   // Oldest may teach us a total that the initial page did not know.

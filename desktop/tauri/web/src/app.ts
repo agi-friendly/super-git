@@ -66,6 +66,7 @@ class LogApp {
     supportsActionPalette(this.info) ? (selection, files) => this.columns.reviewFiles(selection, files) : undefined,
     !this.info.secondary && supportsActionPalette(this.info), this.info.single_files);
   readonly selectedFiles = this.info.selected_files ? new SelectedFiles(this.history) : null;
+  readonly ordinarySelected = this.info.multi_files ? new SelectedFiles(this.history, true) : null;
   readonly quickLook: LogPreview | null;
   readonly following: FollowChanges | null;
   readonly singleFollow: SingleFollow | null;
@@ -95,7 +96,7 @@ class LogApp {
       new WorkHistory(window.sg.workHistory, () => {void window.sg.closeWorkHistory().catch(() => {});}) : null;
     if (this.workHistory) ui("show-changes").before(this.workHistory.button);
     this.quickLook = this.selectedFiles || info.single_files ? new LogPreview(this.history, this.grid, this.revision,
-      this.selectedFiles, () => this.composing(), info.check) : null;
+      this.selectedFiles ?? this.ordinarySelected, () => this.composing(), info.check) : null;
     const pinSelection = () => {
       if (this.composing() || !this.quickLook) return;
       this.grid.focus({preventScroll:true});
@@ -103,7 +104,7 @@ class LogApp {
     };
     this.following = this.selectedFiles ? new FollowChanges(this.history, info.file_statistics, pinSelection) : null;
     this.singleFollow = info.single_files ? new SingleFollow(this.history, pinSelection,
-      (sha, index, path, status) => this.revision.openChangedFile(sha, index, path, status)) : null;
+      (sha, index, path, status) => this.revision.openChangedFile(sha, index, path, status), info.multi_files) : null;
     if (this.quickLook) {
       this.grid.setAttribute("aria-keyshortcuts", "Space Escape");
       this.grid.title = "Space pins changed files. Hold for a preview. Escape closes.";
@@ -115,7 +116,7 @@ class LogApp {
       repaint: () => { this.visible.clear(); this.space.replaceChildren(); this.paint(); },
       save: layout => this.saveColumns(layout),
       details: info.sealed_changes ? undefined : action => this.revision.openDetails(action === "message"),
-      pinSingleOnly: !this.selectedFiles,
+      pinSingleOnly: !this.selectedFiles && !this.ordinarySelected,
       pinChangedFiles: this.quickLook ? () => this.quickLook?.pin() : undefined,
       // Only the standard Work views receive the extra review action.
       contextPreview: supportsActionPalette(info),
@@ -208,7 +209,7 @@ class LogApp {
           ui<HTMLButtonElement>("manager-toggle").disabled || !ui("change-view").hidden) return;
       this.record();
       this.quickLook?.invalidate();
-      this.selectedFiles?.close();
+      (this.selectedFiles ?? this.ordinarySelected)?.close();
       this.following?.pause();
       this.singleFollow?.pause();
       document.querySelector("main")!.inert = true;
@@ -303,7 +304,7 @@ class LogApp {
     if (this.workHistory) this.workHistory.button.hidden = visible;
     if (visible) {
       this.quickLook?.invalidate();
-      this.selectedFiles?.close();
+      (this.selectedFiles ?? this.ordinarySelected)?.close();
       this.following?.pause();
       this.singleFollow?.pause();
     } else {
@@ -473,7 +474,7 @@ class LogApp {
         else this.updateChanges();
         if (!visible) {
           this.quickLook?.invalidate();
-          this.selectedFiles?.close();
+          (this.selectedFiles ?? this.ordinarySelected)?.close();
           this.following?.pause();
           this.singleFollow?.pause();
           this.record();
@@ -822,7 +823,7 @@ class LogApp {
     this.quickLook?.refresh();
     this.revision.refresh();
     this.palette?.refresh();
-    this.selectedFiles?.refresh();
+    (this.selectedFiles ?? this.ordinarySelected)?.refresh();
     this.following?.refresh();
     this.singleFollow?.refresh();
     this.links?.refresh();

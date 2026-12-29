@@ -426,3 +426,5 @@ pub fn inspect(input: Request, cancelled: impl Fn() -> bool) -> Result<Report> {
 mod tests;
 
 pub mod diff;
+mod ordinary;
+pub use ordinary::inspect_log;

@@ -45,11 +45,39 @@ fn read(path: &Path, args: &[&str]) -> Result<Vec<u8>> {
 
 pub(super) fn read_commit(path: &Path, sha: &str) -> Result<CommitDetails> {
     let mut details = metadata(path, sha, read)?;
+    read_changes(path, &mut details, MAX_BYTES)?;
+    Ok(details)
+}
+
+// Only call between two complete page checks. The validated object must
+// agree with every displayed parent, even though the comparison uses just
+// the first. Do not walk from HEAD again for each row in the same page.
+pub(in crate::git) fn selected_paths(
+    path: &Path,
+    sha: &str,
+    parents: &[String],
+    remaining: u64,
+    check: impl Fn() -> Result<()>,
+) -> Result<(ChangedPaths, u64)> {
+    if !matches!(sha.len(), 40 | 64) || !oid(sha, sha.len()) || remaining == 0 {
+        return Err(invalid(INVALID).into());
+    }
+    let mut details = metadata(path, sha, read)?;
+    if details.parents != parents {
+        return Err(invalid(INVALID).into());
+    }
+    check()?;
+    let used = read_changes(path, &mut details, remaining.min(MAX_BYTES))?;
+    Ok((ChangedPaths::project(details)?, used))
+}
+
+fn read_changes(path: &Path, details: &mut CommitDetails, limit: u64) -> Result<u64> {
     let base = details.parents.first().map_or("--root", String::as_str);
     let mut args = FIRST_PARENT.to_vec();
-    args.extend([base, sha, "--"]);
-    details.files = parse(&read(path, &args)?, sha.len())?;
-    Ok(details)
+    args.extend([base, &details.sha, "--"]);
+    let raw = bounded_output(command(path, &args), None, limit)?;
+    details.files = parse(&raw, details.sha.len())?;
+    Ok(raw.len() as u64)
 }
 
 fn status(header: &str, width: usize) -> Result<&str> {

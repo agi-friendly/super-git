@@ -107,15 +107,39 @@ function selectedChange(change: SelectedPath["changes"][number], rows?: Selected
   }
 }
 
+// A path deleted and then recreated may describe a different file. A
+// simultaneous add/delete pair may be a move. Only individual comparisons
+// are meaningful here; never infer a rename from the displayed names.
+function unambiguousPath(report: SelectedReport, row: SelectedPath, ordered: string[]) {
+  const order = row.changes.map(c => ordered.indexOf(report.selected[c.selected].commit));
+  const last = Math.max(...order);
+  const added = new Set<number>(), deleted = new Set<number>();
+  for (const file of report.rows) {
+    for (const change of file.changes) {
+      if (change.kind === "added") added.add(change.selected);
+      if (change.kind === "deleted") deleted.add(change.selected);
+    }
+  }
+  return row.changes.every((c, i) => {
+    if (c.kind === "deleted") return order[i] === last && !added.has(c.selected);
+    if (c.kind === "added") return !deleted.has(c.selected);
+    return c.kind === "modified";
+  });
+}
+
 // The host owns comparison authority. Check that the returned edges also
 // describe the pinned selection before labeling a patch as accumulated.
-function selectedDiffMatches(report: SelectedReport, row: SelectedPath, diff: SelectedDiff) {
+function selectedDiffMatches(report: SelectedReport, row: SelectedPath, diff: SelectedDiff, ordinary = false) {
   const text = (value: unknown) => value === null || typeof value === "string";
   const rename = row.changes.some(c => c.kind === "renamed_from" || c.kind === "renamed_to");
+  const merge = report.selected.some(c => c.parent_count > 1);
   if (diff.kind === "separate") {
-    const reason = rename ? "Renamed path: individual selected comparisons." :
-      "Selected commits are not one contiguous first-parent chain.";
-    return diff.reason === reason && diff.edges.length === row.changes.length &&
+    const gap = "Selected commits are not one contiguous first-parent chain.";
+    const recognized = ordinary ?
+      (merge ? diff.reason === "A merge is selected. Each comparison uses parent 1." :
+        diff.reason === gap || diff.reason === "Path history is ambiguous. Showing individual selected comparisons.") :
+      diff.reason === (rename ? "Renamed path: individual selected comparisons." : gap);
+    return recognized && diff.edges.length === row.changes.length &&
       diff.edges.every((edge, i) => {
         const expected = report.selected[row.changes[i].selected];
         return expected.source === row.source && expected.commit === edge.commit &&
@@ -128,6 +152,7 @@ function selectedDiffMatches(report: SelectedReport, row: SelectedPath, diff: Se
   const commits = new Map(report.selected.map(c => [c.commit, c]));
   if (commits.size !== report.selected.length || new Set(diff.selected).size !== commits.size ||
       diff.revision !== diff.selected[diff.selected.length - 1] || (diff.base && commits.has(diff.base))) return false;
+  if (ordinary && (merge || !unambiguousPath(report, row, diff.selected))) return false;
   return diff.selected.every((sha, i) => {
     const commit = commits.get(sha);
     return commit?.source === row.source && commit.parent === (i ? diff.selected[i - 1] : diff.base);
@@ -199,9 +224,11 @@ class SelectedPanel {
   private mode: SelectedLayout = "tree";
   private current?: HTMLButtonElement;
   private comparison?: AbortController;
+  comparisonReady = Promise.resolve();
 
   constructor(private readonly onClose: () => void,
-              private readonly readDiff: (row: number, signal: AbortSignal) => Promise<SelectedDiff>) {
+              private readonly readDiff: (row: number, signal: AbortSignal) => Promise<SelectedDiff>,
+              private readonly ordinary = false) {
     const { dock, handle } = fileViewerControls(this.root, "selected");
     const bar = selectedNode("div", "", "selected-tools");
     const area = selectedNode("div", "", "selected-area");
@@ -382,7 +409,12 @@ class SelectedPanel {
     this.current.focus();
   }
 
-  private async compare(button: HTMLButtonElement, row: SelectedPath) {
+  private compare(button: HTMLButtonElement, row: SelectedPath) {
+    this.comparisonReady = this.showComparison(button, row);
+    return this.comparisonReady;
+  }
+
+  private async showComparison(button: HTMLButtonElement, row: SelectedPath) {
     const report = this.report;
     if (this.root.inert || !report || button !== this.current || this.comparison || report.rows[row.id] !== row) return;
     const request = this.comparison = new AbortController();
@@ -400,7 +432,7 @@ class SelectedPanel {
     try {
       const diff = await this.readDiff(row.id, request.signal);
       if (this.comparison !== request) return;
-      if (!selectedDiffMatches(report, row, diff)) throw Error();
+      if (!selectedDiffMatches(report, row, diff, this.ordinary)) throw Error();
       if (diff.kind === "accumulated") {
         title.textContent = "Accumulated Diff · " + diff.selected.length + " consecutive commits";
         pane.append(selectedNode("small", diff.base ? "Oldest commit’s first parent · " + diff.base : "Base · empty tree"),

@@ -10,6 +10,7 @@ use tauri::{State, WebviewWindow};
 pub enum InspectionRequest {
     Viewer(revision::Request),
     Single(crate::session::single::Request),
+    Multi(crate::session::selected::MultiRequest),
 }
 
 #[derive(serde::Serialize)]
@@ -17,6 +18,7 @@ pub enum InspectionRequest {
 pub enum InspectionReply {
     Viewer(Box<revision::Reply>),
     Single(Option<revision::SingleFiles>),
+    Multi(Option<crate::session::selected::Reply>),
 }
 
 #[tauri::command]
@@ -30,6 +32,14 @@ pub async fn inspect_revision(
     let i = index(window.label())?;
     let request = match request {
         InspectionRequest::Viewer(request) => request,
+        InspectionRequest::Multi(request) => {
+            if !host.can_read_multi(i) {
+                return Err(DENIED.into());
+            }
+            return crate::session::selected::project(&host, &session, generation, request)
+                .await
+                .map(InspectionReply::Multi);
+        }
         InspectionRequest::Single(request) => {
             if !host.can_read_single(i) {
                 return Err(DENIED.into());

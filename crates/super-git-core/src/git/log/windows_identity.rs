@@ -370,7 +370,7 @@ pub(super) struct GitDosDirectory {
     _raw: File,
 }
 
-fn ordinary_dos_component(name: &str) -> bool {
+pub(super) fn ordinary_dos_component(name: &str) -> bool {
     let stem = name
         .split('.')
         .next()

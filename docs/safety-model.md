@@ -133,6 +133,24 @@ family approval and subsequent linked metadata to its example root before
 following a pointer. Only the fixed Map checkout in that example profile
 supports working comparisons and disposable review.
 
+The standard [multi-commit list](../desktop/tauri/README.md#compare-selected-commits)
+requires 2–32 distinct native rows in a single checkout and history.
+Recheck the exact raw locations, member generation, page membership,
+snapshot and complete parent vectors. Keep a digest over ordered commits,
+their edges and touched paths. Recompute and match the digest before
+and after each explicit comparison. No renderer-provided SHA, revision
+expression or path is accepted. A raw row must match the same literal
+path in the unfiltered and path-limited comparison.
+
+Only one unbroken non-merge chain can supply an accumulated diff.
+Otherwise show verified individual first-parent comparisons or refuse.
+Never follow an inferred rename, silently drop a selected commit, sum
+line counts across commits or interpret an incomplete read as no changes.
+A selected root compares with the empty tree. A pin has its own ticket
+and cancellation generation. Validate the layout and row grants again
+before publishing. The separate example statistics and export routes
+remain closed to these requests.
+
 The optional [Selected Files check](../desktop/tauri/README.md#selected-files-in-macos-practice)
 accepts only page tickets and row numbers from a primary macOS Practice
 log. A bounded worker rechecks the checkout, scoped snapshot and selected

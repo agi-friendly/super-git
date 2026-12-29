@@ -171,7 +171,22 @@ The no-overwrite publisher never receives a Git command. See the
 
 ### Selected commit comparison
 
-The optional macOS [changed-file views](../desktop/tauri/README.md#selected-files-in-macos-practice)
+The standard [selected-commit view](../desktop/tauri/README.md#compare-selected-commits)
+reuses the existing revision channel. A list carries native page tickets
+and offsets within those pages. A comparison carries only an opaque list
+ticket and a numbered row. The live and pinned views have independent
+generations under the same window budget. Only an explicit file action
+starts a patch comparison. Single-row and multi-row requests are distinct.
+
+The worker groups selected rows by exact page, inspects each original
+commit and all ordered parents and repeats the page checks. Two adjacent
+selected pages can share a 200-row observation plus one excluded witness.
+Each ID must still belong to its own 100-row slice. A partial last page
+is valid. The 8 MiB log-output budget is shared, so a pair of unusually
+large pages may be refused together. The public cursor stays at 100 rows.
+No observation or approval is reused across requests.
+
+The optional macOS [changed-file view](../desktop/tauri/README.md#selected-files-in-macos-practice)
 uses the log inspector's window-local concurrency budget. The host freezes
 source-local page positions and the worker verifies the union of first-parent
 changes. The webview sees numbered paths and display labels. Only the

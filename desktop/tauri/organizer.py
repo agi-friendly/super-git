@@ -365,7 +365,10 @@ def workspace_check(base):
         path.mkdir(mode=0o700)
     env = practice.isolated(home)
     examples(profile, env)
-    main, _, _, linked, _, filtered = members(profile)
+    main, north, _, linked, _, filtered = members(profile)
+    # Exercise the ordinary log against a reversible pair and a real merge
+    # without changing the HEAD, index or staged fixture used by Changes.
+    statistics_history(north, env, tour=True)
     (main / "ghost.ignore").write_text("Ignored through XDG\n", encoding="utf-8")
     (linked / "garden.txt").write_bytes(b"Linked index\n")
     subprocess.run([practice.git_executable(env["PATH"]), "add", "--", "garden.txt"],

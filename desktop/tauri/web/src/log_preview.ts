@@ -81,7 +81,7 @@ class LogPreview implements QuickLookHost<LogSelection, boolean> {
     if (signal.aborted || this.visible !== panel ||
         !sameLogSelection(panel.capture.anchor, logSelection(this.log))) return Promise.resolve(false);
     // Ordinary logs borrow the existing Details ticket for one commit.
-    // Only the selection trial has a native multi-commit inspector.
+    // A separately granted union can only inspect the captured multi-selection.
     let read: Promise<void>;
     if (panel.capture.anchor.rows.length === 1) {
       this.revision.openFromLog(panel.mode);

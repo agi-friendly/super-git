@@ -327,6 +327,15 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
     expect(ui("draft-status").textContent === "Saved locally");
     await click("#draft-close");
 
+    // Follow another checkout while the original Map draft remains pinned.
+    await click(`button[data-repo="${linked.id}"]`);
+    await checkMultiWorkspace(app, name => { stage = name; });
+    await click(`button[data-repo="${map.id}"]`);
+    const returned = app.evidence();
+    expect(state().target === map.id && state().viewing === map.id && sameMembers(state().tabs, tabs) &&
+      returned.active === reading.active && returned.snapshot === reading.snapshot && returned.first === reading.first &&
+      Math.abs(returned.pixel - reading.pixel) * devicePixelRatio <= 1 && equalIds(returned.selected, reading.selected));
+
     stage = "main staged, unstaged and cancellation";
     await checkChanges(app, head => reviewMap(map, head, message));
     stage = "ignored path and review refusal";
@@ -440,6 +449,8 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
     return { ok: true, observations: {
       checkouts: entries.length, main: true, linked: true, ignored: true, clean: true, unknown: true,
       singleRoot: true, singleLinked: true, singleOutsidePin: true,
+      multiReverted: true, multiAccumulated: true, multiSeparate: true, multiMerge: true,
+      multiPinned: true, multiCancelled: true,
       offlineFetch: true, cancelled: true, previewDenied: denied, draft: true, reading: true,
       stagedSubset: true, stagedPair: true, stagedCancelled: true, linkedReview: true,
       commitContents: true, policyDisclosure: true, contentCancelled: true, linkedContentBlocked: true, staleContentDenied: stale,

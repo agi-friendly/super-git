@@ -85,6 +85,7 @@ interface SingleFilesReply {
 
 interface AppInfo {
   single_files: boolean;
+  multi_files: boolean;
   repos: Repository[];
   practice: boolean;
   secondary: boolean;
@@ -131,6 +132,7 @@ interface Window {
     followFiles(request: FollowRequest, signal: AbortSignal): Promise<FollowReply>;
     closeFollow(): Promise<void>;
     followStatsRequests(): number;
+    followComparisons(): number;
     followRequests(): number;
     cancelRevision(generation: number): Promise<void>;
     patch(request: PatchRequest): Promise<PatchReply>;

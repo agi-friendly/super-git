@@ -67,7 +67,7 @@ pub struct Reference {
 }
 
 pub fn read(input: RefRequest) -> Result<RefPage> {
-    read_page(input, false)
+    read_page(input, false, PAGE_SIZE)
 }
 
 /// HEAD rows already come from the checkout reader. A label refresh needs
@@ -81,10 +81,27 @@ pub fn read_catalog(input: RefRequest) -> Result<RefPage> {
     {
         return Err(invalid("A catalog needs a fresh HEAD scope without a selection.").into());
     }
-    read_page(input, true)
+    read_page(input, true, PAGE_SIZE)
 }
 
-fn read_page(input: RefRequest, catalog_only: bool) -> Result<RefPage> {
+// Only the selection inspector can combine two adjacent, requested
+// pages in a single observation. No larger cursor or grant escapes.
+pub(super) fn selected_pair(input: RefRequest, second: usize) -> Result<Vec<LogCommit>> {
+    if input.selection.is_some()
+        || input.scope.snapshot.is_none()
+        || input.offset.checked_add(PAGE_SIZE) != Some(second)
+        || second >= 200_000
+    {
+        return Err(invalid("Expected two adjacent snapshot pages.").into());
+    }
+    let page = read_page(input, false, 2 * PAGE_SIZE)?;
+    if page.shallow || page.commits.len() <= PAGE_SIZE {
+        return Err(invalid("Both complete page observations are required.").into());
+    }
+    Ok(page.commits)
+}
+
+fn read_page(input: RefRequest, catalog_only: bool, limit: usize) -> Result<RefPage> {
     if !input.offset.is_multiple_of(PAGE_SIZE)
         || input.offset > i32::MAX as usize
         || (input.offset != 0 && input.scope.snapshot.is_none())
@@ -123,14 +140,14 @@ fn read_page(input: RefRequest, catalog_only: bool) -> Result<RefPage> {
                 "-z",
                 LOG_FORMAT,
                 &format!("--skip={}", input.offset),
-                &format!("--max-count={}", PAGE_SIZE + 1),
+                &format!("--max-count={}", limit + 1),
             ],
             ids,
         )?;
         parse_log(&data)?
     };
     let mut seen = HashSet::new();
-    if commits.len() > PAGE_SIZE + 1
+    if commits.len() > limit + 1
         || commits.iter().any(|row| {
             tips.first().is_none_or(|tip| row.sha.len() != tip.len()) || !seen.insert(&row.sha)
         })
@@ -139,10 +156,10 @@ fn read_page(input: RefRequest, catalog_only: bool) -> Result<RefPage> {
     }
     // The next read must start with the same object and parent edges.
     // An empty parent list is still a valid witness for a root commit.
-    let (next, next_sha, next_parents) = if commits.len() > PAGE_SIZE {
-        let witness = commits.remove(PAGE_SIZE);
+    let (next, next_sha, next_parents) = if commits.len() > limit {
+        let witness = commits.remove(limit);
         (
-            Some(input.offset + PAGE_SIZE),
+            Some(input.offset + limit),
             Some(witness.sha),
             Some(witness.parents),
         )

@@ -10,6 +10,9 @@ type SelectedReply =
 
 interface SelectedCapture {
   repo: Repository;
+  identity: string;
+  branch: string | null;
+  head: string | null;
   snapshot: string;
   scope: string;
   commits: Commit[];
@@ -30,7 +33,8 @@ function selectedCapture(h: LogHistory, minimum: 1 | 2 = 2): SelectedCapture | n
     commits.push(commit);
   });
   if (positions.length !== h.selected.size) return null;
-  return {repo:h.repo, scope:h.scope, snapshot:h.snapshot, commits, positions};
+  return {repo:h.repo, identity:h.repo.identity, branch:h.branch, head:h.head,
+    scope:h.scope, snapshot:h.snapshot, commits, positions};
 }
 
 function selectedMatches(capture: SelectedCapture, report: SelectedReport) {
@@ -40,6 +44,41 @@ function selectedMatches(capture: SelectedCapture, report: SelectedReport) {
       return c.source === capture.repo.id && c.commit === row.sha && c.parent === (row.parents[0] ?? null) &&
         c.parent_count === row.parents.length && c.parent_number === (row.parents.length ? 1 : null);
     });
+}
+
+// Ordinary panels may only present this exact log's rows. Keep comparing
+// physical page positions across adjacent reads, even as the viewport moves.
+function currentUnion(h: LogHistory, capture: SelectedCapture, followSelection: boolean) {
+  if (h.repo !== capture.repo || !h.repo.available || h.repo.identity !== capture.identity ||
+      h.scope !== capture.scope || h.snapshot !== capture.snapshot || h.branch !== capture.branch ||
+      h.head !== capture.head || h.shallow || h.error) return false;
+  if (!followSelection) return true;
+  return (!h.busy || h.paging) && h.selected.size === capture.commits.length &&
+    capture.commits.every((commit, i) => {
+      const {offset, row} = capture.positions[i];
+      return h.selected.has(commit.sha) && h.rows[offset + row - h.offset] === commit;
+    });
+}
+
+function ordinaryUnion(capture: SelectedCapture, report: SelectedReport) {
+  if (!selectedMatches(capture, report) || report.sources[0].path !== capture.scope ||
+      report.rows.length > 4096 || capture.commits.length < 2 ||
+      new Set(capture.commits.map(c => c.sha)).size !== capture.commits.length) return false;
+  const kinds = new Set(["added", "modified", "deleted", "type_changed"]);
+  let events = 0;
+  return report.rows.every((row, id) => {
+    if (row.id !== id || row.source !== capture.repo.id || !row.label || !row.parts.length ||
+        row.parts.length > 128 || row.parts.join("/") !== row.label || !row.changes.length) return false;
+    events += row.changes.length;
+    const seen = new Set<number>();
+    return events <= 8192 && row.changes.every(change => {
+      const index = change.selected;
+      if (!Number.isInteger(index) || !report.selected[index] || seen.has(index) ||
+          !kinds.has(change.kind) || change.counterpart !== null) return false;
+      seen.add(index);
+      return true;
+    });
+  });
 }
 
 class SelectedFiles {
@@ -57,10 +96,11 @@ class SelectedFiles {
   private job?: AbortController;
   private readonly button = revisionButton("Selected Files…", () => this.toggle(), "selected-open");
   private readonly notice = revisionNode("span", "", "selected-notice");
-  private readonly panel = new SelectedPanel(() => this.dismiss(), (row, signal) => this.readDiff(row, signal));
+  private readonly panel: SelectedPanel;
   pending = Promise.resolve();
 
-  constructor(private readonly log: LogHistory) {
+  constructor(private readonly log: LogHistory, private readonly ordinary = false) {
+    this.panel = new SelectedPanel(() => this.dismiss(), (row, signal) => this.readDiff(row, signal), ordinary);
     ui("revision-files").after(this.button);
     this.notice.setAttribute("role", "status");
     ui("revision-controls").append(this.notice);
@@ -68,6 +108,7 @@ class SelectedFiles {
   }
 
   get isOpen(): boolean { return !!this.source; }
+  get comparisonReady() { return this.panel.comparisonReady; }
 
   openFromLog(momentary: boolean): void {
     if (!this.isOpen) this.open(momentary ? "momentary" : "pinned");
@@ -94,11 +135,13 @@ class SelectedFiles {
   }
 
   private sameHistory(c: SelectedCapture) {
+    if (this.ordinary) return currentUnion(this.log, c, false);
     return this.log.repo === c.repo && this.log.scope === c.scope &&
       this.log.snapshot === c.snapshot && !this.log.error;
   }
 
   private sameSelection(c: SelectedCapture) {
+    if (this.ordinary) return currentUnion(this.log, c, true);
     return this.log.selected.size === c.commits.length && c.commits.every(row => this.log.selected.has(row.sha));
   }
 
@@ -140,7 +183,8 @@ class SelectedFiles {
       const result = await window.sg.selectedFiles({kind:"inspect", rows:capture.positions}, job.signal);
       if (this.job !== job) return;
       if (!this.sameHistory(capture) || !this.sameSelection(capture)) return this.close();
-      if (result.kind !== "files" || !result.ticket || !selectedMatches(capture, result.report)) throw Error();
+      if (result.kind !== "files" || !result.ticket ||
+          !(this.ordinary ? ordinaryUnion : selectedMatches)(capture, result.report)) throw Error();
       this.ticket = result.ticket;
       // A pending button request can outlive focus, including a new IME
       // composition in Find. Publish the same pin without moving the caret.

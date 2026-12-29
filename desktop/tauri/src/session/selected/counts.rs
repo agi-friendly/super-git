@@ -1,11 +1,16 @@
 //! Single-commit line counts for the following pane. The grant identifies
 //! an exact first-parent union. Neither a label nor a row number is a path.
 use super::{Anchor, Snapshot, FAILED};
+#[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
 use crate::{patch_export, reader::Library};
 use serde::{Deserialize, Serialize};
+#[cfg(any(test, all(target_os = "macos", feature = "selected-files-lab")))]
 use std::collections::HashMap;
+#[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
+use super_git_core::git::log::committed_patch::{self, StatisticsRequest};
+#[cfg(any(test, all(target_os = "macos", feature = "selected-files-lab")))]
 use super_git_core::git::log::{
-    committed_patch::{self, Statistics, StatisticsRequest},
+    committed_patch::Statistics,
     files::selected::{Kind, Report},
 };
 
@@ -67,6 +72,7 @@ impl Counts {
     }
 }
 
+#[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
 pub(super) fn read(
     library: &Library,
     anchor: &Anchor,
@@ -102,6 +108,7 @@ pub(super) fn read(
     join(report, result)
 }
 
+#[cfg(any(test, all(target_os = "macos", feature = "selected-files-lab")))]
 fn join(report: &Report, stats: Statistics) -> Result<Counts, String> {
     let [commit] = report.selected.as_slice() else {
         return Err(FAILED.into());

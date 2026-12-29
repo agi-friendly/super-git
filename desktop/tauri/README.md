@@ -245,16 +245,54 @@ differ from the pinned Work Target.
   a fresh path check after an error. The patch reader also caps numbered
   rendering at 8,000 rows and 16,384 characters per line.
 
-The standard single-commit panel does not accept multiple commits,
-Combined, Read Main Only or secondary windows. The separate Manager
-Practice statistics, Selected Files union and export capabilities retain
-their original gates. No index or working version contributes to the list.
+Select two or more commits for the [union view](#compare-selected-commits).
+Combined, Read Main Only and secondary windows do not grant these
+inspections. No index or working version contributes to the list.
+
+## Compare selected commits
+
+In the standard primary Workspace, Organizer Work log or standalone
+Practice, select 2–32 commits from one history. Use Shift for a range or
+the platform's additive selection gesture for individual rows. **Changed
+files** lists each path touched by any selected commit. If a later
+selection undoes an edit, the path stays in the list. Tree, List and
+Table share the selection. Only single-commit Table can show line counts.
+
+Double-click a path or press Enter to compare it. **Back to files**
+returns to the list. Choose **Selected Files…**, use **Open in separate
+viewer** in the lower panel or the context menu, or press Space with
+the log focused. A pinned snapshot stays on its original commits while
+the lower list follows a new selection in this log. Hold Space for a
+temporary preview. Changing checkout or scope dismisses the snapshot.
+
+- **Accumulated Diff** requires the entire selection to form one
+  consecutive chain with no merges. It compares the oldest selected
+  commit's parent with the newest commit. A root starts at the empty
+  tree. **No changes** means the endpoints match for a touched path.
+- **By Commit** shows just the selected commits that touched this path.
+  Gaps, forks and merges cannot pull an intervening commit into a range.
+  A merge uses parent 1. Changes that may be moves are shown as separate
+  additions and deletions. Reused paths and type changes use individual
+  comparisons. The reader refuses ambiguous file and directory prefixes.
+- A changed checkout or page, shallow history, unsupported path or
+  exceeded limit can make a list or comparison unavailable. Back after a
+  failed comparison requests a fresh list. A missing patch is never a
+  verified empty difference. Unrepresentable Windows names, device names
+  and short-name aliases cannot authorize a comparison.
+
+Each list covers at most 16 verified pages, 4,096 distinct UTF-8 paths
+and 8,192 touches. The path output per commit is bounded to 1 MiB and
+the total raw path output to 4 MiB. The report is limited to 2 MiB.
+A comparison has a shared 1 MiB patch budget across its edges. Rapid
+changes coalesce for 180 ms before starting a list. Scrolling can cancel
+a pending automatic request. No patch is requested just for scrolling.
 
 ## Selected Files in macOS Practice
 
-This opt-in build supports the primary Practice and Manager Practice logs.
-The default build, Workspace, secondary windows, Combined HEADs and
-Windows do not offer this action. Build just one trial at a time. Each
+The earlier opt-in build keeps its own primary Practice and Manager
+Practice logs, exact-rename pairing, sample data and comparison rules.
+Its separate command remains unavailable in the standard build and on
+Windows. Use the standard comparison above for ordinary checkouts. Build just one trial at a time. Each
 has a separate app identifier, release directory and launcher. With the
 same locked dependencies as above, run
 
@@ -1160,6 +1198,7 @@ python3 -I -B tests/verify_reader.py
 python3 -I -B tests/verify_blame.py
 python3 -I -B tests/verify_file_investigation.py
 python3 -I -B tests/verify_single_files.py
+python3 -I -B tests/verify_log_union.py
 python3 -I -B tests/verify_unified_patch.py --binary "target/release/bundle/macos/Super Git Log.app/Contents/MacOS/super-git-log"
 python3 -I -B tests/verify_selection_origins.py
 ./ManagerPractice.command --check
@@ -1181,6 +1220,7 @@ py -3 -I -B tests/verify_reader.py
 py -3 -I -B tests/verify_blame.py
 py -3 -I -B tests/verify_file_investigation.py
 py -3 -I -B tests/verify_single_files.py
+py -3 -I -B tests/verify_log_union.py
 py -3 -I -B tests/verify_unified_patch.py --binary target/release/super-git-log.exe
 py -3 -I -B tests/verify_selection_origins.py
 .\ManagerPractice.cmd --check

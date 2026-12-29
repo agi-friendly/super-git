@@ -15,6 +15,7 @@ use crate::git::log::{read_log, LogRequest};
 use crate::Result;
 
 mod changed_paths;
+pub(in crate::git) use changed_paths::selected_paths;
 pub use changed_paths::ChangedPaths;
 pub mod incoming;
 pub mod ref_detail;

@@ -92,11 +92,12 @@ across merges or renames remain separate work. Write approvals require
 separate platform gates for identity, locks and recovery. AppKit remains
 available throughout the transition.
 
-An opt-in macOS Practice build supports [selected file lists and diffs](../desktop/tauri/README.md#selected-files-in-macos-practice)
-from one verified log. The lower list follows the selection while an
-independent modeless viewer retains its snapshot. Ordinary profiles,
-Windows and multi-source
-Combined selections need independent authority and validation.
+The standard primary log can [compare selected commits](../desktop/tauri/README.md#compare-selected-commits)
+in a single verified checkout. The lower list follows the current
+selection while a floating viewer keeps the original snapshot.
+Only contiguous, non-merge selections allow accumulated comparisons.
+Combined sources remain separate. The shared Windows implementation
+requires independent native validation before release.
 
 [Single-commit changed paths](../desktop/tauri/README.md#compare-changed-files-in-one-commit)
 follow the selected row in the standard primary log. Space pins the

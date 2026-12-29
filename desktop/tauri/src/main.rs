@@ -127,6 +127,12 @@ impl Host {
         matches!(self.source, Some(Source::Folder(_) | Source::Practice(_)))
     }
 
+    // Only windows that already own an ordinary single-row grant can
+    // inspect a union. The example-only command remains a separate role.
+    fn can_read_multi(&self, i: usize) -> bool {
+        cfg!(any(target_os = "macos", windows)) && self.can_read_single(i)
+    }
+
     fn can_read_changes(&self, i: usize) -> bool {
         i == 0
             && self.organizer.as_ref().is_some_and(|m| !m.practice())
@@ -170,6 +176,7 @@ struct AppInfo {
     patch_export: bool,
     selected_files: bool,
     single_files: bool,
+    multi_files: bool,
     selected_example: bool,
     file_statistics: bool,
     fetch_review: bool,
@@ -231,6 +238,7 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
             && cfg!(target_os = "macos"),
         selected_example: host.selected_example && i == 0,
         single_files: host.can_read_single(i),
+        multi_files: host.can_read_multi(i),
         selected_files: i == 0
             && host.practice()
             && cfg!(all(target_os = "macos", feature = "selected-files-lab")),

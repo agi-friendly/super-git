@@ -9,7 +9,6 @@ pub mod patch;
 mod reviews;
 #[cfg(feature = "organizer-changes")]
 mod sealed;
-#[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
 pub mod selected;
 pub(crate) mod single;
 pub mod tracking;

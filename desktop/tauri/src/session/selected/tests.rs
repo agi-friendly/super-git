@@ -306,3 +306,125 @@ fn counts_are_single_only_and_validate_parent_commit_ids_and_row_order() {
     open(&mut nav);
     assert!(panel.publish(&nav, task, Ok(raw)).is_err());
 }
+
+#[test]
+fn standard_union_requires_multiple_native_positions_and_cannot_borrow_stats() {
+    use crate::inspection::InspectionRequest;
+    let row = json!({"ticket":"window","row":0});
+    let other = json!({"ticket":"window","row":1});
+    for kind in ["follow", "inspect"] {
+        let valid = json!({"kind":"union","selection":{"kind":kind,"rows":[row,other]}});
+        let InspectionRequest::Multi(request) = serde_json::from_value(valid.clone()).unwrap()
+        else {
+            panic!("wrong routing")
+        };
+        assert!(request.checked().is_ok());
+        for key in [
+            "args", "owner", "sha", "path", "ref", "digest", "identity", "mode",
+        ] {
+            let mut forged = valid.clone();
+            forged["selection"]["rows"][0][key] = json!("untrusted");
+            assert!(serde_json::from_value::<InspectionRequest>(forged).is_err());
+        }
+        for size in [0, 1, 33] {
+            let mut invalid = valid.clone();
+            invalid["selection"]["rows"] = json!(vec![row.clone(); size]);
+            let request: MultiRequest = serde_json::from_value(invalid).unwrap();
+            assert!(request.checked().is_err());
+        }
+    }
+    let forbidden: MultiRequest = serde_json::from_value(json!({
+        "kind":"union","selection":{"kind":"followstats","ticket":"not-a-grant","parent":null}
+    }))
+    .unwrap();
+    assert!(forbidden.checked().is_err());
+}
+
+#[test]
+fn multi_union_follow_and_pin_reject_mixed_or_obsolete_comparisons() {
+    let mut nav = Navigation::default();
+    let positions = positions(&open(&mut nav));
+    let mut reviews = super::super::reviews::Reviews::default();
+    let pending = Arc::default();
+    let pin = reviews
+        .selected
+        .prepare(
+            Request::Inspect {
+                rows: positions.clone(),
+            },
+            1,
+            &nav,
+            &pending,
+        )
+        .unwrap()
+        .unwrap();
+    let follow = reviews
+        .follow
+        .prepare(Request::Follow { rows: positions }, 1, &nav, &pending)
+        .unwrap()
+        .unwrap();
+    let left = show(&mut reviews.selected, &nav, pin, 0);
+    let right = show(&mut reviews.follow, &nav, follow, 0);
+    assert_ne!(left, right);
+    assert!(reviews
+        .follow
+        .prepare(
+            Request::FollowDiff {
+                ticket: left.clone(),
+                row: 0
+            },
+            2,
+            &nav,
+            &pending
+        )
+        .is_err());
+    assert!(reviews
+        .selected
+        .prepare(
+            Request::Diff {
+                ticket: right.clone(),
+                row: 0
+            },
+            2,
+            &nav,
+            &pending
+        )
+        .is_err());
+    let diff = reviews
+        .selected
+        .prepare(
+            Request::Diff {
+                ticket: left,
+                row: 0,
+            },
+            2,
+            &nav,
+            &pending,
+        )
+        .unwrap()
+        .unwrap();
+    reviews
+        .follow
+        .prepare(Request::FollowCancel { dismiss: true }, 2, &nav, &pending)
+        .unwrap();
+    assert!(!diff.job.cancel.load(Ordering::Acquire));
+    assert!(reviews
+        .follow
+        .prepare(
+            Request::FollowDiff {
+                ticket: right,
+                row: 0
+            },
+            3,
+            &nav,
+            &pending
+        )
+        .is_err());
+    // The same SHA in a reopened log is owned by a different page grant.
+    open(&mut nav);
+    let answer = Output::Diff(Diff::Separate {
+        reason: "old".into(),
+        edges: vec![],
+    });
+    assert!(reviews.selected.publish(&nav, diff, Ok(answer)).is_err());
+}

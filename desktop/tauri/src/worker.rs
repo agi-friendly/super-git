@@ -25,7 +25,8 @@ use crate::discovery::windows::{DirectGrant, FinderBatch, FinderCursor};
 use crate::discovery::{self, Batch, Cursor};
 use crate::reader::{Checkout, Library, Page, ReadRequest, Repository};
 #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
-use crate::session::selected::{self, Action, Feed};
+use crate::session::selected::Feed;
+use crate::session::selected::{self, Action};
 
 #[cfg(feature = "primary-logs")]
 use super_git_core::git::log::{
@@ -109,6 +110,10 @@ enum Operation {
     },
     #[cfg(target_os = "macos")]
     Statistics(Box<crate::revision::statistics::Plan>),
+    Union {
+        rows: Vec<crate::revision::Anchor>,
+        action: Action,
+    },
     Revision {
         anchor: Box<crate::revision::Anchor>,
         action: crate::revision::Action,
@@ -162,6 +167,7 @@ impl Operation {
             Self::Patch(_) => "patch",
             #[cfg(target_os = "macos")]
             Self::Statistics(_) => "statistics",
+            Self::Union { .. } => "selection",
             Self::Revision { action, .. } => match action {
                 Revision::Head => "revision-head",
                 Revision::Details | Revision::Paths => "revision-details",
@@ -323,6 +329,15 @@ pub(crate) fn recorded_work(
     cancel: &AtomicBool,
 ) -> Result<crate::writer::history::Evidence, String> {
     invoke(source, Operation::WorkHistory(Box::new(request)), cancel)
+}
+
+pub fn union(
+    source: &Source,
+    rows: Vec<crate::revision::Anchor>,
+    action: Action,
+    cancel: &AtomicBool,
+) -> Result<selected::Output, String> {
+    invoke(source, Operation::Union { rows, action }, cancel)
 }
 
 pub fn revision(
@@ -1239,6 +1254,31 @@ fn serve_request(
         }
         #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
         Operation::Follow { rows, action } => inspect_rows(&source, Feed::Follow, &rows, action),
+        Operation::Union { rows, action } => {
+            if !crate::STANDARD_ORGANIZER
+                || !cfg!(any(target_os = "macos", windows))
+                || matches!(
+                    &source,
+                    Source::Member {
+                        boundary: Some(_),
+                        ..
+                    }
+                )
+                || matches!(action, Action::Stats { .. })
+            {
+                return Err(FAILED.into());
+            }
+            reply((|| {
+                if !(2..=super_git_core::git::log::files::selected::MAX_COMMITS)
+                    .contains(&rows.len())
+                {
+                    return Err(FAILED.to_owned());
+                }
+                let first = &rows[0];
+                let library = bound(&source, first.repo, &first.identity)?;
+                selected::inspect_union(&library, &rows, action)
+            })())
+        }
         Operation::Revision { anchor, action } => {
             if matches!(action, crate::revision::Action::Paths)
                 && (!crate::STANDARD_ORGANIZER
