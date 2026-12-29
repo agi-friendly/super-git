@@ -135,10 +135,10 @@ impl Slot {
     #[cfg(test)]
     pub(in crate::writer) fn provision(dir: &Path, c: &Checkout) -> Check<()> {
         fixed_slot(dir, c)?;
-        Self::create(dir, member_key(c, false)?, false)
+        Self::create(dir, member_key(c, false)?, false).map(drop)
     }
 
-    fn create(dir: &Path, member: Key, paired: bool) -> Check<()> {
+    fn create(dir: &Path, member: Key, paired: bool) -> Check<Self> {
         DirBuilder::new()
             .mode(0o700)
             .create(dir)
@@ -154,7 +154,7 @@ impl Slot {
         };
         slot.append(Entry::Bound { member })?;
         slot.files.dir.sync_all().map_err(|_| SAVE)?;
-        Ok(())
+        Ok(slot)
     }
 
     #[cfg(test)]

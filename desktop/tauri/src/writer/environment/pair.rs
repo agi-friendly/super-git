@@ -5,38 +5,62 @@ use rustix::fs::{fstat, getpath, openat, statat, AtFlags, FileType, Mode, OFlags
 use sha2::{Digest, Sha256};
 use std::{fs::File, io::Read, path::Path};
 
-pub(super) fn role(name: &str, check: bool) -> Result<bool, String> {
-    classify(name, check, cfg!(test))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Role {
+    TestPair,
+    Stage,
 }
 
+#[derive(PartialEq, Eq)]
+pub(super) struct Binding {
+    pub(super) role: Role,
+    pub(super) seal: [u8; 32],
+}
+
+fn prefix(check: bool) -> &'static str {
+    if check {
+        "workspace-check-writer-"
+    } else {
+        "local-writer-"
+    }
+}
+
+fn valid_id(random: &str) -> bool {
+    random.len() == 8
+        && random
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+pub(super) fn role(name: &str, check: bool) -> Result<Option<Role>, String> {
+    if let Some(random) = name
+        .strip_prefix(prefix(check))
+        .and_then(|s| s.strip_prefix("stage-"))
+    {
+        if !valid_id(random) {
+            return Err(DENIED.into());
+        }
+        return Ok(Some(Role::Stage));
+    }
+    Ok(classify(name, check, cfg!(test))?.then_some(Role::TestPair))
+}
+
+// Keep the original cancellation-only P fixture distinct from Stage.
+// Neither reserved namespace may fall through to a single-profile grant.
 fn classify(name: &str, check: bool, native_test: bool) -> Result<bool, String> {
     if !check && name == "local-writer" {
         return Ok(false);
     }
-    let prefix = if check {
-        "workspace-check-writer-"
-    } else {
-        "local-writer-"
-    };
-    let suffix = name.strip_prefix(prefix).ok_or(DENIED)?;
+    let suffix = name.strip_prefix(prefix(check)).ok_or(DENIED)?;
     let Some(random) = suffix.strip_prefix("paired-") else {
-        if suffix
-            .split('-')
-            .next()
-            .is_some_and(|part| part.eq_ignore_ascii_case("paired"))
-        {
+        if suffix.split('-').next().is_some_and(|part| {
+            part.eq_ignore_ascii_case("paired") || part.eq_ignore_ascii_case("stage")
+        }) {
             return Err(DENIED.into());
         }
         return Ok(false);
     };
-    // Only a unit-test child can exercise a positive decision. Packaged
-    // pairs always run the existing cancellation-only check.
-    if (!check && !native_test)
-        || random.len() != 8
-        || !random
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-    {
+    if (!check && !native_test) || !valid_id(random) {
         return Err(DENIED.into());
     }
     Ok(true)
@@ -66,11 +90,15 @@ fn bind(
     Ok(info.st_ino)
 }
 
-pub(super) fn verify(base: &Path) -> Result<[u8; 32], String> {
+pub(super) fn verify(base: &Path, role: Role) -> Result<Binding, String> {
     let root = settings::hold_local(base)?;
     let device = fstat(&root).map_err(|_| DENIED)?.st_dev;
+    let (seed, tag) = match role {
+        Role::TestPair => (b"writer-pair.v1\0".as_slice(), b"P\n"),
+        Role::Stage => (b"writer-stage.v1\0".as_slice(), b"S\n"),
+    };
     let mut hash = Sha256::new();
-    hash.update(b"writer-pair.v1\0");
+    hash.update(seed);
     hash.update(base.as_os_str().as_encoded_bytes());
     hash.update([0]);
     bind(&mut hash, &root, base, device, 0o700)?;
@@ -121,7 +149,7 @@ pub(super) fn verify(base: &Path) -> Result<[u8; 32], String> {
         }
         Ok(bytes)
     };
-    if marker("writer-v1", 0o600)? != b"P\n" {
+    if marker("writer-v1", 0o600)? != tag {
         return Err(DENIED.into());
     }
     for (name, inode) in [("profile-v1", profile), ("peer-v1", peer)] {
@@ -137,7 +165,7 @@ pub(super) fn verify(base: &Path) -> Result<[u8; 32], String> {
     if expected != seal {
         return Err(DENIED.into());
     }
-    Ok(seal)
+    Ok(Binding { role, seal })
 }
 
 #[cfg(test)]
@@ -166,5 +194,34 @@ mod tests {
             assert!(classify(&format!("workspace-check-writer-{suffix}"), true, false).is_err());
         }
         assert_eq!(classify("local-writer", false, false), Ok(false));
+    }
+
+    #[test]
+    fn stage_trial_reserves_its_own_exact_visible_and_hidden_names() {
+        for (base, check) in [("local-writer-", false), ("workspace-check-writer-", true)] {
+            let valid = format!("{base}stage-a_123456");
+            assert_eq!(role(&valid, check), Ok(Some(Role::Stage)));
+            assert!(role(&valid, !check).is_err());
+            // Even a valid Stage name cannot enter the legacy grant path.
+            assert!(classify(&valid, check, false).is_err());
+            for suffix in [
+                "stage",
+                "Stage-abc12345",
+                "stage-",
+                "stage-abc1234",
+                "stage-abc123456",
+                "stage-abC12345",
+                "stage-abc.1234",
+                "stage-abc12345-",
+            ] {
+                assert!(role(&format!("{base}{suffix}"), check).is_err());
+            }
+        }
+        assert_eq!(role("local-writer", false), Ok(None));
+        assert_eq!(role("local-writer-abc12345", false), Ok(None));
+        assert_eq!(
+            role("workspace-check-writer-paired-abc12345", true),
+            Ok(Some(Role::TestPair))
+        );
     }
 }

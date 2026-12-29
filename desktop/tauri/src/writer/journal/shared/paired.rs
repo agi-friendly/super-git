@@ -33,7 +33,11 @@ pub(super) fn checkout_key(path: &Path, admin: &Path, generation: &str) -> Check
 }
 
 impl Pair {
-    pub(in crate::writer) fn open(profile: &Path, check: bool, fresh: bool) -> Check<Option<Self>> {
+    pub(in crate::writer) fn open(
+        profile: &Path,
+        check: bool,
+        fresh: bool,
+    ) -> Check<Option<(Self, Slot)>> {
         if !environment::paired_profile(profile, check)? {
             return Ok(None);
         }
@@ -43,15 +47,17 @@ impl Pair {
         let admin = path.join(".git");
         let generation = worktree_generation(&path, &admin).map_err(|_| INVALID)?;
         let member = checkout_key(&path, &admin, &generation)?;
-        if fresh && profile == root.join("profile") {
-            Slot::create(&dir, member, true)?;
+        let slot = if fresh && profile == root.join("profile") {
+            let slot = Slot::create(&dir, member, true)?;
             super::super::private_directory(root)?
                 .sync_all()
                 .map_err(|_| SAVE)?;
-        }
-        let slot = Slot::open(&dir, member, true)?;
+            slot
+        } else {
+            Slot::open(&dir, member, true)?
+        };
         let seed = slot.files.seed()?;
-        Ok(Some(Self { dir, member, seed }))
+        Ok(Some((Self { dir, member, seed }, slot)))
     }
 
     pub(in crate::writer) fn lock(&self, writer: &Writer) -> Check<Slot> {
@@ -67,6 +73,10 @@ impl Pair {
 }
 
 impl Slot {
+    pub(in crate::writer) fn verify_enrollment(&self) -> Check<()> {
+        self.current().map(drop)
+    }
+
     // The peer never reads another profile. Match its own latest local
     // seal against the most recent reservation by this owner instead.
     fn check_tail(&self, model: &Workspace, journal: &Journal) -> Check<()> {

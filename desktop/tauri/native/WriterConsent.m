@@ -6,10 +6,32 @@ static BOOL ready(NSWindow *owner) {
            !owner.isMiniaturized && !owner.attachedSheet && !NSApp.modalWindow;
 }
 
+// Setting AppKit's default button assigns Return, replacing any previous
+// Escape equivalent on that button. Keep Escape in this sheet's responder
+// hierarchy so no other window or application needs a key monitor.
+@interface SGWriterReview : NSScrollView
+@property(nonatomic, weak) NSButton *cancelButton;
+@end
+
+@implementation SGWriterReview
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if (event.type == NSEventTypeKeyDown && event.keyCode == 53 &&
+        !(event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl |
+                                 NSEventModifierFlagOption | NSEventModifierFlagShift))) {
+        NSButton *button = self.cancelButton;
+        if (self.window && button.window == self.window && button.enabled) {
+            [button performClick:nil];
+            return YES;
+        }
+    }
+    return [super performKeyEquivalent:event];
+}
+@end
+
 // Display the complete native review as literal text. Long patches scroll
 // within the sheet rather than pushing its decision buttons off screen.
-static NSScrollView *reviewBody(NSString *text) {
-    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 550, 240)];
+static SGWriterReview *reviewBody(NSString *text) {
+    SGWriterReview *scroll = [[SGWriterReview alloc] initWithFrame:NSMakeRect(0, 0, 550, 240)];
     scroll.hasVerticalScroller = YES;
     scroll.borderType = NSBezelBorder;
     NSSize size = scroll.contentSize;
@@ -57,14 +79,18 @@ static NSAlert *reviewAlert(int question, NSString *text) {
         default:
             return nil;
     }
-    alert.accessoryView = reviewBody(text);
+    SGWriterReview *body = reviewBody(text);
+    alert.accessoryView = body;
     NSButton *cancel = [alert addButtonWithTitle:@"Cancel"];
     NSButton *accept = [alert addButtonWithTitle:action];
     [alert layout];
     accept.keyEquivalent = @"";
-    cancel.keyEquivalent = @"\033";
+    body.cancelButton = cancel;
     cancel.keyEquivalentModifierMask = 0;
+    // Default activation and keyboard focus are separate in AppKit.
+    // Never start a new question with the action as its first responder.
     alert.window.defaultButtonCell = (NSButtonCell *)cancel.cell;
+    alert.window.initialFirstResponder = cancel;
     return alert;
 }
 
@@ -93,24 +119,35 @@ void sg_writer_consent(NSWindow *owner, int question, const uint8_t *bytes, size
         };
         __weak NSWindow *parent = owner;
         __weak NSWindow *presented = alert.window;
-        NSTimer *timer = [NSTimer timerWithTimeInterval:0.15 repeats:YES block:^(NSTimer *timer) {
+        __block BOOL cancelling = NO;
+        NSTimer *timer = [NSTimer timerWithTimeInterval:0.10 repeats:YES block:^(NSTimer *timer) {
             NSWindow *window = parent;
             NSWindow *sheet = presented;
-            if (pending && window.isVisible && sheet && !stopped(pending)) return;
+            if (!pending) { [timer invalidate]; return; }
+            if (NSApp.isActive && window.isVisible && !window.isMiniaturized &&
+                sheet && window.attachedSheet == sheet && !stopped(pending)) return;
+            cancelling = YES;
             [timer invalidate];
-            resolve(false);
             if (window && sheet && window.attachedSheet == sheet) {
                 [window endSheet:sheet returnCode:NSModalResponseCancel];
+            }
+            // A retry cannot borrow a sheet still attached to the old owner.
+            // After unbinding, either completion or this fallback resolves once.
+            if (!window || !sheet || window.attachedSheet != sheet) {
+                dispatch_async(dispatch_get_main_queue(), ^{ resolve(false); });
             }
         }];
         [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
         [alert beginSheetModalForWindow:owner completionHandler:^(NSModalResponse response) {
             [timer invalidate];
-            // Allow AppKit to restore key status to the exact initiating
-            // window before accepting or asking the replacement question.
             dispatch_async(dispatch_get_main_queue(), ^{
-                resolve(response == NSAlertSecondButtonReturn && ready(parent));
+                if (!pending) return;
+                resolve(!cancelling && !stopped(pending) &&
+                        response == NSAlertSecondButtonReturn && ready(parent));
             });
         }];
+        if (pending && owner.attachedSheet == alert.window) {
+            [alert.window makeFirstResponder:alert.buttons.firstObject];
+        }
     }
 }

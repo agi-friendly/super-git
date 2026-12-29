@@ -36,15 +36,30 @@ pub(crate) fn paired_profile(profile: &Path, check: bool) -> Result<bool, String
     Ok(profile_root(profile, check)?.1.is_some())
 }
 
-fn profile_root(profile: &Path, check: bool) -> Result<(&Path, Option<[u8; 32]>), String> {
+// A paired grant always needs the shared ledger. Only the separately
+// issued Stage fixture may enter its native trial, never a legacy pair.
+pub(crate) fn stage_trial(profile: &Path, check: bool) -> Result<bool, String> {
+    Ok(profile_root(profile, check)?
+        .1
+        .is_some_and(|grant| grant.role == pair::Role::Stage))
+}
+
+fn profile_root(profile: &Path, check: bool) -> Result<(&Path, Option<pair::Binding>), String> {
     let base = profile.parent().ok_or(DENIED)?;
     let name = base.file_name().and_then(|v| v.to_str()).ok_or(DENIED)?;
-    let paired = pair::role(name, check)?;
+    let role = pair::role(name, check)?;
+    if (role == Some(pair::Role::Stage))
+        != base
+            .parent()
+            .is_some_and(|dir| dir.ends_with("stage-practice/writer-lab/organizer/v1"))
+    {
+        return Err(DENIED.into());
+    }
     if !base
         .parent()
         .is_some_and(|p| p.ends_with("writer-lab/organizer/v1"))
         || (profile.as_os_str() != base.join("profile").as_os_str()
-            && !(paired && profile.as_os_str() == base.join("peer").as_os_str()))
+            && !(role.is_some() && profile.as_os_str() == base.join("peer").as_os_str()))
     {
         return Err(DENIED.into());
     }
@@ -52,7 +67,7 @@ fn profile_root(profile: &Path, check: bool) -> Result<(&Path, Option<[u8; 32]>)
     for folder in ["profile", "repos", "home", "xdg"] {
         private(&base.join(folder))?;
     }
-    if paired {
+    if role.is_some() {
         private(&base.join("peer"))?;
     }
     for parent in profile.ancestors() {
@@ -72,8 +87,8 @@ fn profile_root(profile: &Path, check: bool) -> Result<(&Path, Option<[u8; 32]>)
             missing(&parent.join("objects"))?;
         }
     }
-    if paired {
-        return Ok((base, Some(pair::verify(base)?)));
+    if let Some(role) = role {
+        return Ok((base, Some(pair::verify(base, role)?)));
     }
     // A damaged or renamed pair must never inherit the single-profile
     // path. Only the old native recovery test has a markerless reader.
@@ -217,7 +232,7 @@ pub(super) fn context(profile: &Path, check: bool) -> Result<[u8; 32], String> {
         // The same effective settings can belong to two different owners.
         let mut digest = Sha256::new();
         digest.update(settings);
-        digest.update(pair);
+        digest.update(pair.seal);
         digest.update(profile.file_name().ok_or(DENIED)?.as_encoded_bytes());
         return Ok(digest.finalize().into());
     }

@@ -340,8 +340,11 @@ the native profile enrollment fixes one Atlas checkout for both owners.
 The epoch stays in the native review. After consent, the writer compares
 the seal again and keeps the reservation through local journal publication
 and shared settlement. A peer checks its own journal against the shared
-chain without opening the owner's journal. Only the native test can
-supply an affirmative paired decision. Hidden packaged checks always cancel.
+chain without opening the owner's journal. The original pair remains
+test-only for installation. Stage Practice has a distinct sealed grant,
+fixed checkouts and a native sheet on the requesting window. Its initial
+peer registration retains the shared lock. Replacement requires a second
+decision after revalidation. Hidden packaged checks always cancel.
 
 ### Writer Lab history
 

@@ -7,6 +7,7 @@ mod journal;
 mod plan;
 mod preflight;
 mod prompt;
+mod stage_practice;
 #[cfg(test)]
 mod tests;
 
@@ -194,6 +195,7 @@ pub struct Writer {
     profile: PathBuf,
     journal: Mutex<Journal>,
     pair: Option<Pair>,
+    pub(crate) stage_trial: Option<&'static str>,
     history: history::Browser,
     owner: Mutex<Owner>,
     busy: AtomicBool,
@@ -230,17 +232,83 @@ impl Job<'_> {
 }
 
 impl Writer {
-    pub fn open(manager: &Organizer, check: bool) -> Result<Self, String> {
+    // Stage Practice B may start while A is dispatching. Acquire the
+    // actual shared lock before even creating B's workspace.lock, then
+    // retain that same descriptor through both catalog and journal setup.
+    pub fn session(profile: &std::path::Path, check: bool) -> Result<(Organizer, Self), String> {
+        if !environment::stage_trial(profile, check)? {
+            let manager = Organizer::open(profile, false, check)?;
+            let writer = Self::open(&manager, check)?;
+            return Ok((manager, writer));
+        }
+        let root = profile.parent().ok_or(DENIED)?;
+        let initializing = profile == root.join("profile")
+            && matches!(std::fs::symlink_metadata(root.join("shared")),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+            && std::fs::read_dir(profile)
+                .map_err(|_| DENIED)?
+                .next()
+                .is_none();
+        let hold = if initializing {
+            None
+        } else {
+            Some(Pair::open(profile, check, false)?.ok_or(DENIED)?)
+        };
+        let proof = stage_practice::inspect(profile, check)?;
+        let manager = Organizer::open(profile, false, check)?;
+        let writer = Self::initialize(&manager, check, Some(proof), hold)?;
+        Ok((manager, writer))
+    }
+
+    fn open(manager: &Organizer, check: bool) -> Result<Self, String> {
+        Self::initialize(manager, check, None, None)
+    }
+
+    fn initialize(
+        manager: &Organizer,
+        check: bool,
+        proof: Option<stage_practice::Enrollment>,
+        hold: Option<(Pair, Slot)>,
+    ) -> Result<Self, String> {
         let profile = environment::profile_of(manager)?;
         environment::context(&profile, check)?;
-        let (journal, pair) = manager.with_write_pin(|_| {
+        if environment::stage_trial(&profile, check)? != proof.is_some() {
+            return Err(DENIED.into());
+        }
+        let (journal, bound, fresh) = manager.with_write_pin(|_| {
+            if let Some(proof) = &proof {
+                proof.verify(&profile, check)?;
+            }
+            if let Some((_, slot)) = &hold {
+                slot.verify_enrollment()?;
+            }
             let fresh = environment::fresh(&profile)?;
+            let bound = if let Some(held) = hold {
+                if fresh && profile.ends_with("profile") {
+                    return Err(DENIED.into());
+                }
+                Some(held)
+            } else {
+                if proof.is_some() && !fresh {
+                    return Err(DENIED.into());
+                }
+                Pair::open(&profile, check, fresh)?
+            };
             let journal = Journal::open(&profile, fresh)?;
-            let pair = Pair::open(&profile, check, fresh)?;
-            Ok((journal, pair))
+            Ok((journal, bound, fresh))
         })?;
+        let stage_trial = if let Some(proof) = proof {
+            let (_, slot) = bound.as_ref().ok_or(DENIED)?;
+            slot.verify_enrollment()?;
+            let label = stage_practice::enroll(manager, &profile, check, fresh, &proof)?;
+            slot.verify_enrollment()?;
+            Some(label)
+        } else {
+            None
+        };
+        let pair = bound.map(|(pair, _)| pair);
         Ok(Self {
             profile,
+            stage_trial,
             pair,
             journal: Mutex::new(journal),
             history: history::Browser::default(),
@@ -272,7 +340,7 @@ impl Writer {
         let Some(slot) = self.slot()? else {
             return Ok(None);
         };
-        if action != Kind::Stage && !self.check {
+        if action != Kind::Stage && (!self.check || self.stage_trial.is_some()) {
             return Err(DENIED.into());
         }
         manager.with_write_pin(|m| slot.ready(m, journal)).map(Some)
@@ -308,7 +376,7 @@ impl Writer {
         key: &str,
         generation: u64,
         request: Request,
-        consent: impl FnOnce(Kind, bool, String, Arc<AtomicBool>) -> bool,
+        consent: impl FnOnce(prompt::Decision<'_>) -> bool,
     ) -> Result<Reply, String> {
         view.authorize(key)?;
         let (job, review, evidence) = {
@@ -457,14 +525,35 @@ impl Writer {
                 if self.review_stamp(manager, &journal, review.intent.action)? != review.stamp {
                     return Err(STALE.into());
                 }
+                // The second sheet must describe the same review, in the
+                // same window and shared epoch, even after a long pause.
+                let changed = std::cell::Cell::new(false);
+                let recheck = || {
+                    changed.set(true);
+                    job.current()?;
+                    review.validate(self, manager)?;
+                    if self.review_stamp(manager, &journal, review.intent.action)? != review.stamp {
+                        return Err(STALE.into());
+                    }
+                    job.current()?;
+                    changed.set(false);
+                    Ok(())
+                };
                 if self.check
-                    || !consent(
-                        review.intent.action,
-                        !review.preview.overwrites.is_empty(),
-                        review.confirmation()?,
-                        job.stop.clone(),
-                    )
+                    || !consent(prompt::Decision {
+                        action: review.intent.action,
+                        replace: !review.preview.overwrites.is_empty(),
+                        text: review.confirmation()?,
+                        cancelled: job.stop.clone(),
+                        deadline: review.deadline(),
+                        recheck: &recheck,
+                    })
                 {
+                    // A changed replacement needs fresh status, not a retry
+                    // of the checkboxes from the earlier version.
+                    if changed.get() || Instant::now() >= review.deadline() {
+                        return Err(STALE.into());
+                    }
                     return Ok(Reply::Cancelled);
                 }
                 job.current()?;
@@ -588,14 +677,9 @@ pub async fn write_review(
     let writer = host.writer.clone();
     let view = host.views[0].clone();
     tauri::async_runtime::spawn_blocking(move || {
-        match writer.handle(
-            &manager,
-            &view,
-            &session,
-            generation,
-            request,
-            |action, replace, text, stop| prompt::approve(&window, action, replace, text, stop),
-        ) {
+        match writer.handle(&manager, &view, &session, generation, request, |decision| {
+            prompt::approve(&window, decision)
+        }) {
             Ok(reply) => reply,
             Err(reason) if reason == UNKNOWN => Reply::Unknown { reason: UNKNOWN },
             Err(reason) => Reply::Blocked { reason },

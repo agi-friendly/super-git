@@ -370,10 +370,18 @@ retry controls may cancel reads but must never terminate a live Git
 write or issue it a second time.
 
 The [paired profiles](../desktop/tauri/WRITER-LAB.md#staging-across-profiles)
-are fixed synthetic Writer Lab checkouts. The release binary accepts
-pairs only in a cancellation-only hidden check. The native test exercises
-both owners through the same Stage approval and receipt checks. Hold the
-profile journal before the shared ledger and then the model. Never hold
+are fixed synthetic Writer Lab checkouts. The original paired fixture
+remains cancellation-only in release checks. The separate
+[Stage Practice](../desktop/tauri/WRITER-LAB.md#stage-practice-on-macos)
+grant requires the expected role, mode, enrollment, exact generated
+commits, private working files and supported index entries. Only the
+two named Atlas modifications qualify. Reject commit, arbitrary paths
+and folder selection. Both prompts bind the same primary window, plan,
+versions and deadline. Revalidate before asking to replace a staged
+version and before dispatch. All hidden checks decline every decision.
+Before opening a peer profile, hold the shared slot across initial
+verification and enrollment. For a running writer take the local
+journal before the shared ledger and then the model. Never hold
 a shared lock across a sheet. A changed shared seal invalidates an older
 review. Persist the reservation before local Begin. Only a proven live
 non-dispatch or an exact owner completion can close it. An interrupted

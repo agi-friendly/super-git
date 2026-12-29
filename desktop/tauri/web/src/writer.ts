@@ -1,5 +1,6 @@
 // These intents can only ask the native owner to present its own review.
 // Neither the target, saved message, paths nor consent come from this view.
+type StageTrial = "A" | "B";
 type WriterAction = "stage" | "commit";
 type WriterSelection = { kind: "preview"; action: WriterAction; snapshot: string; rows: number[] };
 type WriterRequest = WriterSelection | { kind: "request" | "verify"; token: string } | { kind: "cancel" | "state" };
@@ -64,6 +65,39 @@ function writerRecordValid(result: WriterRecord) {
     (result.outcome !== "verified" || result.action !== "commit" || oid.test(result.commit ?? ""));
 }
 
+// A role label changes presentation only. The owner binds both profiles
+// and rechecks the selected checkout before and after native confirmation.
+function stageTrialTarget(pin?: WorkspaceEntry) {
+  return !!pin?.main && pin.available && pin.name === "Atlas" && pin.branch === "main" &&
+    !!pin.path?.endsWith("/Atlas");
+}
+
+function stageTrialFile(file: ChangedPath) {
+  return !file.conflict && file.original === null && file.worktree === "M" &&
+    ((file.path === "map.txt" && file.index === "M") || (file.path === "extra.txt" && file.index === " "));
+}
+
+function stageTrialPreview(list: ChangeList, request: WriterSelection, preview: WriterPreview) {
+  if (request.action !== "stage" || preview.action !== "stage" || request.rows.length < 1 ||
+      request.rows.length > 2 || typeof preview.patch !== "string" || !preview.patch.startsWith("diff --git ") ||
+      !preview.patch.endsWith("\n") || preview.patch.includes("\0")) return false;
+  const sections = preview.patch.split("\n").filter(line => line.startsWith("diff --git "));
+  const expected = request.rows.map(row => {
+    const file = list.rows[row];
+    if (!file || !stageTrialFile(file)) return "";
+    return "diff --git a/" + file.path + " b/" + file.path;
+  });
+  return sameReviewPaths(sections, expected);
+}
+
+function stageTrialRecord(pin: WorkspaceEntry | undefined, result: WriterRecord) {
+  return stageTrialTarget(pin) && result.target === pin?.path && result.action === "stage" &&
+    result.branch === pin?.branch && result.commit === null && result.tree === null &&
+    result.paths.every(path => path === "map.txt" || path === "extra.txt") &&
+    ((result.outcome === "verified" || result.outcome === "recorded") ?
+      typeof result.index === "string" && /^[0-9a-f]{64}$/.test(result.index) : result.index === null);
+}
+
 class WriterDialog {
   readonly button = changeButton("Stage / Commit…", () => this.open());
   private readonly dialog = changeNode("dialog");
@@ -99,12 +133,15 @@ class WriterDialog {
     private readonly currentPin: () => WorkspaceEntry | undefined,
     private readonly currentList: () => ChangeList | undefined,
     private readonly reload: () => Promise<void>,
+    private readonly trial?: StageTrial,
   ) {
     this.button.id = "show-writer";
+    if (trial) this.button.textContent = "Stage selected files…";
     this.button.setAttribute("aria-haspopup", "dialog");
     this.dialog.id = "writer-dialog";
     this.dialog.setAttribute("aria-labelledby", "writer-title");
-    const title = changeNode("h2", "", "Stage or commit whole files");
+    const title = changeNode("h2", "", trial ? "Stage Practice " + trial + " · Stage selected files" :
+      "Stage or commit whole files");
     title.id = "writer-title";
     const heading = changeNode("div", "preview-heading");
     this.close.id = "writer-close";
@@ -117,7 +154,8 @@ class WriterDialog {
     this.cancel.id = "writer-cancel";
     this.request.id = "writer-request";
     const sidebar = changeNode("div", "preview-sidebar");
-    sidebar.append(versions, this.files, this.preview, this.cancel, this.request);
+    if (!trial) sidebar.append(versions);
+    sidebar.append(this.files, this.preview, this.cancel, this.request);
     this.details.id = "writer-details";
     this.record.id = "writer-record";
     this.result.tabIndex = 0;
@@ -132,7 +170,9 @@ class WriterDialog {
     this.state.id = "writer-state";
     this.verify.id = "writer-verify";
     footer.append(this.status, this.state, this.verify);
-    this.dialog.append(heading, this.target, changeNode("div", "preview-note",
+    this.dialog.append(heading, this.target, changeNode("div", "preview-note", trial ?
+      "Generated Atlas only · Select whole working files, regardless of filters. Profiles A and B share the same index. " +
+      "Only a separate macOS confirmation can stage files." :
       "Experimental · All files, regardless of filters. Each action requires separate confirmation in macOS."), body, footer);
     this.dialog.oncancel = event => event.preventDefault();
     const ime = new SearchImeGuard();
@@ -154,7 +194,10 @@ class WriterDialog {
 
   comparing(busy: boolean) {
     this.comparingFile = busy;
-    this.button.disabled = busy || !!this.jobs.size;
+    const unavailable = this.trial && !stageTrialTarget(this.currentPin());
+    this.button.disabled = busy || !!this.jobs.size || !!unavailable;
+    if (this.trial) this.button.title = unavailable ? "Pin the generated Atlas checkout to review staging." :
+      "Stage Practice " + this.trial + " · Preview working changes in Atlas";
     // A new observation revokes even an identical-looking list. Preserve
     // only the receipt being shown while we reload after a terminal reply.
     if (busy && this.pending !== "request" && this.pending !== "verify") this.dismiss();
@@ -167,11 +210,11 @@ class WriterDialog {
   private open() {
     if (this.button.disabled || this.dialog.open || document.querySelector("dialog[open]")) return;
     const pin = this.currentPin();
-    if (!pin) return;
+    if (!pin || (this.trial && !stageTrialTarget(pin))) return;
     this.pin = pin;
     this.list = this.currentList();
     this.blocked = true;
-    this.action = this.list?.rows.some(file => changeVersion(file, "unstaged")) ? "stage" : "commit";
+    this.action = this.trial || this.list?.rows.some(file => changeVersion(file, "unstaged")) ? "stage" : "commit";
     this.drawFiles();
     this.dialog.showModal();
     this.close.focus();
@@ -200,13 +243,14 @@ class WriterDialog {
 
   private current() {
     if (!this.dialog.open) return false;
-    if (this.pin && this.pin === this.currentPin() && this.list === this.currentList()) return true;
+    if (this.pin && this.pin === this.currentPin() && this.list === this.currentList() &&
+        (!this.trial || stageTrialTarget(this.pin))) return true;
     this.dismiss();
     return false;
   }
 
   private switchTo(action: WriterAction) {
-    if (this.pending || this.plan || this.blocked || !this.current() || action === this.action) return;
+    if (this.trial || this.pending || this.plan || this.blocked || !this.current() || action === this.action) return;
     this.action = action;
     this.drawFiles();
     this.paint();
@@ -217,7 +261,8 @@ class WriterDialog {
     const stage = this.action === "stage";
     const pin = this.pin;
     if (!pin) return;
-    this.target.textContent = ["Work Target #" + pin.id, changeLabel(pin.name),
+    this.target.textContent = (this.trial ? "Stage Practice " + this.trial + " · " : "") +
+      ["Work Target #" + pin.id, changeLabel(pin.name),
       changeLabel(list ? list.branch ?? "Detached HEAD" : "Branch unavailable"), list?.head ?? "HEAD unavailable"].join(" · ") +
       "\n" + changeLabel(pin.path ?? "Path unavailable");
     this.boxes.clear();
@@ -226,7 +271,7 @@ class WriterDialog {
     this.commit.setAttribute("aria-pressed", String(!stage));
     this.preview.textContent = stage ? "Preview Staging" : "Preview Commit";
     list?.rows.forEach((file, row) => {
-      if (!changeVersion(file, stage ? "unstaged" : "staged")) return;
+      if (!changeVersion(file, stage ? "unstaged" : "staged") || (this.trial && !stageTrialFile(file))) return;
       const label = changeNode("label");
       const name = changeTitle(file);
       const mixed = changeVersion(file, "staged") && changeVersion(file, "unstaged");
@@ -256,13 +301,17 @@ class WriterDialog {
     const ambiguous = list && (list.rows.some(file => file.conflict || file.original !== null) ||
       new Set(list.rows.map(file => file.path)).size !== list.rows.length);
     const reason = !this.pin?.path || !list ? "Refresh Changes before reviewing files." :
+      this.trial && (this.action !== "stage" || !stageTrialTarget(this.pin) || list.name !== this.pin.name ||
+        list.branch !== this.pin.branch || !fullReviewId(list.head) || !/^[a-f0-9]{64}$/.test(list.snapshot)) ?
+        "Refresh Atlas before choosing working files." :
       !list.branch || !list.head ? "Select a local branch with a commit." :
       ambiguous ? "Resolve conflicts, renames and duplicate paths first." :
-      !this.boxes.size ? "No files in this version." : count > 128 ? "Choose up to 128 files." : "";
+      !this.boxes.size ? (this.trial ? "No eligible working modifications in extra.txt or map.txt." :
+        "No files in this version.") : count > 128 ? "Choose up to 128 files." : "";
     const locked = this.blocked || !!this.plan || !!this.pending;
-    this.stage.disabled = this.commit.disabled = locked;
+    this.stage.disabled = this.commit.disabled = locked || !!this.trial;
     for (const [row, box] of this.boxes) {
-      box.disabled = locked || !!ambiguous || !list?.head || !list.branch || !this.pin?.path;
+      box.disabled = locked || !!ambiguous || !list?.head || !list.branch || !this.pin?.path || (!!this.trial && !!reason);
       box.checked = this.picks[this.action].has(row);
     }
     this.preview.disabled = locked || !!reason || count < 1;
@@ -275,7 +324,8 @@ class WriterDialog {
     this.verify.disabled = this.state.disabled || this.verify.hidden;
     this.record.hidden = !!this.plan || this.pending === "request";
     this.result.setAttribute("aria-busy", String(!!this.pending));
-    const hint = this.action === "stage" ? "Stage selected working versions. The draft stays unchanged." :
+    const hint = this.trial ? "Review working versions. Preview does not stage anything." :
+      this.action === "stage" ? "Stage selected working versions. The draft stays unchanged." :
       "Commit selected staged versions with the saved Draft. Save it from Log first.";
     this.status.textContent = message || reason || (count + " selected · " + hint);
     this.status.classList.toggle("warning", warning || (!message && !!reason));
@@ -296,8 +346,11 @@ class WriterDialog {
   private review() {
     const list = this.list;
     if (!list || this.preview.disabled || this.pending || this.plan || !this.current()) return;
-    this.launch({ kind: "preview", action: this.action, snapshot: list.snapshot,
-      rows: [...this.picks[this.action]].sort((a, b) => a - b) }, "Checking the pinned checkout and selected versions…");
+    const rows = [...this.picks[this.action]].sort((a, b) => a - b);
+    if (this.trial && (this.action !== "stage" || !rows.length ||
+        rows.some(row => !this.boxes.has(row) || !stageTrialFile(list.rows[row])))) return;
+    this.launch({ kind: "preview", action: this.action, snapshot: list.snapshot, rows },
+      "Checking the pinned checkout and selected versions…");
   }
 
   private cancelPreview() {
@@ -344,6 +397,7 @@ class WriterDialog {
       this.pending = undefined;
       if (reply.kind === "preview") {
         if (query.kind !== "preview" || !this.list || !this.pin?.path ||
+            (this.trial && !stageTrialPreview(this.list, query, reply)) ||
             !writerMatches(this.list, this.pin.path, query, reply)) {
           // The owner may still hold a valid ticket for a reply that cannot
           // be displayed faithfully. Revoke it without sending it back.
@@ -361,6 +415,7 @@ class WriterDialog {
       }
       if (reply.kind === "cancelled" && (query.kind === "request" || query.kind === "cancel")) {
         reload = false;
+        if (this.trial) this.picks.stage.clear();
         this.paint("Preview cancelled. Review again to request confirmation.");
         return;
       }
@@ -371,7 +426,8 @@ class WriterDialog {
         return;
       }
       if (reply.kind === "record" && (query.kind === "state" || reload)) {
-        if (!writerRecordValid(reply) || (reload && (!original || !writerRecordMatches(original, reply)))) throw Error();
+        if (!writerRecordValid(reply) || (this.trial && !stageTrialRecord(this.pin, reply)) ||
+            (reload && (!original || !writerRecordMatches(original, reply)))) throw Error();
         this.receipt = reply;
         this.blocked = reply.outcome === "unknown";
         this.showRecord(reply);
@@ -437,6 +493,10 @@ class WriterDialog {
     if (plan.overwrites.length) this.paths("Replaces staged versions", "overwrite", plan.overwrites);
     this.paths(plan.action === "stage" ? "Stage working files" : "Commit staged versions", "included", plan.paths);
     this.paths("Other staged files kept", "kept", plan.remaining_staged);
+    if (this.trial && this.list) {
+      const excluded = this.list.rows.filter(file => changeVersion(file, "unstaged") && !plan.paths.includes(file.path));
+      this.paths("Other working paths · Names only", "excluded", excluded.map(file => file.path));
+    }
     if (plan.action === "commit") {
       this.paths("Excluded working changes", "excluded", plan.excluded);
       this.details.append(changeNode("h3", "", "Saved Draft"), changeNode("pre", "preview-message", plan.message!),
@@ -455,7 +515,8 @@ class WriterDialog {
   private showRecord(record: WriterRecord) {
     this.record.replaceChildren();
     const same = record.target === this.pin?.path;
-    const label = same ? "Latest profile record" : "Latest profile record · Different from Work Target";
+    const label = this.trial ? "Stage Practice " + this.trial + " · Latest profile record" :
+      same ? "Latest profile record" : "Latest profile record · Different from Work Target";
     const outcome = { recorded: "Recorded earlier · current state not checked", unknown: "Unknown",
       verified: "Verified", notApplied: "Not applied" }[record.outcome];
     this.record.append(changeNode("h3", "", label),

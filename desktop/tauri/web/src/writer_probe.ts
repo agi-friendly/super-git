@@ -1,4 +1,4 @@
-// A fresh hidden Organizer gets two synthetic folder picks. Only the native
+// A hidden Organizer gets two synthetic folder picks or a preseeded pair. Only the native
 // owner can answer a request, and check mode always declines it. Keep paths,
 // draft contents, patches and native errors out of the report.
 async function runWriterCheck(app: LogApp): Promise<void> {
@@ -138,7 +138,85 @@ async function runWriterCheck(app: LogApp): Promise<void> {
     return true;
   }
 
+  // The paired trial starts with a sealed target and a different viewing
+  // checkout. Both denials use real row numbers from the same observation.
+  async function exerciseTrial(profile: StageTrial) {
+    phase = "stage trial startup";
+    expect(app.info.check && !app.info.practice && !app.info.secondary && app.info.workspace_writer &&
+      app.info.workspace_changes && !app.info.sample_changes && !app.draft && app.changes && app.manager &&
+      (profile === "A" || profile === "B"));
+    const [atlas, garden] = state().entries;
+    expect(state().entries.length === 2 && atlas.name === "Atlas" && garden.name === "Garden" &&
+      stageTrialTarget(atlas) && garden.main && garden.available && garden.path &&
+      atlas.path && atlas.path !== garden.path && atlas.family !== garden.family &&
+      state().target === atlas.id && state().viewing === garden.id && sameMembers(state().tabs, [atlas.id, garden.id]));
+    expect(!document.querySelector("#manager-add, #work-open-folder, #writer-commit, #writer-stage, " +
+      "#show-staged-review, #show-working-review, #staged-review-dialog, #working-review-dialog"));
+    if (app.manager.visible) await click("#manager-toggle");
+    const reading = app.evidence();
+    expect(text("#mode") === "Stage Practice " + profile && ui("show-draft").hidden && ui("second").hidden &&
+      reading.repo === garden.id && reading.active && reading.snapshot);
+    await click("#show-changes");
+    phase = "stage trial pinned changes";
+    expect(text("#show-writer") === "Stage selected files…" && text(".changes-count") === "4 / 4");
+    const list = await window.sg.changes({ kind: "list" }, new AbortController().signal);
+    expect(list.kind === "list" && list.name === atlas.name && list.head && list.branch === "main" &&
+      list.rows.length === 4 && text(".changes-target").includes(list.head));
+    const extra = list.rows.findIndex(file => file.path === "extra.txt");
+    const map = list.rows.findIndex(file => file.path === "map.txt");
+    const note = list.rows.findIndex(file => file.path.normalize("NFC") === "메모.txt" && file.index === "?");
+    expect(note >= 0 && extra >= 0 && map >= 0 && stageTrialFile(list.rows[extra]) && stageTrialFile(list.rows[map]));
+    phase = "stage trial denied versions";
+    for (const [action, row] of [["commit", map], ["stage", note]] as const) {
+      const denied = await window.sg.writer({ kind: "preview", action, snapshot: list.snapshot, rows: [row] });
+      expect(denied.kind === "blocked");
+    }
+
+    for (const row of [extra, map]) {
+      const mixed = row === map;
+      phase = mixed ? "stage trial replacement" : "stage trial plain";
+      await click("#show-writer");
+      const dialog = control("#writer-dialog[open]");
+      const target = text("#writer-dialog .preview-target");
+      expect(target.includes("Stage Practice " + profile) && target.includes("Work Target #" + atlas.id) &&
+        target.includes(changeLabel(atlas.path)) && target.includes(list.branch) && target.includes(list.head) &&
+        !text("#writer-record") && ui("writer-preview").textContent === "Preview Staging");
+      const boxes = [...dialog.querySelectorAll<HTMLInputElement>("input[data-row]")];
+      expect(boxes.length === 2 && boxes.every(box => !box.disabled && !box.checked) &&
+        [extra, map].every(id => boxes.some(box => box.dataset.row === String(id))) &&
+        ui<HTMLButtonElement>("writer-preview").disabled && ui("writer-request").hidden);
+      await click(`#writer-dialog input[data-row="${row}"]`);
+      await click("#writer-preview");
+      paths("included", [list.rows[row].path]);
+      paths("kept", mixed ? ["guide.md"] : ["guide.md", "map.txt"]);
+      paths("excluded", [mixed ? "extra.txt" : "map.txt", "메모.txt"]);
+      const patch = text("#writer-details .preview-patch");
+      expect(!dialog.querySelector(".preview-message") && !patch.includes("guide.md") &&
+        !patch.includes(mixed ? "extra.txt" : "map.txt") && !patch.normalize("NFC").includes("메모.txt"));
+      if (mixed) {
+        paths("overwrite", ["map.txt"]);
+        expect(text("#writer-status").includes("second macOS confirmation") &&
+          patch.includes("-staged\n+working\n") && !patch.includes("-base\n"));
+      } else expect(patch.includes("-old\n+new\n") && !dialog.querySelector(".preview-overwrite"));
+      phase = "stage trial cancellation";
+      await click("#writer-request");
+      expect(text("#writer-status").includes("cancelled") && !text("#writer-details") &&
+        !text("#writer-record") && ui("writer-request").hidden && ui<HTMLButtonElement>("writer-request").disabled &&
+        boxes.every(box => !box.checked) && ui<HTMLButtonElement>("writer-preview").disabled);
+      await click("#writer-close");
+      expect(!dialog.hasAttribute("open"));
+    }
+    await click("#hide-changes");
+    expect(!await checkHistory());
+    phase = "stage trial retained";
+    expect(state().target === atlas.id && state().viewing === garden.id &&
+      sameMembers(state().tabs, [atlas.id, garden.id]) && !app.draft && ui("show-draft").hidden &&
+      JSON.stringify(app.evidence()) === JSON.stringify(reading));
+    return { ok: true, writer: true, stageTrial: profile, cancelled: 2, retained: true, emptyHistory: true };
+  }
+
   async function exercise() {
+    if (app.info.stage_trial) return exerciseTrial(app.info.stage_trial);
     expect(app.info.check && !app.info.practice && !app.info.secondary && app.info.workspace_writer &&
       app.info.workspace_changes && !app.info.sample_changes && app.manager?.visible &&
       app.draft && app.changes && !state().entries.length);

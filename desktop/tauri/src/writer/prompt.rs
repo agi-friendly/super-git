@@ -3,10 +3,10 @@ use super::Kind;
 use std::{
     ffi::c_void,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc, Arc,
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
 use tauri::{Manager, WebviewWindow};
 
@@ -66,13 +66,45 @@ extern "C" {
     );
 }
 
-pub(super) fn approve(
-    window: &WebviewWindow,
-    action: Kind,
-    replace: bool,
-    text: String,
-    cancelled: Arc<AtomicBool>,
-) -> bool {
+pub(super) struct Decision<'a> {
+    pub action: Kind,
+    pub replace: bool,
+    pub text: String,
+    pub cancelled: Arc<AtomicBool>,
+    pub deadline: Instant,
+    pub recheck: &'a dyn Fn() -> Result<(), String>,
+}
+
+impl Decision<'_> {
+    // A second question is a new decision, not a continuation of stale
+    // evidence. Keep the original lifetime across both sheets and rechecks.
+    fn ask(&self, mut present: impl FnMut(Question) -> bool) -> bool {
+        let current = || !self.cancelled.load(Ordering::Acquire) && Instant::now() < self.deadline;
+        confirm(self.action, self.replace, |question| {
+            if !current() || (question == Question::Replace && (self.recheck)().is_err()) {
+                return false;
+            }
+            current() && present(question) && current()
+        })
+    }
+}
+
+#[cfg(test)]
+impl Decision<'_> {
+    pub(super) fn simulate(&self, answers: &[bool]) -> bool {
+        let mut choices = answers.iter().copied();
+        let ok = self.ask(|_| choices.next().unwrap_or(false));
+        ok && choices.next().is_none()
+    }
+    pub(super) fn simulate_with(&self, mut ask: impl FnMut(bool) -> bool) -> bool {
+        self.ask(|q| ask(q == Question::Replace))
+    }
+}
+
+pub(super) fn approve(window: &WebviewWindow, decision: Decision<'_>) -> bool {
+    let text = &decision.text;
+    let deadline = decision.deadline;
+    let cancelled = decision.cancelled.clone();
     // SAFETY: Darwin's parameterless thread query. Never block the event loop.
     if unsafe { pthread_main_np() } != 0
         || window.label() != "primary"
@@ -81,11 +113,11 @@ pub(super) fn approve(
     {
         return false;
     }
-    // Both sheets share one upper bound. The host also checks the original
-    // review ticket's remaining lifetime and target before any execution.
-    let deadline = Instant::now() + Duration::from_secs(300);
-    let text = Arc::new(text);
-    confirm(action, replace, |question| {
+    // Compare native window identities only on the main thread. A reused
+    // label must not let a replacement window receive the second question.
+    let original = Arc::new(AtomicUsize::new(0));
+    let text = Arc::new(text.clone());
+    decision.ask(|question| {
         let (sender, receiver) = mpsc::sync_channel(1);
         let answer = Answer {
             cancelled: cancelled.clone(),
@@ -97,10 +129,19 @@ pub(super) fn approve(
         }
         let owner = window.clone();
         let review = text.clone();
+        let held = original.clone();
         let show = move || {
             let Ok(handle) = owner.ns_window() else {
                 return;
             };
+            let id = handle as usize;
+            if id == 0
+                || held
+                    .compare_exchange(0, id, Ordering::AcqRel, Ordering::Acquire)
+                    .is_err_and(|prior| prior != id)
+            {
+                return;
+            }
             let current = owner.get_webview_window("primary");
             if current.and_then(|w| w.ns_window().ok()) != Some(handle) || answer.stopped() {
                 return;
@@ -132,6 +173,38 @@ pub(super) fn approve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn replacement_needs_the_same_review_and_original_deadline() {
+        let stop = Arc::new(AtomicBool::new(false));
+        let mut decision = Decision {
+            action: Kind::Stage,
+            replace: true,
+            text: "sample".into(),
+            cancelled: stop.clone(),
+            deadline: Instant::now() + super::super::TTL,
+            recheck: &|| Err("changed".into()),
+        };
+        let mut asked = 0;
+        assert!(!decision.ask(|_| {
+            asked += 1;
+            true
+        }));
+        assert_eq!(asked, 1);
+        decision.recheck = &|| Ok(());
+        assert!(!decision.ask(|_| {
+            stop.store(true, Ordering::Release);
+            true
+        }));
+        stop.store(false, Ordering::Release);
+        decision.deadline = Instant::now();
+        assert!(!decision.ask(|_| panic!("expired sheet")));
+        decision.deadline = Instant::now() + super::super::TTL;
+        assert!(!decision.simulate(&[true]));
+        decision.replace = false;
+        assert!(!decision.simulate(&[true, true]));
+    }
 
     #[test]
     fn replacing_a_staged_version_requires_both_distinct_answers() {

@@ -189,6 +189,74 @@ is a test substitute. A physical owner sheet, general settings consent,
 cross-platform support and any future write require separate validation.
 Keep the ordinary Windows status and writer gates closed.
 
+## Stage Practice on macOS
+
+Use the signed Writer Lab build and a new, explicit private external
+`SUPER_GIT_DOGFOOD_ROOT`. A checkout-local test root in
+`target/dogfood-root.txt` is also supported. Run the following from
+`desktop/tauri` when manually testing this build.
+
+```sh
+./StagePractice.command
+./StagePractice.command --peer
+```
+
+The first launch creates profile A. Use the second command for profile B
+after A has initialized. Both reopen the same Atlas and Garden examples.
+This launcher accepts no repository, profile, path, message or decision.
+No folder picker is needed. A separate `--setup-only` invocation prepares
+the example without opening a window. Keep the private root and generated
+files together. To start over use a new private external test root.
+
+1. In **Stage Practice A**, Garden is the displayed log and Atlas is the
+   Work Target. Open **Changes → Stage selected files…**. Nothing should
+   be checked. Select only `extra.txt` and choose **Preview Staging**.
+   The patch changes `old` to `new`.
+2. Choose **Request System Confirmation…**. Check the profile, full Atlas
+   path, branch, HEAD, checkout generation, original index, plan, file
+   mode and exact blob IDs. Cancel the native sheet and check that no
+   attempt appeared. Re-select the file and repeat with Return and Escape.
+   For an actual example installation use the explicit **Stage** button.
+3. In **Stage Practice B**, refresh Changes before selecting `map.txt`.
+   Its committed, staged and working versions are `base`, `staged` and
+   `working`. Inspect the existing staged patch in the native sheet.
+   **Continue…** requests a second review. Cancel at this point to keep
+   the original index. To replace the staged version, review again and
+   explicitly choose **Replace and Stage** on the second sheet.
+4. Use **Check Record** and **Verify Result** in the original profile.
+   The other profile may later change the live index, so a historical
+   receipt may become unverifiable. Neither confirmation moves HEAD.
+   Garden, the working files, the staged guide and the untracked note
+   should remain unchanged. This exercise cannot commit, fetch or unstage.
+
+Only eligible modifications of those two tracked Atlas files can be
+selected. Moving a pin to Garden never makes it a staging destination.
+The two sheets share the review’s original five-minute lifetime. A changed
+file, owner, target, policy or shared reservation invalidates the review.
+If either launch encounters a competing lock, wait for the other operation
+to finish. An unresolved installation needs inspection in its original
+profile. Do not reuse an approval or edit the records to force a retry.
+
+The visible Stage pair has its own names, marker and seal. Its hidden
+counterpart always cancels. These checks use new synthetic directories
+and never interact with the desktop or accept an automatic app decision.
+
+```sh
+./StagePractice.command --check
+python3 -IB tests/verify_stage_consent.py
+/usr/bin/clang -fobjc-arc -fblocks -Wall -Werror -framework AppKit tests/verify_writer_keys.m -o "$TMPDIR/verify-writer-keys"
+"$TMPDIR/verify-writer-keys"
+```
+
+The second check uses a native **test binary** to exercise both decisions,
+actual index installation and interrupted-result recovery. The packaged
+app portion checks cancellation and rejects mixed grants. The key test
+requires a private empty TMPDIR and an activation-prohibited process.
+It constructs alerts off screen and uses counting targets in memory.
+AppKit assigns Return to the default Cancel button, so its accessory view
+routes Escape to the same button. Physical mouse, keyboard, focus and
+sheet behavior still require separate manual validation.
+
 ## Staging across profiles
 
 Two generated profiles can pin the same Atlas checkout while viewing
@@ -197,12 +265,11 @@ and journal. An enrollment marker binds the fixture directory, both
 profiles, their markers and both repository and admin directories.
 An invalid enrollment cannot fall back to the single-profile role.
 
-The packaged Writer Lab accepts a pair only in the hidden check mode.
-It opens the two profiles separately, reviews their example changes
-and declines every decision. Only a native test binary can enter the
-paired installation path. No extra argument, renderer response or
-environment variable can approve an operation in a package. Ordinary
-Organizer and Windows retain their existing restrictions.
+The original paired test fixture remains cancellation-only in a package.
+Only the separately issued [Stage Practice](#stage-practice-on-macos)
+fixture can request interactive staging across two profiles. No argument,
+renderer response or environment variable can approve an operation in a
+package. Ordinary Organizer and Windows retain their restrictions.
 
 ### Shared admission
 
@@ -216,7 +283,7 @@ Organizer and Windows retain their existing restrictions.
    The shared lock is dropped before asking the owner. A cancellation at
    this point leaves both journals and Git unchanged. The existing native
    sheet defaults to Cancel and an MM replacement requires both answers.
-3. After a positive test decision, reacquire the exact enrollment, rebuild
+3. After a positive decision, reacquire the exact enrollment, rebuild
    the plan and persist the reservation before the profile Begin. Verify
    the reservation, membership and remaining lifetime before dispatch.
    The existing Stage executor revalidates under Git locks. A competing

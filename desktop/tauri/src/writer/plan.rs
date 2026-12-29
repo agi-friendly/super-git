@@ -16,9 +16,14 @@ pub(super) struct Review {
     pub preview: Preview,
     observed: Observation,
     issued: Instant,
+    stage: Option<stage_practice::Evidence>,
 }
 
 impl Review {
+    pub(super) fn deadline(&self) -> Instant {
+        self.issued + TTL
+    }
+
     #[cfg(test)]
     pub(super) fn expire(&mut self) {
         self.issued -= TTL;
@@ -58,7 +63,14 @@ impl Review {
         validate_location(&writer.profile, &pin.checkout)?;
         let settings = environment::context(&writer.profile, writer.check)?;
         let cancel = writer.cancellation()?;
+        let action = if selection.version == Version::Working {
+            Kind::Stage
+        } else {
+            Kind::Commit
+        };
+        let held = stage_practice::scope(writer, &pin.checkout, action)?;
         let observed = Observation::read(pin, selection, &cancel)?;
+        let stage = stage_practice::evidence(writer, &observed, held)?;
         let comparison = observed.compare(manager, Some(&id), &cancel)?;
         let (action, plan) = match &comparison {
             Comparison::Stage(p) => (Kind::Stage, p.plan_id.clone()),
@@ -114,6 +126,7 @@ impl Review {
             intent,
             preview,
             observed,
+            stage,
             issued: Instant::now(),
         };
         proposal.confirmation()?;
@@ -127,6 +140,9 @@ impl Review {
         }
         validate_location(&writer.profile, &self.intent.checkout)?;
         environment::context(&writer.profile, writer.check)?;
+        if let Some(stage) = &self.stage {
+            stage.recheck(&self.intent.checkout)?;
+        }
         self.observed.bind(m)?;
         self.observed.verify_target()
     }
@@ -140,7 +156,8 @@ impl Review {
             self.intent.id.clone(),
             self.preview.token.clone(),
         )?;
-        if again.intent != self.intent
+        if again.stage.as_ref().map(|s| &s.text) != self.stage.as_ref().map(|s| &s.text)
+            || again.intent != self.intent
             || again.preview != self.preview
             || !self.observed.same(&again.observed)
             || self.issued.elapsed() >= TTL
@@ -166,6 +183,11 @@ impl Review {
         let mut text=format!("{}\n\nWork Target #{}\n{}\nBranch   {}\nHEAD   {}\nIndex   {}\n\nSelected\n{}\n\nReplaces existing staged versions\n{}\n\nStays staged\n{}",
             label,self.observed.pin.id,p.display.target,p.display.branch,p.display.head,self.intent.index,
             names(&p.display.paths),names(&p.overwrites),names(&p.remaining_staged));
+        if let Some(stage) = &self.stage {
+            // Only the system sheet sees this fingerprint. The webview
+            // cannot use it as an authority or choose its own target.
+            text = format!("{}Plan   {}\n\n{}", stage.text, self.intent.plan, text);
+        }
         if let (Some(author), Some(committer), Some(message)) =
             (&p.author, &p.committer, &p.message)
         {

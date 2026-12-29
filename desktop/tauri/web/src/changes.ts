@@ -177,7 +177,11 @@ class ChangesPane {
     private readonly mode: ChangesMode,
     write?: WriterBridge,
     checkCommit = false,
+    trial?: StageTrial,
   ) {
+    if (trial !== undefined && (mode !== "workspace" || !write || (trial !== "A" && trial !== "B"))) {
+      throw Error("Invalid stage trial.");
+    }
     root.classList.add("changes-pane");
     root.setAttribute("aria-label", "Work target changes");
     const heading = changeNode("div", "changes-heading");
@@ -196,7 +200,7 @@ class ChangesPane {
       heading.append(changeNode("span", "changes-readonly", "Read-only sample"));
       this.files.onkeydown = event => this.moveFile(event);
       this.search.addEventListener("compositionend", () => this.renderFiles());
-    } else {
+    } else if (!trial) {
       const source: PreviewSource = mode === "sample" ? { mode, read: window.sg.preview } :
         { mode, read, currentPin: () => this.currentPin(), checkCommit: checkCommit && !write };
       this.preview = new PreviewDialog(source);
@@ -214,7 +218,7 @@ class ChangesPane {
         // an interrupted request may have replaced the index or moved HEAD.
         this.clearSelection();
         await this.refresh();
-      });
+      }, trial);
       heading.append(this.writer.button);
     }
     heading.append(refresh, this.cancel);

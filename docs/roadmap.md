@@ -86,6 +86,9 @@ selected Stage and Commit on generated local examples only. Its internal
 preflight can compare versions in a synthetic ordinary Workspace profile.
 A generated two-profile test covers reservation, non-dispatch, interrupted
 Stage recovery and a later approval in the other profile.
+Stage Practice provides a manual macOS exercise for two generated
+profiles and a fixed set of Atlas files. Physical consent remains a
+separate acceptance check.
 Enabling general writes still requires native policy and owner confirmation,
 durable attempt recovery and independent platform verification.
 Committed Files and Details now use verified rows. Blame covers the
