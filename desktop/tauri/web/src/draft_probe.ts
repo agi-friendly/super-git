@@ -14,6 +14,7 @@ async function checkDraft(app: LogApp, restart: boolean) {
   async function click(selector: string) {
     control(selector).click();
     await app.draft?.settled();
+    await app.draftPins?.settled();
     await app.settled();
     expect(!app.evidence().error && ui("failure").hidden, "workspace saved");
   }
@@ -85,10 +86,60 @@ async function checkDraft(app: LogApp, restart: boolean) {
   await click("#draft-close");
   await click("#draft-confirm");
   expect(!app.draft.isOpen && app.workspace?.viewing === linked.id, "drop edits only");
+
+  // Review the linked commit while the destination is outside this space.
+  // Preserve its original card through both target switches and restart.
+  const dialog = ui<HTMLDialogElement>("draft-pin-dialog");
+  let reference: string | undefined;
+  let referenceSha: string | undefined;
+  if (app.info.manager_branches || app.info.selected_files) {
+    expect(!app.info.bookmarks && !app.draftPins && !dialog &&
+      !ui("draft-pin-save") && !ui("draft-pin-list"), "isolated role");
+  } else {
+    const source = app.evidence();
+    const layout = app.workspace.revision;
+    expect(app.info.bookmarks && app.draftPins && source.repo === linked.id &&
+      linked.family !== map.family && source.scope === "HEAD" && source.active &&
+      source.active === app.history.head && source.selected.length === 1, "reference source");
+    if (!restart) {
+      await click("#draft-pin-save");
+      const preview = dialog.textContent ?? "";
+      expect(dialog.open && preview.includes(source.active) && preview.includes("review-1") &&
+        preview.includes("Map 1k") && preview.includes(head) && preview.includes("Outside tabs") &&
+        preview.includes("<draft>") && !dialog.querySelector("draft"),
+        "preview exact source and saved draft");
+      await click("#draft-pin-close");
+      await click("#draft-pin-list");
+      expect(dialog.open && !dialog.querySelector(".draft-pin-row") &&
+        ui("draft-pin-message").textContent === "No draft pins.", "preview did not attach");
+      await click("#draft-pin-close");
+      await click("#draft-pin-save");
+      await click("#draft-pin-confirm");
+    } else {
+      await click("#draft-pin-list");
+    }
+    const cards = dialog.querySelectorAll<HTMLElement>(".draft-pin-row[data-id]");
+    const card = cards[0];
+    expect(dialog.open && cards.length === 1 && card.dataset.id && card.textContent?.includes(source.active) &&
+      card.textContent.includes("review-1") && card.textContent.includes("Map 1k") &&
+      card.querySelector(".draft-pin-go:enabled"), "reference on original draft");
+    reference = card.dataset.id;
+    referenceSha = source.active;
+    await click(restart ? ".draft-pin-go" : "#draft-pin-close");
+    expect(!dialog.open && JSON.stringify(app.evidence()) === JSON.stringify(source) &&
+      app.workspace.target === map.id && app.workspace.revision === layout, "reference kept source and target");
+  }
   managerStage("draft-return");
   await space(day.id);
   managerStage("draft-linked");
   await pin(linked.id);
+  if (reference) {
+    await click("#draft-pin-list");
+    const card = control(".draft-pin-row");
+    expect(dialog.open && card.dataset.id === reference && card.querySelector(".draft-pin-go:disabled") &&
+      card.textContent?.includes("Other target") && card.textContent.includes("Map 1k"), "reference did not follow target");
+    await click("#draft-pin-close");
+  }
   await click("#show-draft");
   expect(message() !== field && !message().value &&
     control(".draft-target").textContent?.includes("Different from Viewing"), "separate editor");
@@ -105,9 +156,35 @@ async function checkDraft(app: LogApp, restart: boolean) {
   await click("#draft-close");
   managerStage("draft-repin");
   await pin(map.id);
+  if (reference && restart) {
+    await click("#draft-pin-list");
+    const card = control(".draft-pin-row");
+    expect(dialog.open && card.dataset.id === reference &&
+      card.querySelector(".draft-pin-go:disabled"), "different viewing checkout");
+    await click(".draft-pin-remove");
+    expect(!dialog.querySelector(".draft-pin-row") &&
+      ui("draft-pin-message").textContent?.includes("Pin removed"), "remove only reference");
+    await click("#draft-pin-close");
+  }
   managerStage("draft-reopen");
   await click("#show-draft");
   expect(message().value === sample && !document.querySelector("#draft-editor draft"), "exact pinned text");
+  if (referenceSha) {
+    // Display references while editing without changing a byte of unsaved
+    // text or moving the caret. Removal must also be visible in this view.
+    const local = "  임시 수정\n" + sample;
+    edit(local);
+    message().setSelectionRange(3, 5);
+    await click("#draft-show-pins");
+    const refs = control("#draft-references");
+    expect(restart ? refs.textContent === "No active references for this saved draft." :
+      refs.querySelector(".draft-reference code")?.textContent === referenceSha &&
+      refs.textContent?.includes("review-1"), "references inside draft");
+    expect(message().value === local && message().selectionStart === 3 && message().selectionEnd === 5,
+      "draft caret and unsaved text");
+    edit(sample);
+    expect(refs.hidden && !refs.textContent, "invalidate draft references");
+  }
   await click("#draft-close");
   const after = app.evidence();
   expect(!app.draft.isOpen && app.workspace?.viewing === map.id && app.workspace.target === map.id &&

@@ -171,22 +171,51 @@ is a mutation approval.
 
 ### Commit bookmarks
 
-The standard primary Organizer exposes a typed, profile-only bookmark
-command. The renderer passes a native page ticket and row for Save and
-Visit, an opaque ID for Visit and Remove, and an independent bookmark
-revision for changes and visits. List and Remove need no repository read.
-The host checks active layout and window generation around the existing
-bounded Linked Work **row** inspection. The saved-location scan is never
-used. Visiting returns a validation result for an already loaded row.
-The renderer can select that row without a new checkout or history grant.
+The standard primary Organizer exposes one typed, profile-only bookmark
+command. Save, Visit and Retention pass a native page ticket and row.
+Visit, Retention and Remove identify the saved record by opaque ID.
+Changes and visits require an independent bookmark revision. The host
+checks active layout and window generation around the existing bounded
+Linked Work **row** inspection. Visiting can move to a verified loaded
+row. Editing the period cannot navigate. List and Remove need no Git read.
 
-An optional versioned section holds a checksum, the observed UTC floor,
-opaque record IDs, exact scope, checkout branch, full SHA, grant binding
-digest and timestamps. The private profile lock and atomic replacement
-also protect these records. A malformed section blocks bookmark operations
-independently of saved messages. Bookmark changes leave the layout revision
-and reading hints alone. An explicit successful visit then uses ordinary
-single-row selection and its usual reading hint.
+The optional section records a checksum, the observed UTC floor, opaque
+IDs, exact scope, checkout branch, full SHA, grant binding digest and
+timestamps. Version 1 retains its original serialization and 24-hour rule
+until an explicit period or preference edit. Version 2 records the default
+and each mark's independent period. An omitted per-record duration means
+24 hours in either version. Only an explicit indefinite period can pair
+with a null expiry. The native host computes every finite deadline.
+
+One locked profile replacement commits an edit and its optional default
+change together. Existing marks never inherit a changed default. A malformed
+section blocks bookmark operations independently of saved messages.
+Bookmark changes leave the layout revision and reading hints alone.
+An explicit successful visit uses ordinary single-row selection and its
+usual reading hint.
+
+### Draft references
+
+The existing primary bookmark channel also accepts explicit draft pin
+requests. The two lists share the clock and the private profile transaction.
+Version 3 adds a separate pin revision and a bounded list of references.
+Ordinary bookmark defaults and revisions do not change on pin operations.
+Versions 1 and 2 keep their previous encodings until the first pin.
+
+A renderer supplies an existing page ticket, row number and the editor
+token from a fresh draft preview. Target slot and layout revision are
+equality checks against the current native pin. The host checks the
+loaded row and separately reads the pinned member's metadata, with
+the same Organizer-to-window lock order around both worker calls.
+An explicit attachment creates a per-draft UUID in the same atomic
+replacement as its first reference. The original edit token excludes
+this ID, so attaching cannot change the message editor revision. Ordinary
+edits retain the UUID. Discard and changed-basis restore end that association.
+
+The draft editor reads a temporary list on request and compares the saved
+draft token before and after that read. It never replaces the message with
+a refreshed copy. The editor cannot navigate to a source. The separate
+list can locate a currently loaded source only after another live check.
 
 ### Reference positions and tab comparisons
 

@@ -56,6 +56,7 @@ class LogApp {
   readonly combined: CombinedPane | null;
   readonly links: LinkedWork | null;
   readonly bookmarks?: CommitBookmarks;
+  readonly draftPins?: DraftPins;
   private destination: WorkspaceSnapshot | null = null;
   readonly draft: DraftEditor | null;
   private columnError = "";
@@ -114,11 +115,13 @@ class LogApp {
       check: info.check,
     }, this.workspace?.columns);
     if (info.bookmarks && this.workspace && !info.secondary && supportsActionPalette(info)) {
-      this.bookmarks = new CommitBookmarks(this.history, () => this.workspace, window.sg.bookmarks, index => {
+      const reveal = (index: number) => {
         this.history.select(index);
         this.reveal(index);
         this.grid.focus({preventScroll:true});
-      });
+      };
+      this.bookmarks = new CommitBookmarks(this.history, () => this.workspace, window.sg.bookmarks, reveal);
+      this.draftPins = new DraftPins(this.history, () => this.workspace, window.sg.draftPins, window.sg.draft, reveal);
     }
     this.signals = new LogSignals(this.history, {
       checkpoints: info.native_signals ? "profile" : "off",
@@ -178,7 +181,7 @@ class LogApp {
       await this.settled();
     }) : null;
     this.draft = this.workspace && !info.secondary ?
-      new DraftEditor(ui<HTMLDialogElement>("draft-editor"), () => this.workspace, window.sg.draft) : null;
+      new DraftEditor(ui<HTMLDialogElement>("draft-editor"), () => this.workspace, window.sg.draft, this.draftPins) : null;
     ui("show-draft").onclick = () => {
       if (this.manager?.visible || ui<HTMLButtonElement>("manager-toggle").disabled ||
           !ui("change-view").hidden || this.history.busy) return;
@@ -200,6 +203,7 @@ class LogApp {
       document.querySelector("main")!.inert = true;
       ui("repos").inert = true;
       this.bookmarks?.refresh();
+      this.draftPins?.refresh();
       ui<HTMLButtonElement>("manager-toggle").disabled = true;
       ui("show-draft").hidden = true;
       ui("show-overview").hidden = true;
@@ -326,6 +330,7 @@ class LogApp {
 
   private updateChanges() {
     this.bookmarks?.refresh();
+    this.draftPins?.refresh();
     const comparing = !!this.combined?.visible;
     ui("show-overview").hidden = comparing || this.info.sealed_changes || !this.workspace?.tabs.length ||
       !!this.manager?.visible || !ui("change-view").hidden;
@@ -426,6 +431,7 @@ class LogApp {
       fixedExamples: this.info.sealed_changes ? "changes" : this.info.fetch_example ? "fetch" : undefined,
       work: visible => {
         this.bookmarks?.refresh();
+        this.draftPins?.refresh();
         if (!visible) { if (this.fetchReview) this.fetchReview.button.hidden = true; ui("show-overview").hidden = true; ui("show-combined").hidden = true; ui("show-changes").hidden = true; ui("show-draft").hidden = true; }
         else this.updateChanges();
         if (!visible) {

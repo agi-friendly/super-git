@@ -350,6 +350,22 @@ impl View {
                 bookmarks::publish(model, &request, None)
             });
         };
+        // Renderer coordinates may reject a changed target, never choose a
+        // different grant. A Work Target can be outside the open tabs.
+        let draft_target = if let Some((revision, id, _)) = request.pin_target() {
+            if layout.revision != revision
+                || layout.target != Some(id)
+                || !layout
+                    .entries
+                    .iter()
+                    .any(|entry| entry.id == id && entry.available)
+            {
+                return Err(INVALID.into());
+            }
+            layout.target
+        } else {
+            None
+        };
         let (job, anchor, read_generation) = manager.with_layout(layout.revision, |_| {
             let mut w = self.review_state(key)?;
             let anchor = w.navigation.anchor(&row.ticket, row.row)?;
@@ -380,12 +396,13 @@ impl View {
             }
             Ok(())
         };
-        let (proof, check, output) = {
+        let target = draft_target.map(|id| manager.grant(id)).transpose()?;
+        let (proof, check, output, observed) = {
             // A page can be replaced while waiting for the window's worker.
             // Resolve the original ticket on both sides of the isolated read.
             let _permit = self.worker.lock().map_err(|_| CANCELED)?;
             let (proof, check) =
-                manager.with_bookmark_row(layout.revision, anchor.repo, |model| {
+                manager.with_bookmark_row(layout.revision, anchor.repo, draft_target, |model| {
                     let w = self.review_state(key)?;
                     validate(&w)?;
                     let checkout = model.entry(anchor.repo).ok_or(INVALID)?;
@@ -397,9 +414,26 @@ impl View {
             let output = worker::link(&source, &check, &job.cancel).map_err(|_| {
                 "Cannot verify this bookmark in the loaded history. Reload the original log."
             })?;
-            (proof, check, output)
+            let observed = if let Some(grant) = target {
+                // Never dispatch another worker after the owner, tab,
+                // draft or layout has already changed.
+                manager.with_bookmark_row(layout.revision, anchor.repo, draft_target, |model| {
+                    let w = self.review_state(key)?;
+                    validate(&w)?;
+                    let (.., id, token) = request.pin_target().ok_or(INVALID)?;
+                    model.check_pin_token(id, token)
+                })?;
+                let rows = worker::catalog(&grant.source, &job.cancel)?;
+                let [repo] = rows.as_slice() else {
+                    return Err(INVALID.into());
+                };
+                Some(repo.clone())
+            } else {
+                None
+            };
+            (proof, check, output, observed)
         };
-        manager.with_bookmark_row(layout.revision, anchor.repo, |model| {
+        manager.with_bookmark_row(layout.revision, anchor.repo, draft_target, |model| {
             let mut w = self.review_state(key)?;
             w.reviews.bookmarks.complete(&job)?;
             validate(&w)?;
@@ -409,7 +443,10 @@ impl View {
             if proof != Key::new(&anchor, entry)? {
                 return Err(INVALID.into());
             }
-            bookmarks::publish(model, &request, Some(proof))
+            match observed {
+                Some(target) => bookmarks::publish_pin(model, &request, proof, &target),
+                None => bookmarks::publish(model, &request, Some(proof)),
+            }
         })
     }
 

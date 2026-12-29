@@ -554,6 +554,7 @@ impl Organizer {
         &self,
         revision: u64,
         repo: usize,
+        draft_target: Option<usize>,
         check: impl FnOnce(&mut Workspace) -> Result<T, String>,
     ) -> Result<T, String> {
         let mut state = self.lock()?;
@@ -562,6 +563,11 @@ impl Organizer {
             || snapshot.viewing != Some(repo)
             || !snapshot.tabs.contains(&repo)
             || matches!(state.checks.get(&repo), Some(Err(_)))
+            || draft_target.is_some_and(|target| {
+                state.draft.is_some()
+                    || snapshot.target != Some(target)
+                    || matches!(state.checks.get(&target), Some(Err(_)))
+            })
         {
             return Err(STALE.into());
         }

@@ -135,39 +135,78 @@ A changed log context invalidates a pending choice.
 
 ## Commit bookmarks
 
-In the standard primary **Organizer** or **Manager Practice** window,
-select one loaded Work commit and click **Bookmark**. The profile saves
-it for 24 hours. **Bookmarks…** shows its source, exact scope, full ID
-and expiry. Hover over the label for the original save time. **Remove**
-only removes the local record. The limit is 128 records, including expired
-ones. Repeating a save does not extend the deadline. To start a new
-period, remove the old record and explicitly save again.
+In the primary window of the standard **Organizer** or **Manager Practice**,
+select one loaded Work commit and click **Bookmark**. The initial period is
+24 hours. Open **Bookmarks…** to see the default for new saves and each
+record's checkout, scope, full commit ID and expiry.
 
-To revisit a commit, return to its original checkout and log scope. Load
-the exact row, then choose **Verify & Go**. This checks the loaded page
-again before moving the selection. It cannot fetch, switch a branch,
-open a sibling checkout or scan other histories. A different checkout
-with the same commit is still a different source. The stored ID is not a
-grant. A stale or unavailable row requires a fresh log. The list can still
-remove an unavailable record.
+To change one bookmark, load its commit in the original checkout and log
+scope. Click **Change period…**, choose **24 hours**, **3 days**, **7 days**,
+**30 days** or **Keep forever**, then **Apply**. The preview shows the
+original save time and the resulting expiry in UTC. Each day is exactly
+24 hours from the original save. For example, changing a two-day-old
+bookmark to seven days leaves five days. A period that has already
+elapsed is unavailable.
 
-- A local branch viewed through HEAD can advance while the bookmarked
-  commit remains in the newly verified page on that branch. Detached
-  HEAD, named refs and All Commits require the original snapshot.
-- The native host uses UTC and elapsed time. A detected clock rollback
-  blocks existing records. A bookmark stops working at its original
-  deadline. It may remain listed as expired until explicitly removed.
-  An offline app cannot detect every clock change while closed.
-- Return remains a temporary jump back. A reading hint still follows
-  the latest single selection. Bookmarks do not pin a target, attach
-  anything to a draft, mark a link or advance a checkpoint. F3 still
-  finds the next match. Standalone and secondary logs, Combined and
-  separate trial roles have no bookmark action.
+Check **Set as default for new bookmarks** before applying to use the same
+period for future saves. You can keep the current period and change only
+the default. Other bookmarks keep their own deadlines. Duplicate saves,
+visits, reloads and restarts never extend them. **Remove** only removes
+the local record. Expired records still count toward the limit of 128.
 
-The current build reads older Organizer profiles without bookmarks.
-The first save adds a profile section that older builds may reject even
-after the last removal. Use separate, closed disposable profile copies
-for compatibility checks. No automatic migration is performed.
+**Verify & Go** rechecks a loaded row before selecting it. Both navigation
+and period changes require the original source and fresh page verification.
+A different checkout with the same commit is a different source. Neither
+action can fetch, change branches, open a sibling or scan other histories.
+
+- A local branch viewed through HEAD can advance while the commit remains
+  in the newly verified page on that branch. Detached HEAD, named refs
+  and All Commits require the original snapshot.
+- An expired or clock-blocked record cannot be renewed. **Keep forever**
+  removes the deadline only. A detected UTC reversal also blocks these
+  records. Offline checks cannot detect every clock change.
+- Return, reading hints, pinned targets, drafts, links, checkpoints and
+  F3 keep their existing behavior. Standalone and secondary logs, Combined
+  and separate trial roles have no bookmark action.
+
+The current build reads older profiles with or without 24-hour bookmarks.
+The first explicit period or default change upgrades the bookmark section
+to version 2. An older app may reject it even after the last removal.
+For rollback, keep a separate closed copy from before the change.
+
+## Pin to Draft
+
+Use the primary window of the standard **Organizer** or **Manager Practice**.
+Save a nonblank message in **Draft** for the pinned Work Target. You can
+then switch to another tab or space, even one without the target.
+
+1. Select one loaded commit in Work and click **Pin to Draft…**.
+2. Check the source checkout, scope and full commit ID against the target
+   folder, branch, HEAD and saved message excerpt. Close to cancel or
+   click **Pin for 24 hours** to attach a local reference.
+3. In the message editor, **Show pins** reads the active references for
+   this saved draft. It leaves unsaved text and the selection alone. Edits
+   or the first expiry hide the displayed snapshot. Read it again as needed.
+4. **Draft Pins…** lists all local references. To use **Verify & Go**,
+   return to the original target and load the exact source row in its
+   original scope. **Remove** deletes just that reference.
+
+Each reference lasts 24 hours from the first pin. Editing, reopening,
+repeating a pin or changing the Bookmark default never moves the deadline.
+This first version has a separate 64-reference limit including expired
+and unavailable records. It has no period setting. A clock reversal can
+block a pin just as it can a bookmark.
+
+Saving new text in the same draft keeps the references. Discarding and
+recreating the message, or explicitly restoring it on a changed branch or
+HEAD, leaves the old pins unavailable. They remain removable. Pinning a
+commit never inserts text, changes Work Target, adds a Linked Work entry
+or grants access to another log. The standard build has no commit action.
+
+**Compatibility.** Before a first pin keep a closed profile copy for
+rollback. Pinning adds an identity to the saved draft. Older builds can
+refuse the **entire profile**, even after the last pin is removed. Keep
+the two profiles separate.
 
 ## Selected Files in macOS Practice
 

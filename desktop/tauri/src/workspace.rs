@@ -269,6 +269,33 @@ impl Workspace {
     ) -> Result<(), String> {
         let mut next = self.state.clone();
         next.bookmarks = Some(bookmarks.encode()?);
+        self.persist_bookmarks(next)
+    }
+
+    pub(crate) fn draft_owner(&self, target: usize) -> Option<&str> {
+        self.state.drafts.reference_id(target)
+    }
+
+    pub(crate) fn check_pin_token(&self, target: usize, token: &str) -> Result<(), String> {
+        self.state
+            .drafts
+            .check_reference_token(target, self.entry(target).ok_or(STALE)?, token)
+    }
+
+    // Identity allocation and the first reference must either both reach
+    // disk or both remain unpublished. The text and edit counter stay put.
+    pub(crate) fn attach_reference(
+        &mut self,
+        target: usize,
+        attach: impl FnOnce(String) -> Result<crate::bookmarks::Bookmarks, String>,
+    ) -> Result<(), String> {
+        let mut next = self.state.clone();
+        let owner = next.drafts.ensure_reference_id(target)?;
+        next.bookmarks = Some(attach(owner)?.encode()?);
+        self.persist_bookmarks(next)
+    }
+
+    fn persist_bookmarks(&mut self, next: State) -> Result<(), String> {
         // A failed clock-floor write can leave the durable result uncertain.
         // Refuse further bookmark responses until a fresh open verifies it.
         self.persist(next).inspect_err(|_| {

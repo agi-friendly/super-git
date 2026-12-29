@@ -1,0 +1,29 @@
+#draft-pin-dialog {
+  width: min(790px, 94vw); max-height: 85vh; padding: 0; color: var(--text);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+}
+#draft-pin-dialog::backdrop { background: rgb(0 0 0 / .2); }
+#draft-pin-bar, .draft-pin-row {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+#draft-pin-bar { background: var(--toolbar); }
+#draft-pin-close { margin-left: auto; }
+#draft-pin-message { padding: 10px 14px; }
+#draft-pin-rows {
+  margin: 0; border: 0; padding: 0; min-width: 0; max-height: 60vh;
+  overflow: auto; overscroll-behavior: contain;
+}
+#draft-pin-rows > div { padding: 8px 14px; }
+#draft-pin-rows code { display: block; font: 12px/1.6 var(--mono); color: var(--muted); }
+#draft-pin-rows div { flex-basis: 100%; overflow-wrap: anywhere; }
+#draft-pin-confirm { margin: 8px 14px 14px; }
+.draft-pin-row span { color: var(--muted); font-size: 12px; flex: 1; }
+.draft-pin-row:not([data-status="saved"]) span { color: var(--alert); }
+
+#draft-references {
+  max-height: 20vh; min-width: 0; overflow: auto; overscroll-behavior: contain;
+  overflow-wrap: anywhere; font-size: 12px; color: var(--muted);
+}
+.draft-reference { border-top: 1px solid var(--line); padding-block: 6px; }
+.draft-reference code { display: block; color: var(--text); font: 12px/1.5 var(--mono); }
