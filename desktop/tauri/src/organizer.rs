@@ -836,7 +836,7 @@ impl Organizer {
         revision: u64,
         generation: u64,
         request: Request,
-        #[cfg(windows)] window: Option<&tauri::WebviewWindow>,
+        #[cfg(any(windows, target_os = "macos"))] window: Option<&tauri::WebviewWindow>,
     ) -> Result<Response, String> {
         #[cfg(windows)]
         let finder;
@@ -897,7 +897,7 @@ impl Organizer {
         #[cfg(target_os = "macos")]
         let outcome = match &request {
             Request::MainOnly { action } => {
-                self.prepare_direct(action, direct, &cancel, key, revision)
+                self.prepare_direct(action, direct, &cancel, key, revision, window)
             }
             _ if self.direct_check() => Err(INVALID.into()),
             _ => self.prepare(
@@ -1200,7 +1200,7 @@ mod tests {
                 0,
                 generation,
                 Request::Verify {},
-                #[cfg(windows)]
+                #[cfg(any(windows, target_os = "macos"))]
                 None,
             )
         };

@@ -372,7 +372,7 @@ async fn organize(
             revision,
             generation,
             request,
-            #[cfg(windows)]
+            #[cfg(any(windows, target_os = "macos"))]
             Some(&window),
         )
     })

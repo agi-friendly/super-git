@@ -74,6 +74,7 @@ fn main() {
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         build_panel("src/patch_export/picker.m", "patch-save.o");
+        build_panel("native/MainPicker.m", "main-picker.o");
         if cfg!(feature = "fetch-practice") {
             build_panel("native/FetchConsent.m", "fetch-consent.o");
         }

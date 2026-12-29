@@ -95,20 +95,24 @@ class MainOnly {
     // Never race a profile save with a dismissal. All other operations
     // can be discarded even when the native response has yet to arrive.
     if (!this.active || this.saving || this.pending === "dismiss") return;
+    const prior = this.settled;
     ++this.generation;
     this.clearLifetime();
     this.pending = "dismiss";
     this.state = undefined;
     this.render();
-    this.settled = this.cancel().then(() => {
+    // Even a failed cancel can return before the native sheet has retired.
+    // Keep retry locked until both replies arrive, and discard the old choice.
+    this.settled = Promise.allSettled([this.cancel(), prior]).then(results => {
       this.pending = undefined;
+      if (results.some(result => result.status === "rejected")) {
+        this.render("Could not confirm cancellation. Close again or restart Organizer.");
+        return;
+      }
       this.dialog.close();
       this.dialog.replaceChildren();
       if (this.trigger?.isConnected) this.trigger.focus({ preventScroll: true });
       this.trigger = undefined;
-    }, () => {
-      this.pending = undefined;
-      this.render("Could not confirm cancellation. Close again or restart Organizer.");
     });
   }
 
@@ -144,7 +148,7 @@ class MainOnly {
       if (timed) {
         const ms = timed.remainingMs;
         if (!Number.isInteger(ms) || ms <= 0 || ms > 300_000) throw Error();
-        // The OS picker can stay open indefinitely before consent. Start
+        // The OS picker has a separate deadline before consent. Start
         // the display clock on the first native reply, then only shorten it.
         const elapsed = prior?.elapsed ?? bookmarkTimer();
         const now = elapsed();

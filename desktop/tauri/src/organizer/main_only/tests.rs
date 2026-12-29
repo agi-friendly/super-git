@@ -69,7 +69,7 @@ fn only_the_exact_main_window_owns_an_unexpired_review() {
         action: Action::List {},
     };
     assert_eq!(
-        manager.handle(&view, &owner, 0, 1, list()).is_ok(),
+        manager.handle(&view, &owner, 0, 1, list(), None).is_ok(),
         crate::STANDARD_ORGANIZER
     );
     if !crate::STANDARD_ORGANIZER {
@@ -133,14 +133,20 @@ fn only_the_exact_main_window_owns_an_unexpired_review() {
             token: "ticket".into(),
         },
     };
-    assert!(manager.handle(&view, &owner, 0, 2, wrong).is_err());
+    assert!(manager.handle(&view, &owner, 0, 2, wrong, None).is_err());
     assert!(manager.lock().unwrap().direct.is_none());
-    assert!(manager.handle(&view, &owner, 0, 3, approve()).is_err());
+    assert!(manager
+        .handle(&view, &owner, 0, 3, approve(), None)
+        .is_err());
     manager.lock().unwrap().direct = Some(review());
     manager.cancel(&view, &owner, 4).unwrap();
-    assert!(manager.handle(&view, &owner, 0, 5, approve()).is_err());
+    assert!(manager
+        .handle(&view, &owner, 0, 5, approve(), None)
+        .is_err());
     manager.lock().unwrap().direct = Some(review());
-    assert!(manager.handle(&view, &owner, 1, 6, approve()).is_err());
+    assert!(manager
+        .handle(&view, &owner, 1, 6, approve(), None)
+        .is_err());
     assert!(manager.lock().unwrap().direct.is_none());
     manager.lock().unwrap().direct = Some(review());
     manager.reset().unwrap();

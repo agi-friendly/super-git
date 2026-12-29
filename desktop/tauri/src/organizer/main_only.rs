@@ -1,5 +1,6 @@
 //! Reading one main is a separate, user-selected operation. Neither a saved
 //! path nor failure to register a family can initiate a filesystem read here.
+mod picker;
 #[cfg(test)]
 mod tests;
 use super::primary_common::*;
@@ -15,7 +16,10 @@ use std::{
     fs::File,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Instant,
 };
 use super_git_core::git::log::{
@@ -216,13 +220,19 @@ impl Organizer {
     fn pick_main(
         &self,
         saved: Option<&MainRecord>,
-        cancel: &AtomicBool,
+        cancel: &Arc<AtomicBool>,
+        window: Option<&tauri::WebviewWindow>,
     ) -> Result<Option<(PathBuf, File)>, String> {
         let _picker = self.picker.try_lock().map_err(|_| BUSY)?;
         if cancel.load(Ordering::Acquire) {
             return Err(STALE.into());
         }
-        let Some(path) = proposal::choose_main()? else {
+        let choice = if self.direct_check() {
+            proposal::choose_main()?
+        } else {
+            picker::choose(window, cancel.clone())?
+        };
+        let Some(path) = choice else {
             return Ok(None);
         };
         if cancel.load(Ordering::Acquire) {
@@ -241,7 +251,12 @@ impl Organizer {
         if cancel.load(Ordering::Acquire) {
             return Err(STALE.into());
         }
-        if !proposal::confirm_main(spelling)? {
+        let accepted = if self.direct_check() {
+            proposal::confirm_main(spelling)?
+        } else {
+            picker::confirm(window, &path, exact, cancel.clone())?
+        };
+        if !accepted {
             return Ok(None);
         }
         if cancel.load(Ordering::Acquire) {
@@ -255,9 +270,10 @@ impl Organizer {
         &self,
         action: &Action,
         prior: Option<Box<Session>>,
-        cancel: &AtomicBool,
+        cancel: &Arc<AtomicBool>,
         owner: &str,
         revision: u64,
+        window: Option<&tauri::WebviewWindow>,
     ) -> Result<Prepared, String> {
         if !self.direct_main() || owner.is_empty() || cancel.load(Ordering::Acquire) {
             return Err(INVALID.into());
@@ -275,7 +291,7 @@ impl Organizer {
             Action::Forget {} if saved.is_some() => return finish(PreparedRead::Forget),
             Action::Pick {} => {
                 drop(prior);
-                let Some((path, held)) = self.pick_main(saved.as_ref(), cancel)? else {
+                let Some((path, held)) = self.pick_main(saved.as_ref(), cancel, window)? else {
                     return finish(PreparedRead::List);
                 };
                 let expires = Instant::now() + TTL;

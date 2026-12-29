@@ -88,11 +88,11 @@ function harness() {
   const reply = (primary = {}, revision = 1) => responses.push(() => ({
     workspace: { revision }, proposal: null, primary: { saved: [], review: null, log: null, ...primary },
   }));
-  function direct() {
+  function direct(dismiss = sg.dismiss) {
     return new MainOnly(action => {
       calls.push(JSON.parse(JSON.stringify(action)));
       return Promise.resolve().then(responses.shift());
-    }, sg.dismiss);
+    }, dismiss);
   }
   const host = state => LogApp.prototype.managerHost.call(state);
   return { calls, responses, document, root, find, reply, advance, events, timers, direct, canReadMain, mainReply, host,
@@ -520,9 +520,9 @@ const emptyMain = { saved: null, review: null, offer: null, log: null };
 const mainRecord = { ...emptyMain, saved: item };
 const initialMain = { ...mainRecord, log: { ...page, total: 1, more: false } };
 
-async function mainDialog(first = emptyMain) {
+async function mainDialog(first = emptyMain, dismiss) {
   const h = harness();
-  const app = h.direct();
+  const app = h.direct(dismiss);
   const trigger = h.document.createElement("button");
   trigger.isConnected = true;
   h.responses.push(() => first);
@@ -590,15 +590,52 @@ test("ordinary close invalidates a pending pick and a later reply cannot overwri
   await Promise.resolve();
   const late = app.settled;
   app.close();
+  await Promise.resolve();
+  assert.equal(app.active, true); // wait for the native picker to retire
+  app.open(trigger);
+  assert.deepEqual(h.calls, [{kind:"list"}, {kind:"pick"}, "dismiss"]);
+  finish(initialMain);
+  await late;
   await app.settled;
+  assert.equal(app.active, false);
+  assert.equal(h.find(".primary-list"), undefined);
   h.responses.push(() => emptyMain);
   app.open(trigger);
   await app.settled;
-  finish(initialMain);
-  await late;
   assert.deepEqual(h.calls, [{kind:"list"}, {kind:"pick"}, "dismiss", {kind:"list"}]);
   assert.equal(h.find(".primary-list"), undefined);
   assert.equal(h.find(".primary-summary"), undefined);
+});
+
+test("a failed dismissal cannot free the dialog while its native choice is still pending", async () => {
+  let attempts = 0, finish;
+  const {h, app, trigger} = await mainDialog(mainRecord, async () => {
+    if (++attempts === 1) throw Error("dismiss failed");
+  });
+  h.responses.push(() => new Promise(resolve => { finish = resolve; }));
+  h.find("#main-only-pick").click();
+  await Promise.resolve();
+  app.close();
+  // Let the rejected cancellation reach the view before the picker returns.
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.find("#main-only-close").disabled, true);
+  app.close();
+  app.open(trigger);
+  assert.equal(attempts, 1);
+  assert.equal(app.active, true);
+  finish(initialMain);
+  await app.settled;
+  assert.match(h.find(".mgr-alert").textContent, /Could not confirm cancellation/);
+  assert.equal(h.find(".primary-list"), undefined);
+  app.close();
+  await app.settled;
+  assert.equal(attempts, 2);
+  assert.equal(app.active, false);
+  h.responses.push(() => mainRecord);
+  app.open(trigger);
+  await app.settled;
+  assert.deepEqual(h.calls, [{kind:"list"}, {kind:"pick"}, {kind:"list"}]);
+  assert.equal(h.find("#main-only-pick").textContent, "Reopen Main Folder…");
 });
 
 test("ordinary 10,001 rows require explicit paging and oldest contains the one real final row", async () => {

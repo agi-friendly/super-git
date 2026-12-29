@@ -447,9 +447,11 @@ In the standard **Organizer** window, use **Read Main Only…** beside
 verify a linked folder. A failed family check never starts this operation.
 
 1. Choose **Choose Main Folder…** and select the main checkout itself.
-   Read the exact directory and scope in the separate macOS confirmation.
-   Cancel is the default. The selection and directory handle must still
-   agree when you choose **Read Main Only**.
+   The chooser opens in the active Organizer window. Check the exact
+   directory and scope in the separate macOS confirmation sheet. Return
+   cancels by default. Each sheet has a five-minute deadline. If you close
+   a pending review, wait for dismissal before retrying. The selection and
+   directory handle must still agree when you choose **Read Main Only**.
 2. Check the name, path, branch and full HEAD. Each linked admin name
    is marked **⚠ Unverified**. A lock marker can protect an offline
    checkout. No linked folder is opened or diagnosed.

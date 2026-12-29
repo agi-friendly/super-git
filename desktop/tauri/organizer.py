@@ -406,10 +406,6 @@ def launch(profile, expected, check, home, app, *, timing=False, fixture=None, r
             env.update(SG_CHANGES_MODE="fixture", SG_CHANGES_HOME=str(profile.parent / "home"),
                        SG_CHANGES_XDG=str(profile.parent / "xdg"))
         else:
-            if app == practice.APP:
-                # Keep workspace settings coordinates out of the panel process.
-                import primary_picker
-                primary = primary_picker.Picker(home, env.copy())
             changes_settings(env, os.environ)
     if timing:
         if not check or expected is None or app != practice.APP:

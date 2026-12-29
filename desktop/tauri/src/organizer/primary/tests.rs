@@ -123,7 +123,7 @@ fn expired_wrong_kind_and_dismissed_reviews_cannot_register_or_become_pages() {
         manager.lock().unwrap().primary = Some(issue());
         seq += 1;
         let request = super::super::Request::Primary { action };
-        assert!(manager.handle(&view, &key, 0, seq, request).is_err());
+        assert!(manager.handle(&view, &key, 0, seq, request, None).is_err());
         assert!(manager.lock().unwrap().primary.is_none());
         seq += 1;
         let retry = super::super::Request::Primary {
@@ -131,7 +131,7 @@ fn expired_wrong_kind_and_dismissed_reviews_cannot_register_or_become_pages() {
                 token: "review".into(),
             },
         };
-        assert!(manager.handle(&view, &key, 0, seq, retry).is_err());
+        assert!(manager.handle(&view, &key, 0, seq, retry, None).is_err());
         assert!(!profile.join("workspace.json").exists());
     }
     manager.lock().unwrap().primary = Some(issue());
@@ -142,7 +142,9 @@ fn expired_wrong_kind_and_dismissed_reviews_cannot_register_or_become_pages() {
             token: "review".into(),
         },
     };
-    assert!(manager.handle(&view, &key, 0, seq + 2, retry()).is_err());
+    assert!(manager
+        .handle(&view, &key, 0, seq + 2, retry(), None)
+        .is_err());
     assert!(!profile.join("workspace.json").exists());
     let mut state = manager.lock().unwrap();
     assert!(publish(
@@ -172,6 +174,6 @@ fn expired_wrong_kind_and_dismissed_reviews_cannot_register_or_become_pages() {
         [grant]
     );
     assert!(second.lock().unwrap().primary.is_none());
-    assert!(second.handle(&view, &key, 1, 3, retry()).is_err());
+    assert!(second.handle(&view, &key, 1, 3, retry(), None).is_err());
     assert!(second.grant(0).is_err());
 }
