@@ -149,3 +149,27 @@ fewer `rev-parse` calls. The total can include other preflight commands
 that query Git separately. Review output and Git fingerprints as well
 as command counts. These numbers do not prove a platform speedup without
 native measurements.
+
+## Compare revision boundaries
+
+For a successful Manager member revision, compare child counts for
+the same action and profile stage. The worker still binds the member
+first. Inside the revision read, one fresh location check precedes the
+read and another follows it. Both appear as `preflight` in the trace.
+The separate `postflight` counter covers the earlier slot verification
+during binding. It is not the final location check.
+
+For each successful `revision-blame` worker, expect two `preflight`
+calls instead of five. For each other successful revision worker, expect
+two instead of three. Check per-worker records by ID so that canceled
+or partially reported requests do not distort the comparison. For a
+member Blob or Blame read, require both row proofs, four ref catalog
+checks and five checkout observations including the initial binding.
+On Windows each checkout must still include both `native-pre` and
+`native-post`. The identity walks for a checkout and its Git directory
+remain independent. No observation crosses an action boundary.
+
+The Tauri grant check can itself call Git on macOS. A lower count of
+those commands need not occur on Windows. Keep the same workload and
+budgets, and report the full gate separately from the matched subset.
+A partial baseline cannot establish a whole-run speedup.

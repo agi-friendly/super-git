@@ -1,68 +1,13 @@
-//! Integration unit: invoke only from the isolated revision worker after the
-//! native Viewer has resolved an existing Blob ticket and its opaque token.
-//! Never deserialize an Anchor or token directly from renderer IPC.
-use super::{Anchor, CHANGED, INVALID, UNAVAILABLE};
-use crate::reader::{Library, ReadRequest};
+//! Only the revision reader can construct attribution from an approved
+//! anchor. The viewer still checks that evidence against the displayed blob.
+use super::{Anchor, INVALID};
 use serde::{Deserialize, Serialize};
-use super_git_core::git::log::{
-    files::blame::{self, Blame, BlameRequest, LineRange},
-    refs::RefRequest,
-};
+use super_git_core::git::log::files::blame::{Blame, LineRange};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct WorkerOutput {
     pub anchor: Anchor,
     pub result: Blame,
-}
-
-// Call with the same window's verified revision anchor, server-side blob
-// token and optional inclusive bounds. Existing worker process deadline and
-// cancellation must enclose this operation.
-pub(super) fn inspect(
-    library: &Library,
-    identity: &str,
-    anchor: Anchor,
-    token: String,
-    range: Option<LineRange>,
-) -> Result<WorkerOutput, String> {
-    if identity.is_empty() || anchor.identity != identity || token.is_empty() {
-        return Err(CHANGED.into());
-    }
-    let checkout = library.location(anchor.repo)?;
-    if checkout.identity != identity {
-        return Err(CHANGED.into());
-    }
-    let scope = ReadRequest {
-        repo: anchor.repo,
-        scope: anchor.scope.clone(),
-        snapshot: Some(anchor.snapshot.clone()),
-        offset: anchor.offset,
-        mode: "window".into(),
-    }
-    .checked_scope()?;
-    let query = RefRequest {
-        path: checkout.path,
-        git_dir: checkout.git_dir,
-        family: checkout.family,
-        instance: checkout.instance,
-        head: anchor.head.clone(),
-        branch: anchor.branch.clone(),
-        scope,
-        offset: anchor.offset,
-        selection: Some(anchor.selection.clone()),
-    };
-    let result = blame::inspect(BlameRequest {
-        query,
-        member_id: checkout.member_id.clone(),
-        token,
-        range,
-    })
-    .map_err(|_| UNAVAILABLE)?;
-    let after = library.location(anchor.repo)?;
-    if after.identity != identity || after.member_id != checkout.member_id {
-        return Err(CHANGED.into());
-    }
-    Ok(WorkerOutput { anchor, result })
 }
 
 #[derive(Debug, Serialize)]
@@ -150,8 +95,25 @@ pub(super) fn display(
 #[cfg(test)]
 mod native_tests {
     use super::*;
+    use crate::reader::{Library, ReadRequest};
+    use crate::revision::{self, Action, Body};
     use sha2::{Digest, Sha256};
     use std::{fs, path::Path, process::Command};
+
+    fn inspect(
+        library: &Library,
+        identity: &str,
+        anchor: Anchor,
+        token: String,
+        range: Option<LineRange>,
+    ) -> Result<WorkerOutput, String> {
+        let output = revision::inspect(library, identity, anchor, Action::Blame { token, range })?;
+        let Body::Blame(checked) = output.body else {
+            panic!("expected attribution")
+        };
+        Ok(*checked)
+    }
+
     fn git(path: &Path, args: &[&str]) -> String {
         let result = Command::new("git")
             .current_dir(path)
@@ -230,6 +192,118 @@ mod native_tests {
             head: page.head,
         }
     }
+    #[test]
+    fn member_revision_checks_both_boundaries_on_every_request() {
+        use super_git_core::git::command::metrics::{Kind, Recording};
+        let (_temp, root, old, _) = fixture();
+        let checkout = Library::preview_family(&root, None).unwrap().remove(0);
+        let library = Library::checkout_bound(&checkout, 0, None).unwrap();
+        let anchor = anchor(&library, &old);
+        let before = fingerprint(&root);
+        let token = "67756964652e747874"; // guide.txt
+        for action in [
+            Action::Blob(token.into()),
+            Action::Blame {
+                token: token.into(),
+                range: None,
+            },
+            Action::Blame {
+                token: token.into(),
+                range: Some(LineRange { first: 1, last: 2 }),
+            },
+        ] {
+            let recording = Recording::begin().unwrap();
+            let output =
+                revision::inspect(&library, &anchor.identity, anchor.clone(), action.clone())
+                    .unwrap();
+            let costs = recording.finish().unwrap();
+            assert_eq!(output.anchor, anchor);
+            assert_eq!(output.action, action);
+            assert_eq!(output.source, checkout.name);
+            assert_eq!(costs[&Kind::Preflight].count, 2);
+            assert_eq!(costs[&Kind::RowProof].count, 2);
+            // Each row proof still collects two independent ref catalogs.
+            assert_eq!(costs[&Kind::Checkout].count, 4);
+            #[cfg(windows)]
+            for kind in [Kind::NativePre, Kind::NativePost] {
+                assert_eq!(costs[&kind].count, 4);
+            }
+        }
+        assert_eq!(before, fingerprint(&root));
+    }
+
+    #[test]
+    fn completed_attribution_cannot_cross_a_grant_change() {
+        let (_temp, root, old, _) = fixture();
+        let checkout = Library::preview_family(&root, None).unwrap().remove(0);
+        let library = Library::checkout_bound(&checkout, 0, None).unwrap();
+        let anchor = anchor(&library, &old);
+        let action = Action::Blame {
+            token: "67756964652e747874".into(),
+            range: None,
+        };
+        let config = root.join(".git/config");
+        let original = fs::read(&config).unwrap();
+        let mut changed = original.clone();
+        changed.extend_from_slice(b"\n[core]\n    whitespace = trailing-space\n");
+        let mut reached = false;
+        let result = revision::inspect_with_probe(
+            &library,
+            &anchor.identity,
+            anchor.clone(),
+            action.clone(),
+            || {
+                reached = true;
+                fs::write(&config, &changed).unwrap();
+            },
+        );
+        assert!(reached && result.is_err());
+        assert_eq!(fs::read(&config).unwrap(), changed);
+        // Even the same Library must check a fresh grant before doing work.
+        assert!(revision::inspect_with_probe(
+            &library,
+            &anchor.identity,
+            anchor.clone(),
+            action.clone(),
+            || panic!("read a stale grant")
+        )
+        .is_err());
+        fs::write(config, original).unwrap();
+        revision::inspect(&library, &anchor.identity, anchor.clone(), action).unwrap();
+    }
+
+    #[test]
+    fn completed_blob_cannot_follow_a_replaced_admin_with_the_same_tip() {
+        let (_temp, root, old, head) = fixture();
+        let checkout = Library::preview_family(&root, None).unwrap().remove(0);
+        let library = Library::checkout_bound(&checkout, 0, None).unwrap();
+        let anchor = anchor(&library, &old);
+        let admin = root.join(".git");
+        let prior = root.join("previous-admin");
+        let before = fingerprint(&admin);
+        let result = revision::inspect_with_probe(
+            &library,
+            &anchor.identity,
+            anchor.clone(),
+            Action::Blob("67756964652e747874".into()),
+            || {
+                // Keep the old directory alive to rule out inode reuse.
+                fs::rename(&admin, &prior).unwrap();
+                fs::create_dir(&admin).unwrap();
+                for entry in fs::read_dir(&prior).unwrap() {
+                    let entry = entry.unwrap();
+                    fs::rename(entry.path(), admin.join(entry.file_name())).unwrap();
+                }
+            },
+        );
+        assert!(prior.is_dir() && result.is_err());
+        assert_eq!(before, fingerprint(&admin));
+        assert_eq!(git(&root, &["rev-parse", "HEAD"]), head);
+        assert!(library.location(0).is_err());
+        let fresh = Library::preview_family(&root, None).unwrap().remove(0);
+        assert_ne!(checkout.member_id, fresh.member_id);
+    }
+
     #[test]
     fn actual_native_old_snapshot_range_and_private_tokens() {
         let (_temp, root, old, head) = fixture();
