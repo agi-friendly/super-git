@@ -535,3 +535,8 @@ mod tests {
         assert!(Layout::inspect(&linked, Some(&admin), None, true, None).is_err());
     }
 }
+
+// The partial-family metadata model is deliberately not a registration or
+// worker route. It cannot construct a Checkout or authorize a Git command.
+#[cfg(all(test, target_os = "macos"))]
+mod partial_model;
