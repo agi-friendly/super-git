@@ -2,9 +2,11 @@
 
 import json
 import os
+from pathlib import Path
 import subprocess
 import time
 
+import monitor_index
 from discovery_fixture import checkout, entry, snapshot
 from dogfood import CHECKOUT, external_path, qa_output
 from fixture import git
@@ -53,6 +55,9 @@ def create(root):
         row["changes"] = [(r[3:], r[0], r[1]) for r in raw.decode().split("\0") if r]
         expected[name] = row
 
+    admins = {root / name: Path(row["git_dir"]) for name, row in expected.items()}
+    admins[root / SEED] = root / SEED / ".git"
+    monitor_index.record_sources(root.parent, admins)
     # Capture independent Git answers first. Do not run a fixture Git command
     # on the enabled family after this point, even to read the config back.
     config = root / MAIN / ".git/config"
@@ -79,6 +84,7 @@ def run(output):
     screens.mkdir()
     expected = create(root)
     before = snapshot(root)
+    indexes = monitor_index.live_stamps(output)
     home = root / ".home"
     env = {
         "PATH": guarded_path(output), "HOME": str(home), "XDG_CONFIG_HOME": str(home),
@@ -98,6 +104,7 @@ def run(output):
             unsafe = output / "unsafe"
             assert not unsafe.exists(), ("Unprotected Git call blocked", unsafe.read_text())
             assert snapshot(root) == before, "The app changed checkout or Git data"
+            assert monitor_index.live_stamps(output) == indexes, "The app changed an index identity"
 
     def screen(name):
         return read(screens / (name + ".json"))

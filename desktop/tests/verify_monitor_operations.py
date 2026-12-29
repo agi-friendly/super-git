@@ -7,6 +7,7 @@ from pathlib import Path
 import shlex
 import subprocess
 
+import monitor_index
 from discovery_fixture import snapshot
 from dogfood import qa_output
 from fixture import git
@@ -59,11 +60,13 @@ def run(output):
     git(main, "config", "user.name", "Atlas Demo")
     git(main, "config", "user.email", "demo@example.invalid")
     git(tree, "-c", "core.fsmonitor=false", "update-index", "--untracked-cache")
+    admin = Path(git(tree, "rev-parse", "--absolute-git-dir").decode().strip())
+    monitor_index.record_sources(output, {tree: admin})
     config = main / ".git/config"
     config.write_bytes(config.read_bytes() + BOTH.encode())
     settings = config.read_bytes()
-    page = checks.read("desktop-reader", dict(path=str(tree), include_changes=True))
-    admin = Path(page["git_dir"])
+    page = checks.read("desktop-reader", dict(path=str(tree), include_changes=True), status=True)
+    assert page["git_dir"] == str(admin)
     index = admin / "index"
     assert b"UNTR" in index.read_bytes()
     target = {key: page[key] for key in ("path", "family", "git_dir", "instance", "member_id", "branch", "head")}
@@ -76,7 +79,7 @@ def run(output):
                    "-c", "core.untrackedCache=false", *args)
 
     def preview(tool, data):
-        plan = checks.read(tool, dict(action="preview", input=data))
+        plan = checks.read(tool, dict(action="preview", input=data), status=True)
         assert not plan["review"]["blockers"]
         return execute(data, plan["plan_id"])
 
