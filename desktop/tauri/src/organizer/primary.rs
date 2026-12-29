@@ -1,7 +1,9 @@
 //! A separate native catalog of primary-only grants. A grant never becomes
 //! a Workspace Member, a log-row ticket, a working target or a family root.
+mod resident;
 use super::{proposal, Organizer, Prepared, Response, State, BUSY, INVALID, STALE};
 use crate::{changes::settings, worker};
+use resident::Resident;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -121,7 +123,7 @@ pub(crate) struct Read {
 
 // The dedicated child has its own empty HOME. Its only Git commands run
 // inside a private bare object copy, with no live worktree configuration.
-pub(crate) fn read(path: &Path, query: Query) -> Result<Read, String> {
+fn authorize(path: &Path, expected: Option<&Primary>) -> Result<(), String> {
     let scratch = std::env::current_dir().map_err(|_| INVALID)?;
     let home = scratch.parent().ok_or(INVALID)?;
     let base = home.parent().ok_or(INVALID)?;
@@ -133,7 +135,6 @@ pub(crate) fn read(path: &Path, query: Query) -> Result<Read, String> {
             .iter()
             .any(|k| std::env::var_os(k).as_deref() != Some(scratch.as_os_str()))
         || path.as_os_str() != base.join("repos/Atlas").as_os_str()
-        || (query.expected.is_none() && (query.offset != 0 || query.oldest))
     {
         return Err(INVALID.into());
     }
@@ -145,7 +146,7 @@ pub(crate) fn read(path: &Path, query: Query) -> Result<Read, String> {
     settings::require_local(&scratch)?;
     settings::require_local(path)?;
     settings::require_local(&path.join(".git"))?;
-    if let Some(expected) = &query.expected {
+    if let Some(expected) = expected {
         if !matches_example(expected, path)
             || log::read_member_generation(path, &expected.git_dir).map_err(|_| UNAVAILABLE)?
                 != expected.member_id
@@ -153,6 +154,26 @@ pub(crate) fn read(path: &Path, query: Query) -> Result<Read, String> {
             return Err(UNAVAILABLE.into());
         }
     }
+    Ok(())
+}
+
+// Only the private worker speaks this protocol. A proof request accepts
+// the original grant, never a previously returned witness or a row buffer.
+pub(crate) fn seed(path: &Path, grant: &Primary) -> Result<primary_page::Seed, String> {
+    authorize(path, Some(grant))?;
+    primary_page::build_index(grant).map_err(|_| UNAVAILABLE.to_owned())
+}
+
+pub(crate) fn proof(path: &Path, grant: &Primary) -> Result<primary_page::Witness, String> {
+    authorize(path, Some(grant))?;
+    primary_page::observe(grant).map_err(|_| UNAVAILABLE.to_owned())
+}
+
+pub(crate) fn read(path: &Path, query: Query) -> Result<Read, String> {
+    if query.expected.is_none() && (query.offset != 0 || query.oldest) {
+        return Err(INVALID.into());
+    }
+    authorize(path, query.expected.as_ref())?;
     let grant = match query.expected {
         Some(saved) => saved,
         None => inspect_primary(path).map_err(|_| UNAVAILABLE)?,
@@ -221,6 +242,8 @@ struct Review {
 struct Log {
     item: Item,
     ticket: String,
+    #[serde(rename = "remainingMs")]
+    remaining_ms: u64,
     offset: usize,
     total: Option<usize>,
     more: bool,
@@ -283,7 +306,7 @@ impl Cursor {
 pub(super) struct Pending {
     token: String,
     grant: Primary,
-    cursor: Option<Cursor>,
+    cursor: Option<(Cursor, Box<Resident>)>,
     expires: Instant,
 }
 
@@ -300,7 +323,7 @@ pub(super) enum PreparedRead {
     List,
     Review(Primary),
     Register(Primary, Instant),
-    Page(Read, Instant),
+    Page(Read, Box<Resident>),
 }
 
 impl Organizer {
@@ -322,9 +345,9 @@ impl Organizer {
         &self,
         action: &Action,
         cancel: &AtomicBool,
+        owner: &str,
     ) -> Result<Prepared, String> {
-        self.check_primary_profile()?;
-        let (prior, saved) = {
+        let (prior, saved, profile, revision) = {
             let mut state = self.lock()?;
             if cancel.load(Ordering::Acquire) {
                 return Err(STALE.into());
@@ -332,31 +355,34 @@ impl Organizer {
             (
                 state.primary.take(),
                 state.model.primary_logs()?.first().cloned(),
+                state.model.verified_generation()?.to_owned(),
+                state.model.snapshot().revision,
             )
         };
+        self.check_primary_profile()?;
         let root = self.examples.as_ref().ok_or(INVALID)?.join("Atlas");
-        let load = |expected: Option<Primary>, offset, oldest| {
+        // Review and registration prove the whole store independently.
+        // Only an explicit Open can build and retain a history index.
+        let review = |expected: Option<Primary>| {
             let read = worker::primary_log(
                 root.clone(),
                 Query {
                     expected: expected.clone(),
-                    offset,
-                    oldest,
+                    offset: 0,
+                    oldest: false,
                 },
                 cancel,
             )?;
             if !matches_example(&read.grant, &root)
                 || expected.is_some_and(|e| e != read.grant)
-                || (!oldest && read.page.offset != offset)
-                || read.page.offset >= 1000
-                || !read.page.offset.is_multiple_of(100)
+                || read.page.offset != 0
+                || read.page.total.is_some()
                 || read.page.commits.len() != 100
-                || (oldest && read.page.total != Some(1000))
-                || (read.page.offset == 0 && read.page.commits[0].sha != read.grant.head)
+                || read.page.commits[0].sha != read.grant.head
             {
                 return Err(UNAVAILABLE.to_owned());
             }
-            Ok(read)
+            Ok(read.grant)
         };
         let outcome = match action {
             Action::List {} => PreparedRead::List,
@@ -369,32 +395,35 @@ impl Organizer {
                     if path.as_os_str() != root.as_os_str() {
                         return Err(INVALID.into());
                     }
-                    PreparedRead::Review(load(None, 0, false)?.grant)
+                    PreparedRead::Review(review(None)?)
                 } else {
                     PreparedRead::List
                 }
             }
             Action::Register { token } if saved.is_none() => {
                 let approval = prior.ok_or(EXPIRED)?.consume(token, false)?;
-                PreparedRead::Register(
-                    load(Some(approval.grant), 0, false)?.grant,
-                    approval.expires,
-                )
+                PreparedRead::Register(review(Some(approval.grant))?, approval.expires)
             }
-            Action::Open { id: 0 } => PreparedRead::Page(
-                load(Some(saved.ok_or(STALE)?), 0, false)?,
-                Instant::now() + TTL,
-            ),
+            Action::Open { id: 0 } => {
+                drop(prior);
+                let grant = saved.ok_or(STALE)?;
+                let (session, page) = Resident::open(&grant, owner, profile, revision, cancel)?;
+                PreparedRead::Page(Read { grant, page }, Box::new(session))
+            }
             Action::Page { ticket, direction } => {
                 let prior = prior.ok_or(EXPIRED)?.consume(ticket, true)?;
                 if saved.as_ref() != Some(&prior.grant) {
                     return Err(STALE.into());
                 }
-                let cursor = prior.cursor.ok_or(EXPIRED)?;
+                let (cursor, session) = prior.cursor.ok_or(EXPIRED)?;
+                session.check(owner, &profile, revision)?;
                 let (offset, oldest) = cursor.destination(direction)?;
-                let read = load(saved, offset, oldest)?;
-                cursor.check(direction, &Cursor::from(&read.page)?)?;
-                PreparedRead::Page(read, prior.expires)
+                let grant = prior.grant;
+                let page = resident::bounded(cancel, session.expires, || {
+                    session.page(&grant, offset, oldest, cancel)
+                })?;
+                cursor.check(direction, &Cursor::from(&page)?)?;
+                PreparedRead::Page(Read { grant, page }, session)
             }
             _ => return Err(STALE.into()),
         };
@@ -402,13 +431,18 @@ impl Organizer {
     }
 }
 
-pub(super) fn publish(state: &mut State, result: PreparedRead) -> Result<Response, String> {
+pub(super) fn publish(
+    state: &mut State,
+    owner: &str,
+    result: PreparedRead,
+) -> Result<Response, String> {
     let mut display = Display {
         saved: Vec::new(),
         review: None,
         log: None,
     };
     state.model.primary_logs()?;
+    let mut next = None;
     let token = Uuid::new_v4().to_string();
     let expires = Instant::now() + TTL;
     match result {
@@ -424,27 +458,37 @@ pub(super) fn publish(state: &mut State, result: PreparedRead) -> Result<Respons
                 item: item(&grant),
                 token: token.clone(),
             });
-            state.primary = Some(Pending {
+            next = Some(Pending {
                 token,
                 grant,
                 cursor: None,
                 expires,
             });
         }
-        PreparedRead::Page(Read { grant, page }, until) => {
-            if until <= Instant::now() || state.model.primary_logs()?.first() != Some(&grant) {
+        PreparedRead::Page(Read { grant, page }, session) => {
+            session.check(
+                owner,
+                state.model.verified_generation()?,
+                state.model.snapshot().revision,
+            )?;
+            let expires = session.expires;
+            let remaining_ms = expires
+                .saturating_duration_since(Instant::now())
+                .as_millis() as u64;
+            if remaining_ms == 0 || state.model.primary_logs()?.first() != Some(&grant) {
                 return Err(EXPIRED.into());
             }
-            let cursor = Some(Cursor::from(&page)?);
+            let cursor = Some((Cursor::from(&page)?, session));
             display.log = Some(Log {
                 item: item(&grant),
                 ticket: token.clone(),
+                remaining_ms,
                 offset: page.offset,
                 total: page.total,
                 more: page.next.is_some(),
                 commits: page.commits,
             });
-            state.primary = Some(Pending {
+            next = Some(Pending {
                 token,
                 grant,
                 cursor,
@@ -453,6 +497,11 @@ pub(super) fn publish(state: &mut State, result: PreparedRead) -> Result<Respons
         }
     }
     display.saved = state.model.primary_logs()?.iter().map(item).collect();
+    // A failed final profile check must drop an unpublished index immediately.
+    if next.as_ref().is_some_and(|p| p.expires <= Instant::now()) {
+        return Err(EXPIRED.into());
+    }
+    state.primary = next;
     Ok(Response {
         workspace: state.model.snapshot(),
         proposal: None,

@@ -59,9 +59,14 @@ follow a linked destination. Retain fixed ancestor and boundary metadata
 checks. Bind slot names and marker metadata without reading pointer
 bytes or lock reasons. A lock marker is not a freshness signal. An
 unverified record cannot authorize any family or Work operation, even
-after a folder reappears. Check approved loose and packed local heads
-and the private object copy again on each read. Refuse ambiguous or
-changed shared evidence. No prior profile or ticket upgrades in place.
+after a folder reappears. Full private copy and strict fsck precede a
+bounded, native-only log index. Delete the private store before returning
+the index. A row is never proof of access. On each page, independently
+recheck the approved checkout, loose and packed heads and full object
+manifest before and after reading rows. Never reuse a prior observation
+as either check. Bind the index to one owner, profile and grant, discard
+it on failure or cancellation, and expire it after five minutes even when
+idle. No persisted history index or automatic grant upgrade.
 
 The [Organizer](adr/0029-tauri-workspace.md) adds explicit local checkout
 and family review. The launcher handles native choices. The application

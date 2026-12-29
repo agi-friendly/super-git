@@ -29,7 +29,10 @@ It is not a verified branch, endpoint name or path.
 2. Cancel once, then repeat and choose **Register Main Only**.
 3. Choose **Open HEAD**. Browse 100 real commits at a time. With focus
    in the list use Left and Right for paging, Home and End for jumps.
-4. Quit and relaunch. Reopen the saved main explicitly. A restored
+4. **Close History** or Escape releases this opening. It also expires
+   after five minutes. Moving between pages cannot extend that time.
+   On expiry or a failed source check choose **Open HEAD** again.
+5. Quit and relaunch. Reopen the saved main explicitly. A restored
    sibling still has no grant. Opening that checkout would require
    a separate direct review and fresh identity verification.
 
@@ -58,22 +61,40 @@ Space, Combined, checkpoint, bookmark, Fetch or write operations.
   unsupported headers and ambiguous spellings. Include the exact packed
   bytes in the proof. The 64 KiB settings and packed-file limits are
   independent. There may be at most 512 local branch tips.
-- Read the approved checkout and verify the branch tips in an isolated
-  private object copy on every request. Git runs only in the bare copy.
-  The fixed commands inspect object sizes, run strict fsck, count the
-  oldest position and read the log. No Git worktree list, alternate store,
-  live index, replacement refs or sibling path participates in this read.
-  Recheck the original grant after the walk. Registration and paging
-  require fresh matching evidence. Pages must agree on the full SHA and
-  ordered parent seam. Native tickets are single-use and expire in five
-  minutes. A saved registration conveys no write approval.
-- Preserve the existing limits of 16,384 store entries, 128 MiB stored,
+- Folder review and registration still perform independent complete
+  checks. **Open HEAD** starts a new private bare copy and full strict
+  fsck. One bounded topological Git walk supplies immutable log bytes.
+  Close the private store before delivering them to the native owner.
+  No worktree list, live index, alternate, replacement or sibling path
+  enters Git. Check the exact grant and object manifest before and after.
+- A native index belongs to one owner session, profile generation,
+  revision, primary checkout and exact tip. Its size includes the raw log,
+  row offsets and fixed storage. Keep at most 10,000 complete commits
+  and 4 MiB. Reject extra rows, truncated or disconnected histories,
+  over 128 parents per row or any record over 256 KiB. Bound the encoded
+  index frame separately to 4 MiB within the existing 5 MiB worker pipe.
+  No index bytes, witness or offsets are stored in the profile. Only the
+  displayed page is sent to the renderer.
+- On **every** page, including the first, enclose the native projection
+  between two independent worker observations. Each rechecks the exact
+  grant on both sides of a fresh object-store inventory. Compare paths,
+  generations, stamps and SHA-256 of all copied loose, pack and index
+  bytes. Ignored sidecars are compared by name and metadata. This costs
+  two full content reads per page. No Git, object copy, fsck or skip
+  walk runs on a warm page. Keep the ordered SHA and parent seam.
+- Consume each page ticket once. Discard the resident value on a stale
+  result, cancellation, close, source change or timeout. A native expiry
+  task releases an idle index independently of the webview. The visible
+  screen is a snapshot, with no background filesystem watcher. A new
+  open repeats full verification. Changed saved checkout evidence can
+  still require a new explicit registration.
+- The original caps of 16,384 store entries, 128 MiB stored bytes,
   200,000 objects, 256 MiB aggregate declared size, 16 MiB per object,
-  4 MiB log output, 20 seconds cooperative work and 45 seconds per worker.
-  No object copy or proof is cached between pages. The normal path closes
-  the temporary store before publication. These controls do not provide
-  a hard OS memory cap, arbitrary crash cleanup or protection against
-  every transient filesystem change.
+  4 MiB log output and 45 seconds per worker remain. Index construction
+  and each page have one 20-second budget across their child processes.
+  The 120-second hidden check is unchanged. These bounds do not impose
+  an OS memory cap, guarantee cleanup after an arbitrary crash or detect
+  every transient change by another process with the same access.
 
 The native reader never samples a linked destination. The broker knows
 the generated example at creation. During an ordinary example launch it
@@ -107,10 +128,23 @@ a stale slot grant, a corrupted shared ref or object, or an attempt to
 submit a previous profile's proof. Check the healthy family separately
 through the ordinary reader.
 
-The core test `repeated_reads_copy_fresh_objects_and_drop_private_stores`
-emits a separate copy sample and full first, next and oldest read times
-for small synthetic 1k and 10k histories. Each history uses tiny trees.
-Those results cannot predict the cost of a large working repository.
+The hidden report records page times only in check mode. It includes
+native worker startup and rendering in the fixed 1,000-row example.
+On an idle machine, run the separate core comparison from the repository
+root with the isolated test environment. No user repository is required.
+
+```sh
+cargo test --offline --release --locked -p super-git-core --features primary-logs --lib git::log::primary_page::bench::packed_merge_dag_against_git -- --exact --nocapture
+```
+
+The Git oracle compares all nine fields and ordered parent edges for
+every indexed row in the 1k and 10k merge histories. Compare the initial
+build, binding, warm projection and the original per-page full check
+separately. The 100k control checks first, next, oldest and return via
+the original full check and requires index refusal. It produces no warm
+time. Cold means fresh object isolation and verification, not a cleared
+OS file cache. Core times exclude desktop process startup. Tiny synthetic
+trees cannot predict the cost on a large store.
 
 ## Before broader use
 

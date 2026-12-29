@@ -125,6 +125,43 @@ class Example:
                 for name in ("repos", "other", "quarantine", "profile", "examples.sha256", "heads.txt")}
 
 
+def verify_seed(rows, refuse, standard):
+    # Private child frames only. Never write row bytes into the report.
+    sample = Example()
+    before = sample.state()
+    grant = sample.worker(query())["grant"]
+    seed = sample.worker({"PrimarySeed": grant})
+    assert set(seed) == {"raw", "source", "checksum"}
+    assert set(seed["source"]) == {"grant", "manifest"}
+    assert len(seed["checksum"]) == 32 and len(seed["source"]["manifest"]) == 32
+    assert sample.worker({"PrimaryProof": grant}) == seed["source"]
+    expected = "".join("\0".join([
+        row["sha"], " ".join(row["parents"]), row["author"], row["committer"],
+        row["authored_at"], row["committed_at"], row["date"], str(row["timestamp"]), row["subject"], "",
+    ]) for row in rows)
+    assert seed["raw"] == expected
+    for op in ["PrimarySeed", "PrimaryProof"]:
+        refuse(op + "-wrong", sample, {op: dict(grant, head=rows[1]["sha"])})
+        refuse(op + "-peer", sample, {op: grant}, source={"Folder": str(sample.active)})
+        refuse(op + "-replay", sample, {op: dict(grant, witness=seed["source"])}, reject=True)
+        if standard:
+            refuse(op + "-ordinary", sample, {op: grant}, binary=standard, reject=True)
+    assert sample.state() == before
+
+    # Same bytes, location, tip and mtime, new pack identity. A prior
+    # manifest must stop matching even if Git would show identical rows.
+    pack, = (sample.admin / "objects/pack").glob("*.pack")
+    original = pack.rename(sample.saved / pack.name)
+    shutil.copy2(original, pack)
+    replaced = sample.state()
+    witness = sample.worker({"PrimaryProof": grant})
+    assert witness["grant"] == seed["source"]["grant"]
+    assert witness["manifest"] != seed["source"]["manifest"]
+    rebuilt = sample.worker({"PrimarySeed": grant})
+    assert rebuilt["source"] == witness and rebuilt["raw"] == expected
+    assert replaced == sample.state()
+
+
 def verify(standard):
     example = Example()
     heads = fixture.verify(example.profile, example.seal)
@@ -164,6 +201,7 @@ def verify(standard):
             raise AssertionError(label) from error
         refusals.append(label)
 
+    verify_seed(rows, refuse, standard)
     for label, request in (
         ("unbound-page", query(offset=100)), ("unbound-oldest", query(oldest=True)),
         ("non-page", query(grant, 1)), ("past-end", query(grant, 1000)),
@@ -371,6 +409,7 @@ def verify(standard):
     drift("shallow", lambda s: (s.admin / "shallow").write_text(heads[10] + "\n"))
     drift("object-pack", damaged_pack)
     print(json.dumps(dict(ok=True, commits=len(rows), pages=10, oldest=True, returned=True,
+                          indexed_rows=len(rows), replaced_pack_detected=True,
                           standard_checked=bool(standard), denied=len(refusals), cases=refusals,
                           slots=grant["slots"], external_changes_ignored=True, fresh_only=fresh_only,
                           oracle=fixture.ORACLE, unchanged=example.seal), sort_keys=True))

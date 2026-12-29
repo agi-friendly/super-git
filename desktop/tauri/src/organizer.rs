@@ -818,6 +818,12 @@ impl Organizer {
                 // A newer request invalidates the job even if the caller
                 // must wait for the old native picker or worker to finish.
                 previous.store(true, Ordering::Release);
+                #[cfg(feature = "primary-logs")]
+                {
+                    // The superseded request might still be waiting to take
+                    // the current index. Never leave its ticket replayable.
+                    state.primary = None;
+                }
                 return Err(BUSY.into());
             }
             #[cfg(windows)]
@@ -825,6 +831,10 @@ impl Organizer {
                 finder = state.finder.take();
             }
             if state.model.snapshot().revision != revision {
+                #[cfg(feature = "primary-logs")]
+                {
+                    state.primary = None;
+                }
                 return Err(STALE.into());
             }
             state.active = Some(cancel.clone());
@@ -835,6 +845,8 @@ impl Organizer {
             &request,
             &mut pending,
             &cancel,
+            #[cfg(feature = "primary-logs")]
+            key,
             #[cfg(windows)]
             finder::Job {
                 window,
@@ -875,7 +887,7 @@ impl Organizer {
                 state.pending = Some(*proposal);
             }
             #[cfg(feature = "primary-logs")]
-            Prepared::Primary(read) => return primary::publish(&mut state, *read),
+            Prepared::Primary(read) => return primary::publish(&mut state, key, *read),
             Prepared::Review => state.pending = pending,
             Prepared::FailedCheck(id, reason) => {
                 if let Some(Ok(check)) = state.checks.get_mut(&id) {
@@ -944,6 +956,7 @@ impl Organizer {
         request: &Request,
         pending: &mut Option<Proposal>,
         cancel: &AtomicBool,
+        #[cfg(feature = "primary-logs")] owner: &str,
         #[cfg(windows)] finder: finder::Job<'_>,
     ) -> Result<Prepared, String> {
         #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
@@ -957,7 +970,7 @@ impl Organizer {
         }
         match request {
             #[cfg(feature = "primary-logs")]
-            Request::Primary { action } => return self.prepare_primary(action, cancel),
+            Request::Primary { action } => return self.prepare_primary(action, cancel, owner),
             #[cfg(windows)]
             Request::Find {} | Request::FindMore { .. } | Request::ReviewDirect { .. } => {
                 return finder.prepare(self, request, cancel);

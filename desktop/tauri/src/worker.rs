@@ -21,6 +21,12 @@ use crate::reader::{Checkout, Library, Page, ReadRequest, Repository};
 #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
 use crate::session::selected::{self, Action, Feed};
 
+#[cfg(feature = "primary-logs")]
+use super_git_core::git::log::{
+    catalog::Primary,
+    primary_page::{Seed, Witness},
+};
+
 const INPUT: usize = 64 * 1024;
 // Only the family observer can carry a full batch of 100 registrations.
 // All other worker modes keep the original smaller envelope.
@@ -55,6 +61,10 @@ impl Source {
 enum Operation {
     #[cfg(feature = "primary-logs")]
     Primary(Box<crate::organizer::primary::Query>),
+    #[cfg(feature = "primary-logs")]
+    PrimarySeed(Box<Primary>),
+    #[cfg(feature = "primary-logs")]
+    PrimaryProof(Box<Primary>),
     #[cfg(all(target_os = "macos", feature = "manager-branches"))]
     Branches(Box<crate::session::branches::Plan>),
     Catalog,
@@ -132,7 +142,7 @@ impl Operation {
         match self {
             Self::Catalog => "catalog",
             #[cfg(feature = "primary-logs")]
-            Self::Primary(_) => "primary-log",
+            Self::Primary(_) | Self::PrimarySeed(_) | Self::PrimaryProof(_) => "primary-log",
             #[cfg(all(target_os = "macos", feature = "manager-branches"))]
             Self::Branches(_) => "branches",
             Self::Family { .. } => "family",
@@ -491,6 +501,24 @@ pub fn primary_log(
     )
 }
 
+#[cfg(feature = "primary-logs")]
+pub fn primary_seed(grant: &Primary, cancel: &AtomicBool) -> Result<Seed, String> {
+    invoke(
+        &Source::Folder(grant.path.clone()),
+        Operation::PrimarySeed(Box::new(grant.clone())),
+        cancel,
+    )
+}
+
+#[cfg(feature = "primary-logs")]
+pub fn primary_proof(grant: &Primary, cancel: &AtomicBool) -> Result<Witness, String> {
+    invoke(
+        &Source::Folder(grant.path.clone()),
+        Operation::PrimaryProof(Box::new(grant.clone())),
+        cancel,
+    )
+}
+
 pub fn family(
     path: PathBuf,
     boundary: Option<PathBuf>,
@@ -762,7 +790,11 @@ fn dispatch<T: DeserializeOwned>(
     #[cfg(all(target_os = "macos", not(feature = "workspace-write-lab")))]
     let local_scratch = local_scratch || matches!(operation, Operation::FetchReview { .. });
     #[cfg(feature = "primary-logs")]
-    let local_scratch = local_scratch || matches!(operation, Operation::Primary(_));
+    let local_scratch = local_scratch
+        || matches!(
+            operation,
+            Operation::Primary(_) | Operation::PrimarySeed(_) | Operation::PrimaryProof(_)
+        );
     #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
     let local_scratch = local_scratch
         || matches!(
@@ -1093,10 +1125,17 @@ fn serve_request(
 ) -> Result<(), String> {
     #[cfg(feature = "primary-logs")]
     if crate::PRIMARY_LOGS {
-        return match (&source, operation) {
-            (Source::Folder(path), Operation::Primary(query)) if !tracking && !workspace => {
-                reply(crate::organizer::primary::read(path, *query))
-            }
+        use crate::organizer::primary;
+        let Source::Folder(path) = &source else {
+            return Err(FAILED.into());
+        };
+        if tracking || workspace {
+            return Err(FAILED.into());
+        }
+        return match operation {
+            Operation::Primary(query) => reply(primary::read(path, *query)),
+            Operation::PrimarySeed(grant) => reply(primary::seed(path, &grant)),
+            Operation::PrimaryProof(grant) => reply(primary::proof(path, &grant)),
             _ => Err(FAILED.into()),
         };
     }
@@ -1272,7 +1311,9 @@ fn serve_request(
         }
         Operation::Changes { request } => reply(compare_sample(&source, request)),
         #[cfg(feature = "primary-logs")]
-        Operation::Primary(_) => Err(FAILED.into()),
+        Operation::Primary(_) | Operation::PrimarySeed(_) | Operation::PrimaryProof(_) => {
+            Err(FAILED.into())
+        }
         Operation::Catalog => reply(
             match source {
                 Source::Practice(root) => Library::practice(&root),

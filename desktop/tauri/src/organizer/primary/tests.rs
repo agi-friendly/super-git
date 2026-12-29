@@ -34,7 +34,7 @@ fn only_native_choices_and_opaque_tickets_cross_the_renderer_boundary() {
         assert!(serde_json::from_value::<Action>(request.clone()).is_ok());
         for name in [
             "path", "ref", "grant", "expected", "branch", "sha", "offset", "checkout", "command",
-            "approved",
+            "approved", "index", "source", "witness", "raw", "seed", "manifest", "expires",
         ] {
             let mut forged = request.clone();
             forged[name] = json!("untrusted");
@@ -115,12 +115,14 @@ fn expired_wrong_kind_and_dismissed_reviews_cannot_register_or_become_pages() {
     let mut state = manager.lock().unwrap();
     assert!(publish(
         &mut state,
+        &key,
         PreparedRead::Register(grant.clone(), Instant::now())
     )
     .is_err());
     assert!(!profile.join("workspace.json").exists());
     publish(
         &mut state,
+        &key,
         PreparedRead::Register(grant.clone(), Instant::now() + TTL),
     )
     .unwrap();

@@ -3,15 +3,24 @@
 //! a bounded, independent copy of the object store, never the live admin.
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use super::catalog::Primary;
 use rustix::fs::{fstatfs, open, openat, statat, AtFlags, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+mod index;
+pub use index::{build_index, observe, Index, Seed, Witness};
+#[cfg(test)]
+mod bench;
+#[cfg(test)]
+mod index_tests;
 
 use super::{bounded_output, invalid, parse_log, LogCommit, LOG_FORMAT, PAGE_SIZE};
 use crate::git::space_fetch::git_program;
@@ -119,6 +128,7 @@ struct Stamp {
     size: u64,
     mtime: (i64, i64),
     ctime: (i64, i64),
+    content: Option<[u8; 32]>,
 }
 
 fn stamp(file: &File) -> io::Result<Stamp> {
@@ -129,6 +139,7 @@ fn stamp(file: &File) -> io::Result<Stamp> {
         size: m.len(),
         mtime: (m.mtime(), m.mtime_nsec()),
         ctime: (m.ctime(), m.ctime_nsec()),
+        content: None,
     })
 }
 
@@ -214,14 +225,33 @@ fn capture(
             bytes = bytes
                 .checked_sub(before.size)
                 .ok_or_else(|| invalid(LIMIT))?;
-            if let Some(dest) = dest.filter(|_| include) {
-                let mut copy = File::create_new(dest.join(&path))?;
-                let amount = io::copy(&mut (&mut file).take(before.size + 1), &mut copy)?;
-                if amount != before.size || stamp(&file)? != before {
+            // Hash the actual bytes Git will consume, also when verifying
+            // a warm read without copying them. Ignored sidecars are still
+            // bound by their names and stamps and are never given to Git.
+            let mut observed_file = before;
+            if include {
+                let mut copy = dest
+                    .map(|dir| File::create_new(dir.join(&path)))
+                    .transpose()?;
+                let mut hash = Sha256::new();
+                let mut remaining = observed_file.size;
+                let mut block = [0; 32 * 1024];
+                while remaining > 0 {
+                    check(deadline)?;
+                    let n = remaining.min(block.len() as u64) as usize;
+                    file.read_exact(&mut block[..n])?;
+                    hash.update(&block[..n]);
+                    if let Some(out) = &mut copy {
+                        out.write_all(&block[..n])?;
+                    }
+                    remaining -= n as u64;
+                }
+                if file.read(&mut block[..1])? != 0 || stamp(&file)? != observed_file {
                     return Err(invalid(UNAVAILABLE));
                 }
+                observed_file.content = Some(hash.finalize().into());
             }
-            observed.insert(path, before);
+            observed.insert(path, observed_file);
         }
     }
     if packs.values().any(|bits| *bits != 3) {
@@ -398,22 +428,22 @@ fn page(admin: &Path, head: &str, offset: usize, oldest: bool, deadline: Instant
 
 /// Require the exact primary observation on both sides of the isolated read.
 /// No public entry point can substitute a revision, wider family or object path.
-pub fn read(grant: &super::catalog::Primary, offset: usize, oldest: bool) -> Result<Page> {
-    let verify = || -> Result<()> {
-        let fresh =
-            super::catalog::inspect_primary(&grant.path).map_err(|_| invalid(UNAVAILABLE))?;
-        if fresh != *grant
-            || fresh.path.as_os_str() != grant.path.as_os_str()
-            || fresh.git_dir.as_os_str() != grant.git_dir.as_os_str()
-        {
-            return Err(invalid(UNAVAILABLE).into());
-        }
-        Ok(())
-    };
-    verify()?;
+pub fn read(grant: &Primary, offset: usize, oldest: bool) -> Result<Page> {
+    verify(grant)?;
     let page = read_objects(&grant.path, &grant.head, &grant.refs, offset, oldest)?;
-    verify()?;
+    verify(grant)?;
     Ok(page)
+}
+
+fn verify(grant: &Primary) -> Result<()> {
+    let fresh = super::catalog::inspect_primary(&grant.path).map_err(|_| invalid(UNAVAILABLE))?;
+    if fresh != *grant
+        || fresh.path.as_os_str() != grant.path.as_os_str()
+        || fresh.git_dir.as_os_str() != grant.git_dir.as_os_str()
+    {
+        return Err(invalid(UNAVAILABLE).into());
+    }
+    Ok(())
 }
 
 fn read_objects(
@@ -432,6 +462,17 @@ fn read_objects(
     {
         return Err(invalid(UNAVAILABLE).into());
     }
+    with_private(root, head, refs, |admin, _, deadline| {
+        page(admin, head, offset, oldest, deadline)
+    })
+}
+
+fn with_private<T>(
+    root: &Path,
+    head: &str,
+    refs: &[String],
+    read: impl FnOnce(&Path, &BTreeMap<PathBuf, Stamp>, Instant) -> Result<T>,
+) -> Result<T> {
     let deadline = Instant::now() + Duration::from_secs(20);
     let temp = std::env::temp_dir().canonicalize()?;
     if temp.starts_with(root) {
@@ -464,7 +505,7 @@ fn read_objects(
     )?;
     let observed = capture(root, Some(&objects), deadline)?;
     verify_objects(admin, head, refs, deadline)?;
-    let result = page(admin, head, offset, oldest, deadline)?;
+    let result = read(admin, &observed, deadline)?;
     if observed != capture(root, None, deadline)? {
         return Err(invalid(UNAVAILABLE).into());
     }
@@ -480,7 +521,7 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     thread_local! {
-        static STORE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
+        pub(super) static STORE: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
         static VERBS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     }
 
@@ -546,11 +587,11 @@ mod tests {
         VERBS.with_borrow_mut(|calls| calls.push(verb.to_string()));
     }
 
-    fn take_calls() -> Vec<String> {
+    pub(super) fn take_calls() -> Vec<String> {
         VERBS.with_borrow_mut(std::mem::take)
     }
 
-    fn fixture_git(root: &Path, args: &[&str], input: Option<Vec<u8>>) -> String {
+    pub(super) fn fixture_git(root: &Path, args: &[&str], input: Option<Vec<u8>>) -> String {
         let mut cmd = Command::new(git_program());
         cmd.current_dir(root)
             .env_clear()
@@ -564,7 +605,7 @@ mod tests {
         String::from_utf8(data).unwrap().trim_end().to_owned()
     }
 
-    fn fixture(count: usize) -> (tempfile::TempDir, PathBuf, String) {
+    pub(super) fn fixture(count: usize) -> (tempfile::TempDir, PathBuf, String) {
         let sandbox = tempfile::tempdir().unwrap();
         let root = sandbox.path().canonicalize().unwrap().join("한글 main");
         fs::create_dir(&root).unwrap();

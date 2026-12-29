@@ -22,6 +22,7 @@ interface PrimaryResult {
   log: {
     item: PrimaryItem;
     ticket: string;
+    remainingMs: number;
     offset: number;
     total: number | null;
     commits: Commit[];
@@ -51,6 +52,8 @@ class PrimaryLogs {
   private pending?: PrimaryAction["kind"] | "dismiss";
   private loaded = false;
   private error = "";
+  private lifetime?: { elapsed: () => number; until: number };
+  private timer?: number;
   settled = Promise.resolve();
 
   constructor(private revision: number) {
@@ -61,45 +64,87 @@ class PrimaryLogs {
       managerNode("span", "", "No Work Target or draft"));
     this.root.classList.add("primary-logs");
     this.root.hidden = false;
+    // A suspended webview may resume before its deferred timer runs.
+    document.addEventListener("visibilitychange", this.checkExpiry);
+    window.addEventListener("pageshow", this.checkExpiry);
     this.run({ kind: "list" });
   }
 
-  private run(action: PrimaryAction | "dismiss") {
+  get remainingMs() {
+    return this.lifetime ? this.lifetime.until - this.lifetime.elapsed() : 0;
+  }
+
+  private clearExpiry() {
+    window.clearTimeout(this.timer);
+    this.lifetime = undefined;
+  }
+
+  private checkExpiry = () => {
+    if (!this.lifetime) return false;
+    window.clearTimeout(this.timer);
+    const ms = this.remainingMs;
+    if (!(ms > 0)) {
+      this.run("dismiss", "History expired. Choose Open HEAD to verify it again.");
+      return true;
+    }
+    this.timer = window.setTimeout(this.checkExpiry, ms);
+    return false;
+  };
+
+  private run(action: PrimaryAction | "dismiss", notice = "") {
     if (action === "dismiss") {
       // Once an explicit registration is submitted, wait for the save result.
       if (this.pending === "dismiss" || this.pending === "register" ||
-          (!this.pending && !this.state.review)) return;
+          (!this.pending && !this.state.review && !this.state.log)) return;
     } else if (this.pending) return;
+    else if (action.kind === "page" && this.checkExpiry()) return;
     const generation = ++this.generation;
     this.pending = action === "dismiss" ? "dismiss" : action.kind;
-    this.error = "";
+    if (this.pending !== "page") this.clearExpiry();
+    this.error = notice;
     this.state = { saved: this.state.saved, review: null, log: null };
-    this.render();
+    this.render(!notice);
     this.settled = this.request(action, generation);
   }
 
-  private async request(action: PrimaryAction | "dismiss", generation: number) {
+  private async request(action: PrimaryAction | "dismiss", generation: number): Promise<void> {
     try {
       if (action === "dismiss") {
         await window.sg.dismiss();
       } else {
+        // Charge even the round trip against the display budget. A new page
+        // can shorten the first deadline but never restart the five minutes.
+        const elapsed = this.lifetime?.elapsed ?? bookmarkTimer();
+        const started = elapsed();
         const reply = await window.sg.organize(this.revision, { kind: "primary", action });
         if (generation !== this.generation) return;
         if (!reply.primary || reply.proposal || reply.finder) throw Error();
+        const log = reply.primary.log;
+        if (!!log !== (action.kind === "open" || action.kind === "page")) throw Error();
+        if (log) {
+          const ms = log.remainingMs;
+          if (!Number.isInteger(ms) || ms <= 0 || ms > 300_000) {
+            this.run("dismiss", "Cannot verify the history lifetime. Choose Open HEAD to retry.");
+            return this.settled;
+          }
+          this.lifetime = { elapsed, until: Math.min(this.lifetime?.until ?? Infinity, started + ms) };
+          if (this.checkExpiry()) return this.settled;
+        }
         this.revision = reply.workspace.revision;
         this.state = reply.primary;
         this.loaded = true;
       }
     } catch (error) {
       if (generation !== this.generation) return;
+      this.clearExpiry();
       this.error = typeof error === "string" && error ? error : "The main checkout is unavailable. Review the folder again.";
     }
     if (generation !== this.generation) return;
     this.pending = undefined;
-    this.render();
+    this.render(!this.error);
   }
 
-  private render() {
+  private render(focus: boolean) {
     const { saved, review, log } = this.state;
     const generation = this.generation;
     const button = (label: string, action: PrimaryAction | "dismiss", id: string) =>
@@ -170,6 +215,7 @@ class PrimaryLogs {
       move("previous", "Newer", "ArrowLeft", log.offset > 0);
       move("next", "Older", "ArrowRight", log.more);
       move("oldest", "Oldest", "End", log.more);
+      paging.append(button("Close History", "dismiss", "close"));
 
       const list = managerNode("div", "mgr-list primary-list");
       list.tabIndex = 0;
@@ -203,13 +249,17 @@ class PrimaryLogs {
         "Choose Add Folder to review the example main checkout and its linked worktree records."));
     }
     body.append(catalog, panel);
+    const localFocus = !document.activeElement || document.activeElement === document.body ||
+      this.root.contains(document.activeElement);
     this.root.replaceChildren(tools, body);
     this.root.onkeydown = event => {
       if (event.key === "Escape" && !event.repeat && !event.isComposing && event.keyCode !== 229) {
-        this.root.querySelector<HTMLButtonElement>("#primary-cancel")?.click();
+        this.root.querySelector<HTMLButtonElement>("#primary-cancel, #primary-close")?.click();
       }
     };
-    this.root.querySelector<HTMLElement>(log ? ".primary-list" : "button:enabled")?.focus();
+    if (focus && localFocus && !document.hidden) {
+      this.root.querySelector<HTMLElement>(log ? ".primary-list" : "button:enabled")?.focus();
+    }
   }
 }
 
@@ -225,6 +275,12 @@ async function launchPrimaryLogs(info: AppInfo) {
 
   // Read back the rendered rows. The native fixture oracle checks their
   // exact order independently without collecting paths, names or subjects.
+  const elapsedMs: number[] = [];
+  const measure = async (selector: string) => {
+    const start = performance.now();
+    await click(selector);
+    elapsedMs.push(Math.round(performance.now() - start));
+  };
   let stage = "list";
   function expect(ok: unknown): asserts ok {
     if (!ok) throw Error();
@@ -282,32 +338,56 @@ async function launchPrimaryLogs(info: AppInfo) {
     expect(head && /^[a-f0-9]{40}$/.test(head) && branch === "main" && warnings === 4 && locked === 1);
     expect(root.querySelectorAll(".mgr-side button").length === 1 && control(".mgr-side button").textContent === "Open HEAD");
     const pages: { offset: number; shas: string[] }[] = [];
-    function capture(offset: number) {
+    let priorLifetime = 300_000;
+    function readRows(offset: number) {
       const list = control(".primary-list");
+      const ms = app.remainingMs;
+      expect(Number.isInteger(ms) && ms > 0 && ms <= priorLifetime);
+      priorLifetime = ms;
+      expect(control("#primary-close").textContent === "Close History");
       expect(control(".mgr-side button").getAttribute("aria-current") === "true");
+      expect(control(".mgr-side .mono").textContent === head && control(".mgr-side .mgr-branch").textContent === branch);
       const shas = [...list.querySelectorAll<HTMLTableCellElement>("tbody td.mono")].map(cell => cell.title);
       const count = control(".mgr-panel [role=status]").textContent;
       expect(count?.startsWith("Commits " + (offset + 1) + "–" + (offset + 100)) &&
         shas.length === 100 && (offset || shas[0] === head) && control(".mgr-panel .mono").textContent === head);
-      pages.push({ offset, shas });
+      if (!offset && pages.length) expect(shas.every((sha, i) => sha === pages[0].shas[i]));
+      return shas;
     }
-    await click(".mgr-side button");
+    function capture(offset: number) {
+      pages.push({ offset, shas: readRows(offset) });
+    }
+    await measure(".mgr-side button");
     capture(0);
-    await click("#primary-next");
+    await measure("#primary-next");
     capture(100);
     stage = "keyboard previous";
     const list = control(".primary-list");
     list.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", isComposing: true }));
     expect(root.contains(list));
+    const start = performance.now();
     list.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
     await app.settled;
+    elapsedMs.push(Math.round(performance.now() - start));
     capture(0);
-    await click("#primary-oldest");
+    await measure("#primary-oldest");
     capture(900);
     expect(ui<HTMLButtonElement>("primary-next").disabled);
-    await click("#primary-first");
+    await measure("#primary-first");
     capture(0);
-    await window.sg.report(JSON.stringify({ ok: true, observations: { restart, head, branch, warnings, locked, pages } }));
+    const oldNext = control("#primary-next");
+    await click("#primary-close");
+    expect(!root.querySelector(".primary-list") && app.remainingMs === 0 &&
+      !control(".mgr-side button").hasAttribute("aria-current") && cards().length === 1);
+    priorLifetime = 300_000;
+    await measure(".mgr-side button");
+    stage = "fresh history after close";
+    oldNext.click();
+    await app.settled;
+    readRows(0);
+    await click("#primary-close");
+    expect(!root.querySelector(".primary-list") && app.remainingMs === 0);
+    await window.sg.report(JSON.stringify({ ok: true, elapsedMs, observations: { restart, head, branch, warnings, locked, pages } }));
   } catch {
     await window.sg.report(JSON.stringify({ ok: false, stage }));
   }

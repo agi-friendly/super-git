@@ -291,6 +291,10 @@ def saved_grant(profile, oracle):
             or json.dumps(row["slots"], sort_keys=True) != json.dumps(SLOTS, sort_keys=True)
             or not all(row[k] for k in ("family", "instance", "member_id", "proof"))):
         raise ValueError("The profile is missing, incorrect or granted ordinary access.")
+    # Only the registration may survive restart. A page, index seed or
+    # manifest witness must never be part of the profile.
+    if any(item in raw for item in (b'Atlas route ', b'"checksum"', b'"manifest"', b'"raw"', b'"ticket"')):
+        raise ValueError("Unexpected persisted history.")
     return hashlib.sha256(raw).hexdigest()
 
 
@@ -334,8 +338,12 @@ def launch(profile, seal, check, restart=False):
     if (report["ok"] is not True or primary["ok"] is not True or report.get("secondary") is not None
             or json.dumps(primary["observations"], sort_keys=True) != json.dumps(expected, sort_keys=True)):
         raise ValueError("The primary log disagrees with Git.")
+    timings = primary["elapsedMs"]
+    names = ("open", "next", "previous", "oldest", "first", "reopen")
+    if len(timings) != len(names) or any(type(ms) is not int or not 0 <= ms <= 120_000 for ms in timings):
+        raise ValueError("Invalid primary timing report.")
     return dict(restart=restart, elapsed_ms=elapsed, offsets=OFFSETS, matches=500, warnings=4, locked=1,
-                profile_sha256=saved_grant(profile, oracle))
+                page_ms=dict(zip(names, timings)), profile_sha256=saved_grant(profile, oracle))
 
 
 def main():
