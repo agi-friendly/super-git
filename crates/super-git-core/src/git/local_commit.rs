@@ -11,6 +11,8 @@ use crate::Result;
 
 mod execute;
 pub mod history;
+#[cfg(all(test, unix))]
+mod observation_tests;
 mod reconcile;
 mod review;
 pub mod stage;
@@ -238,13 +240,19 @@ fn check_policy(input: &CommitInput, blockers: &mut Vec<String>) -> Result<()> {
 
 pub fn preview(input: &CommitInput) -> Result<CommitPreview> {
     let mut plan = build_plan(input)?;
-    if exists(&input.git_dir.join("super-git-commits/pending.json"))? {
-        plan.review.blockers.push("Unfinished local commit. Check HEAD, the reflog and pending receipt before continuing.".into());
-    }
+    check_unfinished_commit(input, &mut plan.review)?;
     Ok(plan)
 }
 
-fn build_plan(input: &CommitInput) -> Result<CommitPreview> {
+// A pending receipt blocks execution but is not part of the original plan's hash.
+fn check_unfinished_commit(input: &CommitInput, review: &mut Review) -> Result<()> {
+    if exists(&input.git_dir.join("super-git-commits/pending.json"))? {
+        review.blockers.push("Unfinished local commit. Check HEAD, the reflog and pending receipt before continuing.".into());
+    }
+    Ok(())
+}
+
+fn inspect_with_policy(input: &CommitInput) -> Result<Review> {
     let mut review = inspect(input)?;
     check_policy(input, &mut review.blockers)?;
     if exists(&input.git_dir.join("super-git-stage/pending.json"))? {
@@ -253,13 +261,40 @@ fn build_plan(input: &CommitInput) -> Result<CommitPreview> {
                 .into(),
         );
     }
-    if input.message.contains('\0')
-        || input.message.len() > 65_536
-        || input.message.trim().is_empty()
+    Ok(review)
+}
+
+/// The host checks the saved draft without sending its text to the content reader.
+pub fn message_blocker(message: &str) -> Option<&'static str> {
+    (message.contains('\0') || message.len() > 65_536 || message.trim().is_empty())
+        .then_some("Enter a non-empty message up to 64 KiB without NUL characters.")
+}
+
+// The full policy oracle can inspect hooks and unrelated working files.
+// Keep it out of the shipped content-only interface.
+#[cfg(all(test, unix))]
+fn inspect_staged_content(input: &CommitInput) -> Result<Review> {
+    let one_path = matches!(input.selected.as_slice(), [path]
+        if !path.contains('\0') && path.split('/').all(|name| !matches!(name, "" | "." | "..")));
+    if input.scope != CommitScope::Selected
+        || !one_path
+        || input.work_id.is_some()
+        || !input.message.is_empty()
     {
-        review
-            .blockers
-            .push("Enter a non-empty message up to 64 KiB without NUL characters.".into());
+        return Err(
+            invalid("Content review requires one selected path and no draft or work ID.").into(),
+        );
+    }
+    let mut review = inspect_with_policy(input)?;
+    check_unfinished_commit(input, &mut review)?;
+    input.verify_member()?;
+    Ok(review)
+}
+
+fn build_plan(input: &CommitInput) -> Result<CommitPreview> {
+    let mut review = inspect_with_policy(input)?;
+    if let Some(reason) = message_blocker(&input.message) {
+        review.blockers.push(reason.into());
     }
     input.verify_member()?;
     let plan_id = hash(&serde_json::to_vec(&(
@@ -272,7 +307,17 @@ fn build_plan(input: &CommitInput) -> Result<CommitPreview> {
 
 #[cfg(test)]
 mod tests {
-    use super::supported_index_preferences;
+    use super::{message_blocker, supported_index_preferences};
+
+    #[test]
+    fn host_checks_the_original_message_with_the_same_byte_limit_as_preview() {
+        let limit = "é".repeat(32_768);
+        assert_eq!(message_blocker(&limit), None);
+        let reason = Some("Enter a non-empty message up to 64 KiB without NUL characters.");
+        for message in ["", "\n\t ", "draft\0", &format!("{limit}x")] {
+            assert_eq!(message_blocker(message), reason);
+        }
+    }
 
     #[test]
     fn require_complete_scoped_preferences_before_approving_a_write() {

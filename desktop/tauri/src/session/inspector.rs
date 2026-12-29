@@ -133,9 +133,17 @@ impl View {
             if key.is_empty() || state.key != key {
                 return Err(CANCELED.into());
             }
-            state.changes.reserve(generation, &self.pending)?
+            let job = state.changes.reserve(generation, &self.pending)?;
+            if matches!(request, changes::Request::List {}) {
+                state.candidate_list = None;
+            }
+            job
         };
         let _guard = self.worker.lock().map_err(|_| CANCELED)?;
+        if let changes::Request::Candidate { snapshot, row } = request {
+            return self.candidate(manager, key, (revision, pin), job, snapshot, row);
+        }
+        let listing = matches!(request, changes::Request::List {});
         // Observe the saved revision before I/O, without passing draft text
         // into the child or fetching metadata outside its preflight.
         let saved = if matches!(request, changes::Request::Staged { .. }) {
@@ -160,6 +168,19 @@ impl View {
                     return Err(CANCELED.into());
                 }
                 let mut data = data?;
+                if matches!(data, changes::Reply::Candidate { .. }) {
+                    return Err(CANCELED.into());
+                }
+                if listing
+                    && crate::STANDARD_ORGANIZER
+                    && cfg!(target_os = "macos")
+                    && !manager.practice()
+                {
+                    // A stale profile must not turn an otherwise valid status
+                    // display into authority to compare a saved message.
+                    window.candidate_list =
+                        candidate::CandidateList::remember(model, revision, &pin.repo, &data).ok();
+                }
                 match (&mut data, saved) {
                     (
                         changes::Reply::Staged {
@@ -219,6 +240,7 @@ impl View {
         if let Ok(mut state) = self.window.lock() {
             state.reviews.invalidate();
             state.changes.stop();
+            state.candidate_list = None;
             #[cfg(feature = "organizer-changes")]
             {
                 state.sealed_list = None;

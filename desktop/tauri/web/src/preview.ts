@@ -21,6 +21,14 @@ interface PreviewReply extends PreviewRequest {
   message: string | null;
 }
 
+// Git sorts by raw bytes. Compare exact names without trusting display order
+// or normalizing two distinct paths into the same label.
+function sameReviewPaths(actual: string[], expected: string[]) {
+  if (!Array.isArray(actual) || actual.length !== expected.length) return false;
+  const names = new Set(actual);
+  return names.size === actual.length && expected.every(path => names.has(path));
+}
+
 function previewMatches(list: ChangeList, request: PreviewRequest, reply: PreviewReply) {
   const staged = request.version === "staged";
   const selected = new Set(request.rows);
@@ -28,29 +36,23 @@ function previewMatches(list: ChangeList, request: PreviewRequest, reply: Previe
   const kept = list.rows.filter((file, row) => !selected.has(row) && changeVersion(file, "staged"));
   const replaced = !staged ? request.rows.filter(row => changeVersion(list.rows[row], "staged")) : [];
   const excluded = staged ? list.rows.filter(file => changeVersion(file, "unstaged")) : [];
-  // Display order can differ from Git's byte order. Do not normalize path
-  // spelling or accept an extra file from an unrelated staged change.
-  function same(actual: string[], expected: string[]) {
-    const set = new Set(actual);
-    return set.size === actual.length && set.size === expected.length && expected.every(path => set.has(path));
-  }
   return request.snapshot === list.snapshot && reply.snapshot === request.snapshot &&
     reply.version === request.version &&
     reply.head === list.head && reply.branch === list.branch &&
     reply.rows.length === request.rows.length && reply.rows.every((row, i) => row === request.rows[i]) &&
-    same(reply.paths, paths) && same(reply.remaining_staged, kept.map(file => file.path)) &&
-    same(reply.overwrites, replaced.map(row => list.rows[row].path)) &&
-    same(reply.excluded, excluded.map(file => file.path)) &&
+    sameReviewPaths(reply.paths, paths) && sameReviewPaths(reply.remaining_staged, kept.map(file => file.path)) &&
+    sameReviewPaths(reply.overwrites, replaced.map(row => list.rows[row].path)) &&
+    sameReviewPaths(reply.excluded, excluded.map(file => file.path)) &&
     !!reply.patch &&
     (staged ? !!reply.message?.trim() || reply.blockers.length > 0 :
       reply.message === null && !reply.excluded_patch && reply.author === null && reply.committer === null);
 }
 
-// Share only the picker. The normal workspace has no sample preview
-// capability and cannot ask for a proposed index or commit eligibility.
+// A normal workspace can inspect an existing staged version. Only the
+// sample picker can request a proposed index or switch to Working.
 type PreviewSource =
   | { mode: "sample"; read: (request: PreviewRequest, signal: AbortSignal) => Promise<PreviewReply> }
-  | { mode: "workspace"; read: ChangesReader; currentPin: () => WorkspaceEntry | undefined };
+  | { mode: "workspace"; read: ChangesReader; currentPin: () => WorkspaceEntry | undefined; checkCommit: boolean };
 
 function stagedMatches(list: ChangeList, request: StagedReview, reply: ChangesReply): reply is StagedReply {
   return reply.kind === "staged" && request.snapshot === list.snapshot && reply.snapshot === request.snapshot &&
@@ -62,6 +64,45 @@ function stagedMatches(list: ChangeList, request: StagedReview, reply: ChangesRe
     (reply.message === null || typeof reply.message === "string");
 }
 
+// Native failures can contain private paths or settings. Never render an
+// arbitrary reason, even when the rest of a response looks valid.
+function candidateReason(reason: CandidateReason): string {
+  switch (reason) {
+    case "draft": return "Save or restore a draft for this branch and HEAD first.";
+    case "target": return "Check the pinned Work Target, branch and HEAD, then refresh Changes.";
+    case "layout": return "This check requires a directly registered main checkout.";
+    case "files": return "Choose a staged modification. Additions, deletions, renames and ambiguous lists cannot be checked.";
+    case "evidence": return "Cannot confirm complete text changes. Refresh Changes or check for binary, mode-only or oversized edits.";
+    case "boundary": return "Git identity, commit policy and the entire checkout are outside this check.";
+    default: throw Error();
+  }
+}
+
+function candidateMatches(list: ChangeList, request: CandidateRequest, reply: ChangesReply): reply is CandidateReply {
+  if (reply.kind !== "candidate" || list.snapshot !== request.snapshot || reply.snapshot !== request.snapshot ||
+      reply.row !== request.row || reply.head !== list.head || reply.branch !== list.branch) return false;
+  const selected = list.rows[request.row];
+  if (!selected || !changeVersion(selected, "staged")) return false;
+  const result = reply.assessment;
+  if (result.state === "blocked" || result.state === "unknown") return reply.message === null;
+  // This view never receives the full writer's identity or policy result.
+  if (result.state !== "limited" || "author" in result || "committer" in result ||
+      result.reason !== "boundary" || selected.index !== "M" || selected.original !== null ||
+      selected.conflict || (selected.worktree !== " " && selected.worktree !== "M")) return false;
+  const kept = list.rows.filter((file, row) => row !== request.row && changeVersion(file, "staged"));
+  const excluded = list.rows.filter(file => changeVersion(file, "unstaged"));
+  return typeof reply.head === "string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(reply.head) && !/^0+$/.test(reply.head) &&
+    typeof result.blob === "string" && result.blob.length === reply.head.length &&
+    /^[a-f0-9]+$/.test(result.blob) && !/^0+$/.test(result.blob) &&
+    typeof reply.branch === "string" && !!reply.branch.trim() &&
+    typeof reply.message === "string" && !!reply.message.trim() &&
+    typeof result.patch === "string" && !!result.patch.trim() &&
+    typeof result.excluded_patch === "string" &&
+    (changeVersion(selected, "unstaged") ? !!result.excluded_patch.trim() : !result.excluded_patch) &&
+    sameReviewPaths(result.remaining, kept.map(file => file.path)) &&
+    sameReviewPaths(result.excluded, excluded.map(file => file.path));
+}
+
 class PreviewDialog {
   readonly button = changeButton("Review Files…", () => this.open());
   private readonly dialog = changeNode("dialog");
@@ -70,6 +111,7 @@ class PreviewDialog {
   private readonly working = changeButton("Working", () => this.show("working"));
   private readonly listbox = changeNode("div", "preview-files");
   private readonly review = changeButton("", () => this.start());
+  private readonly check?: HTMLButtonElement;
   private readonly stop = changeButton("Cancel Read", () => this.clear("Read cancelled."));
   private readonly status = changeNode("div", "preview-status");
   private readonly result = changeNode("div", "preview-result");
@@ -106,7 +148,17 @@ class PreviewDialog {
       versions.append(this.staged, this.working);
       sidebar.append(versions);
     }
-    sidebar.append(this.listbox, this.review, this.stop);
+    sidebar.append(this.listbox, this.review);
+    if (source.mode === "workspace" && source.checkCommit) {
+      this.check = changeButton("Check Commit Contents", () => this.start(true));
+      this.check.id = "staged-review-check";
+      const note = changeNode("div", "preview-check-note",
+        "Check one modified text file and its saved draft on the pinned Work Target. Requires a directly registered main checkout. No identity lookup, approval, Git writes or network.");
+      note.id = "staged-review-notice";
+      this.check.setAttribute("aria-describedby", note.id);
+      sidebar.append(note, this.check);
+    }
+    sidebar.append(this.stop);
     this.result.tabIndex = 0;
     this.result.setAttribute("role", "region");
     this.result.setAttribute("aria-label", "Review details");
@@ -124,6 +176,10 @@ class PreviewDialog {
     this.close();
     this.list = list;
     this.comparing(false);
+  }
+
+  filterChanged() {
+    if (this.dialog.open && this.check) this.close();
   }
 
   comparing(busy: boolean) {
@@ -262,6 +318,7 @@ class PreviewDialog {
     }
     const limit = this.source.mode === "workspace" ? 8 : 128;
     this.review.disabled = !picks.size || picks.size > limit;
+    if (this.check) this.check.disabled = picks.size !== 1;
     const hint = this.version === "staged" ?
       "Compare " + (this.list?.head ? "HEAD" : "the empty tree") + " with staged versions and review the saved draft." :
       "Compare the index with whole working files. The saved draft is unused.";
@@ -274,27 +331,37 @@ class PreviewDialog {
     this.status.classList.toggle("warning", warning);
   }
 
-  private start() {
+  private start(checkCommit = false) {
     const list = this.list;
     if (!list || this.current || this.review.disabled || !this.dialog.open) return;
     if (this.source.mode === "workspace" && !this.source.currentPin()) return;
+    if (checkCommit && (!this.check || this.check.disabled || this.picks.staged.size !== 1)) return;
     const request = { snapshot: list.snapshot, version: this.version,
       rows: [...this.picks[this.version]].sort((a, b) => a - b) };
     const current = this.current = new AbortController();
     this.review.disabled = true;
+    if (this.check) this.check.disabled = true;
     this.stop.hidden = false;
     this.result.replaceChildren();
     this.result.setAttribute("aria-busy", "true");
     this.notice("Verifying the pinned checkout and selected files…", false);
-    const job = this.load(list, request, current);
+    const job = this.load(list, request, current, checkCommit);
     this.jobs.add(job);
     void job.finally(() => this.jobs.delete(job));
   }
 
-  private async load(list: ChangeList, request: PreviewRequest, current: AbortController) {
+  private async load(list: ChangeList, request: PreviewRequest, current: AbortController, checkCommit: boolean) {
     try {
       if (this.source.mode === "workspace") {
         const { snapshot, rows } = request;
+        if (checkCommit) {
+          const query: CandidateRequest = { kind: "candidate", snapshot, row: rows[0] };
+          const reply = await this.source.read(query, current.signal);
+          if (current !== this.current || !this.source.currentPin()) return;
+          if (!candidateMatches(list, query, reply)) throw Error();
+          this.displayCandidate(list, reply);
+          return;
+        }
         const query: StagedReview = { kind: "staged", snapshot, rows };
         const reply = await this.source.read(query, current.signal);
         if (current !== this.current || !this.source.currentPin()) return;
@@ -314,7 +381,9 @@ class PreviewDialog {
       this.result.replaceChildren();
       if (this.source.mode === "workspace") {
         if (this.source.currentPin()) {
-          this.notice("Cannot verify staged changes. Close and refresh Changes, check Draft, or select fewer files.", true);
+          this.notice(checkCommit ?
+            "Unknown · Cannot verify commit contents. Refresh Changes and check Draft. Execution locked." :
+            "Cannot verify staged changes. Close and refresh Changes, check Draft, or select fewer files.", true);
         }
         return;
       }
@@ -330,6 +399,7 @@ class PreviewDialog {
         this.result.setAttribute("aria-busy", "false");
         this.stop.hidden = true;
         this.review.disabled = false;
+        if (this.check) this.check.disabled = this.picks.staged.size !== 1;
       }
     }
   }
@@ -341,15 +411,19 @@ class PreviewDialog {
     this.result.append(group);
   }
 
-  private displayStaged(list: ChangeList, reply: StagedReply) {
-    const picked = new Set(reply.rows);
+  private stagedPaths(list: ChangeList, rows: number[]) {
+    const picked = new Set(rows);
     const kept = list.rows.filter((file, row) => !picked.has(row) && changeVersion(file, "staged"));
     const working = list.rows.filter(file => file.index !== "?" && changeVersion(file, "unstaged"));
     const untracked = list.rows.filter(file => file.index === "?");
-    this.paths("Selected staged files", "included", reply.rows.map(row => changeTitle(list.rows[row])));
+    this.paths("Selected staged files", "included", rows.map(row => changeTitle(list.rows[row])));
     this.paths("Other staged files", "kept", kept.map(changeTitle));
     this.paths("Excluded working edits", "excluded", working.map(changeTitle));
     this.paths("Untracked files", "untracked", untracked.map(changeTitle));
+  }
+
+  private displayStaged(list: ChangeList, reply: StagedReply) {
+    this.stagedPaths(list, reply.rows);
     this.result.append(changeNode("h3", "", "Saved draft"),
       changeNode("pre", "preview-message", reply.message ?? "No saved draft."));
     const base = list.head ? "HEAD" : "Empty tree";
@@ -358,6 +432,34 @@ class PreviewDialog {
         changeNode("pre", "preview-patch", reply.patches[index]));
     });
     this.result.scrollTop = 0;
+  }
+
+  private displayCandidate(list: ChangeList, reply: CandidateReply) {
+    const result = reply.assessment;
+    if (result.state !== "limited") {
+      const status = result.state === "blocked" ? "Blocked" : "Unknown";
+      this.notice(status + " · " + candidateReason(result.reason) + " Execution locked.", true);
+      return;
+    }
+    this.result.append(changeNode("div", "preview-blocked", candidateReason(result.reason)),
+      changeNode("div", "preview-author", "Author · Unverified"),
+      changeNode("div", "preview-committer", "Committer · Unverified"),
+      changeNode("h3", "", "Parent commit"),
+      changeNode("div", "preview-parent", reply.head!),
+      changeNode("h3", "", "Staged blob ID from Git"),
+      changeNode("div", "preview-blob", result.blob),
+      changeNode("h3", "", "Saved draft"), changeNode("pre", "preview-message", reply.message!));
+    this.stagedPaths(list, [reply.row]);
+    this.result.append(changeNode("div", "preview-check-note",
+      "Other staged files stay staged. Working files remain unchanged. Other paths are listed by name only."),
+      changeNode("h3", "", "HEAD → Index · " + changeTitle(list.rows[reply.row])),
+      changeNode("pre", "preview-patch", result.patch));
+    if (result.excluded_patch) {
+      this.result.append(changeNode("h3", "", "Excluded · Index → Working tree · " + changeTitle(list.rows[reply.row])),
+        changeNode("pre", "preview-excluded-patch", result.excluded_patch));
+    }
+    this.result.scrollTop = 0;
+    this.notice("Limited · Execution locked. Refresh after external edits.", true);
   }
 
   private display(reply: PreviewReply) {

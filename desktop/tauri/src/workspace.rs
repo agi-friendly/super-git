@@ -204,7 +204,6 @@ impl Workspace {
         self.store.verified_generation().map(|_| ())
     }
 
-    #[cfg(all(target_os = "macos", feature = "workspace-write-lab"))]
     pub(crate) fn verified_generation(&self) -> Result<&str, String> {
         self.store.verified_generation()
     }

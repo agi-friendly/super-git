@@ -194,7 +194,8 @@ class LogApp {
     const mode = changesMode(info);
     this.changes = mode ? new ChangesPane(ui("change-view"), window.sg.changes,
       () => this.leaveChanges(), () => this.workspace, mode,
-      info.workspace_writer && mode === "workspace" && !info.secondary && !info.practice ? window.sg.writer : undefined) : null;
+      info.workspace_writer && mode === "workspace" && !info.secondary && !info.practice ? window.sg.writer : undefined,
+      info.workspace_candidate === true) : null;
     ui("show-changes").setAttribute("aria-keyshortcuts",
       info.sealed_changes ? "Meta+Shift+D Control+Shift+D" : "Meta+Shift+D");
     ui("show-changes").onclick = () => {

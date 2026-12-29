@@ -10,6 +10,9 @@ use super::{
     worktree_generation, FileChange, Git, LogPage, LogRequest, Result,
 };
 
+#[cfg(test)]
+mod staged_blob_tests;
+
 const STALE: &str = "The checkout or file changed. Reload the work target.";
 const LARGE: &str = "The complete patch is unavailable or exceeds 1 MiB.";
 const INPUT_LIMIT: u64 = 8 * 1024 * 1024;
@@ -22,7 +25,7 @@ pub enum Side {
     Unstaged,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
     pub path: PathBuf,
@@ -77,6 +80,14 @@ impl Request {
         }
     }
 
+    fn staged_edit(&self) -> bool {
+        self.side == Side::Staged
+            && self.change.index == 'M'
+            && matches!(self.change.worktree, ' ' | 'M')
+            && !self.change.conflict
+            && self.change.original.is_none()
+    }
+
     fn verify_row(&self, status: &[u8]) -> io::Result<()> {
         let rows = changes::parse(status)?;
         let mut matches = rows.iter().filter(|row| row.path == self.change.path);
@@ -91,6 +102,64 @@ impl Request {
         }
         Ok(())
     }
+}
+
+/// Both sides of a selected modification read from the same private index.
+/// Only the staged side describes proposed content. This is not a plan.
+pub struct StagedContent {
+    pub blob: String,
+    pub patch: String,
+    pub excluded_patch: String,
+}
+
+pub fn inspect_staged_content(request: Request, index: &[u8; 32]) -> Result<StagedContent> {
+    if !request.staged_edit() {
+        return Err(invalid("Review requires one staged modification.").into());
+    }
+    let git = Git::default();
+    let page = request.target(&git)?;
+    let view = changes::verified_view(&page, true)?;
+    if !view.matches_index(index) {
+        return Err(invalid(STALE).into());
+    }
+    let status = changes::status_in(&git, &page, &view)?;
+    request.verify_row(&status)?;
+    let read_working = || {
+        (request.change.worktree == 'M')
+            .then(|| working_file(&page.path, &request.change.path))
+            .transpose()
+    };
+    let working = read_working()?;
+    let (patch, id) = tracked(&git, &request, &view)?;
+    let blob = id
+        .filter(|_| complete_text(&patch))
+        .ok_or_else(|| invalid("Review requires a complete regular-file text change."))?;
+    let excluded_patch = if working.is_some() {
+        let (excluded, from) = tracked(
+            &git,
+            &Request {
+                side: Side::Unstaged,
+                ..request.clone()
+            },
+            &view,
+        )?;
+        if from.as_ref() != Some(&blob) || !complete_text(&excluded) {
+            return Err(invalid(STALE).into());
+        }
+        excluded
+    } else {
+        String::new()
+    };
+    if changes::status_in(&git, &page, &view)? != status || read_working()? != working {
+        return Err(invalid(STALE).into());
+    }
+    view.recheck()?;
+    request.target(&git)?;
+    Ok(StagedContent {
+        blob,
+        patch,
+        excluded_patch,
+    })
 }
 
 pub fn inspect(request: Request) -> Result<Patch> {
@@ -112,7 +181,7 @@ pub fn inspect(request: Request) -> Result<Patch> {
     let working = read_working()?;
     let patch = match &working {
         Some((_, bytes)) if request.code() == '?' => untracked(bytes)?,
-        _ => tracked(&git, &request, &view)?,
+        _ => tracked(&git, &request, &view)?.0,
     };
     if changes::status_in(&git, &page, &view)? != status || read_working()? != working {
         return Err(invalid(STALE).into());
@@ -126,7 +195,11 @@ pub fn inspect(request: Request) -> Result<Patch> {
     })
 }
 
-fn tracked(git: &Git, request: &Request, view: &WorktreeGit<'_>) -> Result<String> {
+fn tracked(
+    git: &Git,
+    request: &Request,
+    view: &WorktreeGit<'_>,
+) -> Result<(String, Option<String>)> {
     // Git may reuse a matching-stat work file for an indexed blob. Bind
     // --cached to an empty working directory even for a partially staged file.
     let empty = (request.side == Side::Staged)
@@ -171,7 +244,8 @@ fn tracked(git: &Git, request: &Request, view: &WorktreeGit<'_>) -> Result<Strin
         cmd
     };
     let raw = bounded_output(diff(false), None, 64 * 1024)?;
-    for id in verified_blobs(request, &raw)? {
+    let blobs = verified_blobs(request, &raw)?;
+    for id in [blobs.from, blobs.to] {
         if !id.bytes().all(|b| b == b'0') {
             let mut size = offline(git, root);
             view.isolate(&mut size);
@@ -192,18 +266,73 @@ fn tracked(git: &Git, request: &Request, view: &WorktreeGit<'_>) -> Result<Strin
         .and_then(|body| body.strip_prefix(b"\0"))
         .filter(|body| body.starts_with(b"diff --git ") && !body.contains(&0))
         .ok_or_else(|| invalid(STALE))?;
-    String::from_utf8(body.to_vec())
-        .map_err(|_| invalid("Only UTF-8 text patches can be displayed.").into())
+    let patch = String::from_utf8(body.to_vec())
+        .map_err(|_| invalid("Only UTF-8 text patches can be displayed."))?;
+    let blob = match request.side {
+        Side::Staged => blobs.staged_id(request, &patch),
+        Side::Unstaged => blobs.working_base(&patch),
+    };
+    Ok((patch, blob))
+}
+
+struct Blobs<'a> {
+    from: &'a str,
+    to: &'a str,
+    edit_mode: Option<&'a str>,
+}
+
+impl Blobs<'_> {
+    // A raw working diff reports a zero destination. The patch header
+    // supplies the computed working ID and must share the same base.
+    fn working_base(&self, patch: &str) -> Option<String> {
+        let mode = self.edit_mode?;
+        let ids = patch
+            .split('\n')
+            .nth(1)?
+            .strip_prefix("index ")?
+            .strip_suffix(&format!(" {mode}"))?;
+        let (base, working) = ids.split_once("..")?;
+        (base == self.from
+            && full_id(working)
+            && base.len() == working.len()
+            && base != working
+            && self.to.len() == base.len()
+            && self.to.bytes().all(|b| b == b'0'))
+        .then(|| base.to_owned())
+    }
+
+    fn staged_id(&self, request: &Request, patch: &str) -> Option<String> {
+        // Only the raw record repeated by --patch can identify the index
+        // version. The displayed patch is content, never an object selector.
+        let head = request.head.as_deref()?;
+        let mode = self.edit_mode?;
+        if !request.staged_edit()
+            || self.from == self.to
+            || ![head, self.from, self.to].iter().all(|id| {
+                id.len() == head.len()
+                    && full_id(id)
+                    && !id.bytes().any(|b| b.is_ascii_uppercase())
+                    && !id.bytes().all(|b| b == b'0')
+            })
+        {
+            return None;
+        }
+        let expected = format!("index {}..{} {mode}", self.from, self.to);
+        if patch.split('\n').nth(1)? != expected {
+            return None;
+        }
+        Some(self.to.to_owned())
+    }
 }
 
 // Literal Git pathspecs can still match an entire directory. Require one
 // exact NUL-delimited record, including the source of a staged rename.
-fn verified_blobs<'a>(request: &Request, raw: &'a [u8]) -> io::Result<[&'a str; 2]> {
+fn verified_blobs<'a>(request: &Request, raw: &'a [u8]) -> io::Result<Blobs<'a>> {
     let text = std::str::from_utf8(raw).map_err(|_| invalid(STALE))?;
     let mut fields = text.split_terminator('\0');
     let header = fields.next().ok_or_else(|| invalid(STALE))?;
     let words = header.split(' ').collect::<Vec<_>>();
-    let [_, _, from, to, code] = words.as_slice() else {
+    let [old_mode, new_mode, from, to, code] = words.as_slice() else {
         return Err(invalid(STALE));
     };
     if !header.starts_with(':')
@@ -217,7 +346,79 @@ fn verified_blobs<'a>(request: &Request, raw: &'a [u8]) -> io::Result<[&'a str; 
     {
         return Err(invalid(STALE));
     }
-    Ok([from, to])
+    let regular_edit = *code == "M"
+        && matches!(*new_mode, "100644" | "100755")
+        && old_mode.strip_prefix(':') == Some(*new_mode);
+    Ok(Blobs {
+        from,
+        to,
+        edit_mode: regular_edit.then_some(*new_mode),
+    })
+}
+
+// Review needs the complete text, including every hunk. Ordinary inspection
+// may still show Git's binary or mode-only summary.
+fn complete_text(patch: &str) -> bool {
+    let mut hunks = patch.split("\n@@ -");
+    let mut lines = hunks.next().unwrap_or_default().split('\n');
+    if !patch.ends_with('\n')
+        || !lines.next().is_some_and(|s| s.starts_with("diff --git "))
+        || !lines.next().is_some_and(|s| s.starts_with("index "))
+        || !lines.next().is_some_and(|s| s.starts_with("--- "))
+        || !lines.next().is_some_and(|s| s.starts_with("+++ "))
+        || lines.next().is_some()
+    {
+        return false;
+    }
+    let mut found = false;
+    for hunk in hunks {
+        let mut lines = hunk.split_terminator('\n');
+        let Some(expected) = lines.next().and_then(hunk_counts) else {
+            return false;
+        };
+        let (mut removed, mut added, mut context) = (0, 0, 0);
+        let mut allow_marker = false;
+        for line in lines {
+            match line.as_bytes().first() {
+                Some(b' ') => context += 1,
+                Some(b'-') => removed += 1,
+                Some(b'+') => added += 1,
+                _ if allow_marker && line == "\\ No newline at end of file" => {
+                    allow_marker = false;
+                    continue;
+                }
+                _ => return false,
+            }
+            allow_marker = true;
+        }
+        if removed + added == 0 || expected != (removed + context, added + context) {
+            return false;
+        }
+        found = true;
+    }
+    found
+}
+
+fn hunk_counts(header: &str) -> Option<(usize, usize)> {
+    fn count(range: &str) -> Option<usize> {
+        let (start, size) = range.split_once(',').unwrap_or((range, "1"));
+        if !start
+            .bytes()
+            .chain(size.bytes())
+            .all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        let start = start.parse::<usize>().ok()?;
+        let size = size.parse::<usize>().ok()?;
+        (start > 0 || size == 0).then_some(size)
+    }
+    let (ranges, context) = header.split_once(" @@")?;
+    if !context.is_empty() && !context.starts_with(' ') {
+        return None;
+    }
+    let (before, after) = ranges.split_once(" +")?;
+    Some((count(before)?, count(after)?))
 }
 
 #[cfg(unix)]

@@ -13,6 +13,8 @@ use crate::reader::{Checkout, Library, Repository};
 #[cfg(target_os = "macos")]
 pub(crate) mod settings;
 
+pub(crate) mod candidate;
+
 const MAX_ROWS: usize = 4096;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const LIMIT: &str = "This checkout exceeds the Changes reader limits. Status unknown.";
@@ -35,6 +37,10 @@ pub enum Request {
     Staged {
         snapshot: String,
         rows: Vec<usize>,
+    },
+    Candidate {
+        snapshot: String,
+        row: usize,
     },
     Diff {
         snapshot: String,
@@ -60,6 +66,15 @@ pub enum Reply {
         head: Option<String>,
         branch: Option<String>,
         // Only the native host may attach a still-current saved message.
+        message: Option<String>,
+    },
+    Candidate {
+        snapshot: String,
+        row: usize,
+        head: Option<String>,
+        branch: Option<String>,
+        assessment: candidate::Assessment,
+        // Only the owning host can resolve and attach the saved draft.
         message: Option<String>,
     },
     Diff {
@@ -178,9 +193,8 @@ fn selected(rows: &[FileChange], row: usize, side: Side) -> Result<FileChange, S
     })
 }
 
-fn patch(page: &log::LogPage, change: FileChange, side: Side) -> Result<String, String> {
-    let path = change.path.clone();
-    let result = working_diff::inspect(working_diff::Request {
+fn comparison(page: &log::LogPage, change: FileChange, side: Side) -> working_diff::Request {
+    working_diff::Request {
         path: page.path.clone(),
         git_dir: page.git_dir.clone(),
         family: page.family.clone(),
@@ -190,8 +204,12 @@ fn patch(page: &log::LogPage, change: FileChange, side: Side) -> Result<String, 
         branch: page.branch.clone(),
         change,
         side,
-    })
-    .map_err(|_| UNSUPPORTED)?;
+    }
+}
+
+fn patch(page: &log::LogPage, change: FileChange, side: Side) -> Result<String, String> {
+    let path = change.path.clone();
+    let result = working_diff::inspect(comparison(page, change, side)).map_err(|_| UNSUPPORTED)?;
     if result.side != side || result.path != path || result.patch.is_empty() {
         return Err(STALE.into());
     }
@@ -230,7 +248,9 @@ pub fn read(
     request: Request,
 ) -> Result<Reply, String> {
     check_scope(scope)?;
-    if scope != Scope::SyntheticLab || matches!(request, Request::Staged { .. }) {
+    if scope != Scope::SyntheticLab
+        || matches!(request, Request::Staged { .. } | Request::Candidate { .. })
+    {
         return Err(UNKNOWN.into());
     }
     compare(library, pin, request, None)
@@ -245,6 +265,11 @@ pub fn workspace(
     request: Request,
     boundary: Option<&std::path::Path>,
 ) -> Result<Reply, String> {
+    if matches!(request, Request::Candidate { .. })
+        && (!crate::STANDARD_ORGANIZER || boundary.is_some())
+    {
+        return Err(UNSUPPORTED.into());
+    }
     let initial = settings::preflight(checkout)?;
     let settings = settings::capture()?;
     let library = Library::checkout_bound(checkout, id, boundary).map_err(|_| STALE)?;
@@ -321,6 +346,26 @@ fn compare(
                 row,
                 side,
                 patch: patch(&page, change, side)?,
+            }
+        }
+        Request::Candidate {
+            snapshot: expected,
+            row,
+        } => {
+            if !crate::STANDARD_ORGANIZER || expected != snapshot {
+                return Err(STALE.into());
+            }
+            let assessment = candidate::observe(&target, &page, &rows, row, index.ok_or(STALE)?)?;
+            if status(&target, pin, true)?.changes.as_ref() != Some(&rows) {
+                return Err(STALE.into());
+            }
+            Reply::Candidate {
+                snapshot,
+                row,
+                head: page.head,
+                branch: page.branch,
+                assessment,
+                message: None,
             }
         }
         Request::Staged {

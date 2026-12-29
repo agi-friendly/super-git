@@ -40,6 +40,10 @@ pub struct DraftView {
 }
 
 impl DraftView {
+    pub(crate) fn revision_proof(&self) -> &str {
+        &self.token
+    }
+
     pub fn pin_token(&self) -> Result<&str, String> {
         if self
             .review_message()?
