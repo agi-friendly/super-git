@@ -52,8 +52,26 @@ interface CandidateReply extends CandidateRequest {
   message: string | null;
   assessment: CandidateContents | { state: "blocked" | "unknown"; reason: CandidateReason };
 }
-type ChangesRequest = { kind: "list" } | ChangeComparison | StagedReview | CandidateRequest;
-type ChangesReply = ChangeList | (ChangeComparison & { patch: string }) | StagedReply | CandidateReply;
+interface WorkingReview {
+  kind: "working";
+  snapshot: string;
+  rows: number[];
+}
+interface WorkingFile {
+  path: string;
+  mode: "100644" | "100755";
+  index_blob: string;
+  working_blob: string;
+  patch: string;
+  staged_patch: string | null;
+}
+interface WorkingReply extends WorkingReview {
+  head: string;
+  branch: string;
+  files: WorkingFile[];
+}
+type ChangesRequest = { kind: "list" } | ChangeComparison | StagedReview | CandidateRequest | WorkingReview;
+type ChangesReply = ChangeList | (ChangeComparison & { patch: string }) | StagedReply | CandidateReply | WorkingReply;
 type ChangesReader = (request: ChangesRequest, signal: AbortSignal) => Promise<ChangesReply>;
 
 type ChangesMode = "sample" | "workspace" | "sealed";
@@ -121,6 +139,7 @@ function changeTitle(file: ChangedPath): string {
 
 class ChangesPane {
   private readonly preview?: PreviewDialog;
+  private readonly workingReview?: PreviewDialog;
   private readonly writer?: WriterDialog;
   private opened?: { pin: WorkspaceEntry; revision: number };
   private readonly target = changeNode("strong", "changes-target");
@@ -178,10 +197,16 @@ class ChangesPane {
       this.files.onkeydown = event => this.moveFile(event);
       this.search.addEventListener("compositionend", () => this.renderFiles());
     } else {
-      this.preview = new PreviewDialog(mode === "sample"
-        ? { mode, read: window.sg.preview }
-        : { mode, read, currentPin: () => this.currentPin(), checkCommit: checkCommit && !write });
+      const source: PreviewSource = mode === "sample" ? { mode, read: window.sg.preview } :
+        { mode, read, currentPin: () => this.currentPin(), checkCommit: checkCommit && !write };
+      this.preview = new PreviewDialog(source);
       heading.append(this.preview.button);
+      // Opening a staged review must never silently choose newer bytes
+      // just because the same path also has a working-tree change.
+      if (source.mode === "workspace" && source.checkCommit) {
+        this.workingReview = new PreviewDialog(source, true);
+        heading.append(this.workingReview.button);
+      }
     }
     if (mode === "workspace" && write) {
       this.writer = new WriterDialog(write, () => this.currentPin(), () => this.list, async () => {
@@ -204,6 +229,7 @@ class ChangesPane {
     this.search.oninput = event => {
       if (mode === "sealed" && event && "isComposing" in event && event.isComposing) return;
       this.preview?.filterChanged();
+      this.workingReview?.filterChanged();
       this.renderFiles();
     };
     this.filter.setAttribute("aria-label", "Changes to show");
@@ -212,6 +238,7 @@ class ChangesPane {
     }
     this.filter.onchange = () => {
       this.preview?.filterChanged();
+      this.workingReview?.filterChanged();
       this.clearSelection();
       this.renderFiles();
     };
@@ -282,6 +309,7 @@ class ChangesPane {
   async settled() {
     while (this.jobs.size) await Promise.all(this.jobs);
     await this.preview?.settled();
+    await this.workingReview?.settled();
     await this.writer?.settled();
   }
 
@@ -289,6 +317,7 @@ class ChangesPane {
     this.pending?.abort();
     this.pending = undefined;
     this.preview?.comparing(false);
+    this.workingReview?.comparing(false);
     this.writer?.comparing(false);
     this.cancel.hidden = true;
   }
@@ -330,6 +359,7 @@ class ChangesPane {
     this.clearSelection();
     this.list = undefined;
     this.preview?.setList(undefined);
+    this.workingReview?.setList(undefined);
     this.duplicates.clear();
     this.target.textContent = "";
     this.target.title = "";
@@ -364,6 +394,7 @@ class ChangesPane {
           (this.mode === "sealed" && !completeSealedList(list))) throw Error();
       this.list = list;
       this.preview?.setList(list);
+      this.workingReview?.setList(list, pin);
       // Git names the entire family after the primary checkout. Show the
       // linked directory as well, without using the label to resolve a file.
       const folder = !pin.main && pin.path ? pin.path.slice(pin.path.lastIndexOf("/") + 1) : "";
@@ -497,6 +528,7 @@ class ChangesPane {
     if (!selected || !file || !changeVersion(file, side)) return;
     const current = this.begin();
     this.preview?.comparing(true);
+    this.workingReview?.comparing(true);
     const request = this.selected = { ...selected, side };
     this.staged.setAttribute("aria-pressed", String(side === "staged"));
     this.working.setAttribute("aria-pressed", String(side === "unstaged"));
@@ -524,6 +556,7 @@ class ChangesPane {
       if (this.pending === current) {
         this.pending = undefined;
         this.preview?.comparing(false);
+        this.workingReview?.comparing(false);
         this.writer?.comparing(false);
         this.cancel.hidden = true;
       }

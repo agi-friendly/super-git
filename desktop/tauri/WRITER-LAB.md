@@ -189,6 +189,76 @@ is a test substitute. A physical owner sheet, general settings consent,
 cross-platform support and any future write require separate validation.
 Keep the ordinary Windows status and writer gates closed.
 
+## Staging across profiles · native tests only
+
+A valid installation can outlive its owner’s final profile save. The
+checkout can already contain a completed attempt receipt and no Git-side
+pending marker. A second profile with an empty journal still cannot infer
+that a new attempt is safe. The installed index alone cannot identify
+which review was applied.
+
+The macOS tests exercise a one-shot coordination record for one generated
+checkout. There is no new app role, profile migration, IPC command or
+approval mechanism. The ordinary Organizer keeps its read-only boundary.
+Even the packaged Writer Lab does not install or consult this record.
+
+1. Provision one private slot for the example. Opening it never creates
+   missing evidence. Bind the checkout and admin identity independently
+   of the branch, HEAD, selected files or current index. Both profiles
+   must arrive at the same slot.
+2. Lock the slot before the owner journal and model. Persist the owner
+   generation and journal identity, expected next Begin seal and policy
+   as digests. The expected seal covers the fresh attempt UUID, plan,
+   complete selection, previous index, branch and checkout generation.
+   No path, name, email, draft or callable token goes into the shared log.
+3. The test reserves before handing a synthetic decision to the existing
+   Lab writer. Interrupt the result after Git verification and before
+   journal completion. A new peer process observes **PeerPending** with
+   its own empty journal. It cannot review or finish the owner’s receipt.
+4. Reopen the owner. Use the existing **Check Record** operation to
+   verify the exact installed index and finish its original attempt.
+   No Stage retry is part of this check. The peer is still blocked.
+5. Recheck the matching journal, live member, index, policy, object
+   store, backup and receipt before closing the reservation. A changed
+   pin, cancellation, lock, missing receipt or unavailable proof stops
+   publication. A verified terminal record spends the slot. It cannot
+   be used to start another operation.
+
+This tests process handoff and an injected missing result. It does not
+simulate power loss or certify two simultaneous writers. A reservation
+without a proven Stage completion stays blocked, including one made
+before Begin or followed by a cancellation. No timeout removes a hold.
+The private record and its companion seals detect mismatched evidence.
+They cannot detect rollback of every related file by the same user.
+
+A separate test checks one displayed working modification against a
+single explicit policy-read decision. It reuses the existing native
+owner, file evidence and strict local settings checks. The guard reads
+the full supported configuration, including the form and presence of
+local user fields. Staging does not resolve Git author or committer
+identities. No identity, setting value, token, draft or plan is returned.
+A fresh request needs a fresh decision. A commit needs its own identity
+check. This experiment still rejects wider global or system policy,
+includes, hook paths, hook files and unsupported layouts.
+
+A general writer would need trusted shared storage and enrollment for
+all participating profiles, a durable way to admit a new attempt after
+resolution, a fenced path for proven non-dispatch, and recovery for a
+missing owner. Place reservation after actual native consent and final
+revalidation, before durable Begin, without holding a lock across an
+interactive sheet. Require every executor to honor the same reservation.
+Keep unknown outcomes blocked and preserve newer drafts.
+
+From this directory, use the isolated build prerequisites and private
+external test root below. The Python oracle takes no repository or
+profile arguments. It checks both original commits, the old and new
+indexes, selected blobs, receipt binding, both journals and both drafts.
+
+```sh
+python3 -IB tests/verify_stage_recovery.py
+TAURI_CONFIG="$(cat writer-config.json)" cargo test --offline --release --locked --features workspace-write-lab --target-dir ../../target/workspace-writer-build policy_read_ -- --nocapture
+```
+
 ## Verify
 
 Keep `TMPDIR` under the private external test directory. Build both

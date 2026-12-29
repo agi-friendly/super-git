@@ -122,6 +122,15 @@ the saved draft after checking the original revision. The worker never
 receives its text. Verify the current authority
 again before publishing results. These operations do not invoke a writer.
 
+The [working set](../desktop/tauri/README.md#review-working-versions-before-staging)
+uses the same Changes worker and cancellation lane. The native host
+checks the profile and listed positions before dispatch and publication.
+The worker reads selected M and MM files together, holding the original
+file identities and checking the index, status and contents again.
+The renderer labels replacements and derives exclusions from the same
+list. Only a synthetic test compares these observations to Writer Lab's
+private Stage plan. The ordinary path cannot invoke that planner.
+
 The [single-commit list](../desktop/tauri/README.md#follow-one-commit)
 takes a row on the current native page through the existing revision
 command. A lower-panel generation shares the window worker budget with

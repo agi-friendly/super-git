@@ -170,3 +170,82 @@ fn reopening_retains_the_saved_draft_but_requires_a_new_list() {
     assert!(view.review_state(&old).is_err());
     assert!(view.review_state(&key).unwrap().candidate_list.is_none());
 }
+
+#[test]
+fn working_review_needs_the_original_rows_pin_and_draft_but_never_returns_a_draft() {
+    use changes::{Reply, Request};
+    use super_git_core::git::log::working_diff::WorkingEdit;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tmp.path().canonicalize().unwrap();
+    let (mut model, pin) = fixture(&base.join("profile"));
+    let (mut peer, peer_pin) = fixture(&base.join("other"));
+    save(&mut model, &pin, TEXT);
+    save(&mut peer, &peer_pin, TEXT);
+    let list = remember(&mut model, &pin);
+    let revision = model.snapshot().revision;
+    let request = |rows| Request::Working {
+        snapshot: SNAPSHOT.into(),
+        rows,
+    };
+    let check = |model: &mut Workspace, pin: &Repository, rows| {
+        list.check_request(model, revision, pin, &request(rows))
+    };
+    check(&mut model, &pin, vec![0]).unwrap();
+    for rows in [vec![], vec![0, 0], vec![0, 1], vec![1]] {
+        assert!(check(&mut model, &pin, rows).is_err());
+    }
+    assert!(check(&mut peer, &peer_pin, vec![0]).is_err());
+    let replaced = Repository {
+        identity: "e".repeat(64),
+        ..pin.clone()
+    };
+    assert!(check(&mut model, &replaced, vec![0]).is_err());
+
+    let answer = || Reply::Working {
+        snapshot: SNAPSHOT.into(),
+        rows: vec![0],
+        head: pin.head.clone().unwrap(),
+        branch: pin.branch.clone().unwrap(),
+        files: vec![WorkingEdit {
+            path: "note.txt".into(),
+            mode: "100644".into(),
+            index_blob: "d".repeat(40),
+            working_blob: "e".repeat(40),
+            patch: "working".into(),
+            staged_patch: Some("staged".into()),
+        }],
+    };
+    let response = serde_json::to_value(list.working(&[0], answer()).unwrap()).unwrap();
+    for key in ["message", "approval", "plan_id", "token", "execute"] {
+        assert!(response.get(key).is_none());
+    }
+    assert!(list.working(&[0], reply(&pin, None)).is_err());
+    for (key, value) in [
+        ("snapshot", serde_json::json!("newer")),
+        ("rows", serde_json::json!([1])),
+        ("files", serde_json::json!([])),
+        ("head", serde_json::json!("a".repeat(40))),
+        ("branch", serde_json::json!("elsewhere")),
+    ] {
+        let mut late = response.clone();
+        late[key] = value;
+        assert!(list
+            .working(&[0], serde_json::from_value(late).unwrap())
+            .is_err());
+    }
+    let mut late = response.clone();
+    late["files"][0]["staged_patch"] = serde_json::Value::Null;
+    assert!(list
+        .working(&[0], serde_json::from_value(late).unwrap())
+        .is_err());
+    let mut late = response;
+    late["files"][0]["path"] = "neighbor.txt".into();
+    assert!(list
+        .working(&[0], serde_json::from_value(late).unwrap())
+        .is_err());
+
+    save(&mut model, &pin, "Newer");
+    save(&mut model, &pin, TEXT);
+    assert!(check(&mut model, &pin, vec![0]).is_err());
+}

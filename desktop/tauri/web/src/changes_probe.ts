@@ -1,5 +1,5 @@
 // Both hidden checks use the same Map fixture and visible controls. The
-// ordinary Organizer has a staged-only review, separate from sample previews.
+// ordinary Organizer reviews staged and working versions separately.
 async function checkChanges(app: LogApp, reviewPinned?: (head: string) => Promise<void>): Promise<void> {
   function expect(value: unknown, step: string): asserts value {
     if (!value) throw Error("Changes check failed · " + step);
@@ -13,6 +13,9 @@ async function checkChanges(app: LogApp, reviewPinned?: (head: string) => Promis
 
   const state = app.workspace;
   expect(app.info.check && !app.info.secondary && app.changes && state, "primary organizer window");
+  if (app.info.sample_changes) {
+    expect(!document.querySelector("#show-working-review, #working-review-dialog"), "working review role");
+  }
   const pane = app.changes;
   const map = state.entries.find(entry => entry.name === "Map 1k");
   const other = state.entries.find(entry => !entry.main && state.tabs.includes(entry.id));
@@ -141,13 +144,13 @@ async function checkChanges(app: LogApp, reviewPinned?: (head: string) => Promis
   version("notes/길 안내.txt", "unstaged");
   expect(ui<HTMLButtonElement>("changes-staged").disabled &&
     patch() === "Untracked file • raw working copy\n+A note\n", "untracked bytes");
-  // The only visible row is untracked. Staged picks belong to the whole
+  // The only visible row is untracked. Review picks belong to the whole
   // pinned checkout, independent of both this filter and the viewed log.
   if (reviewPinned) {
     const original = patch();
     await reviewPinned(head);
     version("notes/길 안내.txt", "unstaged");
-    expect(files().length === 1 && patch() === original, "comparison after staged review");
+    expect(files().length === 1 && patch() === original, "comparison after pinned reviews");
   }
   await click("#hide-changes");
   await app.settled();
@@ -206,9 +209,15 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
 
   const read = "#staged-review-read";
   const close = "#staged-review-close";
-  const text = (selector: string) => control(selector).textContent ?? "";
-  const pick = (path: string) => `.preview-files label[title="${path}"] input[data-row]`;
-  const patches = () => [...document.querySelectorAll(".preview-patch")].map(node => node.textContent ?? "");
+  const staged = "#staged-review-dialog[open]";
+  const text = (selector: string) =>
+    control(selector.startsWith(".preview-") ? staged + " " + selector : selector).textContent ?? "";
+  const pick = (path: string) => `${staged} .preview-files label[title="${path}"] input[data-row]`;
+  const patches = () => [...document.querySelectorAll(staged + " .preview-patch")].map(node => node.textContent ?? "");
+
+  // Independent Git blob IDs for the two fixture lines, including the final LF.
+  const indexBlob = "9876d61cb0b5728c9918407c2770ec6cf1a85060";
+  const diskBlob = "4c239d69fd2284df5bffae623eb80f700eac9cda";
 
   async function openReview(entry: WorkspaceEntry, head: string, count: number) {
     expect(state().target === entry.id && state().viewing !== entry.id);
@@ -221,6 +230,59 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
     expect(choices.length === count && choices.every(box => !box.checked && !box.disabled) &&
       ui<HTMLButtonElement>("staged-review-read").disabled && !text(".preview-result"));
     expect(!document.querySelector("#show-preview, #preview-dialog, #preview-working, #preview-staged"));
+  }
+
+  async function reviewWorking(map: WorkspaceEntry, head: string, message: string) {
+    stage = "working review on a pinned main outside the visible filter";
+    const before = state().viewing;
+    expect(before !== map.id && state().target === map.id && app.history.head !== head);
+    const open = "#show-working-review";
+    const dialog = "#working-review-dialog[open]";
+    const mixed = dialog + ' .preview-files label[title="map.txt"] input[data-row]';
+    const readWorking = "#working-review-read";
+    const done = "#working-review-close";
+    const shown = (selector: string) => text(dialog + " " + selector);
+    await click(open);
+    const target = shown(".preview-target");
+    const choices = control(dialog).querySelectorAll<HTMLInputElement>(".preview-files input[data-row]:enabled");
+    const choice = control<HTMLInputElement>(mixed);
+    expect(map.path && target.includes(changeLabel(map.path)) && target.includes(map.branch) && target.includes(head) &&
+      choices.length === 1 && choices[0] === choice && !choice.checked &&
+      ui<HTMLButtonElement>("working-review-read").disabled && !shown(".preview-result"));
+
+    stage = "working review cancellation retires the pending version";
+    await click(mixed);
+    control(readWorking).click();
+    control("#working-review-stop").focus();
+    await click("#working-review-stop");
+    expect(document.activeElement === control(readWorking));
+    expect(!shown(".preview-result") && shown(".preview-status").includes("Read cancelled."));
+
+    stage = "working version and staged replacement witness";
+    await click(readWorking);
+    const card = `.working-file[data-row="${choice.dataset.row}"]`;
+    const working = shown(card + " .preview-patch");
+    const previous = shown(card + " .preview-excluded-patch");
+    const output = shown(".preview-result");
+    expect(shown(".preview-status").startsWith("Read-only review") &&
+      control(dialog).querySelectorAll(".working-file").length === 1 &&
+      shown(card + " .working-path").includes("map.txt") && shown(card + " .working-mode").includes("100644") &&
+      shown(card + " .working-index-blob").includes(indexBlob) && shown(card + " .working-disk-blob").includes(diskBlob) &&
+      !!shown(card + " .working-warning") &&
+      working.includes("-Staged trail\n+Working trail\n") && !working.includes("journey") &&
+      previous.includes("-journey\n+Staged trail\n") && !previous.includes("Working trail"));
+    expect(shown(".preview-included").includes("map.txt") && !shown(".preview-included").includes("guide.md") &&
+      shown(".preview-remaining").includes("guide.md") && !shown(".preview-remaining").includes("map.txt") &&
+      shown(".preview-excluded").normalize("NFC").includes("notes/길 안내.txt") &&
+      !output.includes("Landmarks") && !output.includes("A note") && !output.includes(message) &&
+      !control(dialog).querySelector(".preview-message, #staged-review-check") &&
+      state().target === map.id && state().viewing === before);
+    await click(done);
+    stage = "working picks reset on close";
+    await click(open);
+    expect(!control<HTMLInputElement>(mixed).checked && !shown(".preview-result") &&
+      ui<HTMLButtonElement>("working-review-read").disabled);
+    await click(done);
   }
 
   async function reviewMap(map: WorkspaceEntry, head: string, message: string) {
@@ -245,10 +307,9 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
     expect(!text(".preview-result") && text(".preview-status").includes("Read cancelled."));
     stage = "check one mixed file and the saved draft on the other tab";
     await click(check);
-    // Git's blob ID for the staged fixture line, independent of the worker.
     expect(text(".preview-status").startsWith("Limited · Execution locked") &&
       text(".preview-author").includes("Unverified") && text(".preview-committer").includes("Unverified") &&
-      text(".preview-blob") === "9876d61cb0b5728c9918407c2770ec6cf1a85060" &&
+      text(".preview-blob") === indexBlob &&
       text(".preview-parent") === head && text(".preview-message") === message &&
       text(".preview-patch") === single[0] &&
       text(".preview-excluded-patch").includes("-Staged trail\n+Working trail\n") &&
@@ -278,6 +339,7 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
     stage = "staged picks reset on close";
     await openReview(map, head, 2);
     await click(close);
+    await reviewWorking(map, head, message);
   }
 
   async function exercise() {
@@ -347,10 +409,23 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
     expect(list.kind === "list" && list.rows.length === 3 &&
       !list.rows.some(file => file.path === "ghost.ignore"));
     const row = list.rows.findIndex(file => file.path === "map.txt" && file.index === "M");
-    expect(row >= 0);
+    expect(row >= 0 && list.rows[row].worktree === "M");
     const denied = await window.sg.preview({ snapshot: list.snapshot, version: "staged", rows: [row] }, signal)
       .then(() => false, reason => reason === "This request is unavailable.");
     expect(denied);
+
+    // Prove this exact request succeeds on the original target before
+    // checking refusal after repinning. A malformed request proves nothing.
+    stage = "working review before target change";
+    const request = { kind: "working" as const, snapshot: list.snapshot, rows: [row] };
+    const reviewed = await window.sg.changes(request, signal);
+    expect(reviewed.kind === "working" && reviewed.head === list.head && reviewed.branch === list.branch &&
+      reviewed.snapshot === list.snapshot && reviewed.rows.length === 1 && reviewed.rows[0] === row &&
+      reviewed.files.length === 1 && reviewed.files[0].path === "map.txt" && reviewed.files[0].mode === "100644" &&
+      reviewed.files[0].index_blob === indexBlob && reviewed.files[0].working_blob === diskBlob &&
+      reviewed.files[0].patch.includes("-Staged trail\n+Working trail\n") &&
+      reviewed.files[0].staged_patch?.includes("-journey\n+Staged trail\n") &&
+      !("message" in reviewed) && !("plan" in reviewed) && !("ticket" in reviewed));
 
     stage = "linked checkout comparison";
     await pin(linked.id);
@@ -368,6 +443,9 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
     const stale = await window.sg.changes({ kind: "candidate", snapshot: list.snapshot, row }, signal)
       .then(() => false, () => true);
     expect(stale);
+    stage = "working review cannot follow a different target";
+    const staleWorking = await window.sg.changes(request, signal).then(() => false, () => true);
+    expect(staleWorking);
     stage = "linked draft";
     await click("#show-draft");
     expect(!control<HTMLTextAreaElement>("#draft-message").value && ui("draft-status").textContent === "No saved message");
@@ -380,7 +458,7 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
     stage = "linked status";
     const target = text(".changes-target");
     expect(target.includes("review-1") && target.normalize("NFC").includes("기록 하나") &&
-      control(".changes-count").textContent === "1 / 1");
+      control(".changes-count").textContent === "1 / 1" && ui<HTMLButtonElement>("show-working-review").disabled);
     stage = "linked mixed row";
     await click('.changes-file[title^="garden.txt · Both"]');
     stage = "linked staged bytes";
@@ -415,6 +493,7 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
     await click("#show-changes");
     expect(control(".changes-target").textContent?.includes("review-2") && !patch() &&
       ui<HTMLButtonElement>("show-staged-review").disabled &&
+      ui<HTMLButtonElement>("show-working-review").disabled &&
       control(".changes-count").textContent === "0 / 0" &&
       control(".changes-notice:not(.warning)").textContent === "No changes in the verified work target.");
     await click("#hide-changes");
@@ -423,6 +502,7 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
     await click("#show-changes");
     expect(control(".changes-notice.warning").textContent?.includes("Working status unknown") &&
       ui<HTMLButtonElement>("show-staged-review").disabled &&
+      ui<HTMLButtonElement>("show-working-review").disabled &&
       !control(".changes-count").textContent && !patch() && !document.querySelector(".changes-file"));
     await click("#hide-changes");
 
@@ -453,6 +533,7 @@ async function runWorkspaceChangesCheck(app: LogApp): Promise<void> {
       multiPinned: true, multiCancelled: true,
       offlineFetch: true, cancelled: true, previewDenied: denied, draft: true, reading: true,
       stagedSubset: true, stagedPair: true, stagedCancelled: true, linkedReview: true,
+      workingMixed: true, workingCancelled: true, workingPicksReset: true, staleWorkingDenied: staleWorking,
       commitContents: true, policyDisclosure: true, contentCancelled: true, linkedContentBlocked: true, staleContentDenied: stale,
     } };
   }

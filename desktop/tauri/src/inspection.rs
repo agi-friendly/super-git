@@ -92,7 +92,7 @@ pub async fn inspect_changes(
     generation: u64,
     request: changes::Request,
 ) -> Result<changes::Reply, String> {
-    if matches!(request, changes::Request::Candidate { .. })
+    if request.requires_content_pin()
         && (!crate::STANDARD_ORGANIZER || !host.can_read_changes(index(window.label())?))
     {
         return Err(DENIED.into());

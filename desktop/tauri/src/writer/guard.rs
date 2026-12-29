@@ -149,6 +149,13 @@ impl Guard {
         Ok(())
     }
 
+    // Test-only binding for the narrow staging policy. Never send local
+    // settings or identities to the other profile.
+    #[cfg(test)]
+    pub(super) fn config_digest(&self) -> Result<[u8; 32], String> {
+        self.config.ok_or_else(|| CONFIG.to_owned())
+    }
+
     pub(super) fn tip(&self) -> Option<&str> {
         self.tip.as_deref()
     }

@@ -37,7 +37,10 @@ fn launch_capability_cannot_come_from_the_renderer() {
     let list = json!({"kind": "list"});
     let diff = json!({"kind": "diff", "row": 0, "snapshot": "b".repeat(64), "side": "unstaged"});
     let content = json!({"kind":"candidate", "row": 0, "snapshot": "b".repeat(64)});
-    for input in [list, diff, content] {
+    let working = json!({"kind":"working","row":0,"snapshot":"b".repeat(64)});
+    assert!(serde_json::from_value::<Request>(working).is_err());
+    let selected = json!({"kind":"working","rows":[0],"snapshot":"b".repeat(64)});
+    for input in [list, diff, content, selected] {
         assert!(serde_json::from_value::<Request>(input.clone()).is_ok());
         for key in [
             "path", "repo", "identity", "git_dir", "scope", "pin", "command", "draft", "message",
@@ -196,4 +199,29 @@ fn serialized_limit_applies_after_attaching_the_saved_draft() {
     assert!(reply(None).bounded().is_ok());
     assert!(reply(Some("review".into())).bounded().is_ok());
     assert!(reply(Some("draft".repeat(1024))).bounded().is_err());
+}
+
+#[test]
+fn working_rows_cannot_silently_substitute_another_version() {
+    let mut rows = vec![mixed()];
+    for i in 1..=8 {
+        rows.push(FileChange {
+            path: format!("file-{i}"),
+            index: ' ',
+            ..mixed()
+        });
+    }
+    assert!(working_selection(&rows, &[7, 0, 1, 2, 3, 4, 5, 6]).is_ok());
+    for ids in [vec![], vec![0, 0], vec![1, 9], (0..9).collect()] {
+        assert!(working_selection(&rows, &ids).is_err());
+    }
+    for (index, worktree) in [('M', ' '), ('M', 'D'), ('A', 'M'), ('?', '?'), ('D', ' ')] {
+        rows[1].index = index;
+        rows[1].worktree = worktree;
+        assert!(working_selection(&rows, &[0, 1]).is_err());
+    }
+    rows[1].conflict = true;
+    assert!(working_selection(&rows, &[0]).is_err());
+    rows[1] = mixed();
+    assert!(working_selection(&rows, &[0]).is_err());
 }
