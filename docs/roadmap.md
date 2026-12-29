@@ -74,7 +74,9 @@ Batch registration from a Windows search and ongoing family tracking
 remain separate work.
 The primary Organizer now saves column layouts and per-checkout messages.
 The macOS Organizer can compare a small set of staged versions with a
-saved draft. A proposed new index remains confined to the sealed sample.
+saved draft. It can also inspect selected working text edits and show
+which staged versions a whole-file operation would replace. Computing
+a proposed index and approving an installation remain separate gates.
 The macOS [explicit profile copy](../desktop/tauri/README.md#copy-a-closed-appkit-profile-on-this-mac)
 supports small closed direct families. Each copy stays bound to its
 original ID. General profile migration, Git

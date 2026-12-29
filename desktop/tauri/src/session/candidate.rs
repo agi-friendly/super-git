@@ -16,7 +16,7 @@ pub(super) struct CandidateList {
     snapshot: String,
     head: Option<String>,
     branch: Option<String>,
-    count: usize,
+    rows: Vec<super_git_core::git::log::FileChange>,
 }
 
 impl CandidateList {
@@ -48,7 +48,7 @@ impl CandidateList {
             snapshot: snapshot.clone(),
             head: head.clone(),
             branch: branch.clone(),
-            count: rows.len(),
+            rows: rows.clone(),
         })
     }
 
@@ -64,13 +64,65 @@ impl CandidateList {
             || self.target != pin.id
             || self.identity != pin.identity
             || snapshot != self.snapshot
-            || row >= self.count
+            || row >= self.rows.len()
             || self.profile != model.verified_generation()?
             || self.saved != model.draft(None, DraftRequest::Open {})?.revision_proof()
         {
             return Err(CANCELED.into());
         }
         Ok(())
+    }
+
+    fn check_request(
+        &self,
+        model: &mut Workspace,
+        revision: u64,
+        pin: &Repository,
+        request: &changes::Request,
+    ) -> Result<(), String> {
+        let (snapshot, row) = match request {
+            changes::Request::Candidate { snapshot, row } => (snapshot, *row),
+            changes::Request::Working { snapshot, rows } => {
+                changes::working_selection(&self.rows, rows)?;
+                (snapshot, rows[0])
+            }
+            _ => return Err(CANCELED.into()),
+        };
+        self.check(model, revision, pin, snapshot, row)
+    }
+
+    fn working(&self, expected: &[usize], data: changes::Reply) -> Result<changes::Reply, String> {
+        let changes::Reply::Working {
+            snapshot,
+            rows,
+            head,
+            branch,
+            files,
+        } = &data
+        else {
+            return Err(CANCELED.into());
+        };
+        // The child must return exactly the displayed rows, in the chosen
+        // order, including the old staged patch for every replacement.
+        if *snapshot != self.snapshot
+            || rows != expected
+            || files.len() != expected.len()
+            || self.head.as_ref() != Some(head)
+            || self.branch.as_ref() != Some(branch)
+        {
+            return Err(CANCELED.into());
+        }
+        for (&row, file) in rows.iter().zip(files) {
+            let listed = self.rows.get(row).ok_or(CANCELED)?;
+            if listed.path != file.path
+                || (listed.index == 'M') != file.staged_patch.is_some()
+                || file.patch.is_empty()
+                || file.staged_patch.as_ref().is_some_and(String::is_empty)
+            {
+                return Err(CANCELED.into());
+            }
+        }
+        data.bounded()
     }
 
     fn finish(
@@ -113,14 +165,13 @@ impl CandidateList {
 }
 
 impl View {
-    pub(super) fn candidate(
+    pub(super) fn review_contents(
         &self,
         manager: &Organizer,
         key: &str,
         (revision, pin): (u64, ReadGrant),
         job: Job,
-        snapshot: String,
-        row: usize,
+        request: changes::Request,
     ) -> Result<changes::Reply, String> {
         manager.with_content_pin(revision, &pin, |model| {
             let window = self.review_state(key)?;
@@ -131,19 +182,21 @@ impl View {
                 .candidate_list
                 .as_ref()
                 .ok_or(CANCELED)?
-                .check(model, revision, &pin.repo, &snapshot, row)
+                .check_request(model, revision, &pin.repo, &request)
         })?;
-        let request = changes::Request::Candidate {
-            snapshot: snapshot.clone(),
-            row,
-        };
-        let result = worker::changes(&pin.source, request, &job.cancel);
+        let result = worker::changes(&pin.source, request.clone(), &job.cancel);
         manager.with_content_pin(revision, &pin, |model| {
             let mut window = self.review_state(key)?;
             window.changes.complete(&job)?;
             let list = window.candidate_list.as_ref().ok_or(CANCELED)?;
-            list.check(model, revision, &pin.repo, &snapshot, row)?;
-            list.finish(model, &pin.repo, row, result?)
+            list.check_request(model, revision, &pin.repo, &request)?;
+            match request {
+                changes::Request::Candidate { row, .. } => {
+                    list.finish(model, &pin.repo, row, result?)
+                }
+                changes::Request::Working { rows, .. } => list.working(&rows, result?),
+                _ => Err(CANCELED.into()),
+            }
         })
     }
 }

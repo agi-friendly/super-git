@@ -31,6 +31,13 @@ const { outputText } = ts.transpileModule(source, {
 const { ChangesPane, changesMode, PreviewDialog, previewMatches } = new vm.Script(outputText +
   "\n({ChangesPane, changesMode, PreviewDialog, previewMatches})").runInNewContext({
     AbortController, Option: function() {}, window: { sg: {} },
+    // Patch parser and hunk navigation have their own tests. Keep the raw
+    // element and byte labels visible for these review lifecycle checks.
+    readPatch(pre, raw, {remaining}) {
+      assert.ok(remaining.rows > 0);
+      pre.textContent = raw;
+      return {root:pre};
+    },
     document: { createElement: node, createDocumentFragment: () => node("fragment"), body: node("body") },
   });
 
@@ -722,4 +729,204 @@ test("a late candidate cannot overwrite a new staged comparison after cancel and
   assert.match(review.status.textContent, /Read-only review/);
   assert.ok(!contents(review.result).some(node => node.className === "preview-blob"));
   assert.equal(review.result.children.find(node => node.className === "preview-patch").textContent, "diff <script> map");
+});
+
+const editList = {
+  ...observed,
+  rows: [...observed.rows, file("docs/별빛 정원", " ", "M"), file("keep.txt", "M", "M")],
+};
+
+function workingResult(request, data = editList) {
+  const files = request.rows.map(row => {
+    const { path, index } = data.rows[row];
+    const mode = row === 3 ? "100755" : "100644";
+    const head = "1".repeat(data.head.length);
+    const index_blob = "2".repeat(data.head.length), working_blob = "3".repeat(data.head.length);
+    const tab = path.includes(" ") ? "\t" : "";
+    const diff = (from, to, change) => "diff --git a/" + path + " b/" + path + "\n" +
+      "index " + from + ".." + to + " " + mode + "\n--- a/" + path + tab + "\n+++ b/" + path + tab +
+      "\n@@ -1 +1 @@\n" + change;
+    return {path, mode, index_blob, working_blob,
+      patch:diff(index_blob, working_blob, "-<staged>\n+<script>working</script>\n"),
+      staged_patch:index === "M" ? diff(head, index_blob, "-head\n+<staged>\n") : null};
+  });
+  return {...request, files, head:data.head, branch:data.branch};
+}
+
+async function workingPane(read, data = editList, pin = {}) {
+  const setup = changes((request, signal) =>
+    request.kind === "list" ? Promise.resolve(data) : read(request, signal), "workspace", true);
+  Object.assign(setup.state.entries[0], {available:true, branch:data.branch, tracking:"off"}, pin);
+  await setup.pane.open();
+  return {...setup, dialog:setup.pane.workingReview};
+}
+
+test("working comparison has no launcher on ungranted, sample, sealed or writer roles", async () => {
+  for (const [mode, enabled, writer] of [
+    ["workspace", false], ["sample", true], ["sealed", true], ["workspace", true, () => assert.fail()],
+  ]) {
+    const { pane } = changes(async () => observed, mode, enabled, writer);
+    assert.equal(pane.workingReview, undefined);
+    assert.ok(!contents(pane.root.children[0]).some(el => el.id === "show-working-review"));
+  }
+  assert.throws(() => new PreviewDialog({mode:"sample", read:async () => valid}, true));
+  assert.throws(() => new PreviewDialog({mode:"workspace", read:async () => observed, checkCommit:false}, true));
+});
+
+test("explicit working versions preserve the pin, original row order, MM patch, exact modes and no draft", async () => {
+  const requests = [];
+  const {pane, state, dialog} = await workingPane(async request => {
+    requests.push(structuredClone(request));
+    return workingResult(request);
+  });
+  const before = JSON.stringify(state);
+  assert.equal(dialog.button.id, "show-working-review");
+  assert.equal(pane.preview.button.id, "show-staged-review");
+  pane.search.value = "new";
+  pane.search.oninput();
+  dialog.button.onclick();
+  assert(dialog.dialog.open && dialog.review.disabled && !dialog.check && !pane.preview.dialog.open);
+  for (const value of ["Work Target #0", "Map 1k", "0/Map 1k", "main", editList.head]) {
+    assert(dialog.target.textContent.includes(value), value);
+  }
+  const controls = contents(dialog.dialog);
+  assert.equal(controls.filter(n => n.dataset.row !== undefined).length, 3);
+  assert(controls.some(n => n.textContent.startsWith("Other working paths · 1 excluded.")));
+  assert(!controls.some(n => /Check Commit|Preview Staging|Review Staged|Commit now/.test(n.textContent)));
+  choose(dialog, "docs/별빛 정원");
+  choose(dialog, "map");
+  assert.deepEqual(requests, []);
+  dialog.review.onclick();
+  assert.equal(dialog.review.disabled, true);
+  await pane.settled();
+  assert.deepEqual(requests, [{kind:"working",snapshot:editList.snapshot,rows:[1,3]}]);
+  assert.match(dialog.status.textContent, /Read-only review.*last check.*No staging or approval/);
+  const groups = name => dialog.result.children.find(n => n.className === "preview-" + name)
+    .children.slice(1).map(n => n.textContent);
+  assert.deepEqual(groups("included"), ["map","docs/별빛 정원"]);
+  assert.deepEqual(groups("remaining"), ["docs/guide","keep.txt"]);
+  assert.deepEqual(groups("excluded"), ["docs/new","keep.txt"]);
+  const cards = dialog.result.children.filter(n => n.className === "working-file");
+  assert.deepEqual(cards.map(n => n.dataset.row),["1","3"]);
+  const field = (idx, name) => contents(cards[idx]).find(n => n.className === name)?.textContent;
+  const {files} = workingResult(requests[0]);
+  assert.match(field(0,"working-warning"), /replace.*staged version.*separate confirmation/);
+  assert.equal(field(1,"working-warning"), undefined);
+  for (const [i, entry] of files.entries()) {
+    assert.equal(field(i,"working-path"),entry.path);
+    assert(field(i,"working-mode").includes(entry.mode));
+    assert(field(i,"working-index-blob").includes(entry.index_blob));
+    assert(field(i,"working-disk-blob").includes(entry.working_blob));
+    assert.equal(field(i,"preview-patch"),entry.patch);
+    assert.equal(field(i,"preview-excluded-patch"),entry.staged_patch ?? undefined);
+  }
+  assert(!contents(dialog.result).some(n => "innerHTML" in n || n.className === "preview-message"));
+  choose(dialog, "map", false);
+  assert.equal(dialog.result.children.length,0);
+  dialog.close();
+  dialog.button.onclick();
+  assert(!dialog.picks.working.size && dialog.review.disabled);
+  dialog.close();
+  pane.preview.button.onclick();
+  assert(pane.preview.check && pane.preview.version === "staged" && pane.preview.review.disabled);
+  assert.equal(JSON.stringify(state),before);
+});
+
+test("incomplete working evidence cannot expose any patch or leaked diagnostics", async () => {
+  let modify;
+  const {pane, dialog} = await workingPane(async request => {
+    const result = workingResult(request);
+    modify(result, result.files[0], result.files[1]);
+    return result;
+  });
+  dialog.button.onclick();
+  choose(dialog, "map");
+  choose(dialog, "docs/별빛 정원");
+  for (modify of [
+    () => { throw Error("private-message"); },
+    r => r.message = "private-message", r => r.kind = "staged", r => r.snapshot = "c".repeat(64),
+    r => r.branch = "elsewhere", r => r.head = "b".repeat(40), r => r.rows.reverse(),
+    r => r.files.reverse(), r => r.files.pop(), r => r.files.push(r.files[1]), r => r.rows = [1,1],
+    (r,file) => file.mode = "120000", (r,file) => file.patch = "",
+    (r,file) => file.index_blob = "0".repeat(40), (r,file) => file.working_blob = "3".repeat(64),
+    (r,file) => file.patch = file.patch.replace("a/map", "a/other"),
+    (r,file) => file.patch = file.patch.replace("100644","100755"),
+    (r,file) => file.patch += file.patch, (r,file) => file.staged_patch = null,
+    (r,file) => file.staged_patch = file.staged_patch.replace(file.index_blob, "d".repeat(40)),
+    (r,file) => file.staged_patch = file.staged_patch.replace("1".repeat(40),file.working_blob),
+    (r,file) => file.working_blob = "4".repeat(40), (r,file) => file.token = "private-message",
+    (r,file,last) => last.staged_patch = file.staged_patch, (r,file,last) => last.path = last.path.normalize("NFD"),
+  ]) {
+    dialog.review.onclick();
+    await pane.settled();
+    assert.equal(dialog.result.children.length,0, String(modify));
+    assert.match(dialog.status.textContent, /Cannot verify these working changes/);
+    assert.doesNotMatch(dialog.status.textContent, /private-message/);
+  }
+});
+
+test("working review blocks linked, unavailable, detached and ambiguous lists at entry", async () => {
+  const fileList = rows => ({...editList,rows});
+  for (const [data, pin] of [
+    [editList,{tracking:null}], [editList,{tracking:undefined}], [editList, {main:false}], [editList,{path:null}], [editList,{available:false}],
+    [editList,{branch:"other"}], [{...editList,branch:null}], [{...editList,head:null}],
+    [fileList([file('quoted"name'," ","M")])],
+    [fileList([])], [fileList([file("new","?","?"),file("gone"," ","D"),file("added","A","M")])],
+    [fileList([editList.rows[1],editList.rows[1]])], [fileList([{...editList.rows[1], conflict:true}])],
+    [fileList([editList.rows[1],{...file("here","R"," "),original:"there"}])],
+  ]) {
+    const {dialog} = await workingPane(() => assert.fail("unexpected worker call"), data, pin);
+    assert(dialog.button.disabled && dialog.button.title);
+    dialog.button.onclick();
+    assert(!dialog.dialog.open);
+  }
+});
+
+test("tracking is optional on a directly registered main", async () => {
+  for (const tracking of ["on", "off"]) {
+    const {dialog} = await workingPane(() => assert.fail("unexpected read"), editList, {tracking});
+    assert.equal(dialog.button.disabled, false);
+    dialog.button.onclick();
+    assert(dialog.dialog.open && dialog.review.disabled);
+  }
+});
+
+test("eight is a hard working-review maximum, including folder picks", async () => {
+  const data = {...editList,rows:Array.from({length:9},(_, i) => file("forum/"+i," ","M"))};
+  let reads = 0;
+  const {pane,dialog} = await workingPane(async request => { reads++; return workingResult(request, data); },data);
+  dialog.button.onclick();
+  choose(dialog,"forum/");
+  assert(dialog.review.disabled && /8 files/.test(dialog.status.textContent));
+  dialog.review.onclick();
+  assert.equal(reads,0);
+  choose(dialog,"forum/3",false);
+  dialog.review.onclick();
+  await pane.settled();
+  assert.equal(reads,1);
+  assert.equal(contents(dialog.result).filter(el=>el.className==="working-file").length,8);
+});
+
+test("working requests lose publication on cancellation, rescan, target, tab-independent filter or changed picks", async () => {
+  for (const invalidate of [
+    ({dialog}) => dialog.stop.onclick(), ({dialog}) => dialog.close(), ({dialog}) => choose(dialog,"map",false),
+    ({pane}) => pane.search.oninput(), ({pane}) => pane.filter.onchange(), ({pane}) => pane.refresh(),
+    ({state}) => state.target=1, ({state}) => state.revision++, ({state}) => state.entries[0]={...state.entries[0]},
+    ({pane}) => pane.close(),
+  ]) {
+    let signal, resume;
+    const setup = await workingPane((request, current) => {
+      signal = current;
+      return new Promise(resolve => {resume=() => resolve(workingResult(request));});
+    });
+    const {dialog,pane} = setup;
+    dialog.button.onclick();
+    choose(dialog,"map");
+    dialog.review.onclick();
+    invalidate(setup);
+    resume();
+    await pane.settled();
+    assert(signal.aborted);
+    assert.equal(dialog.result.children.length,0);
+  }
 });

@@ -1,15 +1,15 @@
-:is(#preview-dialog, #staged-review-dialog) {
+:is(#preview-dialog, #staged-review-dialog, #working-review-dialog) {
   width: min(1000px, 94vw); height: min(700px, 92vh);
   padding: 0; border-radius: 8px; border: 1px solid var(--line);
   color: var(--text); background: var(--surface);
 }
-:is(#preview-dialog, #staged-review-dialog)[open] { display: flex; flex-direction: column; }
-:is(#preview-dialog, #staged-review-dialog)::backdrop { background: var(--text); opacity: .25; }
+:is(#preview-dialog, #staged-review-dialog, #working-review-dialog)[open] { display: flex; flex-direction: column; }
+:is(#preview-dialog, #staged-review-dialog, #working-review-dialog)::backdrop { background: var(--text); opacity: .25; }
 .preview-heading, .preview-versions {
   display: flex; align-items: center; gap: 6px;
 }
 .preview-heading { justify-content: space-between; padding: 10px 14px 4px; }
-#preview-title, #staged-review-title { margin: 0; font-size: 16px; }
+#preview-title, #staged-review-title, #working-review-title { margin: 0; font-size: 16px; }
 .preview-target, .preview-note {
   padding: 0 14px; overflow-wrap: anywhere; flex-shrink: 0;
 }
@@ -40,7 +40,7 @@
 .preview-files span { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .preview-files small { max-width: 40%; color: var(--muted); }
 .preview-folder { margin-left: 12px; }
-#preview-read, #staged-review-read { color: var(--blue); border-color: currentColor; }
+#preview-read, #staged-review-read, #working-review-read { color: var(--blue); border-color: currentColor; }
 .preview-result, .preview-target {
   -webkit-user-select: text; user-select: text; cursor: text;
   white-space: pre-wrap; unicode-bidi: plaintext;
@@ -62,3 +62,15 @@
 }
 .preview-blocked, .preview-overwrite { padding: 8px; margin-bottom: 8px; }
 .preview-blocked h3, .preview-overwrite h3 { margin-top: 0; }
+
+/* Keep a mixed file's existing staged patch beside its working review.
+   Git identifiers wrap independently of the horizontally scrollable diff. */
+.working-file { border-top: 1px solid var(--line); margin-top: 12px; }
+.working-mode, .working-index-blob, .working-disk-blob { font: 12px/1.5 var(--mono); }
+.working-warning {
+  color: var(--alert); background: var(--warning); padding: 8px; margin-top: 8px;
+}
+.working-file .patch-reader > pre {
+  max-height: 40vh; overflow: auto; margin: 0; padding: 6px 0;
+  white-space: pre; background: var(--surface); overscroll-behavior-x: contain;
+}

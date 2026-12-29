@@ -140,8 +140,8 @@ impl View {
             job
         };
         let _guard = self.worker.lock().map_err(|_| CANCELED)?;
-        if let changes::Request::Candidate { snapshot, row } = request {
-            return self.candidate(manager, key, (revision, pin), job, snapshot, row);
+        if request.requires_content_pin() {
+            return self.review_contents(manager, key, (revision, pin), job, request);
         }
         let listing = matches!(request, changes::Request::List {});
         // Observe the saved revision before I/O, without passing draft text
@@ -168,7 +168,10 @@ impl View {
                     return Err(CANCELED.into());
                 }
                 let mut data = data?;
-                if matches!(data, changes::Reply::Candidate { .. }) {
+                if matches!(
+                    data,
+                    changes::Reply::Candidate { .. } | changes::Reply::Working { .. }
+                ) {
                     return Err(CANCELED.into());
                 }
                 if listing

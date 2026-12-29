@@ -12,6 +12,8 @@ use super::{
 
 #[cfg(test)]
 mod staged_blob_tests;
+mod working_set;
+pub use working_set::{inspect_working_set, WorkingEdit};
 
 const STALE: &str = "The checkout or file changed. Reload the work target.";
 const LARGE: &str = "The complete patch is unavailable or exceeds 1 MiB.";

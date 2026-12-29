@@ -1068,6 +1068,42 @@ Each patch is limited to 1 MiB, with 2 MiB of patch text per selection.
 This operation cannot determine commit eligibility, stage files or commit.
 It never grants a plan or calls the example preview.
 
+#### Review working versions before staging
+
+In the standard macOS Organizer, open **Changes → Review for Staging…**
+on a directly registered main checkout. Check the Work Target path,
+branch and full HEAD. The current log may belong to another tab.
+Choose one to eight tracked modifications and use **Read Working Diffs**.
+The chooser lists eligible changes across the pin, independent of the
+filter in Changes. Closing it clears the choices.
+
+The review shows Index → Working tree for each selected file, its Git
+mode and both blob IDs. For an MM file, inspect HEAD → Index as well.
+Staging that entire file later would replace the existing staged version.
+Keeping the current index version is a separate choice under **Review
+Staged…**. Other staged and working paths appear by name only. This
+comparison leaves the index, files and draft unchanged. It issues no
+approval and cannot stage or commit.
+
+The check observes working bytes when you request it. Read again after
+an edit and refresh Changes if the pin, draft, status or index moved.
+It requires regular UTF-8 text edits with unchanged Git mode. It rejects
+unverified conversions, binary data, incomplete patches and working
+versions that would remove an existing staged change. Conflicting,
+renamed or ambiguous lists are unavailable. Additions, deletions,
+untracked files and paths requiring Git quoting are outside this first
+selection. Limits are 8 MiB of selected working input, 1 MiB per patch
+and 2 MiB of patches combined. A failed file stops the whole review.
+
+This action is absent in secondary windows, Practice, isolated trials,
+Main Only and Windows. The packaged checks below use private disposable
+repositories. Only the independent oracle stages into a separate copy.
+
+```sh
+./Organizer.command --check-changes
+python3 -IB tests/verify_working_review.py
+```
+
 #### Check one staged modification
 
 In the primary macOS Organizer, save a nonblank draft for the pinned

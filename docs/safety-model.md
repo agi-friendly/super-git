@@ -274,6 +274,20 @@ to an unchanged window generation, registered pin and saved draft revision.
 Only the host may append text. A failed check returns no partial review.
 This observation never makes a commit plan or prepares a new index.
 
+**Review for Staging** uses the ordinary macOS Changes grant for
+one to eight explicitly selected tracked text modifications. Require
+a direct main, branch, HEAD and the original displayed list. Bind
+publication to the same window, pinned member, profile, layout and draft
+revision. No draft bytes or Git policy lookup belong to this comparison.
+Use one private index matching the listed digest. Check each literal
+working file against an open descriptor, its mode, bytes and the
+destination ID reported by Git. For mixed changes also match the staged
+patch to the beginning of the working patch. Reject a return to the
+HEAD blob, an observed competing lock, an incomplete set or any changed
+evidence. Results describe the last observation. They neither exclude a
+concurrent writer nor establish eligibility for an index replacement.
+No execution plan, confirmation, journal or receipt is created.
+
 **Check Commit Contents** is restricted to one displayed staged modification
 in the primary standard macOS Organizer. Bind the list to that window,
 profile generation, layout revision, checkout, index and saved draft

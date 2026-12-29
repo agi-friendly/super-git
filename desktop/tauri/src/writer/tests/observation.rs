@@ -154,6 +154,25 @@ fn exercise(base: &Path) {
     assert_eq!(stage.review.remaining_staged, ["other.txt"]);
     assert!(stage.review.patch.contains("-staged\n+working"));
     assert!(stage.review.matches_source_index(working.index_hash()));
+    let mut edits = changes::working_edits(&page, &rows, &[row], &index).unwrap();
+    assert_eq!(edits.len(), 1);
+    let edit = edits.pop().unwrap();
+    assert_eq!(edit.path, stage.review.paths[0]);
+    assert_eq!(edit.index_blob, blob);
+    assert_eq!(edit.staged_patch.as_ref(), Some(&patch));
+    assert_eq!(edit.patch, excluded_patch);
+    // The private tree diff abbreviates IDs. Compare the complete hunks
+    // and independently require the Git ID of the actual working bytes.
+    assert_eq!(
+        edit.patch.split_once("\n@@ ").unwrap().1,
+        stage.review.patch.split_once("\n@@ ").unwrap().1
+    );
+    assert_eq!(
+        format!("{}\n", edit.working_blob).as_bytes(),
+        git(&root, &["hash-object", "--no-filters", "--", "map.txt"])
+    );
+    assert!(changes::working_edits(&page, &rows, &[row], &[0; 32]).is_err());
+    eprintln!("Working selection matches the staged base and sealed Stage hunks. No write grant.");
     assert_eq!(files(&repos), before);
     assert_eq!(files(&profile), stored);
     assert!(!profile.join("writer-v1.jsonl").exists());

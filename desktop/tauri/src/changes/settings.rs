@@ -141,6 +141,34 @@ pub(crate) fn verify_member(checkout: &Checkout) -> Result<(), String> {
     Ok(())
 }
 
+// A read never obtains a Git lock. Refuse an observed competing update
+// without opening the lock's contents or following a branch directory link.
+pub(super) fn check_working_locks(admin: &Path, branch: &str) -> Result<(), String> {
+    use rustix::fs::{statat, AtFlags};
+    let absent = |dir: &File, name: &str| match statat(dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Err(Errno::NOENT) => Ok(()),
+        _ => Err("A Git lock or inaccessible entry prevents a reliable comparison.".to_owned()),
+    };
+    let root = hold_local(admin)?;
+    for name in ["index.lock", "HEAD.lock", "packed-refs.lock", "config.lock"] {
+        absent(&root, name)?;
+    }
+    if branch
+        .split('/')
+        .any(|part| matches!(part, "" | "." | ".."))
+    {
+        return Err(UNKNOWN.into());
+    }
+    let lock = admin.join("refs/heads").join(format!("{branch}.lock"));
+    if let Some(dir) = local(lock.parent().ok_or(UNKNOWN)?, true)? {
+        absent(
+            &dir,
+            lock.file_name().and_then(|n| n.to_str()).ok_or(UNKNOWN)?,
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn preflight(checkout: &Checkout) -> Result<Option<[u8; 32]>, String> {
     verify_member(checkout)?;
     super_git_core::git::desktop_index::fingerprint(&checkout.git_dir).map_err(|_| UNKNOWN.into())

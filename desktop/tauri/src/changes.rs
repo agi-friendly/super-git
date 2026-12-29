@@ -30,7 +30,7 @@ pub enum Scope {
     SyntheticLab,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Request {
     List {},
@@ -42,11 +42,23 @@ pub enum Request {
         snapshot: String,
         row: usize,
     },
+    Working {
+        snapshot: String,
+        rows: Vec<usize>,
+    },
     Diff {
         snapshot: String,
         row: usize,
         side: Side,
     },
+}
+
+impl Request {
+    // These comparisons share the displayed list and the pinned native
+    // profile. Neither can use a Practice slot or a standalone log grant.
+    pub(crate) fn requires_content_pin(&self) -> bool {
+        matches!(self, Self::Candidate { .. } | Self::Working { .. })
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -76,6 +88,13 @@ pub enum Reply {
         assessment: candidate::Assessment,
         // Only the owning host can resolve and attach the saved draft.
         message: Option<String>,
+    },
+    Working {
+        snapshot: String,
+        rows: Vec<usize>,
+        head: String,
+        branch: String,
+        files: Vec<working_diff::WorkingEdit>,
     },
     Diff {
         snapshot: String,
@@ -216,6 +235,40 @@ fn patch(page: &log::LogPage, change: FileChange, side: Side) -> Result<String, 
     Ok(result.patch)
 }
 
+pub(crate) fn working_selection(rows: &[FileChange], chosen: &[usize]) -> Result<(), String> {
+    // Only whole tracked modifications have a regular file on both sides.
+    // A partial answer could conceal a replacement or a second Git path.
+    if !(1..=8).contains(&chosen.len()) || crate::preview::validate_rows(rows).is_err() {
+        return Err(UNSUPPORTED.into());
+    }
+    for (pos, &id) in chosen.iter().enumerate() {
+        let row = rows.get(id).ok_or(STALE)?;
+        if chosen[..pos].contains(&id) || row.worktree != 'M' || !matches!(row.index, ' ' | 'M') {
+            return Err(UNSUPPORTED.into());
+        }
+    }
+    Ok(())
+}
+
+// Keep policy, account lookup and shadow staging out of this read.
+// The native comparison test checks the same result against a sealed
+// Stage plan without importing a writer into the ordinary application.
+pub(crate) fn working_edits(
+    page: &log::LogPage,
+    rows: &[FileChange],
+    chosen: &[usize],
+    index: &[u8; 32],
+) -> Result<Vec<working_diff::WorkingEdit>, String> {
+    working_selection(rows, chosen)?;
+    #[cfg(target_os = "macos")]
+    settings::check_working_locks(&page.git_dir, page.branch.as_deref().ok_or(UNSUPPORTED)?)?;
+    let requests = chosen
+        .iter()
+        .map(|&id| comparison(page, rows[id].clone(), Side::Unstaged))
+        .collect();
+    working_diff::inspect_working_set(requests, index).map_err(|_| UNSUPPORTED.into())
+}
+
 fn staged(rows: &[FileChange], chosen: &[usize]) -> Result<Vec<FileChange>, String> {
     // Each patch has its own Git-side recheck. Keep the whole review
     // inside the same bounded, cancellable worker without partial replies.
@@ -249,7 +302,8 @@ pub fn read(
 ) -> Result<Reply, String> {
     check_scope(scope)?;
     if scope != Scope::SyntheticLab
-        || matches!(request, Request::Staged { .. } | Request::Candidate { .. })
+        || matches!(request, Request::Staged { .. })
+        || request.requires_content_pin()
     {
         return Err(UNKNOWN.into());
     }
@@ -265,10 +319,17 @@ pub fn workspace(
     request: Request,
     boundary: Option<&std::path::Path>,
 ) -> Result<Reply, String> {
-    if matches!(request, Request::Candidate { .. })
-        && (!crate::STANDARD_ORGANIZER || boundary.is_some())
-    {
+    if request.requires_content_pin() && (!crate::STANDARD_ORGANIZER || boundary.is_some()) {
         return Err(UNSUPPORTED.into());
+    }
+    if let Request::Working { rows, .. } = &request {
+        if !checkout.main
+            || checkout.scope.is_some()
+            || checkout.git_dir.as_os_str() != checkout.path.join(".git").as_os_str()
+            || !(1..=8).contains(&rows.len())
+        {
+            return Err(UNSUPPORTED.into());
+        }
     }
     let initial = settings::preflight(checkout)?;
     let settings = settings::capture()?;
@@ -290,6 +351,9 @@ pub fn workspace(
     }
     let answer = compare(&library, pin, request, Some(&index))?;
     library.location(id).map_err(|_| STALE)?;
+    if let Reply::Working { branch, .. } = &answer {
+        settings::check_working_locks(&checkout.git_dir, branch)?;
+    }
     if settings::preflight(checkout)? != initial || settings::capture()? != settings {
         return Err(STALE.into());
     }
@@ -366,6 +430,31 @@ fn compare(
                 branch: page.branch,
                 assessment,
                 message: None,
+            }
+        }
+        Request::Working {
+            snapshot: expected,
+            rows: chosen,
+        } => {
+            if !crate::STANDARD_ORGANIZER || expected != snapshot {
+                return Err(STALE.into());
+            }
+            let head = page.head.as_ref().ok_or(UNSUPPORTED)?;
+            let branch = page
+                .branch
+                .as_ref()
+                .filter(|b| **b == target.branch)
+                .ok_or(UNSUPPORTED)?;
+            let files = working_edits(&page, &rows, &chosen, index.ok_or(STALE)?)?;
+            if status(&target, pin, true)?.changes.as_ref() != Some(&rows) {
+                return Err(STALE.into());
+            }
+            Reply::Working {
+                snapshot,
+                rows: chosen,
+                head: head.clone(),
+                branch: branch.clone(),
+                files,
             }
         }
         Request::Staged {

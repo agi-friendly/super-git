@@ -1,6 +1,7 @@
 mod history;
 mod history_seed;
 mod observation;
+mod stage_selection;
 
 use super::*;
 
@@ -115,6 +116,10 @@ impl Lab {
         self.ask(req, |_, _, _, _| panic!("unexpected consent"))
     }
     fn preview(&self, action: Kind, path: &str) -> Box<Preview> {
+        self.preview_paths(action, &[path])
+    }
+
+    fn preview_paths(&self, action: Kind, paths: &[&str]) -> Box<Preview> {
         let c = self
             .manager
             .with_write_pin(|m| Ok(m.entry(0).unwrap().clone()))
@@ -124,11 +129,14 @@ impl Lab {
         else {
             panic!()
         };
-        let row = rows.iter().position(|r| r.path == path).unwrap();
+        let chosen = paths
+            .iter()
+            .map(|path| rows.iter().position(|r| r.path == *path).unwrap())
+            .collect();
         let Reply::Preview(review) = self
             .read(Request::Preview {
                 snapshot,
-                rows: vec![row],
+                rows: chosen,
                 action,
             })
             .unwrap()
@@ -136,7 +144,9 @@ impl Lab {
             panic!()
         };
         assert_eq!(review.display.action, action);
-        assert_eq!(review.display.paths, [path]);
+        let mut expected = paths.to_vec();
+        expected.sort_unstable();
+        assert_eq!(review.display.paths, expected);
         review
     }
     fn verify(&self, recorded: &str) -> Reply {
@@ -174,7 +184,13 @@ fn workspace_decisions() {
             .unwrap();
         let root = sandbox.path().canonicalize().unwrap();
         for case in [
-            "recover", "stale", "replace", "tamper", "cancel", "boundary",
+            "recover",
+            "stale",
+            "replace",
+            "tamper",
+            "cancel",
+            "boundary",
+            "stage-selection",
         ] {
             let output = Command::new("/usr/bin/python3")
                 .args(["-I", "-B", "writer_lab.py", "--fresh", "--setup-only"])
@@ -289,6 +305,7 @@ fn workspace_decisions() {
             next.preview(Kind::Stage, "extra.txt");
             assert_eq!(files(&checkout), original);
         }
+        "stage-selection" => stage_selection::exercise(lab, &profile, &checkout),
         "recover" => recover(lab, &profile, &checkout),
         "stale" => stale(&lab, &checkout),
         "replace" => replace(&lab, &checkout),
