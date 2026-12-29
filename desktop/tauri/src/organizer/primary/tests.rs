@@ -10,12 +10,14 @@ fn example_grant(base: &Path) -> Primary {
         family: "sha256:".to_owned() + &"1".repeat(64),
         instance: "sha256:".to_owned() + &"2".repeat(64),
         member_id: "sha256:".to_owned() + &"3".repeat(64),
-        proof: format!("v2:{}", "4".repeat(64)),
+        proof: format!("v3:{}", "4".repeat(64)),
         branch: "main".into(),
         head: EXAMPLE_HEAD.into(),
         name: "Atlas".into(),
         slots: sample_slots(),
+        tags: sample_tags(false, true),
         refs: vec![
+            REMOTE_TIP.into(),
             "bb8c16d72cda42738e526fbe2686bc9510fbdfdc".into(),
             EXAMPLE_HEAD.into(),
         ],
@@ -29,6 +31,7 @@ fn only_native_choices_and_opaque_tickets_cross_the_renderer_boundary() {
         json!({"kind":"pick"}),
         json!({"kind":"open","id":0}),
         json!({"kind":"register","token":"chosen"}),
+        json!({"kind":"paged","token":"offer"}),
         json!({"kind":"page","ticket":"selected","direction":"previous"}),
     ] {
         assert!(serde_json::from_value::<Action>(request.clone()).is_ok());
@@ -81,7 +84,7 @@ fn expired_wrong_kind_and_dismissed_reviews_cannot_register_or_become_pages() {
         .path()
         .canonicalize()
         .unwrap()
-        .join("primary-quarantine/organizer/v1/practice-check-one");
+        .join("primary-refs/organizer/v1/practice-check-one");
     std::fs::create_dir_all(&base).unwrap();
     let profile = base.join("profile");
     let manager = Organizer::open(&profile, true, true).unwrap();
@@ -89,28 +92,57 @@ fn expired_wrong_kind_and_dismissed_reviews_cannot_register_or_become_pages() {
     let issue = || Pending {
         token: "review".into(),
         grant: grant.clone(),
-        cursor: None,
+        purpose: Purpose::Register,
         expires: Instant::now() + TTL,
     };
-    assert!(issue().consume("wrong", false).is_err());
-    assert!(issue().consume("review", true).is_err());
+    assert!(issue().consume("wrong").is_err());
+    assert!(matches!(
+        issue().consume("review").unwrap().purpose,
+        Purpose::Register
+    ));
     assert!(Pending {
         expires: Instant::now(),
         ..issue()
     }
-    .consume("review", false)
+    .consume("review")
     .is_err());
     let view = View::default();
     let key = view.begin().unwrap();
+    // A registration approval cannot be spent on navigation. Even a
+    // well-formed but misdirected token must be lost, not left replayable.
+    let mut seq = 0;
+    for action in [
+        Action::Paged {
+            token: "review".into(),
+        },
+        Action::Page {
+            ticket: "review".into(),
+            direction: Direction::Next,
+        },
+    ] {
+        manager.lock().unwrap().primary = Some(issue());
+        seq += 1;
+        let request = super::super::Request::Primary { action };
+        assert!(manager.handle(&view, &key, 0, seq, request).is_err());
+        assert!(manager.lock().unwrap().primary.is_none());
+        seq += 1;
+        let retry = super::super::Request::Primary {
+            action: Action::Register {
+                token: "review".into(),
+            },
+        };
+        assert!(manager.handle(&view, &key, 0, seq, retry).is_err());
+        assert!(!profile.join("workspace.json").exists());
+    }
     manager.lock().unwrap().primary = Some(issue());
-    manager.cancel(&view, &key, 1).unwrap();
+    manager.cancel(&view, &key, seq + 1).unwrap();
     assert!(manager.lock().unwrap().primary.is_none());
     let retry = || super::super::Request::Primary {
         action: Action::Register {
             token: "review".into(),
         },
     };
-    assert!(manager.handle(&view, &key, 0, 2, retry()).is_err());
+    assert!(manager.handle(&view, &key, 0, seq + 2, retry()).is_err());
     assert!(!profile.join("workspace.json").exists());
     let mut state = manager.lock().unwrap();
     assert!(publish(

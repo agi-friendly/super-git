@@ -105,6 +105,8 @@ impl<'a> Closed<'a> {
         if !base.ends_with("organizer/v1")
             || base.ends_with("primary-logs/organizer/v1")
             || base.ends_with("primary-quarantine/organizer/v1")
+            || base.ends_with("primary-refs/organizer/v1")
+            || base.ends_with("primary-refs-large/organizer/v1")
             || base.ends_with("writer-lab/organizer/v1")
             || base.ends_with("fetch-lab/organizer/v1")
             || source.starts_with(base)
@@ -237,6 +239,8 @@ mod tests {
             "fetch-lab",
             "primary-logs",
             "primary-quarantine",
+            "primary-refs",
+            "primary-refs-large",
         ] {
             let base = temp
                 .path()

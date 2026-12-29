@@ -10,14 +10,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use super_git_core::git::log::{
     self,
-    catalog::{inspect_primary, Primary, QuarantinedSlot},
+    catalog::{inspect_primary, Primary, QuarantinedSlot, TagTip},
     primary_page::{self, Page},
 };
 use uuid::Uuid;
 
-const UNAVAILABLE: &str = "Cannot verify the saved main checkout, its shared data or the isolated records. No history was opened.";
+const UNAVAILABLE: &str = "Cannot verify the main checkout or fit the store within its limits (128 MiB, 200,000 objects). No history was opened.";
 const EXPIRED: &str = "The review or page is no longer current. Reopen the main checkout.";
 const EXAMPLE_HEAD: &str = "d495503433db9477516a7a0fa83de722e4e5ec73";
+const LARGE_HEAD: &str = "f39815fc6880ee37c6930b3ccdf299630a339ab8";
+const REMOTE_TIP: &str = "55cca8320c68f3f1d31de03527d69fe237abc40b";
+const LARGE_COUNT: usize = 10_100;
 const TTL: Duration = Duration::from_secs(300);
 
 fn example(base: &Path, check: bool) -> Result<(), String> {
@@ -29,9 +32,10 @@ fn example(base: &Path, check: bool) -> Result<(), String> {
     let name = base.file_name().and_then(|v| v.to_str()).ok_or(INVALID)?;
     if !base.is_absolute()
         || (!check && name != expected && !name.starts_with("practice-v1-"))
-        || !base
-            .parent()
-            .is_some_and(|p| p.ends_with("primary-quarantine/organizer/v1"))
+        || !base.parent().is_some_and(|p| {
+            p.ends_with("primary-refs/organizer/v1")
+                || p.ends_with("primary-refs-large/organizer/v1")
+        })
         || !name.starts_with(expected)
         || !name
             .bytes()
@@ -85,7 +89,56 @@ fn sample_slots() -> Vec<QuarantinedSlot> {
         .collect()
 }
 
+// Each broker profile has a known, independent Git oracle. Non-HEAD
+// object IDs can participate in integrity checks only, never a walk.
+fn large_example(path: &Path) -> bool {
+    path.ancestors()
+        .nth(3)
+        .is_some_and(|p| p.ends_with("primary-refs-large/organizer/v1"))
+}
+
+fn sample_tips(large: bool) -> (&'static str, &'static str, &'static str) {
+    if large {
+        (
+            LARGE_HEAD,
+            "05dcacfc65ae122d30f8c4607f55714aedd3d47e",
+            "207f062895905eb89c6c5ee6dde237e4f9f2ee26",
+        )
+    } else {
+        (
+            EXAMPLE_HEAD,
+            "bb8c16d72cda42738e526fbe2686bc9510fbdfdc",
+            "628080d679fa0860de84241da1bbb4b1a29aaa80",
+        )
+    }
+}
+
+fn sample_tags(large: bool, packed: bool) -> Vec<TagTip> {
+    let (head, second, tag) = sample_tips(large);
+    vec![
+        TagTip {
+            oid: tag.into(),
+            peeled: packed.then(|| second.into()),
+            packed,
+        },
+        TagTip {
+            oid: head.into(),
+            peeled: None,
+            packed,
+        },
+    ]
+}
+
 fn matches_example(entry: &Primary, path: &Path) -> bool {
+    let large = large_example(path);
+    let (head, second, _) = sample_tips(large);
+    let mut required = [REMOTE_TIP, head, second];
+    required.sort_unstable();
+    let [annotation, light] = entry.tags.as_slice() else {
+        return false;
+    };
+    let tags = sample_tags(large, annotation.packed);
+
     let digest = |field: &str, prefix: &str| {
         field.strip_prefix(prefix).is_some_and(|s| {
             s.len() == 64
@@ -97,10 +150,13 @@ fn matches_example(entry: &Primary, path: &Path) -> bool {
         && entry.git_dir.as_os_str() == path.join(".git").as_os_str()
         && entry.name == "Atlas"
         && entry.branch == "main"
-        && entry.head == EXAMPLE_HEAD
+        && entry.head == head
         && entry.slots == sample_slots()
-        && entry.refs == ["bb8c16d72cda42738e526fbe2686bc9510fbdfdc", EXAMPLE_HEAD]
-        && digest(&entry.proof, "v2:")
+        && entry.refs == required
+        && annotation == &tags[0]
+        && light.oid == head
+        && light.peeled.is_none()
+        && digest(&entry.proof, "v3:")
         && [&entry.family, &entry.instance, &entry.member_id]
             .into_iter()
             .all(|s| digest(s, "sha256:"))
@@ -196,6 +252,9 @@ pub enum Action {
     Open {
         id: usize,
     },
+    Paged {
+        token: String,
+    },
     Page {
         ticket: String,
         direction: Direction,
@@ -239,7 +298,17 @@ struct Review {
 }
 
 #[derive(Serialize)]
+struct Offer {
+    item: Item,
+    #[serde(rename = "remainingMs")]
+    remaining_ms: u64,
+    token: String,
+    total: usize,
+}
+
+#[derive(Serialize)]
 struct Log {
+    mode: &'static str,
     item: Item,
     ticket: String,
     #[serde(rename = "remainingMs")]
@@ -254,6 +323,7 @@ struct Log {
 pub(super) struct Display {
     saved: Vec<Item>,
     review: Option<Review>,
+    offer: Option<Offer>,
     log: Option<Log>,
 }
 
@@ -301,18 +371,24 @@ impl Cursor {
     }
 }
 
-// Single use, window-local. reset and dismiss revoke both kinds. No token
+// Single use, window-local. Reset and dismiss revoke every kind. No token
 // crosses into the saved profile, a normal viewer or the Git process.
 pub(super) struct Pending {
     token: String,
     grant: Primary,
-    cursor: Option<(Cursor, Box<Resident>)>,
+    purpose: Purpose,
     expires: Instant,
 }
 
+enum Purpose {
+    Register,
+    Offer(Box<Resident>),
+    Page(Cursor, Box<Resident>),
+}
+
 impl Pending {
-    fn consume(self, token: &str, page: bool) -> Result<Self, String> {
-        if self.token != token || self.expires <= Instant::now() || self.cursor.is_some() != page {
+    fn consume(self, token: &str) -> Result<Self, String> {
+        if self.token != token || self.expires <= Instant::now() {
             return Err(EXPIRED.into());
         }
         Ok(self)
@@ -323,10 +399,17 @@ pub(super) enum PreparedRead {
     List,
     Review(Primary),
     Register(Primary, Instant),
+    Offer(Primary, Box<Resident>),
     Page(Read, Box<Resident>),
 }
 
 impl Organizer {
+    pub(crate) fn primary_large(&self) -> bool {
+        self.examples
+            .as_ref()
+            .is_some_and(|p| large_example(&p.join("Atlas")))
+    }
+
     pub(crate) fn check_primary_profile(&self) -> Result<(), String> {
         let path = self.examples.as_ref().ok_or(INVALID)?.join("Atlas");
         if self
@@ -401,21 +484,48 @@ impl Organizer {
                 }
             }
             Action::Register { token } if saved.is_none() => {
-                let approval = prior.ok_or(EXPIRED)?.consume(token, false)?;
+                let approval = prior.ok_or(EXPIRED)?.consume(token)?;
+                if !matches!(approval.purpose, Purpose::Register) {
+                    return Err(EXPIRED.into());
+                }
                 PreparedRead::Register(review(Some(approval.grant))?, approval.expires)
             }
             Action::Open { id: 0 } => {
                 drop(prior);
                 let grant = saved.ok_or(STALE)?;
-                let (session, page) = Resident::open(&grant, owner, profile, revision, cancel)?;
-                PreparedRead::Page(Read { grant, page }, Box::new(session))
+                if large_example(&root) {
+                    // Only a separately verified count can offer paged reading.
+                    // Never retry a failed index, integrity or access check.
+                    let session = Resident::offer(&grant, owner, profile, revision, cancel)?;
+                    PreparedRead::Offer(grant, Box::new(session))
+                } else {
+                    let (session, page) = Resident::open(&grant, owner, profile, revision, cancel)?;
+                    PreparedRead::Page(Read { grant, page }, Box::new(session))
+                }
+            }
+            Action::Paged { token } => {
+                let prior = prior.ok_or(EXPIRED)?.consume(token)?;
+                let Purpose::Offer(session) = prior.purpose else {
+                    return Err(EXPIRED.into());
+                };
+                if saved.as_ref() != Some(&prior.grant) || !large_example(&root) {
+                    return Err(STALE.into());
+                }
+                session.check(owner, &profile, revision)?;
+                let grant = prior.grant;
+                let page = resident::bounded(cancel, session.expires, || {
+                    session.page(&grant, 0, false, cancel)
+                })?;
+                PreparedRead::Page(Read { grant, page }, session)
             }
             Action::Page { ticket, direction } => {
-                let prior = prior.ok_or(EXPIRED)?.consume(ticket, true)?;
+                let prior = prior.ok_or(EXPIRED)?.consume(ticket)?;
                 if saved.as_ref() != Some(&prior.grant) {
                     return Err(STALE.into());
                 }
-                let (cursor, session) = prior.cursor.ok_or(EXPIRED)?;
+                let Purpose::Page(cursor, session) = prior.purpose else {
+                    return Err(EXPIRED.into());
+                };
                 session.check(owner, &profile, revision)?;
                 let (offset, oldest) = cursor.destination(direction)?;
                 let grant = prior.grant;
@@ -439,6 +549,7 @@ pub(super) fn publish(
     let mut display = Display {
         saved: Vec::new(),
         review: None,
+        offer: None,
         log: None,
     };
     state.model.primary_logs()?;
@@ -461,8 +572,38 @@ pub(super) fn publish(
             next = Some(Pending {
                 token,
                 grant,
-                cursor: None,
+                purpose: Purpose::Register,
                 expires,
+            });
+        }
+        PreparedRead::Offer(grant, session) => {
+            session.check(
+                owner,
+                state.model.verified_generation()?,
+                state.model.snapshot().revision,
+            )?;
+            if state.model.primary_logs()?.first() != Some(&grant) {
+                return Err(STALE.into());
+            }
+            let total = session.paged_count().ok_or(STALE)?;
+            let remaining_ms = session
+                .expires
+                .saturating_duration_since(Instant::now())
+                .as_millis() as u64;
+            if remaining_ms == 0 {
+                return Err(EXPIRED.into());
+            }
+            display.offer = Some(Offer {
+                remaining_ms,
+                item: item(&grant),
+                token: token.clone(),
+                total,
+            });
+            next = Some(Pending {
+                token,
+                grant,
+                expires: session.expires,
+                purpose: Purpose::Offer(session),
             });
         }
         PreparedRead::Page(Read { grant, page }, session) => {
@@ -478,8 +619,13 @@ pub(super) fn publish(
             if remaining_ms == 0 || state.model.primary_logs()?.first() != Some(&grant) {
                 return Err(EXPIRED.into());
             }
-            let cursor = Some((Cursor::from(&page)?, session));
+            let cursor = Cursor::from(&page)?;
             display.log = Some(Log {
+                mode: if session.paged_count().is_some() {
+                    "paged"
+                } else {
+                    "indexed"
+                },
                 item: item(&grant),
                 ticket: token.clone(),
                 remaining_ms,
@@ -491,7 +637,7 @@ pub(super) fn publish(
             next = Some(Pending {
                 token,
                 grant,
-                cursor,
+                purpose: Purpose::Page(cursor, session),
                 expires,
             });
         }

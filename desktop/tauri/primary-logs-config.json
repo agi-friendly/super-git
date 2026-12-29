@@ -1,6 +1,6 @@
 {
-  "productName": "Super Git Primary Quarantine",
-  "identifier": "com.agi-friendly.super-git.primary-quarantine",
+  "productName": "Super Git Primary Refs",
+  "identifier": "com.agi-friendly.super-git.primary-refs",
   "app": {
     "security": {
       "capabilities": [

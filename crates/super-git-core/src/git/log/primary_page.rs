@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use super::catalog::Primary;
+use super::catalog::{Primary, TagTip};
 use rustix::fs::{fstatfs, open, openat, statat, AtFlags, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,8 @@ pub use index::{build_index, observe, Index, Seed, Witness};
 mod bench;
 #[cfg(test)]
 mod index_tests;
+#[cfg(test)]
+mod tag_tests;
 
 use super::{bounded_output, invalid, parse_log, LogCommit, LOG_FORMAT, PAGE_SIZE};
 use crate::git::space_fetch::git_program;
@@ -28,6 +30,8 @@ use crate::Result;
 
 const UNAVAILABLE: &str = "Cannot verify the primary checkout's local history.";
 const LIMIT: &str = "The primary checkout exceeds the isolated history limits.";
+const RECORD: usize = 256 * 1024;
+const PARENTS: usize = 128;
 const MAX_FILES: usize = 16_384;
 const MAX_STORED: u64 = 128 * 1024 * 1024;
 const MAX_OBJECTS: usize = 200_000;
@@ -263,6 +267,16 @@ fn capture(
 // The entire process tree and its private home have a separate hard worker
 // deadline. Inside it, also bound each output and refuse any warning text.
 fn git(admin: &Path, args: &[&str], limit: u64, deadline: Instant) -> Result<Vec<u8>> {
+    git_with_input(admin, args, None, limit, deadline)
+}
+
+fn git_with_input(
+    admin: &Path,
+    args: &[&str],
+    input: Option<Vec<u8>>,
+    limit: u64,
+    deadline: Instant,
+) -> Result<Vec<u8>> {
     check(deadline)?;
     let mut command = Command::new(git_program());
     command
@@ -298,16 +312,22 @@ fn git(admin: &Path, args: &[&str], limit: u64, deadline: Instant) -> Result<Vec
         ])
         .args(args);
     #[cfg(test)]
-    tests::assert_isolated(&command);
-    let bytes = bounded_output(command, None, limit)?;
+    tests::assert_isolated(&command, input.as_deref());
+    let bytes = bounded_output(command, input, limit)?;
     check(deadline)?;
     Ok(bytes)
 }
 
-// The native grant provides only commit tips. Check their actual types and
-// declared object sizes before a full integrity and connectivity pass.
+// Heads and remote-tracking refs must name commits directly. A tag object
+// must itself pass the full integrity check before we ask Git to peel it.
 // These limits are not an OS memory limit on Git decoding a malformed pack.
-fn verify_objects(admin: &Path, head: &str, refs: &[String], deadline: Instant) -> Result<()> {
+fn verify_objects(
+    admin: &Path,
+    head: &str,
+    refs: &[String],
+    tags: &[TagTip],
+    deadline: Instant,
+) -> Result<()> {
     let data = git(
         admin,
         &["cat-file", "--batch-all-objects", "--batch-check"],
@@ -317,6 +337,7 @@ fn verify_objects(admin: &Path, head: &str, refs: &[String], deadline: Instant) 
     let listing = std::str::from_utf8(&data).map_err(|_| invalid(UNAVAILABLE))?;
     let mut required = HashSet::from([head]);
     required.extend(refs.iter().map(String::as_str));
+    let mut tag_tips: HashSet<_> = tags.iter().map(|tag| tag.oid.as_str()).collect();
     let mut remaining = MAX_EXPANDED;
     for (index, row) in listing.lines().enumerate() {
         let mut fields = row.split(' ');
@@ -336,11 +357,12 @@ fn verify_objects(admin: &Path, head: &str, refs: &[String], deadline: Instant) 
         if fields.next().is_some()
             || !matches!(kind, "commit" | "tree" | "blob" | "tag")
             || (required.remove(id) && kind != "commit")
+            || (tag_tips.remove(id) && !matches!(kind, "commit" | "tag"))
         {
             return Err(invalid(UNAVAILABLE).into());
         }
     }
-    if !required.is_empty() {
+    if !required.is_empty() || !tag_tips.is_empty() {
         return Err(invalid(UNAVAILABLE).into());
     }
     let mut args = vec![
@@ -353,7 +375,69 @@ fn verify_objects(admin: &Path, head: &str, refs: &[String], deadline: Instant) 
         head,
     ];
     args.extend(refs.iter().map(String::as_str));
+    args.extend(tags.iter().map(|tag| tag.oid.as_str()));
     git(admin, &args, 0, deadline)?;
+    if !tags.is_empty() {
+        verify_peels(admin, tags, deadline)?;
+    }
+    Ok(())
+}
+
+fn verify_peels(admin: &Path, tags: &[TagTip], deadline: Instant) -> Result<()> {
+    // Only validated full object IDs and this literal peel operator enter
+    // the private store. Never resolve a live ref name or use a tag as HEAD.
+    let mut input = Vec::new();
+    for tag in tags {
+        input.extend_from_slice(tag.oid.as_bytes());
+        input.extend_from_slice(b"^{}\n");
+    }
+    const COMMIT_ROW_BYTES: u64 = 40 + " commit\n".len() as u64;
+    let data = git_with_input(
+        admin,
+        &["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+        Some(input),
+        tags.len() as u64 * COMMIT_ROW_BYTES,
+        deadline,
+    )?;
+    let mut rows = std::str::from_utf8(&data)
+        .map_err(|_| invalid(UNAVAILABLE))?
+        .split_inclusive('\n');
+    for tag in tags {
+        let commit = rows
+            .next()
+            .and_then(|row| row.strip_suffix(" commit\n"))
+            .filter(|id| oid(id))
+            .ok_or_else(|| invalid(UNAVAILABLE))?;
+        // In a fully peeled packed store only annotated tags carry a
+        // declaration. Loose tag files never carry one, even for nested tags.
+        let expected = (tag.packed && commit != tag.oid).then_some(commit);
+        if tag.peeled.as_deref() != expected {
+            return Err(invalid(UNAVAILABLE).into());
+        }
+    }
+    if rows.next().is_some() {
+        return Err(invalid(UNAVAILABLE).into());
+    }
+    Ok(())
+}
+
+// The slower path may have more rows, never larger rows. Limit the
+// lookahead record too, before parsing any untrusted parent list.
+fn check_page_records(bytes: &[u8]) -> io::Result<()> {
+    let text = std::str::from_utf8(bytes).map_err(|_| invalid(UNAVAILABLE))?;
+    let mut size = 0;
+    for (n, field) in text.split_terminator('\0').enumerate() {
+        size += field.len() + 1;
+        if size > RECORD || (n % 9 == 1 && field.split_ascii_whitespace().count() > PARENTS) {
+            return Err(invalid(LIMIT));
+        }
+        if n % 9 == 8 {
+            size = 0;
+        }
+    }
+    if size != 0 || !bytes.ends_with(b"\0") {
+        return Err(invalid(UNAVAILABLE));
+    }
     Ok(())
 }
 
@@ -393,6 +477,7 @@ fn page(admin: &Path, head: &str, offset: usize, oldest: bool, deadline: Instant
         4 * 1024 * 1024,
         deadline,
     )?;
+    check_page_records(&bytes)?;
     let mut commits = parse_log(&bytes)?;
     let mut seen = HashSet::new();
     if commits.is_empty()
@@ -430,7 +515,14 @@ fn page(admin: &Path, head: &str, offset: usize, oldest: bool, deadline: Instant
 /// No public entry point can substitute a revision, wider family or object path.
 pub fn read(grant: &Primary, offset: usize, oldest: bool) -> Result<Page> {
     verify(grant)?;
-    let page = read_objects(&grant.path, &grant.head, &grant.refs, offset, oldest)?;
+    let page = read_objects(
+        &grant.path,
+        &grant.head,
+        &grant.refs,
+        &grant.tags,
+        offset,
+        oldest,
+    )?;
     verify(grant)?;
     Ok(page)
 }
@@ -450,19 +542,14 @@ fn read_objects(
     root: &Path,
     head: &str,
     refs: &[String],
+    tags: &[TagTip],
     offset: usize,
     oldest: bool,
 ) -> Result<Page> {
-    if !oid(head)
-        || refs.len() > 512
-        || refs.iter().any(|id| !oid(id))
-        || offset >= MAX_OBJECTS
-        || !offset.is_multiple_of(PAGE_SIZE)
-        || (oldest && offset != 0)
-    {
+    if offset >= MAX_OBJECTS || !offset.is_multiple_of(PAGE_SIZE) || (oldest && offset != 0) {
         return Err(invalid(UNAVAILABLE).into());
     }
-    with_private(root, head, refs, |admin, _, deadline| {
+    with_private(root, head, refs, tags, |admin, _, deadline| {
         page(admin, head, offset, oldest, deadline)
     })
 }
@@ -471,9 +558,23 @@ fn with_private<T>(
     root: &Path,
     head: &str,
     refs: &[String],
+    tags: &[TagTip],
     read: impl FnOnce(&Path, &BTreeMap<PathBuf, Stamp>, Instant) -> Result<T>,
 ) -> Result<T> {
     let deadline = Instant::now() + Duration::from_secs(20);
+    if !oid(head)
+        || refs.len().saturating_add(tags.len()) > 512
+        || refs.iter().any(|id| !oid(id))
+        || tags.iter().any(|tag| {
+            !oid(&tag.oid)
+                || tag
+                    .peeled
+                    .as_deref()
+                    .is_some_and(|id| !tag.packed || !oid(id))
+        })
+    {
+        return Err(invalid(UNAVAILABLE).into());
+    }
     let temp = std::env::temp_dir().canonicalize()?;
     if temp.starts_with(root) {
         return Err(invalid(UNAVAILABLE).into());
@@ -504,7 +605,7 @@ fn with_private<T>(
         b"[core]\nrepositoryformatversion=0\nbare=true\n",
     )?;
     let observed = capture(root, Some(&objects), deadline)?;
-    verify_objects(admin, head, refs, deadline)?;
+    verify_objects(admin, head, refs, tags, deadline)?;
     let result = read(admin, &observed, deadline)?;
     if observed != capture(root, None, deadline)? {
         return Err(invalid(UNAVAILABLE).into());
@@ -527,7 +628,7 @@ mod tests {
 
     // Observe only the command about to spawn. The observer is excluded
     // from every production build and retains only the fixed verb names.
-    pub(super) fn assert_isolated(command: &Command) {
+    pub(super) fn assert_isolated(command: &Command, input: Option<&[u8]>) {
         assert_eq!(command.get_program(), git_program());
         let dir = command.get_current_dir().unwrap();
         STORE.with_borrow_mut(|last| *last = Some(dir.to_path_buf()));
@@ -579,6 +680,17 @@ mod tests {
             "core.untrackedCache=false",
         ];
         let invocation = args.strip_prefix(prefix.as_slice()).unwrap();
+        if let Some(input) = input {
+            assert_eq!(
+                invocation,
+                ["cat-file", "--batch-check=%(objectname) %(objecttype)"]
+            );
+            let data = std::str::from_utf8(input).unwrap();
+            assert!((1..=512).contains(&data.lines().count()));
+            assert!(data
+                .split_inclusive('\n')
+                .all(|line| line.strip_suffix("^{}\n").is_some_and(oid)));
+        }
         let (verb, params) = invocation.split_first().unwrap();
         assert!(matches!(*verb, "cat-file" | "fsck" | "rev-list" | "log"));
         assert!(params.iter().all(|arg| oid(arg)
@@ -649,18 +761,18 @@ mod tests {
         fs::write(root.join(".git/config"), b"[invalid\n").unwrap();
         let refs = std::slice::from_ref(&head);
         drop(take_calls());
-        let first = read_objects(&root, &head, refs, 0, false).unwrap();
+        let first = read_objects(&root, &head, refs, &[], 0, false).unwrap();
         assert_eq!(take_calls(), ["cat-file", "fsck", "log"]);
         assert_eq!(first.next, Some(100));
         assert_eq!(first.commits.len(), 100);
         assert_eq!(first.commits[0].subject, "row 100");
-        let last = read_objects(&root, &head, refs, 100, false).unwrap();
+        let last = read_objects(&root, &head, refs, &[], 100, false).unwrap();
         assert_eq!(take_calls(), ["cat-file", "fsck", "log"]);
         assert_eq!(last.commits.len(), 1);
         assert_eq!(first.next_sha.as_ref(), Some(&last.commits[0].sha));
         assert_eq!(first.next_parents.as_ref(), Some(&last.commits[0].parents));
         assert_eq!(last.next, None);
-        let jump = read_objects(&root, &head, refs, 0, true).unwrap();
+        let jump = read_objects(&root, &head, refs, &[], 0, true).unwrap();
         assert_eq!(take_calls(), ["cat-file", "fsck", "rev-list", "log"]);
         assert_eq!((jump.offset, jump.total), (100, Some(101)));
         assert_eq!(jump.commits[0].sha, last.commits[0].sha);
@@ -738,13 +850,13 @@ mod tests {
     #[test]
     fn oversized_store_stops_before_git_and_cannot_return_an_earlier_page() {
         let (_tmp, root, head) = fixture(2);
-        read_objects(&root, &head, &[], 0, false).unwrap();
+        read_objects(&root, &head, &[], &[], 0, false).unwrap();
         drop(take_calls());
         let bucket = root.join(".git/objects/ff");
         fs::create_dir_all(&bucket).unwrap();
         let file = File::create_new(bucket.join("f".repeat(38))).unwrap();
         file.set_len(MAX_STORED + 1).unwrap();
-        assert!(read_objects(&root, &head, &[], 0, false).is_err());
+        assert!(read_objects(&root, &head, &[], &[], 0, false).is_err());
         assert!(take_calls().is_empty());
     }
 
@@ -769,7 +881,7 @@ mod tests {
         fs::write(&damaged, bytes).unwrap();
         fs::rename(damaged, path).unwrap();
         drop(take_calls());
-        assert!(read_objects(&root, &head, &[], 0, false).is_err());
+        assert!(read_objects(&root, &head, &[], &[], 0, false).is_err());
         assert!(!take_calls().iter().any(|verb| verb == "log"));
     }
 
@@ -778,24 +890,24 @@ mod tests {
         let (_home, root, head) = fixture(1);
         let tree = fixture_git(&root, &["rev-parse", "HEAD^{tree}"], None);
         assert_eq!(
-            read_objects(&root, &head, &[], 0, true).unwrap().total,
+            read_objects(&root, &head, &[], &[], 0, true).unwrap().total,
             Some(1)
         );
         for bad in [tree, "f".repeat(40), "HEAD".to_owned(), "--all".to_owned()] {
-            assert!(read_objects(&root, &head, &[bad], 0, false).is_err());
+            assert!(read_objects(&root, &head, &[bad], &[], 0, false).is_err());
         }
         for (offset, oldest) in [(1, false), (100, true), (100, false), (MAX_OBJECTS, false)] {
-            assert!(read_objects(&root, &head, &[], offset, oldest).is_err());
+            assert!(read_objects(&root, &head, &[], &[], offset, oldest).is_err());
         }
         fs::write(root.join(".git/shallow"), format!("{head}\n")).unwrap();
-        assert!(read_objects(&root, &head, &[], 0, false).is_err());
+        assert!(read_objects(&root, &head, &[], &[], 0, false).is_err());
     }
 
     #[test]
     fn rejects_redirected_duplicate_or_damaged_storage() {
         let (_home, root, head) = fixture(2);
         let objects = root.join(".git/objects");
-        let invalid = || assert!(read_objects(&root, &head, &[], 0, false).is_err());
+        let invalid = || assert!(read_objects(&root, &head, &[], &[], 0, false).is_err());
         for marker in [
             "info/alternates",
             "info/http-alternates",

@@ -16,6 +16,17 @@ commit ID and keeps a temporary reading position. It has no write adapter,
 path input or connection to the AppKit session store. See the
 [build and verification guide](../desktop/tauri/README.md).
 
+### Primary HEAD in isolation
+
+[Primary Refs](../desktop/tauri/PRIMARY-LOGS.md) uses a separate
+macOS role. Rust binds a v3 approval to the exact local branch, physical
+loose and packed records, checkout identity and opaque sibling markers.
+Only private workers verify objects, peel tag IDs and walk the approved
+tip. The native owner rechecks the original manifest around each page.
+A small log can use a memory index. The larger generated example has
+a one-use offer for repeated private reads. Registration, offer and
+page tickets are distinct. Neither mode can supply a Workspace member.
+
 ### Branch and worktree experiment
 
 [Branch Practice](../desktop/tauri/branch-practice/README.md) has its own

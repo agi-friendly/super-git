@@ -2,8 +2,8 @@
 //! is an opaque warning, never evidence about the folder it might describe.
 //! This observation never authorizes a family read, even for the primary.
 use super::{
-    absent, evidence, metadata, repository_id, text, Check, Layout, CHANGED, CONFIG, HEAD, LIMIT,
-    MARKER, PATH, POINTER, VOLUME,
+    absent, evidence, metadata, repository_id, text, Check, Layout, CHANGED, CONFIG, FILE_LIMIT,
+    HEAD, LIMIT, MARKER, PATH, POINTER, VOLUME,
 };
 use crate::git::log::read_member_generation;
 use rustix::fs::{
@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
+use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -40,8 +41,19 @@ pub struct Primary {
     pub branch: String,
     pub head: String,
     pub refs: Vec<String>,
+    pub tags: Vec<TagTip>,
     pub proof: String,
     pub slots: Vec<QuarantinedSlot>,
+}
+
+/// A fully peeled packed record carries a stronger claim than a loose tag.
+/// Keep both claims for private verification even when the object IDs match.
+#[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TagTip {
+    pub oid: String,
+    pub peeled: Option<String>,
+    pub packed: bool,
 }
 
 /// The label is a local admin name. Never use it as a path or expose the
@@ -151,13 +163,63 @@ impl Folder {
         Ok(names)
     }
 
+    // The only inputs are literal markers and exact child names from names().
+    // Neither packed names nor symbolic targets may be passed to openat.
+    fn read(&self, name: &str) -> Check<Option<String>> {
+        if name.contains('/') || matches!(name, "" | "." | "..") {
+            return Err(PATH);
+        }
+        let stamp = self.stamp()?;
+        let before = match statat(&self.file, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(info) => info,
+            Err(Errno::NOENT) => return Ok(None),
+            Err(_) => return Err(MARKER),
+        };
+        if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile
+            || before.st_dev as u64 != self.device
+            || before.st_nlink != 1
+        {
+            return Err(MARKER);
+        }
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let file = File::from(openat(&self.file, name, flags, Mode::empty()).map_err(|_| MARKER)?);
+        let info = file.metadata().map_err(|_| MARKER)?;
+        if !info.is_file()
+            || info.nlink() != 1
+            || info.dev() != self.device
+            || info.ino() != before.st_ino
+            || getpath(&file).map_err(|_| CHANGED)?.to_bytes()
+                != self.path.join(name).as_os_str().as_encoded_bytes()
+        {
+            return Err(CHANGED);
+        }
+        if info.len() > FILE_LIMIT {
+            return Err(LIMIT);
+        }
+        let mut bytes = String::new();
+        (&file)
+            .take(FILE_LIMIT + 1)
+            .read_to_string(&mut bytes)
+            .map_err(|_| MARKER)?;
+        let after = file.metadata().map_err(|_| CHANGED)?;
+        if bytes.len() as u64 != info.len()
+            || after.len() != info.len()
+            || after.ctime() != info.ctime()
+            || after.ctime_nsec() != info.ctime_nsec()
+            || self.stamp()? != stamp
+        {
+            return Err(CHANGED);
+        }
+        Ok(Some(bytes))
+    }
+
     fn line(&self, name: &str, proof: &mut Sha256) -> Check<String> {
-        let mut value = text(&self.path.join(name), self.device)?;
+        let mut value = self.read(name)?.ok_or(MARKER)?;
+        evidence(proof, name.as_bytes());
+        evidence(proof, value.as_bytes());
         if value.pop() != Some('\n') || value.is_empty() || value.chars().any(char::is_control) {
             return Err(MARKER);
         }
-        evidence(proof, name.as_bytes());
-        evidence(proof, value.as_bytes());
         Ok(value)
     }
 }
@@ -189,50 +251,69 @@ fn component(name: &str) -> bool {
             .all(|c| c.is_alphanumeric() || "._-+#;@".contains(c))
 }
 
-// Collect loose local branches before adding packed heads. A valid selected
-// tip must not make a broken or redirected second branch disappear.
-fn heads(common: &Folder, proof: &mut Sha256) -> Check<BTreeMap<String, String>> {
+const REF_LIMIT: usize = 512;
+
+#[derive(Default)]
+struct Loose {
+    values: BTreeMap<String, String>,
+    directories: BTreeSet<String>,
+}
+
+// Include empty directories in the spelling check. A loose directory can
+// conflict with a packed leaf even if it contributes no loose branch tips.
+fn loose_refs(common: &Folder, proof: &mut Sha256) -> Check<Loose> {
     let refs = common.child("refs")?;
+    let before = refs.stamp()?;
     refs.bind(proof)?;
+    let mut pending = Vec::new();
     for name in refs.names(3)? {
-        match name.as_str() {
-            "heads" => {}
-            "tags" | "remotes" => {
-                refs.child(&name)?.names(0)?;
-            }
-            _ => return Err(HEAD),
+        if !matches!(name.as_str(), "heads" | "tags" | "remotes") {
+            return Err(HEAD);
         }
+        pending.push((refs.child(&name)?, format!("refs/{name}"), 0));
     }
-    let mut pending = vec![(refs.child("heads")?, String::new(), 0)];
     let mut remaining = 1024;
-    let mut tips = BTreeMap::new();
+    let mut loose = Loose::default();
     while let Some((folder, prefix, depth)) = pending.pop() {
         if depth > 16 {
             return Err(LIMIT);
         }
+        let stamp = folder.stamp()?;
         folder.bind(proof)?;
+        loose.directories.insert(prefix.clone());
         let names = folder.names(remaining)?;
         remaining -= names.len();
         for name in names {
             if !component(&name) {
                 return Err(HEAD);
             }
-            let key = format!("{prefix}{name}");
-            if metadata(&folder.path.join(&name), folder.device)?
-                .ok_or(HEAD)?
-                .is_dir()
-            {
-                pending.push((folder.child(&name)?, format!("{key}/"), depth + 1));
+            let key = format!("{prefix}/{name}");
+            let info = statat(&folder.file, name.as_str(), AtFlags::SYMLINK_NOFOLLOW)
+                .map_err(|_| MARKER)?;
+            if FileType::from_raw_mode(info.st_mode) == FileType::Directory {
+                pending.push((folder.child(&name)?, key, depth + 1));
             } else {
-                let tip = folder.line(&name, proof)?;
-                if !oid(&tip) || tips.len() == 512 {
+                if loose.values.len() >= REF_LIMIT {
+                    return Err(LIMIT);
+                }
+                let value = folder.line(&name, proof)?;
+                if value.len() > "ref: refs/remotes/".len() + 512
+                    || loose.values.insert(key, value).is_some()
+                {
                     return Err(HEAD);
                 }
-                tips.insert(key, tip);
             }
         }
+        if stamp != folder.stamp()? {
+            return Err(CHANGED);
+        }
+        folder.exact()?;
     }
-    Ok(tips)
+    if !loose.directories.contains("refs/heads") || refs.stamp()? != before {
+        return Err(HEAD);
+    }
+    refs.exact()?;
+    Ok(loose)
 }
 
 // Bind the marker's local identity, not its contents. In particular, no
@@ -336,19 +417,18 @@ pub fn inspect_primary(path: &Path) -> Check<Primary> {
         return Err(CONFIG);
     }
     let mut proof = Sha256::new();
-    proof.update(b"super-git.primary-quarantine.v2\0");
+    proof.update(b"super-git.primary-quarantine.v3\0");
     evidence(&mut proof, layout.proof.as_bytes());
     for folder in [&parent, &root, &common] {
         folder.bind(&mut proof)?;
     }
     common.child("objects")?.bind(&mut proof)?;
-    let mut tips = heads(&common, &mut proof)?;
-    packed::merge(&common, &mut tips, &mut proof)?;
+    let loose = loose_refs(&common, &mut proof)?;
+    let tips = packed::resolve(&common, &loose, &layout.branch, &mut proof)?;
     if common.line("HEAD", &mut proof)? != format!("ref: refs/heads/{}", layout.branch) {
         return Err(HEAD);
     }
-    let head = tips.get(&layout.branch).ok_or(HEAD)?.clone();
-    let refs = tips.values().cloned().collect::<BTreeSet<_>>();
+    let packed::Tips { head, refs, tags } = tips;
     let slots = quarantine(&common, &mut proof)?;
     let member_id = read_member_generation(path, &common.path).map_err(|_| MARKER)?;
     evidence(&mut proof, member_id.as_bytes());
@@ -367,8 +447,9 @@ pub fn inspect_primary(path: &Path) -> Check<Primary> {
         name: name.to_owned(),
         branch: layout.branch,
         head,
-        refs: refs.into_iter().collect(),
-        proof: format!("v2:{:x}", proof.finalize()),
+        refs,
+        tags,
+        proof: format!("v3:{:x}", proof.finalize()),
         slots,
     })
 }
@@ -405,6 +486,117 @@ mod tests {
         let pointer = format!("{}/{endpoint}/.git\n", root.parent().unwrap().display());
         fs::write(admin.join("gitdir"), pointer).unwrap();
         fs::write(admin.join("HEAD"), format!("{OTHER}\n")).unwrap();
+    }
+
+    #[test]
+    fn loose_overrides_select_only_main_and_preserve_both_integrity_inputs() {
+        let (_temp, path) = fixture();
+        let git = path.join(".git");
+        let remote = git.join("refs/remotes/origin");
+        fs::create_dir_all(&remote).unwrap();
+        fs::create_dir(git.join("refs/tags")).unwrap();
+        fs::write(remote.join("HEAD"), "ref: refs/remotes/origin/main\n").unwrap();
+        fs::write(git.join("refs/tags/v1"), format!("{TIP}\n")).unwrap();
+        let tag = "3333333333333333333333333333333333333333";
+        let old = "4444444444444444444444444444444444444444";
+        let packed = format!(
+            "# pack-refs with: peeled fully-peeled sorted \n\
+             {OTHER} refs/heads/main\n\
+             {old} refs/remotes/origin/main\n\
+             {tag} refs/tags/v1\n^{OTHER}\n\
+             {TIP} refs/tags/v2\n"
+        );
+        fs::write(git.join("packed-refs"), &packed).unwrap();
+        let first = inspect_primary(&path).unwrap();
+        assert!(first.proof.starts_with("v3:"));
+        assert_eq!(first.head, TIP);
+        assert_eq!(first.refs, [TIP, OTHER, old]);
+        assert_eq!(
+            first.tags,
+            [
+                TagTip {
+                    oid: TIP.into(),
+                    packed: false,
+                    peeled: None
+                },
+                TagTip {
+                    oid: TIP.into(),
+                    packed: true,
+                    peeled: None
+                },
+                TagTip {
+                    oid: tag.into(),
+                    packed: true,
+                    peeled: Some(OTHER.into())
+                },
+            ]
+        );
+        fs::write(remote.join("main"), format!("{TIP}\n")).unwrap();
+        let shadowed = inspect_primary(&path).unwrap();
+        assert_eq!(first.refs, shadowed.refs);
+        assert_ne!(first.proof, shadowed.proof);
+        fs::write(git.join("packed-refs"), packed.replace(old, OTHER)).unwrap();
+        let rotated = inspect_primary(&path).unwrap();
+        assert_eq!(rotated.head, TIP);
+        assert_eq!(rotated.refs, [TIP, OTHER]);
+        assert_ne!(shadowed.proof, rotated.proof);
+        fs::remove_file(git.join("refs/heads/main")).unwrap();
+        assert_eq!(inspect_primary(&path).unwrap().head, OTHER);
+        fs::write(git.join("refs/heads/main"), "broken\n").unwrap();
+        assert!(inspect_primary(&path).is_err());
+    }
+
+    #[test]
+    fn only_a_loose_same_remote_head_can_name_an_existing_direct_tracking_ref() {
+        let (_temp, path) = fixture();
+        let refs = path.join(".git/refs");
+        let remote = refs.join("remotes/origin");
+        fs::create_dir_all(remote.join("topic")).unwrap();
+        fs::create_dir(refs.join("remotes/other")).unwrap();
+        fs::write(refs.join("remotes/other/main"), format!("{TIP}\n")).unwrap();
+        fs::write(remote.join("topic/main"), format!("{OTHER}\n")).unwrap();
+        let alias = remote.join("HEAD");
+        for target in [
+            TIP,
+            "ref: refs/heads/main",
+            "ref: refs/remotes/other/main",
+            "ref: refs/remotes/origin/HEAD",
+            "ref: refs/remotes/origin/topic",
+            "ref: refs/remotes/origin/Topic/main",
+            "ref: refs/remotes/origin/absent",
+            "ref: refs/remotes/origin/../other/main",
+            "ref: refs/remotes/origin/topic/main\nextra",
+        ] {
+            fs::write(&alias, format!("{target}\n")).unwrap();
+            assert!(inspect_primary(&path).is_err(), "{target}");
+        }
+        let value = "ref: refs/remotes/origin/topic/main\n";
+        fs::write(&alias, value).unwrap();
+        assert_eq!(inspect_primary(&path).unwrap().refs, [TIP, OTHER]);
+        fs::write(remote.join("indirect"), value).unwrap();
+        assert!(inspect_primary(&path).is_err());
+    }
+
+    #[test]
+    fn loose_tags_and_remotes_cannot_redirect_or_cross_file_boundaries() {
+        let (_temp, path) = fixture();
+        let refs = path.join(".git/refs");
+        fs::create_dir_all(refs.join("tags")).unwrap();
+        let target = refs.join("heads/main");
+        let tag = refs.join("tags/v1");
+        symlink(&target, &tag).unwrap();
+        assert!(inspect_primary(&path).is_err());
+        fs::remove_file(&tag).unwrap();
+        fs::write(&tag, "ref: refs/heads/main\n").unwrap();
+        assert!(inspect_primary(&path).is_err());
+        fs::remove_file(&tag).unwrap();
+        let other = path.join("unrelated");
+        fs::write(&other, format!("{TIP}\n")).unwrap();
+        fs::hard_link(&other, &tag).unwrap();
+        assert!(inspect_primary(&path).is_err());
+        fs::remove_file(&tag).unwrap();
+        symlink(refs.join("heads"), refs.join("remotes")).unwrap();
+        assert!(inspect_primary(&path).is_err());
     }
 
     #[test]

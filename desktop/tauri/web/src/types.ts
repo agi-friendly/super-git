@@ -95,6 +95,7 @@ interface AppInfo {
   native_signals: boolean;
   manager_branches?: boolean;
   primary_logs?: boolean;
+  primary_large?: boolean;
   patch_export: boolean;
   selected_files: boolean;
   selected_example: boolean;

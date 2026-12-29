@@ -21,7 +21,10 @@ const item = {
   ],
 };
 const commit = { subject: "<script>", author: "Sky", sha: item.head, date: "2026-01-01", committed_at: "UTC" };
-const page = { item, ticket: "one", remainingMs: 300_000, offset: 0, total: null, commits: [commit], more: true };
+const page = { item, mode: "indexed", ticket: "one", remainingMs: 300_000, offset: 0, total: null, commits: [commit], more: true };
+const large = { ...item, id: 0 };
+const offer = { item: large, total: 10_100, token: "full-check", remainingMs: 300_000 };
+const paged = { ...page, item: large, mode: "paged" };
 
 function harness() {
   const calls = [];
@@ -85,7 +88,7 @@ function harness() {
     workspace: { revision }, proposal: null, primary: { saved: [], review: null, log: null, ...primary },
   }));
   return { calls, responses, document, root, find, reply, advance, events, timers,
-    sleep: ms => { wall += ms; }, start: () => new PrimaryLogs(1), launchPrimaryLogs };
+    sleep: ms => { wall += ms; }, start: large => new PrimaryLogs(1, large), launchPrimaryLogs };
 }
 
 test("the main-only controls need their own primary practice workspace", async () => {
@@ -331,5 +334,174 @@ test("invalid host lifetime never displays commits or creates a local fallback l
     assert.equal(app.remainingMs, 0);
     assert.equal(h.timers.size, 0);
     assert.match(h.find(".mgr-alert").textContent, /lifetime/);
+  }
+});
+
+async function openLarge(result = { offer }, largeRole = true) {
+  const h = harness();
+  h.reply({ saved: [large] });
+  const app = h.start(largeRole);
+  await app.settled;
+  h.reply({ saved: [large], ...result });
+  h.find("#primary-open-0").click();
+  await app.settled;
+  return { h, app };
+}
+
+test("larger verified history needs a fresh explicit choice each time, even after cancel or close", async () => {
+  const { h, app } = await openLarge();
+  const oldChoice = h.find("#primary-paged");
+  assert.equal(oldChoice.textContent, "Read 100 at a time");
+  assert.match(JSON.stringify(h.find(".mgr-panel")), /Over 10,000 commits.*10,100 commits.*128 MiB/);
+  assert.equal(h.find("#primary-open-0").disabled, true);
+  assert.equal(h.find(".primary-list"), undefined);
+  assert.equal(app.remainingMs, 300_000);
+  h.root.onkeydown({ key: "Escape", isComposing: true });
+  assert.equal(h.calls.length, 2);
+  h.root.onkeydown({ key: "Escape" });
+  await app.settled;
+  assert.equal(app.remainingMs, 0);
+  assert.equal(h.timers.size, 0);
+  h.reply({ saved: [large], offer: { ...offer, token: "fresh" } });
+  h.find("#primary-open-0").click();
+  await app.settled;
+  oldChoice.click();
+  const read = h.find("#primary-paged");
+  h.reply({ saved: [large], log: paged });
+  read.click();
+  read.click();
+  await app.settled;
+  assert.equal(h.document.activeElement, h.find(".primary-list"));
+  assert.match(h.find(".primary-read-mode").textContent, /Full verification on every page/);
+  h.advance(12);
+  h.reply({ saved: [large], log: { ...paged, offset: 100, ticket: "two" } });
+  h.find("#primary-next").click();
+  await app.settled;
+  assert.equal(app.remainingMs, 300_000 - 12);
+  h.find("#primary-close").click();
+  await app.settled;
+  h.reply({ saved: [large], offer });
+  h.find("#primary-open-0").click();
+  await app.settled;
+  read.click();
+  assert.ok(h.find("#primary-paged"));
+  assert.equal(h.find(".primary-list"), undefined);
+  assert.deepEqual(h.calls.map(call => call.action ?? call), [
+    { kind: "list" }, { kind: "open", id: 0 }, "dismiss", { kind: "open", id: 0 },
+    { kind: "paged", token: "fresh" }, { kind: "page", ticket: "one", direction: "next" },
+    "dismiss", { kind: "open", id: 0 },
+  ]);
+});
+
+test("neither a failure nor a malformed or out-of-scope response can offer or start a slower read", async () => {
+  for (const [result, role] of [
+    [{}, true], [{ offer }, false], [{ log: paged }, true], [{ log: paged }, false],
+    [{ offer, log: paged }, true], [{ offer, review: { item, token: "wrong" } }, true],
+    ...[{ total: 10_000 }, { total: 10_000.5 }, { token: "" }, { item },
+      { item: { ...large, path: "/other" } }, { item: { ...large, head: "b".repeat(40) } },
+      { item: { ...large, branch: "other" } }].map(changes => [{ offer: { ...offer, ...changes } }, true]),
+  ]) {
+    const { h } = await openLarge(result, role);
+    assert.ok(h.find(".mgr-alert"));
+    assert.match(JSON.stringify(h.find(".mgr-panel")), /128 MiB.*Open HEAD/);
+    assert.equal(h.find("#primary-paged, .primary-list, #primary-register"), undefined);
+    assert.equal(h.calls.length, 2);
+  }
+});
+
+test("a revoked slow read cannot publish late rows or replace a newer offer", async () => {
+  const { h, app } = await openLarge();
+  let finish;
+  h.responses.push(() => new Promise(resolve => { finish = resolve; }));
+  h.find("#primary-paged").click();
+  const pending = app.settled;
+  h.find("#primary-cancel").click();
+  await app.settled;
+  h.reply({ saved: [large], offer: { ...offer, token: "second" } });
+  h.find("#primary-open-0").click();
+  await app.settled;
+  finish({ workspace: { revision: 99 }, primary: { saved: [large], log: paged } });
+  await pending;
+  assert.equal(app.remainingMs, 300_000);
+  assert.equal(h.timers.size, 1);
+  assert.equal(h.find(".primary-list"), undefined);
+  h.responses.push(() => { throw "Object store exceeds 128 MiB."; });
+  h.find("#primary-paged").click();
+  await app.settled;
+  assert.deepEqual(h.calls.at(-1), { revision: 1, kind: "primary", action: { kind: "paged", token: "second" } });
+  assert.equal(h.find(".mgr-alert").textContent, "Object store exceeds 128 MiB.");
+  assert.equal(h.find("#primary-paged, .primary-list"), undefined);
+  assert.equal(h.find("#primary-open-0").disabled, false);
+});
+
+test("paged reads never accept an offer in place of a page or switch modes mid-session", async () => {
+  for (const result of [{ offer }, { log: { ...paged, mode: "indexed" } }]) {
+    const { h, app } = await openLarge();
+    h.reply({ saved: [large], log: paged });
+    h.find("#primary-paged").click();
+    await app.settled;
+    h.reply({ saved: [large], ...result });
+    h.find("#primary-next").click();
+    await app.settled;
+    assert.ok(h.find(".mgr-alert"));
+    assert.equal(h.find("#primary-paged, .primary-list"), undefined);
+    assert.equal(app.remainingMs, 0);
+    assert.equal(h.timers.size, 0);
+  }
+});
+
+test("inactive offers expire on the native deadline, including wake and clicks before deferred timers", async () => {
+  for (const trigger of ["timer", "pageshow", "visibilitychange", "click"]) {
+    const { h, app } = await openLarge({ offer: { ...offer, remainingMs: 25 } });
+    const choice = h.find("#primary-paged");
+    h.advance(24);
+    assert.equal(app.remainingMs, 1);
+    assert.equal(h.find("#primary-paged"), choice);
+    if (trigger === "timer") h.advance(1);
+    else {
+      h.sleep(1);
+      if (trigger === "click") choice.click();
+      else h.events[trigger]();
+    }
+    await app.settled;
+    choice.click();
+    assert.equal(h.find("#primary-paged, .primary-list"), undefined);
+    assert.match(h.find(".mgr-alert").textContent, /expired.*Open HEAD/);
+    assert.deepEqual(h.calls.map(call => call.action?.kind ?? call), ["list", "open", "dismiss"]);
+    assert.equal(app.remainingMs, 0);
+    assert.equal(h.timers.size, 0);
+  }
+});
+
+test("an invalid offer lifetime never exposes the slower read", async () => {
+  for (const remainingMs of [undefined, null, -1, 0, 0.5, "100", 300_001]) {
+    const { h, app } = await openLarge({ offer: { ...offer, remainingMs } });
+    assert.equal(h.find("#primary-paged"), undefined);
+    assert.equal(h.calls.at(-1), "dismiss");
+    assert.equal(app.remainingMs, 0);
+    assert.match(h.find(".mgr-alert").textContent, /lifetime/);
+  }
+});
+
+test("accepting a paged offer cannot restart its timer or publish a late first page", async () => {
+  for (const late of [false, true]) {
+    const { h, app } = await openLarge({ offer: { ...offer, remainingMs: 100 } });
+    h.advance(90);
+    let finish;
+    h.responses.push(() => new Promise(resolve => { finish = resolve; }));
+    h.find("#primary-paged").click();
+    const pending = app.settled;
+    h.advance(late ? 10 : 9, false);
+    finish({ workspace: { revision: 1 }, primary: { saved: [large], log: paged } });
+    await pending;
+    if (!late) {
+      assert.ok(h.find(".primary-list"));
+      assert.equal(app.remainingMs, 1);
+      h.advance(1);
+    }
+    await app.settled;
+    assert.equal(h.find(".primary-list, #primary-paged"), undefined);
+    assert.equal(h.calls.at(-1), "dismiss");
+    assert.equal(h.timers.size, 0);
   }
 });

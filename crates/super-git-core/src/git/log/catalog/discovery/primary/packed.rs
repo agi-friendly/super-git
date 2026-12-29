@@ -1,123 +1,132 @@
-//! Packed heads are integrity inputs for the private store, never Git arguments.
-use std::collections::BTreeMap;
-use std::fs::File;
-use std::io::Read;
-use std::os::unix::fs::MetadataExt;
+//! The selected local branch is the only authority for a history walk.
+//! Resolve symbolic names in memory. All other tips, including shadowed
+//! records, remain mandatory integrity checks in the private object store.
+use std::collections::{BTreeMap, BTreeSet};
 
-use rustix::fs::{getpath, openat, statat, AtFlags, FileType, Mode, OFlags};
-use rustix::io::Errno;
-use sha2::Sha256;
-
-use super::super::FILE_LIMIT;
-use super::{component, evidence, oid, Check, Folder, CHANGED, HEAD, LIMIT, MARKER};
+use super::{
+    component, evidence, oid, Check, Folder, Loose, Sha256, TagTip, HEAD, LIMIT, REF_LIMIT,
+};
 
 const NAME: &str = "packed-refs";
 const HEADER: &str = "# pack-refs with: peeled fully-peeled sorted \n";
 
-/// The caller checks the lock, collects all loose heads first, resolves HEAD
-/// exactly and repeats the observation after privately verifying every tip.
-pub(super) fn merge(
+pub(super) struct Tips {
+    pub head: String,
+    pub refs: Vec<String>,
+    pub tags: Vec<TagTip>,
+}
+
+pub(super) fn resolve(
     common: &Folder,
-    tips: &mut BTreeMap<String, String>,
+    loose: &Loose,
+    branch: &str,
     proof: &mut Sha256,
-) -> Check<()> {
-    let Some(bytes) = read(common)? else {
-        return Ok(());
-    };
-    let mut combined = tips.clone();
-    parse(&bytes, &mut combined)?;
-    evidence(proof, NAME.as_bytes());
-    evidence(proof, bytes.as_bytes());
-    *tips = combined;
-    Ok(())
+) -> Check<Tips> {
+    let bytes = common.read(NAME)?;
+    if let Some(data) = &bytes {
+        evidence(proof, NAME.as_bytes());
+        evidence(proof, data.as_bytes());
+    }
+    collect(loose, bytes.as_deref(), branch)
 }
 
-// Open only the fixed entry relative to the already-held common directory.
-// No name taken from the packed file is ever resolved on disk.
-fn read(common: &Folder) -> Check<Option<String>> {
-    let stamp = common.stamp()?;
-    let before = match statat(&common.file, NAME, AtFlags::SYMLINK_NOFOLLOW) {
-        Ok(info) => info,
-        Err(Errno::NOENT) => return Ok(None),
-        Err(_) => return Err(MARKER),
-    };
-    if FileType::from_raw_mode(before.st_mode) != FileType::RegularFile || before.st_nlink != 1 {
-        return Err(MARKER);
-    }
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let file = File::from(openat(&common.file, NAME, flags, Mode::empty()).map_err(|_| MARKER)?);
-    let info = file.metadata().map_err(|_| MARKER)?;
-    if !info.is_file()
-        || info.nlink() != 1
-        || info.dev() != common.device
-        || info.ino() != before.st_ino
-        || getpath(&file).map_err(|_| CHANGED)?.to_bytes()
-            != common.path.join(NAME).as_os_str().as_encoded_bytes()
-    {
-        return Err(CHANGED);
-    }
-    if info.len() > FILE_LIMIT {
-        return Err(LIMIT);
-    }
-    let mut bytes = String::new();
-    (&file)
-        .take(FILE_LIMIT + 1)
-        .read_to_string(&mut bytes)
-        .map_err(|_| MARKER)?;
-    let after = file.metadata().map_err(|_| CHANGED)?;
-    if bytes.len() as u64 != info.len()
-        || after.len() != info.len()
-        || after.ctime() != info.ctime()
-        || after.ctime_nsec() != info.ctime_nsec()
-        || common.stamp()? != stamp
-    {
-        return Err(CHANGED);
-    }
-    Ok(Some(bytes))
+struct Record<'a> {
+    name: &'a str,
+    value: &'a str,
+    packed: bool,
+    peeled: Option<&'a str>,
 }
 
-fn parse(bytes: &str, tips: &mut BTreeMap<String, String>) -> Check<()> {
-    // split_terminator preserves CR and extra blank lines. Accept only the
-    // sorted local-head format emitted by Git, with no tag or peeled records.
-    let records = bytes.strip_prefix(HEADER).ok_or(HEAD)?;
-    if !records.ends_with('\n') {
+fn parse(bytes: &str, available: usize) -> Check<Vec<Record<'_>>> {
+    let data = bytes.strip_prefix(HEADER).ok_or(HEAD)?;
+    if !data.ends_with('\n') {
         return Err(HEAD);
     }
+    // Preserve CR and extra blank lines. A peeled line belongs to exactly
+    // one immediately preceding tag and is never a separate reference.
+    let mut lines = data.split_terminator('\n').peekable();
+    let mut records = Vec::new();
     let mut previous = "";
-    for record in records.split_terminator('\n') {
-        let (id, name) = record.split_once(" refs/heads/").ok_or(HEAD)?;
-        if !oid(id) || name <= previous || tips.contains_key(name) {
-            return Err(HEAD);
-        }
-        if tips.len() >= 512 {
+    while let Some(line) = lines.next() {
+        if records.len() >= available {
             return Err(LIMIT);
         }
-        tips.insert(name.to_owned(), id.to_owned());
+        let (value, name) = line.split_once(' ').ok_or(HEAD)?;
+        if !oid(value) || name <= previous {
+            return Err(HEAD);
+        }
+        let peeled = match lines.next_if(|line| line.starts_with('^')) {
+            Some(line) if name.starts_with("refs/tags/") && oid(&line[1..]) => Some(&line[1..]),
+            Some(_) => return Err(HEAD),
+            None => None,
+        };
+        records.push(Record {
+            name,
+            value,
+            peeled,
+            packed: true,
+        });
         previous = name;
     }
-    check_names(tips)
+    Ok(records)
 }
 
-fn check_names(tips: &BTreeMap<String, String>) -> Check<()> {
-    // Refuse ambiguous spellings of branches *and* their parent directories.
-    // ASCII keeps this mixed store independent of filesystem Unicode folding.
+#[derive(Eq, PartialEq)]
+enum Kind<'a> {
+    Branch,
+    Tag,
+    Tracking(&'a str),
+    RemoteHead(&'a str),
+}
+
+fn kind(name: &str) -> Check<Kind<'_>> {
+    let (space, suffix) = name
+        .strip_prefix("refs/")
+        .and_then(|s| s.split_once('/'))
+        .ok_or(HEAD)?;
+    if suffix.len() > 512
+        || suffix.starts_with('-')
+        || suffix.eq_ignore_ascii_case("HEAD")
+        || suffix.split('/').count() > 17
+        || !suffix.split('/').all(|s| s.len() <= 255 && component(s))
+    {
+        return Err(HEAD);
+    }
+    match space {
+        "heads" => Ok(Kind::Branch),
+        "tags" => Ok(Kind::Tag),
+        "remotes" => {
+            let (remote, branch) = suffix.split_once('/').ok_or(HEAD)?;
+            if branch == "HEAD" {
+                Ok(Kind::RemoteHead(remote))
+            } else if branch.starts_with('-') || branch.eq_ignore_ascii_case("HEAD") {
+                Err(HEAD)
+            } else {
+                Ok(Kind::Tracking(remote))
+            }
+        }
+        _ => Err(HEAD),
+    }
+}
+
+fn check_names(names: &BTreeSet<&str>, loose: &Loose, packed: bool) -> Check<()> {
+    // A packed name need not exist on this filesystem. For a mixed store,
+    // retain the ASCII restriction and reject aliases at every path depth.
     let mut spellings = BTreeMap::new();
-    for name in tips.keys() {
-        if !name.is_ascii()
-            || name.len() > 512
-            || name.starts_with('-')
-            || name.eq_ignore_ascii_case("HEAD")
-            || name.split('/').count() > 17
-            || !name
-                .split('/')
-                .all(|part| part.len() <= 255 && component(part))
+    for name in names
+        .iter()
+        .copied()
+        .chain(loose.directories.iter().map(String::as_str))
+    {
+        if (packed && !name.is_ascii())
+            || (names.contains(name) && loose.directories.contains(name))
         {
             return Err(HEAD);
         }
-        let mut prefix = name.as_str();
+        let mut prefix = name;
         loop {
             if spellings
-                .insert(prefix.to_ascii_lowercase(), prefix)
+                .insert(prefix.to_lowercase(), prefix)
                 .is_some_and(|old| old != prefix)
             {
                 return Err(HEAD);
@@ -125,7 +134,7 @@ fn check_names(tips: &BTreeMap<String, String>) -> Check<()> {
             let Some((parent, _)) = prefix.rsplit_once('/') else {
                 break;
             };
-            if tips.contains_key(parent) {
+            if names.contains(parent) {
                 return Err(HEAD);
             }
             prefix = parent;
@@ -134,8 +143,64 @@ fn check_names(tips: &BTreeMap<String, String>) -> Check<()> {
     Ok(())
 }
 
+fn collect(loose: &Loose, bytes: Option<&str>, branch: &str) -> Check<Tips> {
+    let available = REF_LIMIT.checked_sub(loose.values.len()).ok_or(LIMIT)?;
+    let mut records = match bytes {
+        Some(data) => parse(data, available)?,
+        None => Vec::new(),
+    };
+    // A loose file wins for the selected branch only after validating both
+    // stores. Never collapse the shadowed ID before the private object check.
+    records.extend(loose.values.iter().map(|(name, value)| Record {
+        name,
+        value,
+        peeled: None,
+        packed: false,
+    }));
+    let names: BTreeSet<_> = records.iter().map(|record| record.name).collect();
+    let selected = format!("refs/heads/{branch}");
+    let mut head = None;
+    let mut refs = BTreeSet::new();
+    let mut tags = BTreeSet::new();
+    for record in records {
+        match kind(record.name)? {
+            Kind::RemoteHead(remote) => {
+                let target = record.value.strip_prefix("ref: ").ok_or(HEAD)?;
+                if record.packed
+                    || !names.contains(target)
+                    || kind(target)? != Kind::Tracking(remote)
+                {
+                    return Err(HEAD);
+                }
+            }
+            _ if !oid(record.value) => return Err(HEAD),
+            Kind::Tag => {
+                tags.insert(TagTip {
+                    oid: record.value.to_owned(),
+                    peeled: record.peeled.map(str::to_owned),
+                    packed: record.packed,
+                });
+            }
+            Kind::Branch | Kind::Tracking(_) => {
+                if record.name == selected {
+                    head = Some(record.value.to_owned());
+                }
+                refs.insert(record.value.to_owned());
+            }
+        }
+    }
+    // Only expand prefixes once kind() has bounded every name and its depth.
+    check_names(&names, loose, bytes.is_some())?;
+    Ok(Tips {
+        head: head.ok_or(HEAD)?,
+        refs: refs.into_iter().collect(),
+        tags: tags.into_iter().collect(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::FILE_LIMIT;
     use super::*;
     use sha2::Digest;
     use std::fs;
@@ -149,32 +214,44 @@ mod tests {
         let common = Folder::parent(&tmp.path().canonicalize().unwrap()).unwrap();
         let file = common.path.join(NAME);
         let observe = || {
-            let mut tips = BTreeMap::from([("loose".into(), ID.into())]);
+            let mut loose = Loose::default();
+            loose.values.insert("refs/heads/main".into(), ID.into());
             let mut proof = Sha256::new();
-            merge(&common, &mut tips, &mut proof).unwrap();
-            (tips, proof.finalize())
+            let tips = resolve(&common, &loose, "main", &mut proof).unwrap();
+            assert_eq!(tips.head, ID);
+            assert_eq!(tips.refs, [ID]);
+            assert!(tips.tags.is_empty());
+            proof.finalize()
         };
-        assert_eq!(observe().0.len(), 1);
+        let initial = observe();
         let format = "# pack-refs with: peeled fully-peeled sorted \n";
         let data = format!("{format}{ID} refs/heads/main\n{ID} refs/heads/topic/one\n");
         fs::write(&file, &data).unwrap();
-        let (tips, digest) = observe();
-        assert_eq!(tips.len(), 3);
-        assert_eq!(tips["topic/one"], ID);
-        assert_eq!(observe().1, digest);
+        let digest = observe();
+        assert_ne!(digest, initial);
+        assert_eq!(observe(), digest);
         fs::write(file, data.replace("topic/one", "topic/two")).unwrap();
-        assert_ne!(observe().1, digest);
+        assert_ne!(observe(), digest);
     }
 
     #[test]
     fn unsupported_records_and_ambiguous_names_block_the_entire_store() {
+        let mut loose = Loose::default();
+        loose.values.insert("refs/heads/main".into(), ID.into());
         let valid = format!("{ID} refs/heads/main\n");
         for invalid in [
             valid.clone(),
+            HEADER.into(),
             format!("{HEADER}{valid}\n"),
             format!("{HEADER}{valid}^{ID}\n"),
-            format!("{HEADER}{ID} refs/remotes/origin/main\n"),
-            format!("{HEADER}{ID} refs/tags/release\n"),
+            format!("{HEADER}{ID} refs/remotes/origin\n"),
+            format!("{HEADER}{ID} refs/remotes/origin/HEAD\n"),
+            format!("{HEADER}{ID} refs/remotes/origin/main\n^{ID}\n"),
+            format!("{HEADER}{ID} refs/tags/.hidden\n"),
+            format!("{HEADER}{ID} refs/tags/release\n^{ID}\n^{ID}\n"),
+            format!("{HEADER}{ID} refs/tags/release\n^invalid\n"),
+            format!("{HEADER}^{ID}\n{valid}"),
+            format!("{HEADER}{ID} refs/replace/{ID}\n"),
             format!("{HEADER}{ID} refs/heads/main\r\n"),
             format!("{HEADER}{ID} refs/heads/main"),
             format!("{HEADER}{ID}  refs/heads/main\n"),
@@ -184,14 +261,22 @@ mod tests {
             format!("{HEADER}{valid}{valid}"),
             format!("{HEADER}{valid}{ID} refs/heads/earlier\n"),
         ] {
-            assert!(parse(&invalid, &mut BTreeMap::new()).is_err());
+            assert!(
+                collect(&loose, Some(&invalid), "main").is_err(),
+                "{invalid}"
+            );
         }
+        loose
+            .values
+            .insert("refs/heads/topic/one".into(), ID.into());
+        loose.directories.insert("refs/heads/empty".into());
         for branch in [
-            "topic/one",
             "TOPIC/one",
             "topic",
             "topic/one/sub",
             "Topic/two",
+            "empty",
+            "Empty/two",
             ".git",
             "nested/../topic",
             "bad\0name",
@@ -201,19 +286,23 @@ mod tests {
             &"x".repeat(256),
             &format!("{}y", "x/".repeat(17)),
         ] {
-            let mut tips = BTreeMap::from([("topic/one".to_owned(), ID.to_owned())]);
-            assert!(parse(&format!("{HEADER}{ID} refs/heads/{branch}\n"), &mut tips).is_err());
+            let data = format!("{HEADER}{ID} refs/heads/{branch}\n");
+            assert!(collect(&loose, Some(&data), "main").is_err(), "{branch}");
         }
     }
 
     #[test]
     fn combined_count_and_descriptor_limits_apply_before_publication() {
-        let mut tips: BTreeMap<_, _> = (0..511).map(|i| (format!("b{i}"), ID.into())).collect();
-        parse(&format!("{HEADER}{ID} refs/heads/main\n"), &mut tips).unwrap();
-        assert_eq!(
-            parse(&format!("{HEADER}{ID} refs/heads/extra\n"), &mut tips),
-            Err(LIMIT)
-        );
+        let mut loose = Loose {
+            values: (0..511)
+                .map(|i| (format!("refs/heads/b{i}"), ID.into()))
+                .collect(),
+            ..Loose::default()
+        };
+        let packed = format!("{HEADER}{ID} refs/heads/b0\n");
+        collect(&loose, Some(&packed), "b0").unwrap();
+        loose.values.insert("refs/tags/v1".into(), ID.into());
+        assert_eq!(collect(&loose, Some(&packed), "b0").err(), Some(LIMIT));
 
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
@@ -222,12 +311,12 @@ mod tests {
         fs::write(&other, format!("{HEADER}{ID} refs/heads/main\n")).unwrap();
         let file = root.join(NAME);
         symlink(&other, &file).unwrap();
-        assert!(read(&common).is_err());
+        assert!(common.read(NAME).is_err());
         fs::remove_file(&file).unwrap();
         fs::hard_link(&other, &file).unwrap();
-        assert!(read(&common).is_err());
+        assert!(common.read(NAME).is_err());
         fs::remove_file(&file).unwrap();
         fs::write(&file, vec![b'x'; FILE_LIMIT as usize + 1]).unwrap();
-        assert_eq!(read(&common), Err(LIMIT));
+        assert_eq!(common.read(NAME), Err(LIMIT));
     }
 }

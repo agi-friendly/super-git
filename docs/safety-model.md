@@ -53,20 +53,27 @@ and side. Repinning, replacing the list or closing the pane invalidates
 the ticket. Only practice session state can change. No live working-tree
 privilege or Git action is granted.
 
-The [Primary Quarantine prototype](../desktop/tauri/PRIMARY-LOGS.md)
+The [Primary Refs prototype](../desktop/tauri/PRIMARY-LOGS.md)
 reads only its generated main checkout. Never enumerate the parent or
 follow a linked destination. Retain fixed ancestor and boundary metadata
 checks. Bind slot names and marker metadata without reading pointer
 bytes or lock reasons. A lock marker is not a freshness signal. An
 unverified record cannot authorize any family or Work operation, even
-after a folder reappears. Full private copy and strict fsck precede a
-bounded, native-only log index. Delete the private store before returning
+after a folder reappears. Only the exact selected local branch supplies
+the walk. Verify every loose and packed record including shadowed tips,
+local tags and remote-tracking refs. Peel only validated IDs in the private
+store. A remote HEAD cannot resolve outside its tracking namespace.
+A full private copy and strict fsck precede a bounded, native-only index. Delete the private store before returning
 the index. A row is never proof of access. On each page, independently
-recheck the approved checkout, loose and packed heads and full object
+recheck the approved checkout, loose and packed refs and full object
 manifest before and after reading rows. Never reuse a prior observation
 as either check. Bind the index to one owner, profile and grant, discard
 it on failure or cancellation, and expire it after five minutes even when
-idle. No persisted history index or automatic grant upgrade.
+idle. For the separate 10,100-row example only, check the actual count
+and require a new explicit choice to read 100 rows at a time. Each page
+repeats full isolated verification and matches the source observed at
+the offer. No automatic retry on failed verification, persisted history
+index or automatic grant upgrade.
 
 The [Organizer](adr/0029-tauri-workspace.md) adds explicit local checkout
 and family review. The launcher handles native choices. The application

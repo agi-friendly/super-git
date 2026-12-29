@@ -142,6 +142,8 @@ struct AppInfo {
     workspace_candidate: bool,
     #[cfg(feature = "primary-logs")]
     primary_logs: bool,
+    #[cfg(feature = "primary-logs")]
+    primary_large: bool,
     workspace_writer: bool,
     native_signals: bool,
     manager_branches: bool,
@@ -213,6 +215,8 @@ fn catalog(window: WebviewWindow, host: State<'_, Host>) -> Result<AppInfo, Stri
         workspace_changes: host.can_read_changes(i),
         #[cfg(feature = "primary-logs")]
         primary_logs: i == 0 && host.practice(),
+        #[cfg(feature = "primary-logs")]
+        primary_large: i == 0 && host.organizer.as_ref().is_some_and(|o| o.primary_large()),
         workspace_candidate: STANDARD_ORGANIZER && host.can_read_changes(i),
         sample_changes: example && cfg!(target_os = "macos"),
         key,

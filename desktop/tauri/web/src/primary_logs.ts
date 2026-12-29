@@ -5,6 +5,7 @@ type PrimaryAction =
   | { kind: "list" | "pick" }
   | { kind: "register"; token: string }
   | { kind: "open"; id: number }
+  | { kind: "paged"; token: string }
   | { kind: "page"; ticket: string; direction: PrimaryDirection };
 
 interface PrimaryItem {
@@ -19,8 +20,10 @@ interface PrimaryItem {
 interface PrimaryResult {
   saved: PrimaryItem[];
   review: { item: PrimaryItem; token: string } | null;
+  offer?: { item: PrimaryItem; token: string; total: number; remainingMs: number } | null;
   log: {
     item: PrimaryItem;
+    mode: "indexed" | "paged";
     ticket: string;
     remainingMs: number;
     offset: number;
@@ -56,7 +59,7 @@ class PrimaryLogs {
   private timer?: number;
   settled = Promise.resolve();
 
-  constructor(private revision: number) {
+  constructor(private revision: number, private readonly large = false) {
     document.querySelector("main")!.hidden = true;
     ui("mode").textContent = "Main checkout practice";
     document.querySelector("footer")!.replaceChildren(
@@ -95,16 +98,35 @@ class PrimaryLogs {
     if (action === "dismiss") {
       // Once an explicit registration is submitted, wait for the save result.
       if (this.pending === "dismiss" || this.pending === "register" ||
-          (!this.pending && !this.state.review && !this.state.log)) return;
+          (!this.pending && !this.state.review && !this.state.offer && !this.state.log)) return;
     } else if (this.pending) return;
-    else if (action.kind === "page" && this.checkExpiry()) return;
+    // Waiting at the offer and checking the first page share one native deadline.
+    const continuing = action !== "dismiss" && (action.kind === "paged" || action.kind === "page");
+    if (continuing && (!this.lifetime || this.checkExpiry())) return;
     const generation = ++this.generation;
     this.pending = action === "dismiss" ? "dismiss" : action.kind;
-    if (this.pending !== "page") this.clearExpiry();
+    if (!continuing) this.clearExpiry();
     this.error = notice;
     this.state = { saved: this.state.saved, review: null, log: null };
     this.render(!notice);
     this.settled = this.request(action, generation);
+  }
+
+  private matchesRead(action: PrimaryAction, { offer, log, review }: PrimaryResult) {
+    // Only a verified size offer can invite a slower read. A failed Open
+    // or a page error cannot silently change how history is verified.
+    if (!offer && !log) return action.kind !== "open" && action.kind !== "paged" && action.kind !== "page";
+    const saved = this.state.saved[0];
+    const item = offer?.item ?? log?.item;
+    if (review || !item || !saved || item.id !== saved.id || item.path !== saved.path ||
+        item.head !== saved.head || item.branch !== saved.branch) return false;
+    if (offer) {
+      return !log && this.large && action.kind === "open" && action.id === 0 && item.id === action.id &&
+        typeof offer.token === "string" && !!offer.token && Number.isSafeInteger(offer.total) && offer.total > 10_000;
+    }
+    if (!log || log.mode !== (this.large ? "paged" : "indexed")) return false;
+    if (action.kind === "page") return true;
+    return log.offset === 0 && (this.large ? action.kind === "paged" : action.kind === "open" && action.id === item.id);
   }
 
   private async request(action: PrimaryAction | "dismiss", generation: number): Promise<void> {
@@ -118,11 +140,10 @@ class PrimaryLogs {
         const started = elapsed();
         const reply = await window.sg.organize(this.revision, { kind: "primary", action });
         if (generation !== this.generation) return;
-        if (!reply.primary || reply.proposal || reply.finder) throw Error();
-        const log = reply.primary.log;
-        if (!!log !== (action.kind === "open" || action.kind === "page")) throw Error();
-        if (log) {
-          const ms = log.remainingMs;
+        if (!reply.primary || reply.proposal || reply.finder || !this.matchesRead(action, reply.primary)) throw Error();
+        const timed = reply.primary.offer ?? reply.primary.log;
+        if (timed) {
+          const ms = timed.remainingMs;
           if (!Number.isInteger(ms) || ms <= 0 || ms > 300_000) {
             this.run("dismiss", "Cannot verify the history lifetime. Choose Open HEAD to retry.");
             return this.settled;
@@ -145,7 +166,7 @@ class PrimaryLogs {
   }
 
   private render(focus: boolean) {
-    const { saved, review, log } = this.state;
+    const { saved, review, offer, log } = this.state;
     const generation = this.generation;
     const button = (label: string, action: PrimaryAction | "dismiss", id: string) =>
       managerButton(label, () => {
@@ -153,14 +174,15 @@ class PrimaryLogs {
         if (generation === this.generation) this.run(action);
       }, "", "primary-" + id);
     const tools = managerNode("div", "mgr-actions");
-    const status = managerNode("span", "mgr-muted", "Example only · Main HEAD history. Linked folders stay closed.");
+    const status = managerNode("span", "mgr-muted", "Example only · Checked-out HEAD only · No linked folders or Fetch");
     status.setAttribute("role", "status");
     tools.append(managerNode("h2", "", "Repo Manager"), status);
     if (this.pending) {
       status.textContent = {
         list: "Loading registrations…", pick: "Checking the main checkout…",
         register: "Saving registration…", open: "Checking HEAD…",
-        page: "Reading history…", dismiss: "Canceling…",
+        paged: "Copying and verifying objects for this page…",
+        page: this.large ? "Copying and verifying objects for this page…" : "Reading history…", dismiss: "Canceling…",
       }[this.pending];
       if (this.pending !== "register" && this.pending !== "dismiss") tools.append(button("Cancel", "dismiss", "cancel"));
     } else if (review) {
@@ -181,7 +203,7 @@ class PrimaryLogs {
       const card = primarySummary(item);
       const open = button("Open HEAD", { kind: "open", id: item.id }, "open-" + item.id);
       if (log?.item.id === item.id) open.setAttribute("aria-current", "true");
-      open.disabled = !!this.pending || !!review;
+      open.disabled = !!this.pending || !!review || !!offer;
       card.append(managerNode("span", "mgr-muted", "Saved snapshot"), open);
       catalog.append(card);
     }
@@ -189,18 +211,34 @@ class PrimaryLogs {
     if (this.error) {
       const failure = managerNode("div", "mgr-alert", this.error);
       failure.setAttribute("role", "alert");
-      panel.append(failure);
+      panel.append(failure, managerNode("p", "mgr-muted",
+        "Object stores over 128 MiB cannot be opened, even one page at a time. " +
+        (saved.length ? "Choose Open HEAD to verify the checkout again." : "Review the example again to retry.")));
     } else if (review) {
       panel.append(managerNode("h2", "", "Review main checkout"), primarySummary(review.item),
         managerNode("p", "mgr-muted", "Registering the main checkout grants no access to linked folders. " +
           "A lock marker can protect a worktree on an offline drive."));
+    } else if (offer) {
+      const title = managerNode("h2", "", "Over 10,000 commits");
+      title.setAttribute("role", "status");
+      const choices = managerNode("div", "mgr-actions");
+      choices.append(button("Cancel", "dismiss", "cancel"),
+        button("Read 100 at a time", { kind: "paged", token: offer.token }, "paged"));
+      panel.append(title,
+        managerNode("div", "", offer.item.branch + " · " + offer.total.toLocaleString("en-US") + " commits"),
+        managerNode("div", "mono", offer.item.head),
+        managerNode("p", "mgr-muted", "Each page copies and verifies the full object store again. " +
+          "This is slower and saves no history rows. The 128 MiB limit still applies."), choices);
     } else if (log) {
       panel.append(managerNode("h2", "", "HEAD · " + log.item.name + " · " + log.item.branch),
-        managerNode("div", "mono", log.item.head));
+        managerNode("div", "mono", log.item.head),
+        managerNode("span", "mgr-muted primary-read-mode",
+          log.mode === "paged" ? "Full verification on every page · No saved rows" : "Verified in-memory index"));
       const paging = managerNode("div", "mgr-actions");
       const range = log.offset + 1 + "–" + (log.offset + log.commits.length);
       const count = managerNode("span", "mgr-muted", "Commits " + range + (log.total === null ? "" : " of " + log.total));
       count.setAttribute("role", "status");
+      count.setAttribute("data-mode", log.mode);
       paging.append(count);
       const controls = new Map<string, HTMLButtonElement>();
       const move = (direction: PrimaryDirection, title: string, key: string, enabled: boolean) => {
@@ -246,7 +284,9 @@ class PrimaryLogs {
     } else if (!this.pending) {
       panel.append(managerNode("p", "mgr-note", saved.length ?
         "Choose Open HEAD to check the saved main checkout and read its log." :
-        "Choose Add Folder to review the example main checkout and its linked worktree records."));
+        "Choose Add Folder to review the example main checkout and its linked worktree records."),
+        managerNode("p", "mgr-note", "Verification includes local branches, remote-tracking refs and tags. " +
+          "Only the checked-out HEAD can be opened."));
     }
     body.append(catalog, panel);
     const localFocus = !document.activeElement || document.activeElement === document.body ||
@@ -269,16 +309,16 @@ async function launchPrimaryLogs(info: AppInfo) {
       info.sealed_changes || info.sealed_restart || info.bookmarks || info.native_signals || info.fetch_review ||
       info.fetch_example || info.patch_export || info.selected_files || info.selected_example || info.file_statistics ||
       info.scan_available || info.direct_finder || info.worktree_heads || info.manager_branches) throw Error();
-  const app = new PrimaryLogs(info.workspace.revision);
+  const app = new PrimaryLogs(info.workspace.revision, info.primary_large);
   await app.settled;
   if (!info.check) return;
 
   // Read back the rendered rows. The native fixture oracle checks their
   // exact order independently without collecting paths, names or subjects.
   const elapsedMs: number[] = [];
-  const measure = async (selector: string) => {
+  const measure = async (...selectors: string[]) => {
     const start = performance.now();
-    await click(selector);
+    for (const selector of selectors) await click(selector);
     elapsedMs.push(Math.round(performance.now() - start));
   };
   let stage = "list";
@@ -337,6 +377,20 @@ async function launchPrimaryLogs(info: AppInfo) {
     const { warnings, locked } = checkSlots(".mgr-side");
     expect(head && /^[a-f0-9]{40}$/.test(head) && branch === "main" && warnings === 4 && locked === 1);
     expect(root.querySelectorAll(".mgr-side button").length === 1 && control(".mgr-side button").textContent === "Open HEAD");
+    const open = [".mgr-side button"];
+    if (info.primary_large) {
+      await click(".mgr-side button");
+      expect(!root.querySelector(".primary-list") && app.remainingMs > 0 && app.remainingMs <= 300_000);
+      expect(control(".mgr-panel h2").textContent === "Over 10,000 commits" &&
+        control(".mgr-panel").textContent?.includes("10,100 commits") && control(".mgr-panel .mono").textContent === head);
+      const oldOffer = control("#primary-paged");
+      expect(oldOffer.textContent === "Read 100 at a time");
+      await click("#primary-cancel");
+      oldOffer.click();
+      await app.settled;
+      expect(!root.querySelector("#primary-paged, .primary-list, .mgr-alert") && app.remainingMs === 0);
+      open.push("#primary-paged");
+    }
     const pages: { offset: number; shas: string[] }[] = [];
     let priorLifetime = 300_000;
     function readRows(offset: number) {
@@ -348,8 +402,9 @@ async function launchPrimaryLogs(info: AppInfo) {
       expect(control(".mgr-side button").getAttribute("aria-current") === "true");
       expect(control(".mgr-side .mono").textContent === head && control(".mgr-side .mgr-branch").textContent === branch);
       const shas = [...list.querySelectorAll<HTMLTableCellElement>("tbody td.mono")].map(cell => cell.title);
-      const count = control(".mgr-panel [role=status]").textContent;
-      expect(count?.startsWith("Commits " + (offset + 1) + "–" + (offset + 100)) &&
+      const count = control(".mgr-panel [role=status]");
+      expect(count.getAttribute("data-mode") === mode &&
+        count.textContent?.startsWith("Commits " + (offset + 1) + "–" + (offset + 100)) &&
         shas.length === 100 && (offset || shas[0] === head) && control(".mgr-panel .mono").textContent === head);
       if (!offset && pages.length) expect(shas.every((sha, i) => sha === pages[0].shas[i]));
       return shas;
@@ -357,7 +412,9 @@ async function launchPrimaryLogs(info: AppInfo) {
     function capture(offset: number) {
       pages.push({ offset, shas: readRows(offset) });
     }
-    await measure(".mgr-side button");
+    await measure(...open);
+    const mode = control(".mgr-panel [role=status]").getAttribute("data-mode");
+    expect(mode === (info.primary_large ? "paged" : "indexed"));
     capture(0);
     await measure("#primary-next");
     capture(100);
@@ -371,7 +428,7 @@ async function launchPrimaryLogs(info: AppInfo) {
     elapsedMs.push(Math.round(performance.now() - start));
     capture(0);
     await measure("#primary-oldest");
-    capture(900);
+    capture(info.primary_large ? 10_000 : 900);
     expect(ui<HTMLButtonElement>("primary-next").disabled);
     await measure("#primary-first");
     capture(0);
@@ -380,14 +437,14 @@ async function launchPrimaryLogs(info: AppInfo) {
     expect(!root.querySelector(".primary-list") && app.remainingMs === 0 &&
       !control(".mgr-side button").hasAttribute("aria-current") && cards().length === 1);
     priorLifetime = 300_000;
-    await measure(".mgr-side button");
+    await measure(...open);
     stage = "fresh history after close";
     oldNext.click();
     await app.settled;
     readRows(0);
     await click("#primary-close");
     expect(!root.querySelector(".primary-list") && app.remainingMs === 0);
-    await window.sg.report(JSON.stringify({ ok: true, elapsedMs, observations: { restart, head, branch, warnings, locked, pages } }));
+    await window.sg.report(JSON.stringify({ ok: true, elapsedMs, observations: { restart, head, branch, warnings, locked, pages, mode } }));
   } catch {
     await window.sg.report(JSON.stringify({ ok: false, stage }));
   }

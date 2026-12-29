@@ -7,6 +7,13 @@ extends it to individual file versions.
 
 ## Current Position
 
+The separate macOS [Primary Refs trial](../desktop/tauri/PRIMARY-LOGS.md)
+checks two generated main checkouts with mixed refs and unverified
+siblings. General registration still requires the full family contract.
+Release gates include explicit scope review, arbitrary supported history
+lengths within the same bounds, object-store cost measurements and native
+Windows identity and isolation checks.
+
 The standard primary Organizer offers [single-commit bookmarks](../desktop/tauri/README.md#commit-bookmarks)
 for the original loaded checkout and history. Each starts with a 24-hour
 default until the user chooses a different default for new saves. Individual

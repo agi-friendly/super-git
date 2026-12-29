@@ -1,4 +1,4 @@
-"""Run a macOS primary-only example with four quarantined linked records."""
+"""Run a macOS primary-only example with mixed refs and four quarantined linked records."""
 
 import argparse
 import hashlib
@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -20,12 +21,39 @@ import practice
 from fetch_practice import prepare_root
 
 APP = (HERE.parents[1] / "target/primary-logs-build/release/bundle/macos"
-       / "Super Git Primary Quarantine.app/Contents/MacOS/super-git-log")
+       / "Super Git Primary Refs.app/Contents/MacOS/super-git-log")
+REMOTE = "55cca8320c68f3f1d31de03527d69fe237abc40b"
 HEAD = "d495503433db9477516a7a0fa83de722e4e5ec73"
+SECOND = "bb8c16d72cda42738e526fbe2686bc9510fbdfdc"
+TAG = "628080d679fa0860de84241da1bbb4b1a29aaa80"
 ORACLE = "f9ee7a4d0d7c688528b9e06b7730cb978640eaca0f90bd5ee707cffd8a5150d2"
-OFFSETS = (0, 100, 0, 900, 0)
+LARGE_HEAD = "f39815fc6880ee37c6930b3ccdf299630a339ab8"
+LARGE_SECOND = "05dcacfc65ae122d30f8c4607f55714aedd3d47e"
+LARGE_TAG = "207f062895905eb89c6c5ee6dde237e4f9f2ee26"
+LARGE_ORACLE = "611c7cb91f8b5a740c6b7c4a1af35c1b4abb7929491e6d7a5f4dcc17ad3c617b"
 SLOTS = [dict(name=name, locked=name == "offline")
          for name in ("absent", "active", "offline", "opaque")]
+
+
+class Example(NamedTuple):
+    folder: str
+    count: int
+    head: str
+    second: str
+    tag: str
+    oracle: str
+    mode: str
+
+
+STANDARD = Example("primary-refs", 1000, HEAD, SECOND, TAG, ORACLE, "indexed")
+LARGE = Example("primary-refs-large", 10100, LARGE_HEAD, LARGE_SECOND, LARGE_TAG, LARGE_ORACLE, "paged")
+
+
+def example_for(profile):
+    for example in (STANDARD, LARGE):
+        if profile.parent.parent.parts[-3:] == (example.folder, "organizer", "v1"):
+            return example
+    raise ValueError("Unexpected Primary Refs profile location.")
 
 
 def environment(profile):
@@ -40,8 +68,9 @@ def environment(profile):
 
 def create(profile):
     root = profile.parent
-    if root.parent.parts[-3:] != ("primary-quarantine", "organizer", "v1") or any(profile.iterdir()):
-        raise ValueError("Expected a new Primary Quarantine example.")
+    example = example_for(profile)
+    if any(profile.iterdir()):
+        raise ValueError("Expected a new Primary Refs example.")
     tree = root / "repos/Atlas"
     tree.mkdir(mode=0o700)
     env = environment(profile)
@@ -60,7 +89,7 @@ def create(profile):
     git(*init)
     admin = tree / ".git"
     stream = bytearray()
-    for number in range(1, 1001):
+    for number in range(1, example.count + 1):
         stamp = 1700000000 + number
         subject = f"Atlas route {number:04d}\n"
         stream.extend((
@@ -83,9 +112,10 @@ def create(profile):
             GIT_OBJECT_DIRECTORY=str(admin / "objects"))
         oracle = git("rev-list", "refs/heads/main", cwd=scratch,
                      GIT_OBJECT_DIRECTORY=str(admin / "objects"))
-    if hashlib.sha256(oracle).hexdigest() != ORACLE:
+    if (hashlib.sha256(oracle).hexdigest() != example.oracle
+            or oracle[:82] != f"{example.head}\n{example.second}\n".encode("ascii")):
         raise ValueError("Unexpected primary history.")
-    git("update-ref", "refs/heads/main", HEAD)
+    git("update-ref", "refs/heads/main", example.head)
     git("read-tree", "-m", "-u", "HEAD")
     paths = {"absent": tree.parent / "absent", "active": tree.parent / "active",
              "offline": root / "other/offline", "opaque": root / "other/opaque"}
@@ -94,7 +124,23 @@ def create(profile):
     git("worktree", "add", "-q", "--detach", "--lock", "--reason", "Offline storage",
         paths["offline"], "HEAD^")
     git("worktree", "add", "-q", "--detach", paths["opaque"], "HEAD^")
+
+    # Use only local refs. The independent root commit must survive the
+    # object checks but must never become part of the HEAD history.
+    remote = git("commit-tree", "HEAD^{tree}", data=b"Atlas remote\n")
+    if remote != f"{REMOTE}\n".encode("ascii") or remote in oracle:
+        raise ValueError("Unexpected remote-tracking example.")
+    git("update-ref", "refs/remotes/origin/main", REMOTE)
+    git("tag", "atlas-light", example.head)
+    git("tag", "-a", "atlas-annotated", "-m", "Atlas milestone", example.second)
+    # Simulate a main branch advancing after packing. Neither update
+    # changes the index, the checked-out files or the linked worktrees.
+    git("update-ref", "refs/heads/main", example.second, example.head)
     git("pack-refs", "--all", "--prune")
+    git("update-ref", "refs/heads/main", example.head, example.second)
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    if git("rev-list", "HEAD", "--") != oracle:
+        raise ValueError("The mixed refs changed primary history.")
 
     # The fixture creator alone checks both pointers while they are valid.
     # Neither the manual broker nor the reader needs endpoint access.
@@ -103,13 +149,18 @@ def create(profile):
         if ((record / "gitdir").read_bytes() != os.fsencode(path / ".git") + b"\n"
                 or (path / ".git").read_bytes() != b"gitdir: " + os.fsencode(record) + b"\n"):
             raise ValueError("Unexpected linked record.")
-    packed = [line for line in (admin / "packed-refs").read_bytes().splitlines()
-              if not line.startswith(b"#")]
+    packed = [line for line in (admin / "packed-refs").read_text(encoding="ascii").splitlines()
+              if not line.startswith("#")]
     if ((admin / "HEAD").read_bytes() != b"ref: refs/heads/main\n"
-            or packed != [oracle[41:81] + b" refs/heads/absent", oracle[:40] + b" refs/heads/main"]
+            or (admin / "refs/heads/main").read_bytes() != oracle[:41]
+            or (admin / "refs/remotes/origin/HEAD").read_bytes() != b"ref: refs/remotes/origin/main\n"
+            or packed != [f"{example.second} refs/heads/absent", f"{example.second} refs/heads/main",
+                          f"{REMOTE} refs/remotes/origin/main", f"{example.tag} refs/tags/atlas-annotated",
+                          f"^{example.second}", f"{example.head} refs/tags/atlas-light"]
             or (admin / "worktrees/offline/locked").read_bytes().splitlines() != [b"Offline storage"]
             or any(practice.dogfood.metadata(admin / name) for name in (
-                "refs/heads/main", "refs/heads/absent", "hooks",
+                "refs/heads/absent", "refs/remotes/origin/main", "refs/tags/atlas-annotated",
+                "refs/tags/atlas-light", "hooks",
                 "objects/info/alternates", "objects/info/commit-graph",
                 "objects/info/commit-graphs", "objects/pack/multi-pack-index"))):
         raise ValueError("Unexpected primary layout.")
@@ -202,25 +253,27 @@ def fingerprint(profile, *, check=False):
 
 def verify(profile, seal):
     root = profile.parent
+    example = example_for(profile)
     organizer.private(root)
     organizer.private(profile)
     if (private_file(root / "examples.sha256", 64) != seal.encode("ascii")
             or fingerprint(profile) != seal):
         raise ValueError("The examples changed.")
-    oracle = private_file(root / "heads.txt", 41000)
-    if hashlib.sha256(oracle).hexdigest() != ORACLE:
+    oracle = private_file(root / "heads.txt", example.count * 41)
+    if hashlib.sha256(oracle).hexdigest() != example.oracle:
         raise ValueError("The Git oracle changed.")
     return oracle.decode("ascii").splitlines()
 
 
-def prepare(check, fresh):
+def prepare(check, fresh, large=False):
     if sys.platform != "darwin":
         raise ValueError("This separate example requires macOS.")
     override = practice.dogfood.OVERRIDE
     if ("SUPER_GIT_DOGFOOD_ROOT" not in os.environ
             and (override is None or practice.dogfood.metadata(override) is None)):
         raise ValueError("Set an external example directory.")
-    base = practice.dogfood_root() / "primary-quarantine/organizer/v1"
+    example = LARGE if large else STANDARD
+    base = practice.dogfood_root() / example.folder / "organizer/v1"
     prepare_root(base)
     name = "practice-check" if check else "practice-v1"
     if check or fresh:
@@ -278,16 +331,21 @@ def broker(child, profile, seal, check, restart):
 
 
 def saved_grant(profile, oracle):
+    example = example_for(profile)
     raw = private_file(profile / "workspace.json", 8 * 1024 * 1024)
     saved = json.loads(raw)
     row, = saved["primary_logs"]
     tree = profile.parent / "repos/Atlas"
-    if (saved["revision"] != 1 or row["name"] != "Atlas" or row["refs"] != sorted(oracle[:2])
+    tags = sorted([dict(oid=example.tag, peeled=example.second, packed=True),
+                   dict(oid=example.head, peeled=None, packed=True)], key=lambda item: item["oid"])
+    if (saved["revision"] != 1 or row["name"] != "Atlas" or not row["proof"].startswith("v3:")
+            or row["refs"] != sorted([*oracle[:2], REMOTE])
+            or json.dumps(row["tags"], sort_keys=True) != json.dumps(tags, sort_keys=True)
             or any(saved[k] != [] for k in ("members", "families", "tabs", "spaces", "roots", "recent"))
             or any(saved[k] is not None for k in ("target", "viewing", "active"))
             or any(k in saved for k in ("drafts", "bookmarks", "linked", "checkpoints", "copy_id"))
             or row["path"] != str(tree) or row["git_dir"] != str(tree / ".git")
-            or row["head"] != HEAD or row["branch"] != "main"
+            or row["head"] != example.head or row["branch"] != "main"
             or json.dumps(row["slots"], sort_keys=True) != json.dumps(SLOTS, sort_keys=True)
             or not all(row[k] for k in ("family", "instance", "member_id", "proof"))):
         raise ValueError("The profile is missing, incorrect or granted ordinary access.")
@@ -299,11 +357,12 @@ def saved_grant(profile, oracle):
 
 
 def interrupt(*_):
-    raise InterruptedError("Primary Quarantine stopped.")
+    raise InterruptedError("Primary Refs stopped.")
 
 
 def launch(profile, seal, check, restart=False):
     args = [APP, *(["--check"] if check else []), "--primary-logs", profile]
+    example = example_for(profile)
     oracle = verify(profile, seal)
     env = environment(profile)
     start = time.monotonic()
@@ -319,7 +378,7 @@ def launch(profile, seal, check, restart=False):
                     signal.alarm(150)
                 report = broker(child, profile, seal, check, restart)
                 if child.wait() != 0:
-                    raise ValueError("Primary Quarantine failed.")
+                    raise ValueError("Primary Refs failed.")
             except BaseException:
                 child.kill()
                 raise
@@ -332,8 +391,9 @@ def launch(profile, seal, check, restart=False):
     if not check:
         return None
 
-    expected = dict(restart=restart, head=HEAD, branch="main", warnings=4, locked=1,
-                    pages=[dict(offset=i, shas=oracle[i:i + 100]) for i in OFFSETS])
+    offsets = (0, 100, 0, example.count - 100, 0)
+    expected = dict(restart=restart, head=example.head, branch="main", warnings=4, locked=1,
+                    mode=example.mode, pages=[dict(offset=i, shas=oracle[i:i + 100]) for i in offsets])
     primary = report["primary"]
     if (report["ok"] is not True or primary["ok"] is not True or report.get("secondary") is not None
             or json.dumps(primary["observations"], sort_keys=True) != json.dumps(expected, sort_keys=True)):
@@ -342,7 +402,8 @@ def launch(profile, seal, check, restart=False):
     names = ("open", "next", "previous", "oldest", "first", "reopen")
     if len(timings) != len(names) or any(type(ms) is not int or not 0 <= ms <= 120_000 for ms in timings):
         raise ValueError("Invalid primary timing report.")
-    return dict(restart=restart, elapsed_ms=elapsed, offsets=OFFSETS, matches=500, warnings=4, locked=1,
+    return dict(restart=restart, elapsed_ms=elapsed, mode=example.mode, offsets=offsets,
+                matches=500, warnings=4, locked=1,
                 page_ms=dict(zip(names, timings)), profile_sha256=saved_grant(profile, oracle))
 
 
@@ -350,10 +411,11 @@ def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--check", action="store_true", help="Check first registration and restart out of view")
     parser.add_argument("--fresh", action="store_true", help="Leave earlier examples untouched and start separately")
+    parser.add_argument("--large", action="store_true", help="Use the separate 10,100-commit paged example")
     args = parser.parse_args()
     if not APP.is_file() or not os.access(APP, os.X_OK) or APP.resolve(strict=True) != APP:
-        raise ValueError("Build Primary Quarantine first.")
-    profile, seal = prepare(args.check, args.fresh)
+        raise ValueError("Build Primary Refs first.")
+    profile, seal = prepare(args.check, args.fresh, args.large)
     if not args.check:
         launch(profile, seal, False)
         return
@@ -365,7 +427,8 @@ def main():
             raise ValueError("Changed synthetic checkout or linked record.")
     if runs[0]["profile_sha256"] != runs[1]["profile_sha256"]:
         raise ValueError("Restart changed the primary grant.")
-    result = dict(ok=True, evidence=profile.parent.name, history=1000, oracle_sha256=ORACLE,
+    example = example_for(profile)
+    result = dict(ok=True, evidence=profile.parent.name, history=example.count, oracle_sha256=example.oracle,
                   unchanged_sha256=seal, all_trees_sha256=all_trees, runs=runs)
     with (profile.parent / "check.json").open("x", encoding="ascii") as out:
         json.dump(result, out)
@@ -379,5 +442,5 @@ if __name__ == "__main__":
     try:
         main()
     except (KeyboardInterrupt, Exception):
-        raise SystemExit("Cannot verify Primary Quarantine. Existing data kept. "
+        raise SystemExit("Cannot verify Primary Refs. Existing data kept. "
                          "Check the isolated build and example root or try --fresh.") from None

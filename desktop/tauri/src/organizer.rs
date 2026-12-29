@@ -227,6 +227,8 @@ impl Organizer {
             && base.parent().is_some_and(|p| {
                 p.ends_with("primary-logs/organizer/v1")
                     || p.ends_with("primary-quarantine/organizer/v1")
+                    || p.ends_with("primary-refs/organizer/v1")
+                    || p.ends_with("primary-refs-large/organizer/v1")
             })
         {
             return Err(INVALID.into());

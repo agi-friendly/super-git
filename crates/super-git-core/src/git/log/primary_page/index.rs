@@ -4,8 +4,6 @@ use super::*;
 
 const ROWS: usize = 10_000;
 const BYTES: usize = 4 * 1024 * 1024;
-const RECORD: usize = 256 * 1024;
-const PARENTS: usize = 128;
 
 #[derive(PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -97,6 +95,7 @@ pub fn build_index(grant: &Primary) -> Result<Seed> {
         &grant.path,
         &grant.head,
         &grant.refs,
+        &grant.tags,
         |admin, files, deadline| {
             // Ask for one extra row. A prefix must never become an oldest page.
             let raw = git(
@@ -312,6 +311,9 @@ mod tests {
         assert!(offsets(&row(1, &parents), &head).is_err());
         let huge = row(1, "").replace("subject", &"x".repeat(RECORD));
         assert!(offsets(&huge, &head).is_err());
+        assert!(check_page_records(huge.as_bytes()).is_err());
+        assert!(check_page_records(row(1, &parents).as_bytes()).is_err());
+        assert!(check_page_records(row(1, "").as_bytes()).is_ok());
         assert!(serde_json::to_writer(Budget(BYTES), &"\0".repeat(BYTES / 4)).is_err());
     }
 }
