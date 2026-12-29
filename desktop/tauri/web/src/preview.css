@@ -50,6 +50,8 @@
 .preview-result[aria-busy="true"]::before { content: "Reading selected versions…"; }
 .preview-result h3 { font-size: 13px; margin: 10px 0 3px; }
 .preview-result > :first-child h3 { margin-top: 0; }
+.preview-scope summary { color: var(--blue); cursor: pointer; padding-block: 4px; }
+.preview-scope ul { margin: 4px 0; padding-inline-start: 20px; }
 .preview-result pre {
   background: var(--toolbar); margin: 4px 0; padding: 8px;
   font: 12px/1.5 var(--mono); white-space: pre-wrap; tab-size: 4;

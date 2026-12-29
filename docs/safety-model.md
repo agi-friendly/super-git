@@ -211,6 +211,14 @@ filter checks. The full local commit review can inspect hooks and unrelated
 working files, so it stays outside this route. Do not infer an identity,
 policy decision, clean state or permission to write from this comparison.
 
+The scope disclosure is static. Reading an identity is a separate
+purpose even if the status reader already checked the same settings
+file for a filter. A successful Git identity lookup does not establish
+provenance. Require an explicit, attributable name and email for both
+roles. The [test-only native read](../desktop/tauri/WRITER-LAB.md#identity-and-policy-read-boundary)
+rejects wider sources before identity lookup. Neither consent nor
+identity values may enter the renderer or confer permission to execute.
+
 Whole-file reviews in macOS Manager Practice require the fixed Map tip,
 the main branch, an ordinary private index, an unchanged launcher
 fingerprint and matching native metadata. Verify tracked file evidence

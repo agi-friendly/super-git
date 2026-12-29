@@ -138,6 +138,57 @@ an interrupted result can be checked without replaying Git or discarding
 a newer draft. There is no automatic rollback. Keep ordinary writes
 unavailable until those platform checks and physical consent tests pass.
 
+## Identity and policy read boundary
+
+The standard Organizer can explain missing evidence. Opening that
+explanation does not request a read. The following scopes need an
+independent decision by the owner of the displayed comparison.
+
+| Scope | Evidence needed | Stop when |
+|---|---|---|
+| Author and committer | Name and email for each role, original source keys and scopes, exact Git identity for each role | A component is missing, inferred, overridden by the environment or cannot be attributed |
+| Policy | Signing requirement, hook configuration and presence of applicable hooks, repository operation and pending markers | A custom path, configured hook, hook file, signing requirement or unsupported setting is present |
+| Whole checkout | Extra tracked changes, status, object integrity and index evidence bound to the same checkout | A tracked file, object, index or selection cannot be revalidated |
+
+A successful Git identity query alone does not prove an address came
+from user settings. Require a verified source for each component before
+using the value. Keep an unsupported source **Unverified**. Never resolve a
+custom hook path into an extra filesystem grant. File presence alone can
+block review, including a non-executable file. No hook body or signing
+key is needed.
+
+The macOS native test simulates one explicit **Read once** decision
+for the exact view, pin, branch, HEAD, selected file and saved draft.
+It uses the existing broader comparison inside an isolated fixture.
+It observes metadata, local objects, the index and changed tracked
+contents. The settings guard examines the disposable HOME and XDG
+inputs. Only simple local `user.name` and `user.email`, no global config,
+no role overrides, no signing settings and no hooks directory are
+accepted. Recheck the selection generation, owner, profile, draft,
+Git inputs and cancellation before returning either identity. No read
+decision, identity, approval or result is serialized. There is no new
+window command or manually activatable role.
+
+The separate Unix core oracle checks role-specific overrides with
+different local and global sources, missing identities, signing and hook
+blockers, using isolated Git data. That broader matrix does not grant
+the native test or an ordinary checkout the same scope.
+
+With the existing external, private test root and isolated HOME, XDG
+and TMPDIR, run these two specific tests from the repository root.
+They require cached dependencies. Neither test calls the plan builder.
+
+```sh
+cargo test --offline --locked -p super-git-core --lib staged_policy_matches_git_identities_and_blocks_hooks_and_signing
+cd desktop/tauri
+TAURI_CONFIG="$(cat writer-config.json)" cargo test --release --offline --locked --features workspace-write-lab --target-dir ../../target/workspace-writer-build policy_read_requires_an_exact_owner_decision -- --nocapture
+```
+
+Check that each command actually ran one test. The native callback
+is a test substitute. A physical owner sheet, general settings consent,
+cross-platform support and any future write require separate validation.
+Keep the ordinary Windows status and writer gates closed.
+
 ## Verify
 
 Keep `TMPDIR` under the private external test directory. Build both

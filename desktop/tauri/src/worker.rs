@@ -1157,15 +1157,15 @@ fn serve_request(
         }
         #[cfg(all(target_os = "macos", feature = "selected-files-lab"))]
         Operation::Follow { rows, action } => inspect_rows(&source, Feed::Follow, &rows, action),
-        Operation::Revision { anchor, action } => reply(
-            bound(&source, anchor.repo, &anchor.identity).and_then(|lib| {
-                let identity = anchor.identity.clone();
-                let id = anchor.repo;
-                let output = crate::revision::inspect(&lib, &identity, *anchor, action)?;
-                lib.location(id)?;
-                Ok(output)
-            }),
-        ),
+        Operation::Revision { anchor, action } => {
+            let identity = anchor.identity.clone();
+            // Revision inspection owns the final member check. Return
+            // directly without doing more work on the checkout.
+            reply(
+                bound(&source, anchor.repo, &identity)
+                    .and_then(|lib| crate::revision::inspect(&lib, &identity, *anchor, action)),
+            )
+        }
         Operation::Signals { anchor, action } => {
             let row = &anchor.row;
             let identity = row.identity.clone();

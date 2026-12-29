@@ -441,9 +441,19 @@ class PreviewDialog {
       this.notice(status + " · " + candidateReason(result.reason) + " Execution locked.", true);
       return;
     }
+    const scope = changeNode("details", "preview-scope");
+    const checks = changeNode("ul");
+    checks.append(
+      changeNode("li", "", "The author and committer names and email addresses Git would use, and which settings supply them (repository, global or system)."),
+      changeNode("li", "", "Commit policy and signing settings."),
+      changeNode("li", "", "Configured hook paths and commit hook presence, even for non-executable files. No hook contents or execution."),
+      changeNode("li", "", "Other tracked files, only for a broader review of the checkout."));
+    scope.append(changeNode("summary", "", "What remains unverified?"),
+      changeNode("div", "", "These checks would require separate permission. Opening this list grants no access."), checks);
     this.result.append(changeNode("div", "preview-blocked", candidateReason(result.reason)),
       changeNode("div", "preview-author", "Author · Unverified"),
       changeNode("div", "preview-committer", "Committer · Unverified"),
+      scope,
       changeNode("h3", "", "Parent commit"),
       changeNode("div", "preview-parent", reply.head!),
       changeNode("h3", "", "Staged blob ID from Git"),

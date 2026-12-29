@@ -4,6 +4,8 @@ use std::process::Command;
 use super::*;
 use crate::git::log::{read_log, LogRequest};
 
+mod policy;
+
 fn git(repo: &Path, args: &[&str]) {
     let output = Command::new("git")
         .args(args)

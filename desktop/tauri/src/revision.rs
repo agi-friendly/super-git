@@ -3,7 +3,7 @@
 use crate::reader::{Library, ReadRequest};
 use serde::{Deserialize, Serialize};
 use super_git_core::git::command::metrics::{self, Kind};
-use super_git_core::git::log::files::blame::{range_trace, LineRange};
+use super_git_core::git::log::files::blame::{range_trace, BlameRequest, LineRange};
 use super_git_core::git::{
     local_commit::history,
     log::{files, refs},
@@ -218,6 +218,19 @@ pub fn inspect(
     anchor: Anchor,
     action: Action,
 ) -> Result<Output, String> {
+    inspect_with_probe(library, identity, anchor, action, || {})
+}
+
+// One fresh pair of location checks surrounds every revision operation.
+// Do not reuse either observation for a second action, even on the same
+// Library. The core separately verifies row membership and object evidence.
+fn inspect_with_probe(
+    library: &Library,
+    identity: &str,
+    anchor: Anchor,
+    action: Action,
+    before_postflight: impl FnOnce(),
+) -> Result<Output, String> {
     if identity.is_empty() || anchor.identity != identity {
         return Err(CHANGED.into());
     }
@@ -247,8 +260,20 @@ pub fn inspect(
 
     let mut snapshot = anchor.snapshot.clone();
     let body = if let Action::Blame { token, range } = &action {
-        let checked = blame::inspect(library, identity, anchor.clone(), token.clone(), *range)?;
-        Body::Blame(Box::new(checked))
+        if token.is_empty() {
+            return Err(CHANGED.into());
+        }
+        let result = files::blame::inspect(BlameRequest {
+            query,
+            member_id: checkout.member_id.clone(),
+            token: token.clone(),
+            range: *range,
+        })
+        .map_err(|_| UNAVAILABLE)?;
+        Body::Blame(Box::new(blame::WorkerOutput {
+            anchor: anchor.clone(),
+            result,
+        }))
     } else if let Action::Trace { token, range } = &action {
         if !library.trace_example(anchor.repo) {
             return Err(INVALID.into());
@@ -292,6 +317,7 @@ pub fn inspect(
             files.preview.blame_available && library.trace_example(anchor.repo);
         Body::Files(files)
     };
+    before_postflight();
     let after = library.location(anchor.repo)?;
     if after.identity != identity || after.member_id != checkout.member_id {
         return Err(CHANGED.into());
